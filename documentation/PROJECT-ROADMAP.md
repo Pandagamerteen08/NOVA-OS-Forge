@@ -10,6 +10,8 @@ The roadmap is a sequence of engineering milestones, not a promise of dates.
 - Documentation baseline.
 - Git repository setup.
 - Reproducible host build checks.
+- Reproducible freestanding `x86_64-unknown-none` workspace check.
+- Documented local provisioning of ignored OVMF and Limine firmware files.
 
 ## Phase 1: First boot
 
@@ -17,6 +19,7 @@ The roadmap is a sequence of engineering milestones, not a promise of dates.
 - x86-64 kernel entry.
 - QEMU and OVMF workflow.
 - Serial or debug output.
+- CPU initialization and platform-information validation.
 - Boot information validation.
 - Panic and failure reporting.
 
@@ -27,6 +30,7 @@ The roadmap is a sequence of engineering milestones, not a promise of dates.
 - CPU and feature discovery.
 - Exception and interrupt handling.
 - Timer support.
+- Basic keyboard and pointer input.
 - Scheduler foundations.
 - System call design.
 
@@ -92,6 +96,10 @@ The roadmap is a sequence of engineering milestones, not a promise of dates.
 
 Evaluate AArch64, ARMv7, RISC-V, and other targets individually after the
 initial x86-64 kernel foundations are stable.
+
+The first physical validation target is the Lenovo LOQ 15ARP9. A passing
+QEMU boot is required before testing on dedicated physical media; no laptop
+hardware is considered supported until the relevant devices are validated.
 
 ## Phase 10: Compatibility research
 

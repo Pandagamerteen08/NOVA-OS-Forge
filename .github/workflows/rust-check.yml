@@ -23,8 +23,11 @@ jobs:
           components: rustfmt, clippy
           targets: x86_64-unknown-none
 
-      - name: Check workspace
+      - name: Check workspace for Windows host
         run: cargo check --workspace
+
+      - name: Check workspace for freestanding x86-64 target
+        run: cargo check --workspace --target x86_64-unknown-none
 
       - name: Check formatting
         run: cargo fmt --all -- --check

@@ -15,7 +15,7 @@ This file is a tracking template, not a claim that listed hardware works.
 ## CPU architecture targets
 
 | Architecture | Initial status | Notes |
-|---|---|---|
+| --- | --- | --- |
 | x86-64 | Initial target | First development and QEMU target |
 | x86 32-bit | Planned | Separate port and memory model |
 | AArch64 | Planned | Requires platform-specific boot and drivers |
@@ -23,12 +23,21 @@ This file is a tracking template, not a claim that listed hardware works.
 | RISC-V 32-bit | Planned | ISA and platform profile must be specified |
 | RISC-V 64-bit | Planned | ISA and platform profile must be specified |
 
+## Initial physical development target
+
+| System or component | Status | Notes |
+| --- | --- | --- |
+| Lenovo LOQ 15ARP9 | Planned | Intended first physical target; not yet tested by NOVA |
+| AMD Ryzen 7 7435HS | Planned | CPU and platform support must be implemented and validated |
+| NVIDIA RTX 4060 Laptop GPU | Planned | Requires a native driver; Windows drivers are not reusable |
+| 16 GB DDR5 memory | Planned | Memory discovery and stability must be validated |
+
 ## Device categories
 
 Track individual controller models and revisions where possible.
 
 | Category | Examples of interfaces | Validation required |
-|---|---|---|
+| --- | --- | --- |
 | Firmware | UEFI, ACPI | Tables parsed safely |
 | Storage | SATA/AHCI, NVMe, USB mass storage | Read/write and error tests |
 | Bus | PCI/PCIe, USB | Enumeration and resource handling |

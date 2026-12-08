@@ -33,7 +33,7 @@
                 "-ExecutionPolicy",
                 "Bypass",
                 "-File",
-                "${workspaceFolder}/Scripts/Verify-Project.ps1"
+                "${workspaceFolder}/scripts/Verify-Project.ps1"
             ],
             "problemMatcher": []
         }

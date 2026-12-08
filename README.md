@@ -28,6 +28,12 @@ using Limine and tested in QEMU.
 - Initial graphics: firmware-provided framebuffer.
 - Initial validation: virtual machines before physical hardware.
 
+The first release is intended to target the user's Lenovo LOQ 15ARP9
+(Ryzen 7 7435HS, NVIDIA RTX 4060 Laptop GPU, and 16 GB DDR5). This is a
+development target, not a compatibility claim. Validate each device and
+configuration individually. Other computers remain future compatibility
+goals.
+
 ## Long-term architecture portability
 
 The source tree separates architecture-specific code from portable kernel code.
@@ -161,7 +167,9 @@ boot process and recovery procedure are understood.
 - `recovery/`: diagnostics and repair.
 - `tests/`: automated tests.
 - `documentation/`: design and engineering documents.
-- `Scripts/`: host-side development scripts.
+- `scripts/`: host-side development scripts.
+- `tools/`: locally provisioned boot and development tools; see
+  [`tools/README.md`](tools/README.md).
 
 ## Licensing
 
