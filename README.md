@@ -1,0 +1,169 @@
+# NOVA OS
+
+NOVA OS is an independent operating-system research and development project.
+It is not based on Linux, Unix, or Windows.
+
+The project is Rust-first. Rust is the preferred implementation language where
+it is technically appropriate. Small amounts of assembly and other languages
+may be used when hardware interfaces, boot requirements, tooling, or ecosystem
+compatibility justify them.
+
+## Project status
+
+This repository currently contains project scaffolding and architectural
+planning. It is not a bootable operating system and does not yet provide
+production hardware support.
+
+The first engineering milestone is a minimal x86-64 kernel booted through UEFI
+using Limine and tested in QEMU.
+
+## Initial platform
+
+- CPU architecture: x86-64.
+- Firmware interface: UEFI.
+- Bootloader: Limine.
+- Virtual test platform: QEMU with OVMF firmware.
+- Kernel direction: modular monolithic.
+- Kernel implementation: Rust `no_std` where appropriate.
+- Initial graphics: firmware-provided framebuffer.
+- Initial validation: virtual machines before physical hardware.
+
+## Long-term architecture portability
+
+The source tree separates architecture-specific code from portable kernel code.
+Future architecture research may include:
+
+- 32-bit x86.
+- AArch64.
+- ARMv7.
+- RISC-V 32-bit.
+- RISC-V 64-bit.
+- Additional architectures if their engineering cost and hardware availability
+  justify them.
+
+These are planned ports, not current compatibility claims. Each requires a
+working boot path, CPU initialization, memory management, exception handling,
+timers, device support, and testing on representative hardware.
+
+## Languages
+
+- Rust: kernel, services, drivers, and native applications where practical.
+- Assembly: boot, CPU startup, interrupt entry, context switching, and other
+  architecture-specific operations.
+- C: selected low-level interfaces or interoperability where justified.
+- C++: selected components only where there is a clear technical reason.
+- C#: development utilities, SDK tools, and selected user applications after a
+  suitable runtime exists.
+- GLSL: shader source.
+- TOML and JSON: project and system configuration.
+- Python: optional development automation.
+
+The kernel must not depend on a managed runtime.
+
+## Operating modes
+
+- Core Mode: headless, server, maintenance, and recovery-oriented operation.
+- Desktop Mode: graphical shell, applications, window management, and desktop
+  services.
+
+## Planned desktop components
+
+### NOVA Explorer
+
+A native file manager planned to include tabs, panes, navigation, bookmarks,
+search, metadata, previews, file operations, sorting, filtering, keyboard
+shortcuts, accessibility, and transparent storage reporting.
+
+### NOVA Task Monitor
+
+A native system monitor planned to include process lists and hierarchies,
+per-core CPU use, memory, disk and network activity, GPU information where
+drivers expose it, services, startup applications, process details, and
+performance history.
+
+### NOVA Taskbar
+
+A configurable taskbar planned to support position, size, alignment, icon
+spacing, themes, transparency, auto-hide, multiple displays, clock, system
+tray, application grouping, notifications, and accessibility options.
+
+These are goals, not existing features.
+
+## Hardware strategy
+
+NOVA OS should be designed to support a broad range of computer hardware
+without assuming that every device is identical.
+
+The design uses a hardware abstraction layer, modular drivers, capability
+discovery, explicit architecture boundaries, and fallback paths where
+technically possible.
+
+Initial implementation is x86-64. Support for other CPU architectures and
+specific devices must be added and validated individually.
+
+No claim of universal hardware compatibility should be made.
+
+## Storage principles
+
+- Report decimal and binary capacity units accurately.
+- Distinguish physical capacity from formatted usable capacity.
+- Do not silently reserve arbitrary amounts of user storage.
+- Make system, application, recovery, cache, and user-data consumption visible.
+- Support large storage devices without 2 TB-era assumptions.
+- Prefer configurable, documented storage policies.
+- Avoid unnecessary duplicate update data and uncontrolled caches.
+
+A marketed 4 TB device contains 4,000,000,000,000 bytes. That equals 4.00 TB
+or approximately 3.64 TiB. Formatting and filesystem metadata reduce the
+space available for files. NOVA must display the units clearly and must never
+claim that formatting creates additional physical capacity.
+
+## Graphics direction
+
+Planned technologies include Vulkan, OpenGL, OpenGL ES, OpenCL, GLSL, SPIR-V,
+and software rendering where practical.
+
+A graphics API is not operational merely because its headers or loader exist.
+Native device drivers, memory management, command submission, synchronization,
+and backend validation are required.
+
+## Compatibility direction
+
+Future research may include PE applications, ELF applications, WebAssembly,
+Java, and Python runtimes. File-format recognition alone does not make an
+application compatible. Loaders, APIs, runtimes, libraries, and security
+boundaries are required.
+
+Windows kernel drivers are not assumed to work on NOVA OS.
+
+## Development safety
+
+Develop and test early kernels in QEMU. Do not write experimental boot sectors,
+partition tables, or disk images to the primary Windows disk.
+
+Physical-device testing should use a dedicated test device after the virtual
+boot process and recovery procedure are understood.
+
+## Repository structure
+
+- `boot/`: bootloader and firmware integration.
+- `kernel/`: kernel core.
+- `architecture/`: CPU-specific implementations.
+- `crates/`: reusable Rust subsystems.
+- `drivers/`: device and bus driver work.
+- `storage/`: storage stack and filesystem work.
+- `graphics/`: rendering and display stack.
+- `system/`: system services.
+- `desktop/`: graphical desktop components.
+- `applications/`: native applications.
+- `compatibility/`: foreign application formats and runtimes.
+- `installer/`: installation workflow.
+- `recovery/`: diagnostics and repair.
+- `tests/`: automated tests.
+- `documentation/`: design and engineering documents.
+- `Scripts/`: host-side development scripts.
+
+## Licensing
+
+The project license is intentionally undecided. Do not add a license grant or
+copy third-party source into this repository without reviewing its license.

@@ -1,0 +1,132 @@
+# ============================================================
+# NOVA OS - Git Ignore
+# ============================================================
+
+# Root-level freebuff file or directory
+/.freebuff
+
+# Rust build output
+/target/
+**/target/
+*.rs.bk
+
+# Keep Cargo.lock tracked for reproducible builds.
+
+# C and C++ generated files
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.pdb
+
+# Compiled kernel and boot artifacts
+*.elf
+*.iso
+*.img
+*.bin
+*.fd
+*.efi
+
+# C# and .NET generated output
+**/bin/
+**/obj/
+*.user
+*.suo
+
+# CMake and Ninja generated files
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+build.ninja
+.ninja_deps
+.ninja_log
+
+# Build and distribution output
+/build/
+/dist/
+/out/
+/output/
+/artifacts/
+/.cache/
+/tmp/
+/temp/
+
+# Virtual machine images
+*.qcow
+*.qcow2
+*.vdi
+*.vmdk
+*.vhd
+*.vhdx
+*.vfd
+*.ova
+*.ovf
+
+# Logs and crash reports
+*.log
+*.dmp
+*.dump
+*.stackdump
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+ENV/
+
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# IDEs and editors
+.vs/
+.idea/
+*.swp
+*.swo
+*~
+
+# Keep .vscode/ tracked.
+# Shared workspace settings and recommendations belong in Git.
+
+# Operating-system metadata
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Environment files and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Test and coverage output
+coverage/
+TestResults/
+*.coverage
+*.coveragexml
+
+# Backups
+*.bak
+*.backup
+*.old
+*.orig
+
+# Local editor databases
+.vscode/.browse.VC.db

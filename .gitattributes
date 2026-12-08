@@ -1,0 +1,16 @@
+* text=auto
+*.rs text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.asm text eol=lf
+*.S text eol=lf
+*.s text eol=lf
+*.bin binary
+*.img binary
+*.iso binary
+*.elf binary

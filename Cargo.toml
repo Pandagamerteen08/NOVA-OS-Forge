@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+
+members = [
+    "kernel",
+    "crates/boot-protocol",
+    "crates/hal",
+    "crates/memory",
+    "crates/graphics",
+    "crates/drivers",
+    "crates/storage",
+    "crates/device-manager",
+    "crates/logging",
+    "crates/security",
+    "crates/time",
+    "crates/networking",
+    "crates/input",
+    "crates/audio",
+    "crates/process",
+    "crates/filesystem",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "LicenseRef-NOVA-Undecided"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = "warn"

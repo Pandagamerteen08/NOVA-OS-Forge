@@ -1,0 +1,15 @@
+{
+    "editor.formatOnSave": true,
+    "editor.rulers": [100],
+    "files.eol": "\n",
+    "files.trimTrailingWhitespace": true,
+    "files.insertFinalNewline": true,
+    "rust-analyzer.check.command": "clippy",
+    "rust-analyzer.cargo.allTargets": true,
+    "search.exclude": {
+        "**/target": true,
+        "**/build": true,
+        "**/artifacts": true,
+        "**/dist": true
+    }
+}

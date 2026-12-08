@@ -1,0 +1,41 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "NOVA: Check Workspace",
+            "type": "shell",
+            "command": "cargo",
+            "args": ["check", "--workspace"],
+            "group": "build",
+            "problemMatcher": ["$rustc"]
+        },
+        {
+            "label": "NOVA: Test Workspace",
+            "type": "shell",
+            "command": "cargo",
+            "args": ["test", "--workspace"],
+            "group": "test",
+            "problemMatcher": ["$rustc"]
+        },
+        {
+            "label": "NOVA: Format Workspace",
+            "type": "shell",
+            "command": "cargo",
+            "args": ["fmt", "--all"],
+            "problemMatcher": []
+        },
+        {
+            "label": "NOVA: Verify Project Structure",
+            "type": "shell",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/Scripts/Verify-Project.ps1"
+            ],
+            "problemMatcher": []
+        }
+    ]
+}
