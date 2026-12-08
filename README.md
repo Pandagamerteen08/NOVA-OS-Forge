@@ -173,5 +173,18 @@ boot process and recovery procedure are understood.
 
 ## Licensing
 
-The project license is intentionally undecided. Do not add a license grant or
-copy third-party source into this repository without reviewing its license.
+NOVA-authored software, including the kernel, crates, and development scripts,
+is licensed under GNU GPL version 3 or (at your option) any later version.
+See [LICENSE](LICENSE). Modified versions distributed to others must meet
+the applicable source and other terms of that license.
+
+NOVA-authored documentation is licensed under Creative Commons Attribution
+4.0 International (CC BY 4.0). See
+[licenses/CC-BY-4.0.txt](licenses/CC-BY-4.0.txt).
+
+These licenses apply only to material NOVA contributors have the right to
+license. Third-party code, binaries, firmware, assets, trademarks, and other
+materials retain their own terms; review the notices alongside each component.
+In particular, see [tools/limine/3RDPARTY.md](tools/limine/3RDPARTY.md).
+Application and file-format compatibility goals do not grant rights to
+redistribute proprietary applications, codecs, firmware, or other materials.
