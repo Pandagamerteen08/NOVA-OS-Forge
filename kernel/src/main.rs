@@ -11,10 +11,11 @@ use core::arch::asm;
 use core::panic::PanicInfo;
 
 use nova_boot_protocol::{
-    BaseRevisionTag, BootloaderInfoRequest, LIMINE_BASE_REVISION, REQUESTS_END_MARKER,
-    REQUESTS_START_MARKER,
+    BaseRevisionTag, BootloaderInfoRequest, FramebufferRequest, LIMINE_BASE_REVISION,
+    REQUESTS_END_MARKER, REQUESTS_START_MARKER,
 };
 
+mod graphics;
 mod serial;
 
 // ============================================================
@@ -35,6 +36,11 @@ static mut BASE_REVISION: BaseRevisionTag = BaseRevisionTag::new(LIMINE_BASE_REV
 #[used]
 #[unsafe(link_section = ".limine_requests")]
 static mut BOOTLOADER_INFO: BootloaderInfoRequest = BootloaderInfoRequest::new();
+
+/// Requests the bootloader framebuffer.
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static mut FRAMEBUFFER_REQUEST: FramebufferRequest = FramebufferRequest::new();
 
 /// Marks the end of the Limine request region.
 #[used]
@@ -73,6 +79,46 @@ pub extern "C" fn _start() -> ! {
         serial::write_line("[BOOT] Bootloader: Limine");
         serial::write_line("[BOOT] Serial interface: COM1");
         serial::write_line("[BOOT] Kernel initialization started.");
+        serial::write_line("[GRAPHICS] Requesting framebuffer.");
+    }
+
+    // Retrieve the framebuffer response supplied by Limine.
+    let framebuffer_response =
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(FRAMEBUFFER_REQUEST.response)) };
+
+    // Initialize the graphical framebuffer.
+    match unsafe { graphics::initialize(framebuffer_response) } {
+        Ok(_display_info) => unsafe {
+            serial::write_line("[GRAPHICS] Framebuffer initialized.");
+            serial::write_line("[GRAPHICS] NOVA screen rendered.");
+        },
+
+        Err(error) => unsafe {
+            match error {
+                graphics::GraphicsError::MissingResponse => {
+                    serial::write_line("[GRAPHICS] No framebuffer response.");
+                }
+
+                graphics::GraphicsError::NoFramebuffer => {
+                    serial::write_line("[GRAPHICS] No framebuffer available.");
+                }
+
+                graphics::GraphicsError::InvalidDimensions => {
+                    serial::write_line("[GRAPHICS] Invalid framebuffer dimensions.");
+                }
+
+                graphics::GraphicsError::UnsupportedFormat => {
+                    serial::write_line("[GRAPHICS] Unsupported framebuffer format.");
+                }
+
+                graphics::GraphicsError::InvalidAddress => {
+                    serial::write_line("[GRAPHICS] Invalid framebuffer address.");
+                }
+            }
+        },
+    }
+
+    unsafe {
         serial::write_line("[BOOT] NOVA kernel is alive.");
         serial::write_line("[BOOT] CPU entering halt state.");
         serial::write_line("========================================");
