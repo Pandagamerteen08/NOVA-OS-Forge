@@ -5,42 +5,15 @@
 # NOVA temporary files
 /.freebuff
 
-# Rust and Cargo
+# Rust build output
 /target/
 **/target/
 *.rs.bk
 
-# Compiled binaries and libraries
-*.o
-*.obj
-*.a
-*.lib
-*.so
-*.dylib
-*.dll
-*.pdb
-
-# Generated operating system images
-*.iso
-*.img
-*.elf
-
-# Generated build output
+# Generated build files
 /build/
-/dist/
-/out/
-/output/
-/artifacts/
-/.cache/
-**/.cache/
 
-# Logs and crash reports
-*.log
-*.dmp
-*.dump
-*.stackdump
-
-# IDE and editor temporary files
+# Local editor files
 .vs/
 .idea/
 *.swp
@@ -57,23 +30,16 @@ ehthumbs.db
 .LSOverride
 ._*
 
-# Environment files and private credentials
+# Local secrets and credentials
 .env
 .env.*
 !.env.example
-*.pem
 *.key
 *.p12
 *.pfx
 
-# Test results and coverage reports
-TestResults/
-coverage/
-*.coverage
-*.coveragexml
-
-# Backup files
-*.bak
-*.backup
-*.old
-*.orig
+# Logs and crash reports
+*.log
+*.dmp
+*.dump
+*.stackdump
