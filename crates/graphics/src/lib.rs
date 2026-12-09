@@ -408,54 +408,9 @@ impl Display {
 }
 
 // ============================================================
-// INITIAL UNIT TESTS
+// UNIT TESTS
 // ============================================================
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn packs_full_intensity_red_channel() {
-        assert_eq!(pack_channel(255, 8, 16), 0x00ff_0000);
-    }
-
-    #[test]
-    fn packs_full_intensity_green_channel() {
-        assert_eq!(pack_channel(255, 8, 8), 0x0000_ff00);
-    }
-
-    #[test]
-    fn packs_full_intensity_blue_channel() {
-        assert_eq!(pack_channel(255, 8, 0), 0x0000_00ff);
-    }
-
-    #[test]
-    fn accepts_standard_rgb_masks() {
-        assert_eq!(validate_channel_masks((8, 16), (8, 8), (8, 0),), Ok(()));
-    }
-
-    #[test]
-    fn rejects_overlapping_color_masks() {
-        assert_eq!(
-            validate_channel_masks((8, 16), (8, 16), (8, 0),),
-            Err(GraphicsError::UnsupportedFormat)
-        );
-    }
-
-    #[test]
-    fn rejects_invalid_color_mask_size() {
-        assert_eq!(
-            validate_channel_masks((9, 16), (8, 8), (8, 0),),
-            Err(GraphicsError::UnsupportedFormat)
-        );
-    }
-
-    #[test]
-    fn rejects_color_mask_outside_pixel() {
-        assert_eq!(
-            validate_channel_masks((8, 25), (8, 8), (8, 0),),
-            Err(GraphicsError::UnsupportedFormat)
-        );
-    }
-}
+#[path = "tests.rs"]
+mod tests;
