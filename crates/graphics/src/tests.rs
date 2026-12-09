@@ -1,4 +1,3 @@
-
 extern crate std;
 
 use super::*;
@@ -9,12 +8,7 @@ use core::ptr;
 // TEST HELPERS
 // ============================================================
 
-fn make_framebuffer(
-    storage: &mut [u32],
-    width: usize,
-    height: usize,
-    pitch: usize,
-) -> Framebuffer {
+fn make_framebuffer(storage: &mut [u32], width: usize, height: usize, pitch: usize) -> Framebuffer {
     Framebuffer {
         address: storage.as_mut_ptr().cast::<u8>(),
         width,
@@ -32,12 +26,7 @@ fn make_framebuffer(
     }
 }
 
-fn read_pixel(
-    storage: &[u32],
-    pitch: usize,
-    x: usize,
-    y: usize,
-) -> u32 {
+fn read_pixel(storage: &[u32], pitch: usize, x: usize, y: usize) -> u32 {
     storage[(y * pitch + x * 4) / 4]
 }
 
@@ -104,10 +93,7 @@ fn packs_half_intensity_channel() {
 
 #[test]
 fn accepts_standard_rgb_masks() {
-    assert_eq!(
-        validate_channel_masks((8, 16), (8, 8), (8, 0)),
-        Ok(())
-    );
+    assert_eq!(validate_channel_masks((8, 16), (8, 8), (8, 0)), Ok(()));
 }
 
 #[test]
@@ -206,13 +192,7 @@ fn clips_rectangle_at_screen_boundaries() {
     let mut storage = std::vec![0u32; 8];
     let framebuffer = make_framebuffer(&mut storage, 3, 2, 16);
 
-    framebuffer.fill_rect(
-        1,
-        0,
-        usize::MAX,
-        usize::MAX,
-        0x1234_5678,
-    );
+    framebuffer.fill_rect(1, 0, usize::MAX, usize::MAX, 0x1234_5678);
 
     for y in 0..2 {
         assert_eq!(read_pixel(&storage, 16, 0, y), 0);
@@ -226,13 +206,7 @@ fn ignores_rectangle_outside_screen() {
     let mut storage = std::vec![0u32; 8];
     let framebuffer = make_framebuffer(&mut storage, 3, 2, 16);
 
-    framebuffer.fill_rect(
-        usize::MAX,
-        usize::MAX,
-        10,
-        10,
-        0xffffffff,
-    );
+    framebuffer.fill_rect(usize::MAX, usize::MAX, 10, 10, 0xffffffff);
 
     assert_eq!(storage, std::vec![0u32; 8]);
 }
@@ -257,11 +231,7 @@ fn draws_rectangle_outline_without_filling_interior() {
 
     for y in 0..3 {
         for x in 0..3 {
-            let expected = if x == 1 && y == 1 {
-                0
-            } else {
-                0xffffffff
-            };
+            let expected = if x == 1 && y == 1 { 0 } else { 0xffffffff };
 
             assert_eq!(read_pixel(&storage, 12, x, y), expected);
         }
@@ -314,14 +284,9 @@ fn unsupported_character_uses_fallback_glyph() {
 
 #[test]
 fn rejects_missing_limine_response() {
-    let result = unsafe {
-        Display::from_limine(ptr::null_mut())
-    };
+    let result = unsafe { Display::from_limine(ptr::null_mut()) };
 
-    assert!(matches!(
-        result,
-        Err(GraphicsError::MissingResponse)
-    ));
+    assert!(matches!(result, Err(GraphicsError::MissingResponse)));
 }
 
 #[test]
@@ -332,20 +297,14 @@ fn rejects_empty_limine_framebuffer_response() {
         framebuffers: ptr::null_mut(),
     };
 
-    let result = unsafe {
-        Display::from_limine(&mut response)
-    };
+    let result = unsafe { Display::from_limine(&mut response) };
 
-    assert!(matches!(
-        result,
-        Err(GraphicsError::NoFramebuffer)
-    ));
+    assert!(matches!(result, Err(GraphicsError::NoFramebuffer)));
 }
 
 #[test]
 fn rejects_null_framebuffer_pointer() {
-    let mut framebuffer_pointer: *mut LimineFramebuffer =
-        ptr::null_mut();
+    let mut framebuffer_pointer: *mut LimineFramebuffer = ptr::null_mut();
 
     let mut response = FramebufferResponse {
         revision: 0,
@@ -353,25 +312,18 @@ fn rejects_null_framebuffer_pointer() {
         framebuffers: &mut framebuffer_pointer,
     };
 
-    let result = unsafe {
-        Display::from_limine(&mut response)
-    };
+    let result = unsafe { Display::from_limine(&mut response) };
 
-    assert!(matches!(
-        result,
-        Err(GraphicsError::NoFramebuffer)
-    ));
+    assert!(matches!(result, Err(GraphicsError::NoFramebuffer)));
 }
 
 #[test]
 fn initializes_display_from_valid_limine_response() {
     let mut storage = std::vec![0u32; 4];
 
-    let mut framebuffer =
-        make_limine_framebuffer(&mut storage, 2, 2, 8);
+    let mut framebuffer = make_limine_framebuffer(&mut storage, 2, 2, 8);
 
-    let mut framebuffer_pointer =
-        &mut framebuffer as *mut LimineFramebuffer;
+    let mut framebuffer_pointer = &mut framebuffer as *mut LimineFramebuffer;
 
     let mut response = FramebufferResponse {
         revision: 0,
@@ -379,10 +331,8 @@ fn initializes_display_from_valid_limine_response() {
         framebuffers: &mut framebuffer_pointer,
     };
 
-    let display = unsafe {
-        Display::from_limine(&mut response)
-    }
-    .expect("Valid framebuffer should initialize.");
+    let display = unsafe { Display::from_limine(&mut response) }
+        .expect("Valid framebuffer should initialize.");
 
     assert_eq!(
         display.info(),
@@ -400,136 +350,94 @@ fn initializes_display_from_valid_limine_response() {
 fn rejects_zero_width_framebuffer() {
     let mut storage = std::vec![0u32; 4];
 
-    let framebuffer =
-        make_limine_framebuffer(&mut storage, 0, 2, 8);
+    let framebuffer = make_limine_framebuffer(&mut storage, 0, 2, 8);
 
     let result = Display::from_framebuffer(&framebuffer);
 
-    assert!(matches!(
-        result,
-        Err(GraphicsError::InvalidDimensions)
-    ));
+    assert!(matches!(result, Err(GraphicsError::InvalidDimensions)));
 }
 
 #[test]
 fn rejects_zero_height_framebuffer() {
     let mut storage = std::vec![0u32; 4];
 
-    let framebuffer =
-        make_limine_framebuffer(&mut storage, 2, 0, 8);
+    let framebuffer = make_limine_framebuffer(&mut storage, 2, 0, 8);
 
     let result = Display::from_framebuffer(&framebuffer);
 
-    assert!(matches!(
-        result,
-        Err(GraphicsError::InvalidDimensions)
-    ));
+    assert!(matches!(result, Err(GraphicsError::InvalidDimensions)));
 }
 
 #[test]
 fn rejects_unsupported_bits_per_pixel() {
     let mut storage = std::vec![0u32; 4];
 
-    let mut framebuffer =
-        make_limine_framebuffer(&mut storage, 2, 2, 8);
+    let mut framebuffer = make_limine_framebuffer(&mut storage, 2, 2, 8);
 
     framebuffer.bpp = 24;
 
     let result = Display::from_framebuffer(&framebuffer);
 
-    assert!(matches!(
-        result,
-        Err(GraphicsError::UnsupportedFormat)
-    ));
+    assert!(matches!(result, Err(GraphicsError::UnsupportedFormat)));
 }
 
 #[test]
 fn rejects_insufficient_framebuffer_pitch() {
     let mut storage = std::vec![0u32; 4];
 
-    let framebuffer =
-        make_limine_framebuffer(&mut storage, 3, 2, 8);
+    let framebuffer = make_limine_framebuffer(&mut storage, 3, 2, 8);
 
     let result = Display::from_framebuffer(&framebuffer);
 
-    assert!(matches!(
-        result,
-        Err(GraphicsError::InvalidDimensions)
-    ));
+    assert!(matches!(result, Err(GraphicsError::InvalidDimensions)));
 }
 
 #[test]
 fn rejects_null_framebuffer_address() {
     let mut storage = std::vec![0u32; 4];
 
-    let mut framebuffer =
-        make_limine_framebuffer(&mut storage, 2, 2, 8);
+    let mut framebuffer = make_limine_framebuffer(&mut storage, 2, 2, 8);
 
     framebuffer.address = ptr::null_mut();
 
     let result = Display::from_framebuffer(&framebuffer);
 
-    assert!(matches!(
-        result,
-        Err(GraphicsError::InvalidAddress)
-    ));
+    assert!(matches!(result, Err(GraphicsError::InvalidAddress)));
 }
 
 #[test]
 fn rejects_misaligned_framebuffer_address() {
     let mut storage = std::vec![0u32; 8];
 
-    let mut framebuffer =
-        make_limine_framebuffer(&mut storage, 2, 2, 8);
+    let mut framebuffer = make_limine_framebuffer(&mut storage, 2, 2, 8);
 
-    framebuffer.address = unsafe {
-        storage
-            .as_mut_ptr()
-            .cast::<u8>()
-            .add(1)
-            .cast::<c_void>()
-    };
+    framebuffer.address = unsafe { storage.as_mut_ptr().cast::<u8>().add(1).cast::<c_void>() };
 
     let result = Display::from_framebuffer(&framebuffer);
 
-    assert!(matches!(
-        result,
-        Err(GraphicsError::InvalidAddress)
-    ));
+    assert!(matches!(result, Err(GraphicsError::InvalidAddress)));
 }
 
 #[test]
 fn rejects_invalid_framebuffer_color_masks() {
     let mut storage = std::vec![0u32; 4];
 
-    let mut framebuffer =
-        make_limine_framebuffer(&mut storage, 2, 2, 8);
+    let mut framebuffer = make_limine_framebuffer(&mut storage, 2, 2, 8);
 
     framebuffer.red_mask_shift = 25;
 
     let result = Display::from_framebuffer(&framebuffer);
 
-    assert!(matches!(
-        result,
-        Err(GraphicsError::UnsupportedFormat)
-    ));
+    assert!(matches!(result, Err(GraphicsError::UnsupportedFormat)));
 }
 
 #[test]
 fn rejects_framebuffer_size_overflow() {
     let mut storage = std::vec![0u32; 4];
 
-    let framebuffer = make_limine_framebuffer(
-        &mut storage,
-        1,
-        2,
-        u64::MAX,
-    );
+    let framebuffer = make_limine_framebuffer(&mut storage, 1, 2, u64::MAX);
 
     let result = Display::from_framebuffer(&framebuffer);
 
-    assert!(matches!(
-        result,
-        Err(GraphicsError::InvalidDimensions)
-    ));
+    assert!(matches!(result, Err(GraphicsError::InvalidDimensions)));
 }
