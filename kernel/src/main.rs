@@ -66,12 +66,30 @@ fn halt() -> ! {
 // NOVA BOOT SCREEN
 // ============================================================
 
-/// Draws text centred horizontally on the display.
-fn draw_centered(display: &mut Display, y: i32, text: &str, color: Color, scale: u32) {
-    let metrics = display.measure_text(text, scale);
-    let x = display.info().width.saturating_sub(metrics.width) / 2;
+/// Writes an unsigned decimal number to COM1.
+///
+/// This small helper keeps the early serial diagnostics free of a formatting
+/// dependency. The kernel does not use the graphics crate for serial output.
+unsafe fn write_number(mut value: usize) {
+    let mut buffer = [0u8; 20];
+    let mut index = buffer.len();
 
-    display.draw_text(x as i32, y, text, color, scale);
+    loop {
+        index -= 1;
+        buffer[index] = b'0' + (value % 10) as u8;
+        value /= 10;
+
+        if value == 0 {
+            break;
+        }
+    }
+
+    // Safety: only ASCII digits from the local buffer are written to COM1.
+    unsafe {
+        for byte in &buffer[index..] {
+            serial::write_byte(*byte);
+        }
+    }
 }
 
 /// Renders the initial NOVA graphical screen.
@@ -109,11 +127,11 @@ fn render_boot_screen(display: &mut Display) {
     // Title block.
     let title_y = height / 4;
 
-    draw_centered(display, title_y, KERNEL_NAME, primary, 5);
+    display.draw_text_centered(title_y, KERNEL_NAME, primary, 5);
 
     let subtitle_y = title_y + (GLYPH_HEIGHT as i32 * 5) + 18;
 
-    draw_centered(display, subtitle_y, KERNEL_STAGE, accent, 1);
+    display.draw_text_centered(subtitle_y, KERNEL_STAGE, accent, 1);
 
     // Divider between the title block and the status block.
     let divider_width = width * 3 / 5;
@@ -143,8 +161,7 @@ fn render_boot_screen(display: &mut Display) {
     }
 
     // Footer.
-    draw_centered(
-        display,
+    display.draw_text_centered(
         height.saturating_sub(40),
         "NOVA KERNEL IS ALIVE",
         secondary,
@@ -179,11 +196,27 @@ pub extern "C" fn _start() -> ! {
 
     match unsafe { Display::from_limine(framebuffer_response) } {
         Ok(mut display) => {
-            render_boot_screen(&mut display);
+            let info = display.info();
 
             unsafe {
                 serial::write_line("[GRAPHICS] Framebuffer initialized.");
 
+                serial::write_string("[GRAPHICS] Resolution: ");
+                write_number(info.width);
+                serial::write_string("x");
+                write_number(info.height);
+                serial::write_line("");
+
+                serial::write_string("[GRAPHICS] Pitch: ");
+                write_number(info.pitch);
+                serial::write_string(" bytes, ");
+                write_number(info.bits_per_pixel as usize);
+                serial::write_line(" bits per pixel.");
+            }
+
+            render_boot_screen(&mut display);
+
+            unsafe {
                 serial::write_line("[GRAPHICS] NOVA screen rendered.");
             }
         }
