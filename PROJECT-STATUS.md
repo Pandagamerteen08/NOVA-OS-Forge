@@ -8,8 +8,11 @@
 - Initial CPU target: x86-64.
 - Bootloader integration: Limine 12 UEFI payload staged from `tools/limine/`.
 - Bootable kernel: minimal baseline. The kernel sets up COM1 serial output,
-  prints a banner, and halts. It boots from a validated UEFI ISO candidate in
-  QEMU with OVMF firmware.
+  renders the NOVA boot screen through the graphics crate, and halts. It boots
+  from a validated UEFI ISO candidate in QEMU with OVMF firmware.
+- Graphics: `crates/graphics` draws into the Limine framebuffer with validated
+  initialization, pixel, rectangle, line, circle and 5x7 text primitives.
+  Software rendering only; no GPU backend or display driver.
 - Memory management, interrupts, paging: not implemented.
 - Physical hardware support: not implemented.
 - Desktop environment: planned.

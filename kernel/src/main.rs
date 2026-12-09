@@ -15,7 +15,8 @@ use nova_boot_protocol::{
     REQUESTS_END_MARKER, REQUESTS_START_MARKER,
 };
 
-use nova_graphics::{Color, Display, GraphicsError};
+use nova_graphics::{CHARACTER_ADVANCE, Color, Display, GLYPH_HEIGHT, GraphicsError};
+use nova_kernel::{KERNEL_ARCHITECTURE, KERNEL_NAME, KERNEL_STAGE, KERNEL_VERSION};
 
 mod serial;
 
@@ -65,72 +66,89 @@ fn halt() -> ! {
 // NOVA BOOT SCREEN
 // ============================================================
 
+/// Draws text centred horizontally on the display.
+fn draw_centered(display: &mut Display, y: i32, text: &str, color: Color, scale: u32) {
+    let metrics = display.measure_text(text, scale);
+    let x = display.info().width.saturating_sub(metrics.width) / 2;
+
+    display.draw_text(x as i32, y, text, color, scale);
+}
+
 /// Renders the initial NOVA graphical screen.
+///
+/// All drawing goes through the graphics crate. The layout uses the
+/// reported display size and clips itself on small displays.
 fn render_boot_screen(display: &mut Display) {
     let info = display.info();
 
     let background = Color::NOVA_BACKGROUND;
     let accent = Color::NOVA_ACCENT;
-    let white = Color::NOVA_TEXT;
+    let primary = Color::NOVA_TEXT;
     let secondary = Color::NOVA_SECONDARY;
+    let frame = Color::new(35, 48, 70);
+
+    let width = info.width;
+    let height = info.height as i32;
 
     // Background.
     display.clear(background);
 
-    // Top accent line.
-    display.fill_rect(0, 0, info.width, 4, accent);
+    // Accent bars at the top and bottom of the screen.
+    display.fill_rect(0, 0, width as u32, 4, accent);
+    display.fill_rect(0, height.saturating_sub(4), width as u32, 4, accent);
 
-    // Bottom accent line.
-    display.fill_rect(0, info.height.saturating_sub(4), info.width, 4, accent);
-
-    // Main title.
-    let title = "NOVA OS";
-    let title_scale = 5;
-    let title_width = title.len() * 6 * title_scale;
-
-    let title_x = info.width.saturating_sub(title_width) / 2;
-    let title_y = info.height.saturating_div(2).saturating_sub(75);
-
-    display.draw_text(title_x, title_y, title, white, title_scale);
-
-    // Central accent divider.
-    let panel_width = info.width.saturating_mul(3) / 4;
-    let panel_x = info.width.saturating_sub(panel_width) / 2;
-    let panel_y = info.height / 2;
-
-    display.fill_rect(panel_x, panel_y, panel_width, 2, accent);
-
-    // Graphics status.
-    let subtitle = "GRAPHICS INITIALIZED";
-    let subtitle_scale = 2;
-    let subtitle_width = subtitle.len() * 6 * subtitle_scale;
-
-    let subtitle_x = info.width.saturating_sub(subtitle_width) / 2;
-
-    display.draw_text(
-        subtitle_x,
-        info.height / 2 + 30,
-        subtitle,
-        accent,
-        subtitle_scale,
-    );
-
-    // Bottom-left system identification.
-    display.draw_text(
-        24,
-        info.height.saturating_sub(35),
-        "UEFI - LIMINE - X86_64",
-        secondary,
-        1,
-    );
-
-    // Small display frame.
+    // Inset display frame.
     display.draw_rect(
         12,
         12,
-        info.width.saturating_sub(24),
-        info.height.saturating_sub(24),
-        Color::new(35, 48, 70),
+        width.saturating_sub(24) as u32,
+        (height - 24).max(0) as u32,
+        frame,
+    );
+
+    // Title block.
+    let title_y = height / 4;
+
+    draw_centered(display, title_y, KERNEL_NAME, primary, 5);
+
+    let subtitle_y = title_y + (GLYPH_HEIGHT as i32 * 5) + 18;
+
+    draw_centered(display, subtitle_y, KERNEL_STAGE, accent, 1);
+
+    // Divider between the title block and the status block.
+    let divider_width = width * 3 / 5;
+    let divider_x = (width - divider_width) / 2;
+    let divider_y = subtitle_y + 22;
+
+    display.fill_rect(divider_x as i32, divider_y, divider_width as u32, 2, accent);
+
+    // Status block.
+    let label_x = (width / 3) as i32;
+    let value_x = label_x + (12 * CHARACTER_ADVANCE) as i32;
+    let mut status_y = divider_y + 26;
+
+    let status_lines = [
+        ("GRAPHICS", "FRAMEBUFFER READY"),
+        ("BOOTLOADER", "LIMINE"),
+        ("FIRMWARE", "UEFI"),
+        ("CPU", KERNEL_ARCHITECTURE),
+        ("VERSION", KERNEL_VERSION),
+    ];
+
+    for (label, value) in status_lines {
+        display.draw_text(label_x, status_y, label, secondary, 1);
+        display.draw_text(value_x, status_y, value, primary, 1);
+
+        status_y += GLYPH_HEIGHT as i32 + 8;
+    }
+
+    // Footer.
+    draw_centered(
+        display,
+        height.saturating_sub(40),
+        "NOVA KERNEL IS ALIVE",
+        secondary,
+        1,
     );
 }
 

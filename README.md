@@ -30,7 +30,8 @@ using Limine and tested in QEMU.
 - Virtual test platform: QEMU with OVMF firmware.
 - Kernel direction: modular monolithic.
 - Kernel implementation: Rust `no_std` where appropriate.
-- Initial graphics: firmware-provided framebuffer.
+- Initial graphics: firmware-provided linear framebuffer, drawn through the
+  `nova-graphics` crate. No GPU driver, acceleration or window system yet.
 - Initial validation: virtual machines before physical hardware.
 
 The first release is intended to target the user's Lenovo LOQ 15ARP9
