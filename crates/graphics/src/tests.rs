@@ -939,6 +939,16 @@ fn measures_scaled_text() {
 }
 
 #[test]
+fn measures_text_ignoring_carriage_returns() {
+    let (_, display) = make_display(8, 8, 32);
+
+    assert_eq!(
+        display.measure_text("A\rB", 1),
+        display.measure_text("AB", 1)
+    );
+}
+
+#[test]
 fn measures_text_that_ends_with_newline() {
     let (_, display) = make_display(8, 8, 32);
 
@@ -950,6 +960,119 @@ fn measures_text_that_ends_with_newline() {
             lines: 2,
         }
     );
+}
+
+// ============================================================
+// CHARACTER AND ALIGNMENT TESTS
+// ============================================================
+
+#[test]
+fn draws_single_character_primitive() {
+    let (storage, mut display) = make_display(8, 8, 32);
+
+    display.draw_char(0, 0, 'A', Color::WHITE, 1);
+
+    assert_eq!(painted_count(&storage, 32, 8, 8, 0x00ff_ffff), 18);
+    assert_eq!(pixel(&storage, 32, 1, 0), 0x00ff_ffff);
+    assert_eq!(pixel(&storage, 32, 0, 0), 0);
+}
+
+#[test]
+fn draws_character_with_scale() {
+    let (storage, mut display) = make_display(16, 16, 64);
+
+    display.draw_char(0, 0, 'A', Color::WHITE, 2);
+
+    assert_eq!(painted_count(&storage, 64, 16, 16, 0x00ff_ffff), 72);
+    assert_eq!(pixel(&storage, 64, 3, 1), 0x00ff_ffff);
+}
+
+#[test]
+fn character_primitive_treats_zero_scale_as_one() {
+    let (scaled_storage, mut scaled) = make_display(8, 8, 32);
+    let (unscaled_storage, mut unscaled) = make_display(8, 8, 32);
+
+    scaled.draw_char(0, 0, 'A', Color::WHITE, 0);
+    unscaled.draw_char(0, 0, 'A', Color::WHITE, 1);
+
+    assert_eq!(scaled_storage, unscaled_storage);
+}
+
+#[test]
+fn character_primitive_clips_at_edges() {
+    let (storage, mut display) = make_display(4, 4, 16);
+
+    display.draw_char(-2, -2, 'A', Color::WHITE, 1);
+    display.draw_char(3, 3, 'A', Color::WHITE, 1);
+
+    assert!(painted_count(&storage, 16, 4, 4, 0x00ff_ffff) > 0);
+    assert_guards_intact(&storage);
+}
+
+#[test]
+fn character_primitive_ignores_glyph_outside_display() {
+    let (storage, mut display) = make_display(8, 8, 32);
+
+    display.draw_char(-10, 0, 'A', Color::WHITE, 1);
+    display.draw_char(10, 0, 'A', Color::WHITE, 1);
+    display.draw_char(0, 10, 'A', Color::WHITE, 1);
+
+    assert_eq!(painted_count(&storage, 32, 8, 8, 0x00ff_ffff), 0);
+}
+
+#[test]
+fn centred_text_aligns_block_on_display() {
+    let (storage, mut display) = make_display(40, 8, 160);
+
+    let metrics = display.draw_text_centered(0, "A", Color::WHITE, 1);
+
+    assert_eq!(
+        metrics,
+        TextMetrics {
+            width: 6,
+            height: 7,
+            lines: 1,
+        }
+    );
+
+    // The block is six pixels wide, so it starts at column 17 and the 'A'
+    // glyph starts one column further right.
+    assert_eq!(pixel(&storage, 160, 17, 0), 0);
+    assert_eq!(pixel(&storage, 160, 18, 0), 0x00ff_ffff);
+}
+
+#[test]
+fn centred_text_reports_measured_size() {
+    let (_, mut display) = make_display(64, 16, 256);
+
+    let metrics = display.draw_text_centered(0, "NOVA", Color::WHITE, 2);
+
+    assert_eq!(metrics.width, 48);
+    assert_eq!(metrics.height, 14);
+    assert_eq!(metrics.lines, 1);
+}
+
+#[test]
+fn centred_text_starts_at_zero_when_block_is_too_wide() {
+    let (storage, mut display) = make_display(8, 8, 32);
+
+    display.draw_text_centered(0, "NOVA", Color::WHITE, 1);
+
+    assert!(painted_count(&storage, 32, 8, 8, 0x00ff_ffff) > 0);
+    assert_guards_intact(&storage);
+}
+
+#[test]
+fn centred_text_centres_multiline_blocks() {
+    let (storage, mut display) = make_display(40, 20, 160);
+
+    display.draw_text_centered(0, "A\nAB", Color::WHITE, 1);
+
+    // The widest line is twelve pixels wide, so the block starts at 14.
+    assert_eq!(pixel(&storage, 160, 13, 0), 0);
+    assert_eq!(pixel(&storage, 160, 15, 0), 0x00ff_ffff);
+    assert_eq!(pixel(&storage, 160, 15, 9), 0x00ff_ffff);
+    assert_guards_intact(&storage);
 }
 
 // ============================================================
@@ -1226,6 +1349,31 @@ fn rejects_framebuffer_size_overflow() {
     let result = Display::from_framebuffer(&framebuffer);
 
     assert!(matches!(result, Err(GraphicsError::InvalidDimensions)));
+}
+
+#[test]
+fn rejects_offsets_that_overflow_the_address_space() {
+    let mut storage = std::vec![0u32; 4];
+
+    let framebuffer = make_framebuffer(&mut storage, 2, 2, usize::MAX - 3);
+
+    assert_eq!(framebuffer.checked_offset(0, 0), Some(0));
+    assert_eq!(framebuffer.checked_offset(1, 0), Some(4));
+    assert_eq!(framebuffer.checked_offset(0, 1), Some(usize::MAX - 3));
+    assert_eq!(framebuffer.checked_offset(1, 1), None);
+    assert_eq!(framebuffer.checked_offset(2, 0), None);
+    assert_eq!(framebuffer.checked_offset(0, 2), None);
+}
+
+#[test]
+fn row_fill_rejects_span_overflow_without_writing() {
+    let mut storage = std::vec![GUARD; 4];
+
+    let framebuffer = make_framebuffer(&mut storage, 2, 2, usize::MAX - 3);
+
+    framebuffer.fill_row(1, 0, 2, 0x00ff_ffff);
+
+    assert!(storage.iter().all(|value| *value == GUARD));
 }
 
 #[test]

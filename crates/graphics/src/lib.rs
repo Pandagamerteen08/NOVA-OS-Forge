@@ -54,6 +54,9 @@ pub const CHARACTER_ADVANCE: usize = 6;
 /// The value includes the two-pixel gap between adjacent lines.
 pub const LINE_ADVANCE: usize = GLYPH_HEIGHT + 2;
 
+/// Bytes that one pixel occupies. Only 32-bit pixels are supported.
+const PIXEL_BYTES: usize = 4;
+
 /// Largest display dimension the subsystem accepts.
 ///
 /// The limit keeps every clipping calculation inside `i64` and rejects
@@ -302,22 +305,38 @@ impl Framebuffer {
             | pack_channel(color.blue, self.blue_mask_size, self.blue_mask_shift)
     }
 
+    /// Returns the byte offset of a visible pixel.
+    ///
+    /// The result is `None` when the pixel is outside the visible area or
+    /// when the offset arithmetic overflows `usize`. Every write goes through
+    /// this function, so no drawing operation can compute an address outside
+    /// the region that initialization validated.
+    fn checked_offset(&self, x: usize, y: usize) -> Option<usize> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+
+        let row_offset = y.checked_mul(self.pitch)?;
+        let column_offset = x.checked_mul(PIXEL_BYTES)?;
+
+        row_offset.checked_add(column_offset)
+    }
+
     /// Writes one packed pixel at a validated position.
     ///
     /// Positions outside the visible area are ignored, so a caller can never
     /// write to the framebuffer padding or beyond the reported region.
     fn write_pixel(&self, x: usize, y: usize, color: u32) {
-        if x >= self.width || y >= self.height {
+        let Some(offset) = self.checked_offset(x, y) else {
             return;
-        }
+        };
 
-        // Safety: `x` and `y` are inside the visible area. The address is
-        // non-null and 4-byte aligned, `pitch` is a multiple of four and at
-        // least `width * 4`, and `pitch * height` was checked to fit in
-        // `usize` during initialization. The offset therefore stays inside
-        // the framebuffer region reported by the bootloader.
-        let offset = y * self.pitch + x * 4;
-
+        // Safety: `checked_offset` proved that the pixel is visible and that
+        // the byte offset fits in `usize`. The address is non-null and 4-byte
+        // aligned, `pitch` is a multiple of four and at least `width * 4`, and
+        // `pitch * height` was checked to fit in `usize` during
+        // initialization. The offset therefore stays inside the framebuffer
+        // region reported by the bootloader.
         unsafe {
             ptr::write_volatile(self.address.add(offset).cast::<u32>(), color);
         }
@@ -328,10 +347,6 @@ impl Framebuffer {
     /// The bounds are clamped to the display. The row offset is calculated
     /// once per row.
     fn fill_row(&self, row: usize, left: usize, right: usize, color: u32) {
-        if row >= self.height {
-            return;
-        }
-
         let left = left.min(self.width);
         let right = right.min(self.width);
 
@@ -339,16 +354,28 @@ impl Framebuffer {
             return;
         }
 
-        let row_offset = row * self.pitch;
+        let Some(first) = self.checked_offset(left, row) else {
+            return;
+        };
 
-        for column in left..right {
-            // Safety: the row and the column are inside the visible area, so
-            // the offset is inside the region validated in `write_pixel`.
+        let span = (right - left).checked_mul(PIXEL_BYTES);
+        let end = span.and_then(|span| first.checked_add(span));
+
+        let Some(end) = end else {
+            return;
+        };
+
+        let mut offset = first;
+
+        while offset < end {
+            // Safety: `first` and `end` were computed with checked arithmetic
+            // and both stay inside the same visible row, so every offset in
+            // the loop is a visible pixel of the validated framebuffer.
             unsafe {
-                let offset = row_offset + column * 4;
-
                 ptr::write_volatile(self.address.add(offset).cast::<u32>(), color);
             }
+
+            offset += PIXEL_BYTES;
         }
     }
 
@@ -899,12 +926,18 @@ impl Display {
         let mut widest = 0usize;
 
         for character in text.chars() {
-            if character == '\n' {
-                widest = widest.max(current);
-                current = 0;
-                lines += 1;
-            } else {
-                current += 1;
+            match character {
+                '\n' => {
+                    widest = widest.max(current);
+                    current = 0;
+                    lines += 1;
+                }
+
+                // `draw_text` ignores carriage returns, so they must not
+                // affect the measured width either.
+                '\r' => {}
+
+                _ => current += 1,
             }
         }
 
@@ -1021,6 +1054,46 @@ impl Display {
 
         self.framebuffer
             .fill_circle(center_x as i64, center_y as i64, radius as i64, packed);
+    }
+
+    /// Draws one character with the 5x7 bitmap font.
+    ///
+    /// Lowercase input uses the uppercase glyph. A character without a glyph
+    /// draws the fallback question mark, so line-breaking characters are not
+    /// special here. A scale of zero is treated as one. The glyph is clipped
+    /// to the display.
+    ///
+    /// This is the primitive that [`Display::draw_text`] builds on. Use it
+    /// for single glyphs, or for a character grid that positions each cell
+    /// itself.
+    pub fn draw_char(&mut self, x: i32, y: i32, character: char, color: Color, scale: u32) {
+        let packed = self.framebuffer.make_color(color);
+        let scale = scale.max(1);
+
+        self.framebuffer
+            .draw_character(x as i64, y as i64, character, packed, scale);
+    }
+
+    /// Draws text centred horizontally on the display.
+    ///
+    /// The whole text block is centred using [`Display::measure_text`], so
+    /// callers never repeat the alignment arithmetic. `y` is the top of the
+    /// block. The measured size is returned for further layout.
+    ///
+    /// A text block wider than the display starts at column zero.
+    pub fn draw_text_centered(
+        &mut self,
+        y: i32,
+        text: &str,
+        color: Color,
+        scale: u32,
+    ) -> TextMetrics {
+        let metrics = self.measure_text(text, scale);
+        let x = self.info.width.saturating_sub(metrics.width) / 2;
+
+        self.draw_text(x as i32, y, text, color, scale);
+
+        metrics
     }
 
     /// Draws bitmap text.
