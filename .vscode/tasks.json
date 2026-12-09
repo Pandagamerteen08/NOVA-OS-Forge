@@ -2,26 +2,87 @@
     "version": "2.0.0",
     "tasks": [
         {
+            "label": "NOVA: Check Environment",
+            "type": "shell",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/scripts/Check-Environment.ps1"
+            ],
+            "problemMatcher": []
+        },
+        {
             "label": "NOVA: Check Workspace",
             "type": "shell",
-            "command": "cargo",
-            "args": ["check", "--workspace"],
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/scripts/Check-Workspace.ps1"
+            ],
             "group": "build",
             "problemMatcher": ["$rustc"]
         },
         {
             "label": "NOVA: Test Workspace",
             "type": "shell",
-            "command": "cargo",
-            "args": ["test", "--workspace"],
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/scripts/Test.ps1"
+            ],
             "group": "test",
             "problemMatcher": ["$rustc"]
         },
         {
-            "label": "NOVA: Format Workspace",
+            "label": "NOVA: Format Check",
             "type": "shell",
-            "command": "cargo",
-            "args": ["fmt", "--all"],
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/scripts/Format.ps1"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "NOVA: Build ISO Candidate",
+            "type": "shell",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/scripts/Build-NOVA.ps1"
+            ],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": ["$rustc"]
+        },
+        {
+            "label": "NOVA: QEMU Boot Test",
+            "type": "shell",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/scripts/Test-NOVA.ps1"
+            ],
             "problemMatcher": []
         },
         {
@@ -34,6 +95,19 @@
                 "Bypass",
                 "-File",
                 "${workspaceFolder}/scripts/Verify-Project.ps1"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "NOVA: Clean Build Output",
+            "type": "shell",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/scripts/Clean.ps1"
             ],
             "problemMatcher": []
         }

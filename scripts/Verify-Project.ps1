@@ -1,19 +1,49 @@
 $ErrorActionPreference = 'Stop'
 
+# ============================================================
+# NOVA OS PROJECT STRUCTURE VERIFICATION
+# ============================================================
+# Checks that required files exist, that directory names follow
+# the repository convention, that the VS Code tasks only call
+# existing scripts, and that .gitignore does not hide the tracked
+# boot payloads that the build needs.
+
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
+
 $RequiredFiles = @(
     'README.md',
+    'PROJECT-STATUS.md',
     'Cargo.toml',
+    'Cargo.lock',
     'rust-toolchain.toml',
+    'rustfmt.toml',
     '.gitignore',
     '.gitattributes',
+    '.cargo\config.toml',
     'kernel\Cargo.toml',
+    'kernel\linker.ld',
     'kernel\src\lib.rs',
+    'kernel\src\main.rs',
+    'crates\boot-protocol\Cargo.toml',
+    'crates\boot-protocol\src\lib.rs',
+    'boot\limine\limine.conf',
     '.vscode\extensions.json',
+    '.vscode\tasks.json',
+    'scripts\Build-NOVA.ps1',
     'scripts\Check-Environment.ps1',
+    'scripts\Check-Workspace.ps1',
+    'scripts\Clean.ps1',
+    'scripts\Format.ps1',
+    'scripts\Test.ps1',
+    'scripts\Test-NOVA.ps1',
+    'scripts\Verify-Project.ps1',
     'tools\README.md',
+    'tools\limine\BOOTX64.EFI',
+    'tools\limine\limine-uefi-cd.bin',
     'tools\limine\limine-tool-windows-x86\limine.exe',
     'tools\ovmf\README.md',
+    'tools\ovmf\x64\code.fd',
+    'tools\ovmf\x64\vars.fd',
     'documentation\storage\STORAGE-ARCHITECTURE.md',
     'documentation\hardware\HARDWARE-MATRIX.md'
 )
@@ -22,6 +52,7 @@ $Missing = @()
 
 foreach ($RelativePath in $RequiredFiles) {
     $FullPath = Join-Path $ProjectRoot $RelativePath
+
     if (-not (Test-Path -LiteralPath $FullPath -PathType Leaf)) {
         $Missing += $RelativePath
     }
@@ -33,11 +64,15 @@ if ($Missing.Count -gt 0) {
     exit 1
 }
 
-$UppercaseDirectories = Get-ChildItem -LiteralPath $ProjectRoot -Directory -Recurse |
+# ============================================================
+# DIRECTORY NAME CONVENTION
+# ============================================================
+
+$UppercaseDirectories = @(Get-ChildItem -LiteralPath $ProjectRoot -Directory -Recurse |
     Where-Object {
-        $_.FullName -notmatch '[\\/](\.git|target|\.freebuff)([\\/]|$)' -and
+        $_.FullName -notmatch '[\\/](\.git|target|\.freebuff|build)([\\/]|$)' -and
         $_.Name -cmatch '[A-Z]'
-    }
+    })
 
 if ($UppercaseDirectories.Count -gt 0) {
     Write-Host 'Directories below the repository root must use lowercase names:' -ForegroundColor Red
@@ -45,4 +80,55 @@ if ($UppercaseDirectories.Count -gt 0) {
     exit 1
 }
 
+# ============================================================
+# VS CODE TASK SCRIPT REFERENCES
+# ============================================================
+
+$TasksPath = Join-Path $ProjectRoot '.vscode\tasks.json'
+$TasksContent = Get-Content -LiteralPath $TasksPath -Raw
+$ScriptReferences = [regex]::Matches($TasksContent, 'scripts[\//]([A-Za-z0-9_\-]+\.ps1)')
+$BrokenTaskReferences = @()
+
+foreach ($Reference in $ScriptReferences) {
+    $ScriptName = $Reference.Groups[1].Value
+    $ScriptPath = Join-Path $ProjectRoot (Join-Path 'scripts' $ScriptName)
+
+    if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
+        $BrokenTaskReferences += $ScriptName
+    }
+}
+
+if ($BrokenTaskReferences.Count -gt 0) {
+    Write-Host 'VS Code tasks call scripts that do not exist:' -ForegroundColor Red
+    $BrokenTaskReferences | Sort-Object -Unique | ForEach-Object { Write-Host " - $_" -ForegroundColor Red }
+    exit 1
+}
+
+# ============================================================
+# GIT IGNORE RULES FOR REQUIRED BOOT PAYLOADS
+# ============================================================
+
+$IgnoredPatterns = @()
+$IgnorePath = Join-Path $ProjectRoot '.gitignore'
+
+foreach ($Line in Get-Content -LiteralPath $IgnorePath) {
+    $TrimmedLine = $Line.Trim()
+
+    if ($TrimmedLine -match '^[!]?(\*\.(efi|fd|bin))$') {
+        $IgnoredPatterns += $TrimmedLine
+    }
+}
+
+if ($IgnoredPatterns.Count -gt 0) {
+    Write-Host 'The .gitignore file hides boot payloads that the build requires:' -ForegroundColor Red
+    $IgnoredPatterns | ForEach-Object { Write-Host " - $_" -ForegroundColor Red }
+    Write-Host 'Limine and OVMF payloads are tracked project inputs. Remove these rules.' -ForegroundColor Red
+    exit 1
+}
+
 Write-Host 'Required project files are present.' -ForegroundColor Green
+Write-Host 'Directory names follow the lowercase convention.' -ForegroundColor Green
+Write-Host 'VS Code task script references are valid.' -ForegroundColor Green
+Write-Host 'Boot payloads are not hidden by .gitignore.' -ForegroundColor Green
+
+exit 0

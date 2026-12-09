@@ -1,9 +1,45 @@
+[CmdletBinding()]
+param(
+    [switch]$Fix
+)
+
 $ErrorActionPreference = 'Stop'
 
-cargo fmt --all -- --check
+# ============================================================
+# NOVA OS FORMATTING
+# ============================================================
+# Without -Fix this script only checks formatting.
+# With -Fix it rewrites the workspace sources.
 
-if ($LASTEXITCODE -ne 0) {
-    throw 'Formatting check failed. Run cargo fmt --all to apply formatting.'
+$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$Cargo = Get-Command cargo -ErrorAction Stop
+
+Push-Location -LiteralPath $ProjectRoot
+
+try {
+    if ($Fix) {
+        Write-Host 'Applying Rust formatting...' -ForegroundColor Cyan
+        & $Cargo.Source fmt --all
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "cargo fmt failed with exit code $LASTEXITCODE."
+        }
+
+        Write-Host '[PASS] Formatting applied' -ForegroundColor Green
+        exit 0
+    }
+
+    Write-Host 'Checking Rust formatting...' -ForegroundColor Cyan
+    & $Cargo.Source fmt --all -- --check
+
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '[FAIL] Formatting check failed. Run scripts\Format.ps1 -Fix to apply formatting.' -ForegroundColor Red
+        exit $LASTEXITCODE
+    }
+
+    Write-Host '[PASS] Formatting check' -ForegroundColor Green
+    exit 0
 }
-
-Write-Host 'Formatting check passed.' -ForegroundColor Green
+finally {
+    Pop-Location
+}

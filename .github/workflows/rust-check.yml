@@ -23,11 +23,20 @@ jobs:
           components: rustfmt, clippy
           targets: x86_64-unknown-none
 
-      - name: Check workspace for Windows host
-        run: cargo check --workspace
+      # The kernel is no_std and freestanding, so the host check
+      # excludes nova-kernel. The freestanding check covers it.
+      - name: Check Windows host workspace
+        run: cargo check --workspace --exclude nova-kernel
 
-      - name: Check workspace for freestanding x86-64 target
+      - name: Check freestanding x86-64 workspace
         run: cargo check --workspace --target x86_64-unknown-none
 
       - name: Check formatting
         run: cargo fmt --all -- --check
+
+      - name: Run workspace tests
+        run: cargo test --workspace --exclude nova-kernel
+
+      - name: Verify project structure
+        shell: pwsh
+        run: ./scripts/Verify-Project.ps1

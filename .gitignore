@@ -10,7 +10,11 @@
 **/target/
 *.rs.bk
 
-# Generated build files
+# Generated build files.
+# build/ holds local ISO candidates, the retained known-good ISO and build
+# reports. It is never deleted by a build failure and is not tracked.
+# Do not add *.efi, *.fd or *.bin here: the tracked tools/limine and
+# tools/ovmf payloads are required inputs for the build.
 /build/
 
 # Local editor files

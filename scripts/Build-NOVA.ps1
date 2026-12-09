@@ -1,9 +1,15 @@
-
 $ErrorActionPreference = 'Stop'
 
 # ============================================================
 # NOVA OS BUILD SYSTEM
 # ============================================================
+# Compiles the kernel, generates a UEFI ISO candidate, validates it
+# and writes a build report with a SHA-256 checksum.
+#
+# Safety rules:
+#   - A failed build never removes the previous candidate ISO.
+#   - The previous candidate is kept as nova-os-uefi-previous.iso.
+#   - build\known-good and build\ovmf-vars.fd are never touched.
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 
@@ -14,7 +20,14 @@ $CandidateRoot = Join-Path $BuildRoot 'candidate'
 $IsoRoot = Join-Path $CandidateRoot 'iso-root'
 
 $CandidateIso = Join-Path $CandidateRoot 'nova-os-uefi-candidate.iso'
+$PreviousIso = Join-Path $CandidateRoot 'nova-os-uefi-previous.iso'
 $TemporaryIso = Join-Path $CandidateRoot 'nova-os-uefi-building.iso'
+$ChecksumFile = Join-Path $CandidateRoot 'nova-os-uefi-candidate.iso.sha256'
+
+# xorriso from MSYS2 expects POSIX-style paths. Relative paths with
+# forward slashes work for both the MSYS2 build and a native Windows build.
+$TemporaryIsoArgument = 'build/candidate/nova-os-uefi-building.iso'
+$IsoRootArgument = 'build/candidate/iso-root'
 
 $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $ReportPath = Join-Path $HistoryRoot "build-$Timestamp.txt"
@@ -23,6 +36,37 @@ $LatestReport = Join-Path $ReportsRoot 'latest-build.txt'
 $BuildSucceeded = $false
 $TranscriptStarted = $false
 $LocationPushed = $false
+$FailureMessage = $null
+
+# ============================================================
+# HELPER
+# ============================================================
+
+# xorriso writes its banner to stderr. PowerShell 5.1 turns native stderr
+# output into an error record, so query calls run with Continue and the
+# exit code is checked explicitly.
+function Invoke-XorrisoQuery {
+    param(
+        [string]$ToolPath,
+        [string[]]$Arguments
+    )
+
+    $PreviousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+
+    try {
+        $Output = (& $ToolPath @Arguments 2>&1 | Out-String)
+        $ExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $PreviousPreference
+    }
+
+    return [pscustomobject]@{
+        Output = $Output
+        ExitCode = $ExitCode
+    }
+}
 
 # ============================================================
 # PREPARE REPORT LOCATIONS
@@ -45,6 +89,7 @@ try {
 
     Write-Host ''
     Write-Host "Project: $ProjectRoot"
+    Write-Host "Started: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
 
     # ========================================================
     # CHECK REQUIRED TOOLS
@@ -166,11 +211,19 @@ try {
     & $CargoPath build -p nova-kernel --target x86_64-unknown-none
 
     if ($LASTEXITCODE -ne 0) {
-        throw 'NOVA kernel compilation failed.'
+        throw "NOVA kernel compilation failed with exit code $LASTEXITCODE."
     }
 
-    $KernelBinary = Join-Path $ProjectRoot `
-        'target\x86_64-unknown-none\debug\nova-kernel'
+    $KernelBinary = Join-Path $ProjectRoot 'target\x86_64-unknown-none\debug\nova-kernel'
+
+    if (-not (Test-Path -LiteralPath $KernelBinary -PathType Leaf)) {
+        # Some Rust versions append .exe on a Windows host.
+        $WindowsKernelBinary = "$KernelBinary.exe"
+
+        if (Test-Path -LiteralPath $WindowsKernelBinary -PathType Leaf) {
+            $KernelBinary = $WindowsKernelBinary
+        }
+    }
 
     if (-not (Test-Path -LiteralPath $KernelBinary -PathType Leaf)) {
         throw 'Kernel compilation reported success, but the kernel binary was not found.'
@@ -183,6 +236,7 @@ try {
     }
 
     Write-Host '[PASS] Kernel compilation' -ForegroundColor Green
+    Write-Host "Kernel: $KernelBinary"
     Write-Host "Kernel size: $($KernelFile.Length) bytes"
 
     # ========================================================
@@ -245,14 +299,14 @@ try {
         '-V', 'NOVA_OS',
         '-e', 'boot/limine-uefi-cd.bin',
         '-no-emul-boot',
-        '-o', '.\build\candidate\nova-os-uefi-building.iso',
-        '.\build\candidate\iso-root'
+        '-o', $TemporaryIsoArgument,
+        $IsoRootArgument
     )
 
     & $XorrisoPath @XorrisoArguments
 
     if ($LASTEXITCODE -ne 0) {
-        throw 'xorriso failed to generate the temporary ISO.'
+        throw "xorriso failed to generate the temporary ISO with exit code $LASTEXITCODE."
     }
 
     if (-not (Test-Path -LiteralPath $TemporaryIso -PathType Leaf)) {
@@ -297,6 +351,42 @@ try {
     Write-Host '[PASS] ISO9660 signature validation' -ForegroundColor Green
 
     # ========================================================
+    # VALIDATE BOOT RECORD AND KERNEL STAGING
+    # ========================================================
+
+    $ListingResult = Invoke-XorrisoQuery `
+        -ToolPath $XorrisoPath `
+        -Arguments @('-indev', $TemporaryIsoArgument, '-ls', '/boot/limine')
+
+    if ($ListingResult.ExitCode -ne 0) {
+        throw "Unable to list the ISO contents (xorriso exit code $($ListingResult.ExitCode))."
+    }
+
+    if ($ListingResult.Output -notmatch 'nova-kernel') {
+        throw 'The generated ISO does not contain boot/limine/nova-kernel.'
+    }
+
+    Write-Host '[PASS] Kernel present in ISO' -ForegroundColor Green
+
+    $ElToritoResult = Invoke-XorrisoQuery `
+        -ToolPath $XorrisoPath `
+        -Arguments @('-indev', $TemporaryIsoArgument, '-report_el_torito', 'plain')
+
+    if ($ElToritoResult.ExitCode -ne 0) {
+        throw "Unable to read the El Torito record (xorriso exit code $($ElToritoResult.ExitCode))."
+    }
+
+    if ($ElToritoResult.Output -notmatch 'El Torito boot img') {
+        throw 'The generated ISO has no El Torito boot image.'
+    }
+
+    if ($ElToritoResult.Output -notmatch 'UEFI') {
+        throw 'The El Torito boot image is not marked as UEFI.'
+    }
+
+    Write-Host '[PASS] El Torito UEFI boot record present' -ForegroundColor Green
+
+    # ========================================================
     # CALCULATE CHECKSUM
     # ========================================================
 
@@ -311,6 +401,17 @@ try {
     Write-Host ''
     Write-Host 'Promoting validated ISO to candidate...' -ForegroundColor Cyan
 
+    # Keep exactly one previous candidate so a later failed build
+    # is never left without the last known valid image.
+    if (Test-Path -LiteralPath $CandidateIso -PathType Leaf) {
+        Copy-Item `
+            -LiteralPath $CandidateIso `
+            -Destination $PreviousIso `
+            -Force
+
+        Write-Host "[KEPT] Previous candidate: $PreviousIso"
+    }
+
     Move-Item `
         -LiteralPath $TemporaryIso `
         -Destination $CandidateIso `
@@ -322,7 +423,11 @@ try {
 
     $FinalIso = Get-Item -LiteralPath $CandidateIso
 
+    $ChecksumText = "$($IsoHash.Hash.ToLowerInvariant())  nova-os-uefi-candidate.iso"
+    Set-Content -LiteralPath $ChecksumFile -Value $ChecksumText -Encoding ASCII
+
     Write-Host '[PASS] Candidate ISO created' -ForegroundColor Green
+    Write-Host "Checksum file: $ChecksumFile"
 
     # ========================================================
     # BUILD SUMMARY
@@ -336,20 +441,23 @@ try {
     Write-Host "Candidate ISO: $CandidateIso"
     Write-Host "Size: $($FinalIso.Length) bytes"
     Write-Host "SHA-256: $($IsoHash.Hash)"
+    Write-Host "Report: $ReportPath"
 
     $BuildSucceeded = $true
 }
 catch {
+    $FailureMessage = $_.Exception.Message
+
     Write-Host ''
     Write-Host '========================================' -ForegroundColor Red
     Write-Host '             BUILD FAILED' -ForegroundColor Red
     Write-Host '========================================' -ForegroundColor Red
-    Write-Host $_.Exception.Message -ForegroundColor Red
+    Write-Host $FailureMessage -ForegroundColor Red
+    Write-Host 'No new ISO was promoted. The previous candidate is unchanged.' -ForegroundColor Yellow
 }
 finally {
     # Remove only the incomplete temporary ISO.
     # Never remove the previous candidate or known-good ISO here.
-
     if (Test-Path -LiteralPath $TemporaryIso) {
         Remove-Item -LiteralPath $TemporaryIso -Force -ErrorAction SilentlyContinue
     }

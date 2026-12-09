@@ -10,9 +10,14 @@ compatibility justify them.
 
 ## Project status
 
-This repository currently contains project scaffolding and architectural
-planning. It is not a bootable operating system and does not yet provide
-production hardware support.
+This repository contains project scaffolding, architectural planning, and a
+first bootable kernel baseline. `scripts/Build-NOVA.ps1` produces a validated
+UEFI ISO candidate. `scripts/Test-NOVA.ps1` boots that image in QEMU with OVMF
+firmware. The kernel initializes COM1 serial output, prints a banner, and
+halts.
+
+Memory management, interrupts, paging, drivers, storage, and physical hardware
+support are not implemented. This is not a usable operating system.
 
 The first engineering milestone is a minimal x86-64 kernel booted through UEFI
 using Limine and tested in QEMU.
@@ -167,9 +172,38 @@ boot process and recovery procedure are understood.
 - `recovery/`: diagnostics and repair.
 - `tests/`: automated tests.
 - `documentation/`: design and engineering documents.
-- `scripts/`: host-side development scripts.
+- `scripts/`: host-side build, check and boot-test scripts.
 - `tools/`: locally provisioned boot and development tools; see
   [`tools/README.md`](tools/README.md).
+
+## Build and verification
+
+The scripts in `scripts/` run on Windows PowerShell 5.1 or later.
+
+| Script                          | Purpose                                                |
+| ------------------------------- | ------------------------------------------------------ |
+| `scripts/Check-Environment.ps1` | Check host tools, firmware payloads and source files   |
+| `scripts/Check-Workspace.ps1`   | Check Windows-compatible crates and the full freestanding workspace |
+| `scripts/Build-NOVA.ps1`        | Build the kernel and the validated UEFI ISO candidate  |
+| `scripts/Test-NOVA.ps1`         | Boot the candidate ISO in QEMU and check serial output |
+| `scripts/Test.ps1`              | Run the host-side Rust workspace tests                 |
+| `scripts/Format.ps1`            | Check formatting; `-Fix` applies formatting            |
+| `scripts/Verify-Project.ps1`    | Validate repository structure and references          |
+| `scripts/Clean.ps1`             | Remove disposable build staging only                  |
+
+Typical sequence:
+
+```powershell
+.\scripts\Check-Environment.ps1
+.\scripts\Check-Workspace.ps1
+.\scripts\Build-NOVA.ps1
+.\scripts\Test-NOVA.ps1
+```
+
+The build writes `build/candidate/nova-os-uefi-candidate.iso` and a SHA-256
+checksum next to it. A failed build never replaces the previous candidate.
+`build/known-good/` holds the retained working ISO. `build/` is local output
+and is not tracked by Git.
 
 ## Licensing
 
