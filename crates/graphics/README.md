@@ -14,10 +14,12 @@ The crate does not own memory and does not map anything. It receives the
 framebuffer that the bootloader reported, validates the report, and writes
 pixels into that region.
 
-The kernel creates the display from the Limine framebuffer request, renders the
-boot screen, and continues booting even when initialization fails. A graphics
+The kernel creates the display from the Limine framebuffer request, prints the
+reported width, height, pitch and bits per pixel on COM1, renders the boot
+screen, and continues booting even when initialization fails. A graphics
 failure is reported on the COM1 serial port and never stops the boot sequence.
-The kernel links this crate; it does not contain its own framebuffer code.
+The kernel links this crate; it does not contain its own framebuffer code, and
+the boot screen uses `draw_text_centered` instead of its own alignment math.
 
 ## Current backend
 
@@ -52,8 +54,15 @@ Implemented and tested:
 - `draw_line` (integer Bresenham, clipped with Cohen-Sutherland)
 - `draw_circle` (integer midpoint algorithm)
 - `fill_circle` (integer midpoint algorithm with spans)
+- `draw_char`
 - `draw_text`
+- `draw_text_centered`
 - `measure_text`
+
+`draw_text` is built on `draw_char`, and `draw_text_centered` is built on
+`measure_text` and `draw_text`. A consumer that aligns text never repeats the
+width arithmetic: it asks the crate for the metrics or uses the centred
+helper.
 
 Coordinates are signed. Everything is clipped against the display, so negative
 coordinates, shapes that cross an edge, zero-sized shapes and extreme
@@ -61,7 +70,7 @@ coordinate values are safe. Framebuffer padding inside a row is never written.
 
 ## Text rendering
 
-Text uses a built-in 5x7 bitmap font with 1x5 glyph cells, a one-pixel gap
+Text uses a built-in 5x7 bitmap font with 5x7 glyph cells, a one-pixel gap
 between characters and a two-pixel gap between lines.
 
 Implemented:
@@ -70,10 +79,13 @@ Implemented:
   space.
 - Lowercase input folds to uppercase glyphs.
 - `\n` starts a new line at the original left edge.
-- `\r` is ignored.
+- `\r` is ignored by drawing and by measurement, so both agree.
 - Integer scaling from 1 upward; a scale of zero is treated as one.
 - Clipping at all four screen edges.
 - `measure_text` returns the width, height and line count of a text block.
+- `draw_char` draws one glyph, including the fallback glyph.
+- `draw_text_centered` centres a whole text block on the display and returns
+  its metrics.
 
 Limitations:
 
@@ -94,8 +106,15 @@ Limitations:
 The crate validates everything that software can validate: null responses,
 null framebuffer arrays, null entries, zero dimensions, unsupported formats
 and memory models, invalid masks, overlapping masks, short or unaligned pitch,
-null or misaligned addresses, and size overflow. It also clamps every drawing
-operation so that no write can leave the reported region or touch row padding.
+null or misaligned addresses, and size overflow.
+
+Every write also passes a checked pixel-offset calculation
+(`Framebuffer::checked_offset`). The offset is `y * pitch + x * 4` computed
+with `checked_mul` and `checked_add`, and a row fill checks the end of its
+span the same way. An offset that would overflow `usize`, or a pixel outside
+the visible area, is dropped instead of written. Drawing operations therefore
+cannot leave the reported region, cannot touch row padding, and cannot depend
+on a caller-side bound check.
 
 These checks cannot prove that a hardware address is mapped, that it is
 writable, or that the reported geometry matches the real device. The Limine
@@ -134,5 +153,8 @@ scaffolds, and this crate does not depend on them.
 `cargo test -p nova-graphics` runs the host-side test suite. The tests build
 in-memory framebuffers, draw into them, read the pixels back and compare exact
 values. They also place guard words after the reported framebuffer region to
-prove that no drawing operation writes outside it. The tests do not touch
-physical display hardware.
+prove that no drawing operation writes outside it. Rejected initialization
+reports are covered as well: missing and empty responses, null entries, zero
+dimensions, unsupported formats and memory models, short or unaligned pitch,
+null or misaligned addresses, invalid or overlapping masks, and size and
+offset overflow. The tests do not touch physical display hardware.

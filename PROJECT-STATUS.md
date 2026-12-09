@@ -11,8 +11,10 @@
   renders the NOVA boot screen through the graphics crate, and halts. It boots
   from a validated UEFI ISO candidate in QEMU with OVMF firmware.
 - Graphics: `crates/graphics` draws into the Limine framebuffer with validated
-  initialization, pixel, rectangle, line, circle and 5x7 text primitives.
-  Software rendering only; no GPU backend or display driver.
+  initialization, pixel, rectangle, line, circle, character and 5x7 text
+  primitives, checked offset arithmetic, and centred text support. The kernel
+  consumes the crate for the boot screen and reports the framebuffer geometry
+  on COM1. Software rendering only; no GPU backend or display driver.
 - Memory management, interrupts, paging: not implemented.
 - Physical hardware support: not implemented.
 - Desktop environment: planned.
