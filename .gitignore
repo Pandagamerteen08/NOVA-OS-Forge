@@ -2,17 +2,15 @@
 # NOVA OS - Git Ignore
 # ============================================================
 
-# Root-level freebuff file or directory
+# NOVA temporary files
 /.freebuff
 
-# Rust build output
+# Rust and Cargo
 /target/
 **/target/
 *.rs.bk
 
-# Keep Cargo.lock tracked for reproducible builds.
-
-# C and C++ generated files
+# Compiled binaries and libraries
 *.o
 *.obj
 *.a
@@ -22,49 +20,19 @@
 *.dll
 *.pdb
 
-# Compiled kernel and boot artifacts
-*.elf
+# Generated operating system images
 *.iso
 *.img
-*.bin
-*.fd
-*.efi
+*.elf
 
-# C# and .NET generated output
-**/bin/
-**/obj/
-*.user
-*.suo
-
-# CMake and Ninja generated files
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
-compile_commands.json
-build.ninja
-.ninja_deps
-.ninja_log
-
-# Build and distribution output
+# Generated build output
 /build/
 /dist/
 /out/
 /output/
 /artifacts/
 /.cache/
-/tmp/
-/temp/
-
-# Virtual machine images
-*.qcow
-*.qcow2
-*.vdi
-*.vmdk
-*.vhd
-*.vhdx
-*.vfd
-*.ova
-*.ovf
+**/.cache/
 
 # Logs and crash reports
 *.log
@@ -72,33 +40,15 @@ build.ninja
 *.dump
 *.stackdump
 
-# Python
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.venv/
-venv/
-ENV/
-
-# Node.js
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-pnpm-debug.log*
-
-# IDEs and editors
+# IDE and editor temporary files
 .vs/
 .idea/
 *.swp
 *.swo
 *~
+.vscode/.browse.VC.db
 
-# Keep .vscode/ tracked.
-# Shared workspace settings and recommendations belong in Git.
-
-# Operating-system metadata
+# Operating system metadata
 Thumbs.db
 Thumbs.db:encryptable
 ehthumbs.db
@@ -107,7 +57,7 @@ ehthumbs.db
 .LSOverride
 ._*
 
-# Environment files and secrets
+# Environment files and private credentials
 .env
 .env.*
 !.env.example
@@ -116,17 +66,14 @@ ehthumbs.db
 *.p12
 *.pfx
 
-# Test and coverage output
-coverage/
+# Test results and coverage reports
 TestResults/
+coverage/
 *.coverage
 *.coveragexml
 
-# Backups
+# Backup files
 *.bak
 *.backup
 *.old
 *.orig
-
-# Local editor databases
-.vscode/.browse.VC.db
