@@ -123,19 +123,9 @@ struct Framebuffer {
 
 impl Framebuffer {
     fn make_color(&self, color: Color) -> u32 {
-        pack_channel(
-            color.red,
-            self.red_mask_size,
-            self.red_mask_shift,
-        ) | pack_channel(
-            color.green,
-            self.green_mask_size,
-            self.green_mask_shift,
-        ) | pack_channel(
-            color.blue,
-            self.blue_mask_size,
-            self.blue_mask_shift,
-        )
+        pack_channel(color.red, self.red_mask_size, self.red_mask_shift)
+            | pack_channel(color.green, self.green_mask_size, self.green_mask_shift)
+            | pack_channel(color.blue, self.blue_mask_size, self.blue_mask_shift)
     }
 
     fn draw_pixel(&self, x: usize, y: usize, color: u32) {
@@ -146,10 +136,7 @@ impl Framebuffer {
         let offset = y * self.pitch + x * 4;
 
         unsafe {
-            ptr::write_volatile(
-                self.address.add(offset).cast::<u32>(),
-                color,
-            );
+            ptr::write_volatile(self.address.add(offset).cast::<u32>(), color);
         }
     }
 
@@ -161,14 +148,7 @@ impl Framebuffer {
         }
     }
 
-    fn fill_rect(
-        &self,
-        x: usize,
-        y: usize,
-        width: usize,
-        height: usize,
-        color: u32,
-    ) {
+    fn fill_rect(&self, x: usize, y: usize, width: usize, height: usize, color: u32) {
         let start_x = x.min(self.width);
         let start_y = y.min(self.height);
 
@@ -182,14 +162,7 @@ impl Framebuffer {
         }
     }
 
-    fn draw_rect(
-        &self,
-        x: usize,
-        y: usize,
-        width: usize,
-        height: usize,
-        color: u32,
-    ) {
+    fn draw_rect(&self, x: usize, y: usize, width: usize, height: usize, color: u32) {
         if width == 0 || height == 0 {
             return;
         }
@@ -197,82 +170,41 @@ impl Framebuffer {
         self.fill_rect(x, y, width, 1, color);
 
         if height > 1 {
-            self.fill_rect(
-                x,
-                y.saturating_add(height - 1),
-                width,
-                1,
-                color,
-            );
+            self.fill_rect(x, y.saturating_add(height - 1), width, 1, color);
         }
 
         self.fill_rect(x, y, 1, height, color);
 
         if width > 1 {
-            self.fill_rect(
-                x.saturating_add(width - 1),
-                y,
-                1,
-                height,
-                color,
-            );
+            self.fill_rect(x.saturating_add(width - 1), y, 1, height, color);
         }
     }
 
-    fn draw_character(
-        &self,
-        x: usize,
-        y: usize,
-        character: char,
-        color: u32,
-        scale: usize,
-    ) {
+    fn draw_character(&self, x: usize, y: usize, character: char, color: u32, scale: usize) {
         let glyph = glyph(character);
         let scale = scale.max(1);
 
         for (row, bits) in glyph.iter().enumerate() {
             for column in 0usize..5 {
                 if bits & (1 << (4 - column)) != 0 {
-                    let pixel_x =
-                        x.saturating_add(column.saturating_mul(scale));
+                    let pixel_x = x.saturating_add(column.saturating_mul(scale));
 
-                    let pixel_y =
-                        y.saturating_add(row.saturating_mul(scale));
+                    let pixel_y = y.saturating_add(row.saturating_mul(scale));
 
-                    self.fill_rect(
-                        pixel_x,
-                        pixel_y,
-                        scale,
-                        scale,
-                        color,
-                    );
+                    self.fill_rect(pixel_x, pixel_y, scale, scale, color);
                 }
             }
         }
     }
 
-    fn draw_text(
-        &self,
-        x: usize,
-        y: usize,
-        text: &str,
-        color: u32,
-        scale: usize,
-    ) {
+    fn draw_text(&self, x: usize, y: usize, text: &str, color: u32, scale: usize) {
         let scale = scale.max(1);
         let mut cursor_x = x;
 
         for character in text.chars() {
-            self.draw_character(
-                cursor_x,
-                y,
-                character,
-                color,
-                scale,
-            );
+            self.draw_character(cursor_x, y, character, color, scale);
 
-            cursor_x =
-                cursor_x.saturating_add(6usize.saturating_mul(scale));
+            cursor_x = cursor_x.saturating_add(6usize.saturating_mul(scale));
         }
     }
 }
@@ -351,53 +283,38 @@ impl Display {
     /// The response and its framebuffer pointers must refer to valid,
     /// accessible Limine memory. The framebuffer must remain mapped
     /// and writable for the lifetime of this display.
-    pub unsafe fn from_limine(
-        response: *mut FramebufferResponse,
-    ) -> Result<Self, GraphicsError> {
-        let response = unsafe {
-            response.as_ref()
-        }
-        .ok_or(GraphicsError::MissingResponse)?;
+    pub unsafe fn from_limine(response: *mut FramebufferResponse) -> Result<Self, GraphicsError> {
+        let response = unsafe { response.as_ref() }.ok_or(GraphicsError::MissingResponse)?;
 
-        if response.framebuffer_count == 0
-            || response.framebuffers.is_null()
-        {
+        if response.framebuffer_count == 0 || response.framebuffers.is_null() {
             return Err(GraphicsError::NoFramebuffer);
         }
 
-        let framebuffer_pointer = unsafe {
-            ptr::read_volatile(response.framebuffers)
-        };
+        let framebuffer_pointer = unsafe { ptr::read_volatile(response.framebuffers) };
 
-        let framebuffer = unsafe {
-            framebuffer_pointer.as_ref()
-        }
-        .ok_or(GraphicsError::NoFramebuffer)?;
+        let framebuffer =
+            unsafe { framebuffer_pointer.as_ref() }.ok_or(GraphicsError::NoFramebuffer)?;
 
         Self::from_framebuffer(framebuffer)
     }
 
-    fn from_framebuffer(
-        framebuffer: &LimineFramebuffer,
-    ) -> Result<Self, GraphicsError> {
+    fn from_framebuffer(framebuffer: &LimineFramebuffer) -> Result<Self, GraphicsError> {
         if framebuffer.width == 0 || framebuffer.height == 0 {
             return Err(GraphicsError::InvalidDimensions);
         }
 
-        if framebuffer.bpp != 32
-            || framebuffer.memory_model != FRAMEBUFFER_RGB
-        {
+        if framebuffer.bpp != 32 || framebuffer.memory_model != FRAMEBUFFER_RGB {
             return Err(GraphicsError::UnsupportedFormat);
         }
 
-        let width = usize::try_from(framebuffer.width)
-            .map_err(|_| GraphicsError::InvalidDimensions)?;
+        let width =
+            usize::try_from(framebuffer.width).map_err(|_| GraphicsError::InvalidDimensions)?;
 
-        let height = usize::try_from(framebuffer.height)
-            .map_err(|_| GraphicsError::InvalidDimensions)?;
+        let height =
+            usize::try_from(framebuffer.height).map_err(|_| GraphicsError::InvalidDimensions)?;
 
-        let pitch = usize::try_from(framebuffer.pitch)
-            .map_err(|_| GraphicsError::InvalidDimensions)?;
+        let pitch =
+            usize::try_from(framebuffer.pitch).map_err(|_| GraphicsError::InvalidDimensions)?;
 
         let minimum_pitch = width
             .checked_mul(4)
@@ -469,63 +386,24 @@ impl Display {
     }
 
     /// Draws a filled rectangle.
-    pub fn fill_rect(
-        &mut self,
-        x: usize,
-        y: usize,
-        width: usize,
-        height: usize,
-        color: Color,
-    ) {
+    pub fn fill_rect(&mut self, x: usize, y: usize, width: usize, height: usize, color: Color) {
         let packed = self.framebuffer.make_color(color);
 
-        self.framebuffer.fill_rect(
-            x,
-            y,
-            width,
-            height,
-            packed,
-        );
+        self.framebuffer.fill_rect(x, y, width, height, packed);
     }
 
     /// Draws a rectangular outline.
-    pub fn draw_rect(
-        &mut self,
-        x: usize,
-        y: usize,
-        width: usize,
-        height: usize,
-        color: Color,
-    ) {
+    pub fn draw_rect(&mut self, x: usize, y: usize, width: usize, height: usize, color: Color) {
         let packed = self.framebuffer.make_color(color);
 
-        self.framebuffer.draw_rect(
-            x,
-            y,
-            width,
-            height,
-            packed,
-        );
+        self.framebuffer.draw_rect(x, y, width, height, packed);
     }
 
     /// Draws bitmap text.
-    pub fn draw_text(
-        &mut self,
-        x: usize,
-        y: usize,
-        text: &str,
-        color: Color,
-        scale: usize,
-    ) {
+    pub fn draw_text(&mut self, x: usize, y: usize, text: &str, color: Color, scale: usize) {
         let packed = self.framebuffer.make_color(color);
 
-        self.framebuffer.draw_text(
-            x,
-            y,
-            text,
-            packed,
-            scale,
-        );
+        self.framebuffer.draw_text(x, y, text, packed, scale);
     }
 }
 
@@ -554,24 +432,13 @@ mod tests {
 
     #[test]
     fn accepts_standard_rgb_masks() {
-        assert_eq!(
-            validate_channel_masks(
-                (8, 16),
-                (8, 8),
-                (8, 0),
-            ),
-            Ok(())
-        );
+        assert_eq!(validate_channel_masks((8, 16), (8, 8), (8, 0),), Ok(()));
     }
 
     #[test]
     fn rejects_overlapping_color_masks() {
         assert_eq!(
-            validate_channel_masks(
-                (8, 16),
-                (8, 16),
-                (8, 0),
-            ),
+            validate_channel_masks((8, 16), (8, 16), (8, 0),),
             Err(GraphicsError::UnsupportedFormat)
         );
     }
@@ -579,11 +446,7 @@ mod tests {
     #[test]
     fn rejects_invalid_color_mask_size() {
         assert_eq!(
-            validate_channel_masks(
-                (9, 16),
-                (8, 8),
-                (8, 0),
-            ),
+            validate_channel_masks((9, 16), (8, 8), (8, 0),),
             Err(GraphicsError::UnsupportedFormat)
         );
     }
@@ -591,11 +454,7 @@ mod tests {
     #[test]
     fn rejects_color_mask_outside_pixel() {
         assert_eq!(
-            validate_channel_masks(
-                (8, 25),
-                (8, 8),
-                (8, 0),
-            ),
+            validate_channel_masks((8, 25), (8, 8), (8, 0),),
             Err(GraphicsError::UnsupportedFormat)
         );
     }

@@ -101,10 +101,8 @@ pub unsafe fn write_byte(byte: u8) -> bool {
 /// Writes a string to COM1.
 pub unsafe fn write_string(message: &str) {
     for byte in message.bytes() {
-        if byte == b'\n' {
-            if !unsafe { write_byte(b'\r') } {
-                return;
-            }
+        if byte == b'\n' && !unsafe { write_byte(b'\r') } {
+            return;
         }
 
         if !unsafe { write_byte(byte) } {
