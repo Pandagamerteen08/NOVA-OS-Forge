@@ -25,6 +25,9 @@ version = "0.0.1"
 [[package]]
 name = "nova-graphics"
 version = "0.0.1"
+dependencies = [
+ "nova-boot-protocol",
+]
 
 [[package]]
 name = "nova-hal"
@@ -39,6 +42,7 @@ name = "nova-kernel"
 version = "0.0.1"
 dependencies = [
  "nova-boot-protocol",
+ "nova-graphics",
 ]
 
 [[package]]

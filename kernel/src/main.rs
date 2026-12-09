@@ -11,11 +11,16 @@ use core::arch::asm;
 use core::panic::PanicInfo;
 
 use nova_boot_protocol::{
-    BaseRevisionTag, BootloaderInfoRequest, FramebufferRequest, LIMINE_BASE_REVISION,
-    REQUESTS_END_MARKER, REQUESTS_START_MARKER,
+    BaseRevisionTag,
+    BootloaderInfoRequest,
+    FramebufferRequest,
+    LIMINE_BASE_REVISION,
+    REQUESTS_END_MARKER,
+    REQUESTS_START_MARKER,
 };
 
-mod graphics;
+use nova_graphics::{Color, Display, GraphicsError};
+
 mod serial;
 
 // ============================================================
@@ -30,17 +35,20 @@ static REQUESTS_START: [u64; 4] = REQUESTS_START_MARKER;
 /// Requests Limine base protocol revision 6.
 #[used]
 #[unsafe(link_section = ".limine_requests")]
-static mut BASE_REVISION: BaseRevisionTag = BaseRevisionTag::new(LIMINE_BASE_REVISION);
+static mut BASE_REVISION: BaseRevisionTag =
+    BaseRevisionTag::new(LIMINE_BASE_REVISION);
 
 /// Requests bootloader identification information.
 #[used]
 #[unsafe(link_section = ".limine_requests")]
-static mut BOOTLOADER_INFO: BootloaderInfoRequest = BootloaderInfoRequest::new();
+static mut BOOTLOADER_INFO: BootloaderInfoRequest =
+    BootloaderInfoRequest::new();
 
 /// Requests the bootloader framebuffer.
 #[used]
 #[unsafe(link_section = ".limine_requests")]
-static mut FRAMEBUFFER_REQUEST: FramebufferRequest = FramebufferRequest::new();
+static mut FRAMEBUFFER_REQUEST: FramebufferRequest =
+    FramebufferRequest::new();
 
 /// Marks the end of the Limine request region.
 #[used]
@@ -58,6 +66,98 @@ fn halt() -> ! {
             asm!("cli", "hlt", options(nomem, nostack));
         }
     }
+}
+
+// ============================================================
+// NOVA BOOT SCREEN
+// ============================================================
+
+/// Renders the initial NOVA graphical screen.
+fn render_boot_screen(display: &mut Display) {
+    let info = display.info();
+
+    let background = Color::NOVA_BACKGROUND;
+    let accent = Color::NOVA_ACCENT;
+    let white = Color::NOVA_TEXT;
+    let secondary = Color::NOVA_SECONDARY;
+
+    // Background.
+    display.clear(background);
+
+    // Top accent line.
+    display.fill_rect(0, 0, info.width, 4, accent);
+
+    // Bottom accent line.
+    display.fill_rect(
+        0,
+        info.height.saturating_sub(4),
+        info.width,
+        4,
+        accent,
+    );
+
+    // Main title.
+    let title = "NOVA OS";
+    let title_scale = 5;
+    let title_width = title.len() * 6 * title_scale;
+
+    let title_x = info.width.saturating_sub(title_width) / 2;
+    let title_y = info.height.saturating_div(2).saturating_sub(75);
+
+    display.draw_text(
+        title_x,
+        title_y,
+        title,
+        white,
+        title_scale,
+    );
+
+    // Central accent divider.
+    let panel_width = info.width.saturating_mul(3) / 4;
+    let panel_x = info.width.saturating_sub(panel_width) / 2;
+    let panel_y = info.height / 2;
+
+    display.fill_rect(
+        panel_x,
+        panel_y,
+        panel_width,
+        2,
+        accent,
+    );
+
+    // Graphics status.
+    let subtitle = "GRAPHICS INITIALIZED";
+    let subtitle_scale = 2;
+    let subtitle_width = subtitle.len() * 6 * subtitle_scale;
+
+    let subtitle_x =
+        info.width.saturating_sub(subtitle_width) / 2;
+
+    display.draw_text(
+        subtitle_x,
+        info.height / 2 + 30,
+        subtitle,
+        accent,
+        subtitle_scale,
+    );
+
+    // Bottom-left system identification.
+    display.draw_text(
+        24,
+        info.height.saturating_sub(35),
+        "UEFI - LIMINE - X86_64",
+        secondary,
+        1,
+    );
+
+    // Small display frame.
+    display.draw_rect(
+        12,
+        12,
+        info.width.saturating_sub(24),
+        info.height.saturating_sub(24),
+        Color::new(35, 48, 70),
+    );
 }
 
 // ============================================================
@@ -82,37 +182,59 @@ pub extern "C" fn _start() -> ! {
         serial::write_line("[GRAPHICS] Requesting framebuffer.");
     }
 
-    // Retrieve the framebuffer response supplied by Limine.
-    let framebuffer_response =
-        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(FRAMEBUFFER_REQUEST.response)) };
+    let framebuffer_response = unsafe {
+        core::ptr::read_volatile(
+            core::ptr::addr_of!(FRAMEBUFFER_REQUEST.response)
+        )
+    };
 
-    // Initialize the graphical framebuffer.
-    match unsafe { graphics::initialize(framebuffer_response) } {
-        Ok(_display_info) => unsafe {
-            serial::write_line("[GRAPHICS] Framebuffer initialized.");
-            serial::write_line("[GRAPHICS] NOVA screen rendered.");
-        },
+    match unsafe {
+        Display::from_limine(framebuffer_response)
+    } {
+        Ok(mut display) => {
+            render_boot_screen(&mut display);
+
+            unsafe {
+                serial::write_line(
+                    "[GRAPHICS] Framebuffer initialized."
+                );
+
+                serial::write_line(
+                    "[GRAPHICS] NOVA screen rendered."
+                );
+            }
+        }
 
         Err(error) => unsafe {
             match error {
-                graphics::GraphicsError::MissingResponse => {
-                    serial::write_line("[GRAPHICS] No framebuffer response.");
+                GraphicsError::MissingResponse => {
+                    serial::write_line(
+                        "[GRAPHICS] No framebuffer response."
+                    );
                 }
 
-                graphics::GraphicsError::NoFramebuffer => {
-                    serial::write_line("[GRAPHICS] No framebuffer available.");
+                GraphicsError::NoFramebuffer => {
+                    serial::write_line(
+                        "[GRAPHICS] No framebuffer available."
+                    );
                 }
 
-                graphics::GraphicsError::InvalidDimensions => {
-                    serial::write_line("[GRAPHICS] Invalid framebuffer dimensions.");
+                GraphicsError::InvalidDimensions => {
+                    serial::write_line(
+                        "[GRAPHICS] Invalid framebuffer dimensions."
+                    );
                 }
 
-                graphics::GraphicsError::UnsupportedFormat => {
-                    serial::write_line("[GRAPHICS] Unsupported framebuffer format.");
+                GraphicsError::UnsupportedFormat => {
+                    serial::write_line(
+                        "[GRAPHICS] Unsupported framebuffer format."
+                    );
                 }
 
-                graphics::GraphicsError::InvalidAddress => {
-                    serial::write_line("[GRAPHICS] Invalid framebuffer address.");
+                GraphicsError::InvalidAddress => {
+                    serial::write_line(
+                        "[GRAPHICS] Invalid framebuffer address."
+                    );
                 }
             }
         },
@@ -136,7 +258,9 @@ pub extern "C" fn _start() -> ! {
 fn panic(info: &PanicInfo) -> ! {
     unsafe {
         serial::write_line("");
-        serial::write_line("[PANIC] NOVA kernel encountered an unrecoverable error.");
+        serial::write_line(
+            "[PANIC] NOVA kernel encountered an unrecoverable error."
+        );
         serial::write_line("[PANIC] System halted.");
 
         let _ = info;
@@ -144,3 +268,4 @@ fn panic(info: &PanicInfo) -> ! {
 
     halt();
 }
+
