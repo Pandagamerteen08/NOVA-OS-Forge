@@ -62,7 +62,12 @@ between builds.
 
 `.github/workflows/rust-check.yml` runs two `cargo check` runs, a formatting
 check, the workspace tests, and `scripts/Verify-Project.ps1` on
-`windows-latest`. The latest run on `main` is green.
+`windows-latest`.
+
+The last run on `main` at commit `3eeb6a7` passed. Commits `769266c` to
+`9e492e6` passed the same checks on a pull-request branch and are now on
+`main`, but no workflow run has been triggered on `main` for them, because
+nothing was pushed after they landed.
 
 Known gaps, recorded and not hidden:
 
@@ -84,8 +89,14 @@ The canonical documents are:
   decision record and open questions.
 - [`documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md`](documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md):
   driver feasibility research with primary sources.
+- [`ROADMAP.md`](ROADMAP.md): per-subsystem status, dependencies, risks,
+  required tests and the next milestone.
 - [`documentation/audit/REPOSITORY-AUDIT-2026-12-10.md`](documentation/audit/REPOSITORY-AUDIT-2026-12-10.md):
   repository audit and documentation reconciliation record.
+- [`documentation/audit/SUBSYSTEM-AUDIT-2026-12-10.md`](documentation/audit/SUBSYSTEM-AUDIT-2026-12-10.md):
+  verified subsystem state, graphics detail and verification results.
+- [`documentation/audit/LANGUAGE-AND-LICENSING-REPORT-2026-12-10.md`](documentation/audit/LANGUAGE-AND-LICENSING-REPORT-2026-12-10.md):
+  language strategy, GitHub statistics and licence audit.
 - [`third-party/INVENTORY.md`](third-party/INVENTORY.md): third-party
   components, versions, and licenses.
 

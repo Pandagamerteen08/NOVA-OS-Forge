@@ -6,7 +6,26 @@ Separate the desktop compositor and applications from individual graphics
 backends. Provide a firmware framebuffer path early and add accelerated
 rendering only after native device support exists.
 
+## Current implementation
+
+What exists today, and nothing more:
+
+- Linear framebuffer output through the Limine framebuffer request.
+- A validated 32-bit RGB framebuffer, with checked pixel offsets.
+- Software primitives, a 5x7 bitmap font and text measurement.
+- A boot screen drawn by the kernel through the `nova-graphics` crate.
+
+What does not exist: surfaces, back buffers, alpha blending, damage tracking,
+multiple displays, rotation handling, a compositor, a window manager, any GPU
+driver, and any graphics API backend. No Vulkan, OpenGL or OpenCL code exists.
+
+Details and limits:
+[`../audit/SUBSYSTEM-AUDIT-2026-12-10.md`](../audit/SUBSYSTEM-AUDIT-2026-12-10.md)
+section 6, and [`../../crates/graphics/README.md`](../../crates/graphics/README.md).
+
 ## Planned technologies
+
+None of the following is implemented.
 
 - Firmware UEFI Graphics Output Protocol framebuffer for early display.
 - Vulkan.
@@ -18,6 +37,10 @@ rendering only after native device support exists.
 - Software rendering fallback.
 
 EGL may be evaluated for suitable OpenGL/OpenGL ES context management.
+
+The list above is a direction, not a backlog. The order in which these appear
+depends on memory management, PCI enumeration and a working driver model.
+See [`../../ROADMAP.md`](../../ROADMAP.md) section 9.
 OpenXR and WebGPU are possible later research areas, not initial requirements.
 
 ## Architecture layers

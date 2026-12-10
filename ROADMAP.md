@@ -1,8 +1,9 @@
 # NOVA OS Roadmap
 
 **Status:** Permanent development roadmap. Update it as work lands.
-**Last verified against the repository:** 2026-12-10, commit `aa9147c`
-(branch `docs/reconciliation`, pull request #1).
+**Last verified against the repository:** 2026-12-10, commit `9e492e6` on
+`main`. The code was measured at `aa9147c`; only documentation changed after
+that commit.
 
 This is the single detailed roadmap for the whole operating system. The
 architecture and operating model are in
@@ -478,7 +479,7 @@ Next milestone: **M0**.
 
 ## 22. Documentation
 
-**Status:** Verified at commit `aa9147c`, with known gaps.
+**Status:** Verified at commit `9e492e6`, with known gaps.
 
 Done: architecture, operating model, decisions, engineering standards, driver
 research, third-party inventory, audit, per-topic documents.
@@ -596,3 +597,4 @@ These are recorded as open. None is decided here.
 | Date | Change |
 | --- | --- |
 | 2026-12-10 | Created. Records the state at `aa9147c`, the one open test failure, the verification results, the milestone sequence and the open decisions. |
+| 2026-12-10 | Consolidated onto `main` at `9e492e6`. The temporary documentation branch was fast-forwarded; no content changed. |

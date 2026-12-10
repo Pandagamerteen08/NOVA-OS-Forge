@@ -5,6 +5,23 @@
 Every subsystem must define what is tested, how it is tested, and what a
 passing result means. A successful build is not proof of runtime correctness.
 
+## Current automated checks
+
+As of 2026-12-10, at commit `9e492e6`:
+
+- Formatting check: available and run.
+- Host and freestanding `cargo check`: available and run.
+- Host and freestanding Clippy with `-D warnings`: available and run, not in CI.
+- Unit tests: 106 in `nova-graphics`, none elsewhere.
+- Structure verification: available and run.
+- ISO build and QEMU boot test: available and run, not in CI.
+- Integration tests, benchmarks, screenshot comparison and fuzzing: do not
+  exist.
+
+One graphics test failed once and did not reproduce in 23 later runs. The
+suite is therefore not proven deterministic. Status and the open defect are
+tracked in [`../../ROADMAP.md`](../../ROADMAP.md) section 21.
+
 ## Test layers
 
 - Unit tests for portable logic.

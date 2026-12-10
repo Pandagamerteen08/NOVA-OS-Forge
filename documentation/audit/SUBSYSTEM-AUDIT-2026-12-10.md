@@ -2,8 +2,13 @@
 
 **Date:** 2026-12-10
 **Audited commit:** `aa9147c0a81fab2941a90b439f4b89282f4a890c`
-(branch `docs/reconciliation`, pull request #1)
-**Baseline commit on `main`:** `3eeb6a77de6d5c55ca6127be4c70a70816f92776`
+**Final commit:** `9e492e6`, on `main`
+**Baseline before this documentation work:** `3eeb6a77de6d5c55ca6127be4c70a70816f92776`
+
+> The measurements in this file were taken at `aa9147c`. The only change
+> between that commit and `9e492e6` is documentation text, so every code fact
+> here still holds. The work was later fast-forwarded onto `main`, which is now
+> the only development branch. See section 3.1.
 
 This audit extends
 [`REPOSITORY-AUDIT-2026-12-10.md`](REPOSITORY-AUDIT-2026-12-10.md). That
@@ -169,13 +174,22 @@ Architecture, standards, decisions, research, plans, audit.
 | Latest CI on the branch | run `48447653972`, conclusion `success` |
 | Default branch | `main` |
 
-Phase Two **was** committed and pushed: two commits on
-`docs/reconciliation`, pushed to `origin`, with a green pull-request check.
-It is **not merged**. `main` still holds the pre-audit documentation, and the
-old statements that Phase Two corrected are still visible there.
+Phase Two **was** committed and pushed: two commits on a temporary feature
+branch, with a green pull-request check. Those commits are now part of `main`.
 
-No other feature branch exists. No work is stranded. No file is untracked or
-unintentionally excluded.
+### 3.1 Final state after the branch consolidation
+
+On 2026-12-10 the temporary branch `docs/reconciliation` was fast-forwarded
+into `main` at the owner's instruction. No merge commit was created, no history
+was rewritten, and no file changed during the move. The table above describes
+the repository as it stood while the audit was performed; from that point the
+single development branch is `main`.
+
+The remote branch `origin/docs/reconciliation` and pull request #1 still exist
+on GitHub. Nothing was pushed after the consolidation. Closing the pull
+request or deleting the remote branch is an owner action.
+
+No work is stranded. No file is untracked or unintentionally excluded.
 
 `.gitignore` is appropriate: it excludes `target/`, `build/`, `.freebuff` and
 editor state, and it deliberately does not exclude `*.efi`, `*.fd` or `*.bin`.

@@ -1,7 +1,8 @@
 # NOVA OS Language Strategy, Language Statistics and Licensing Report
 
 **Date:** 2026-12-10
-**Audited commit:** `aa9147c`
+**Audited commit:** `aa9147c`. Final documentation commit: `9e492e6` on
+`main`. Only documentation changed between the two.
 **Type:** Audit and proposal. No language, licence or dependency was changed.
 
 ---
