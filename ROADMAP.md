@@ -1,0 +1,598 @@
+# NOVA OS Roadmap
+
+**Status:** Permanent development roadmap. Update it as work lands.
+**Last verified against the repository:** 2026-12-10, commit `aa9147c`
+(branch `docs/reconciliation`, pull request #1).
+
+This is the single detailed roadmap for the whole operating system. The
+architecture and operating model are in
+[`documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`](documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md).
+This file owns per-subsystem status, dependencies, risks, tests and exit
+criteria.
+
+## How to use this document
+
+- Every status statement must be true of the code at the commit named above.
+- A subsystem moves to the next state only when its exit criteria are met.
+- Milestones are ordered by dependency, not by date.
+- If a status is unknown, write "unknown". Do not guess.
+
+### Status vocabulary
+
+| Status | Meaning |
+| --- | --- |
+| Verified | Implemented and confirmed by a check that was run |
+| Implemented, untested | Code exists, no test covers it |
+| Partial | Some of the subsystem works |
+| Scaffold | Compiles, does nothing |
+| Planned | Approved direction, no code |
+| Deferred | Deliberately postponed |
+| Blocked | Cannot proceed without a decision |
+
+### Evidence vocabulary
+
+- **run** - a command was executed and its result inspected.
+- **CI** - GitHub Actions ran it on the pushed commit.
+- **not run** - not executed in this environment.
+- **hardware** - requires a physical machine that is not available.
+
+---
+
+## 1. Phase overview
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 0 | Foundation: workspace, scripts, tracked boot payloads | Verified |
+| 1 | First boot: Limine, UEFI, QEMU, serial, framebuffer | Verified |
+| 2 | Kernel foundations: memory, CPU, interrupts, timers | Planned |
+| 3 | Devices and storage: PCI, drivers, GPT, filesystem | Planned |
+| 4 | Core services: process, security, logging, network, input, audio | Planned |
+| 5 | Display: abstraction, compositor, window manager, GPU | Partial (framebuffer only) |
+| 6 | Desktop environment | Planned |
+| 7 | Application framework and SDK | Planned |
+| 8 | Installer, updates and recovery | Planned |
+| 9 | Additional CPU architectures | Deferred |
+| 10 | Foreign application compatibility | Deferred |
+
+---
+
+## 2. Boot and kernel
+
+**Status:** Verified for the current boot path.
+
+Done:
+- Limine request region: base revision, bootloader info, framebuffer.
+- Higher-half linker script with separate request, text, rodata, data and
+  stack segments.
+- `_start` writes a serial banner, initializes the framebuffer, renders the
+  boot screen and halts.
+- Panic handler writes a serial message and halts.
+- Build produces a validated UEFI ISO; the QEMU boot test passes.
+
+Not done:
+- No memory map request (Limine `MemmapRequest`).
+- No HHDM (higher-half direct map) request.
+- No stack setup beyond what Limine provides.
+- No GDT or IDT setup inside the kernel.
+- No ACPI table discovery.
+- Interrupts are never enabled. `halt()` runs `cli; hlt` in a loop.
+- Panic output does not identify the panic location.
+
+Depends on: nothing.
+Risks: the kernel relies on Limine's leftover machine state, which is not
+documented as stable for a long-running system.
+Required tests: a boot test that asserts each new request produced a response;
+a panic-path test that asserts the serial output.
+Completion criteria: the kernel owns its GDT, IDT, stack and page tables and
+receives a validated memory map.
+Next milestone: **M1**.
+
+---
+
+## 3. CPU and architecture support
+
+**Status:** Planned (x86-64 only; no CPU setup in the kernel).
+
+Done: the build targets `x86_64-unknown-none` with `code-model=kernel` and
+`relocation-model=static`.
+
+Not done: CPU vendor and feature detection (CPUID), MSR access, GDT/TSS, IDT,
+exception vector stubs, serial or APIC interrupt controllers, SMP startup,
+per-CPU data, context switching.
+
+Depends on: M1.
+Risks: SMP and per-CPU data are hard to add later if globals are used now.
+Required tests: CPUID feature report on QEMU; deliberate exception tests that
+assert the handler ran; an SMP boot test.
+Completion criteria: all four rings defined, exceptions caught and reported,
+timers delivered, secondary CPUs started or explicitly unsupported.
+Next milestone: **M2**.
+
+---
+
+## 4. Memory management
+
+**Status:** Scaffold (`nova-memory` exports one constant).
+
+Done: nothing.
+Not done: physical frame allocator, virtual address space, page-table
+management, kernel heap, mapping APIs, guard pages, copy-on-write, swapping.
+Depends on: M1 (memory map) and M2 (paging structures).
+Risks: the graphics crate writes to a raw framebuffer pointer that is only
+valid while the bootloader mapping exists. A page-table switch without mapping
+the framebuffer will fault.
+Required tests: allocator exhaustion, double free detection, mapping overlap
+rejection, frame leak checks, and a test that a write to an unmapped address
+raises a handled page fault.
+Completion criteria: a process address space can be created, filled, and
+destroyed with zero leaked frames.
+Next milestone: **M3**.
+
+---
+
+## 5. Interrupts, exceptions and scheduling
+
+**Status:** Planned.
+
+Done: none.
+Not done: IDT, exception handlers, IRQ routing, timer, scheduler, threads,
+context switch, system calls.
+Depends on: M2, M3.
+Risks: timer and scheduler work is where most early kernels stall. Keep the
+first scheduler single-core and round-robin.
+Required tests: an exception test per vector class; a timer tick count test; a
+two-thread context-switch test; a syscall round-trip test.
+Completion criteria: two kernel threads alternate under a timer, and a syscall
+returns to the caller with a checked argument.
+Next milestone: **M4**.
+
+---
+
+## 6. Hardware discovery
+
+**Status:** Planned.
+
+Done: none. The build is x86-64 and QEMU is the test platform.
+Not done: PCI configuration space access (legacy ports and ECAM), PCIe
+enumeration, ACPI table parsing (RSDP, XSDT, MADT, MCFG, FACP), device tree,
+bus driver registration, resource allocation.
+Depends on: M3 (mapping), M4 (interrupt routing).
+Risks: firmware-assigned BARs may conflict with a simple allocator; inheriting
+them is safer for the first step.
+Required tests: QEMU device inventory must match `-device` options; a BAR can
+be sized and read back; an unknown device is reported, not crashed on.
+Completion criteria: every PCI function in QEMU is listed with vendor, device,
+class, revision and its BAR ranges.
+Next milestone: **M5**.
+
+---
+
+## 7. Device drivers
+
+**Status:** Scaffold (`nova-drivers`, `nova-device-manager`).
+
+Done: none.
+Not done: driver model, probe and bind, resource ownership, error recovery,
+reset, power states, driver signing.
+Depends on: M5, M6 (DMA and interrupts).
+Risks: a driver model designed before PCI exists usually needs rewriting.
+Required tests: a stub driver that binds, fails probe cleanly, and unloads; a
+resource conflict test.
+Completion criteria: a stub driver binds to a real QEMU device, claims its
+resources, and reports a capability state.
+Next milestone: **M6**.
+
+---
+
+## 8. Storage and filesystems
+
+**Status:** Scaffold (`nova-storage`, `nova-filesystem`).
+
+Done: none.
+Not done: AHCI, NVMe, USB mass storage, GPT and MBR parsing, FAT read/write, a
+NOVA filesystem, capacity reporting, power-loss behaviour.
+Depends on: M5, M6.
+Risks: writing a real disk can destroy data. All early work must use a
+disposable image file.
+Required tests: GPT parse of known images, corrupt-table rejection, read-only
+mount, write and re-read, capacity conversion at 32-bit boundaries.
+Completion criteria: mount a FAT image, list it, read a file, and report
+capacity in decimal and binary units correctly.
+Next milestone: **M7**.
+
+---
+
+## 9. Graphics and display
+
+**Status:** Partial. Framebuffer rendering is verified; nothing above it
+exists.
+
+Done:
+- Framebuffer validation: dimensions, pitch, 32 bpp, RGB model, masks,
+  alignment, size overflow.
+- Checked pixel offsets; every write is bounds-checked.
+- Pixel, clear, filled and outlined rectangle, horizontal, vertical and
+  arbitrary line, circle outline, filled circle.
+- 5x7 bitmap text: uppercase glyphs, lowercase folded, digits, a few
+  punctuation marks, spaces, newlines, carriage returns, scaling, clipping,
+  fallback glyph, measurement, centred text.
+- 106 unit tests.
+
+Not done:
+- Surface abstraction, back buffer, double buffering, damage tracking.
+- Alpha blending, pixel format conversion beyond 32-bit RGB.
+- Multiple framebuffers or displays.
+- Window surfaces, compositing, window manager.
+- Display mode enumeration or refresh-rate changes.
+- Any GPU discovery, driver, acceleration or graphics API.
+- Raster font larger than 5x7; no bold, italic or anti-aliasing.
+- Glyph coverage is limited: letters, digits, `:`, `-`, `.`, `/`, `_`, space,
+  and a fallback. No `!`, `,`, `(`, `)`, `+`, `=`, `@`, brands or symbols.
+
+Depends on: M3 (stable mapping), M5 and M6 for anything beyond the firmware
+framebuffer.
+Risks: the framebuffer address may not survive a page-table switch or a BAR
+re-assignment.
+Required tests: pixel-exact unit tests (present), a boot screenshot comparison,
+and a test that a second `Display` on the same region is rejected.
+Completion criteria: a compositor draws two overlapping windows with alpha and
+damage tracking into a back buffer, and only changed regions are copied.
+Next milestone: **M8**.
+
+See [`documentation/graphics/GRAPHICS-ARCHITECTURE.md`](documentation/graphics/GRAPHICS-ARCHITECTURE.md)
+and the graphics section of the subsystem audit.
+
+---
+
+## 10. Input
+
+**Status:** Scaffold (`nova-input`).
+
+Done: none.
+Not done: PS/2 controller, USB HID, keyboard layout tables, pointer, touch,
+event queue, repeat handling, hotplug.
+Depends on: M4 (IRQ), M6 (USB host controller) for USB devices.
+Risks: PS/2 is easy but disappears on modern laptops; USB HID needs a USB
+stack.
+Required tests: a synthetic scancode stream maps to the expected key events; a
+pointer move is delivered with the right delta.
+Completion criteria: a key press and a pointer move reach a user-space client.
+Next milestone: **M9**.
+
+---
+
+## 11. Audio
+
+**Status:** Scaffold (`nova-audio`).
+
+Done: none.
+Not done: HDA controller, codec discovery, PCM output, mixing, volume,
+USB audio.
+Depends on: M5, M6, M4.
+Risks: HDA codec handling is vendor-quirky.
+Required tests: a sine tone rendered to a buffer and verified sample by sample;
+a null device path that never panics.
+Completion criteria: one HDA codec plays a tone without glitches on QEMU or
+real hardware.
+Next milestone: **M10**.
+
+---
+
+## 12. Networking
+
+**Status:** Scaffold (`nova-networking`).
+
+Done: none.
+Not done: NIC drivers, Ethernet, ARP, IPv4 and IPv6, ICMP, UDP, TCP, DHCP, DNS,
+sockets, firewall, Wi-Fi.
+Depends on: M5, M6.
+Risks: a TCP stack written too early is a rewrite later. Start with loopback
+and a virtual NIC.
+Required tests: checksum tests with known vectors; a loopback echo; a DHCP
+lease against a QEMU user-mode network.
+Completion criteria: a userspace program opens a socket and exchanges bytes
+over IPv4.
+Next milestone: **M11**.
+
+---
+
+## 13. Security and permissions
+
+**Status:** Planned. Goals are in
+[`documentation/security/SECURITY-BASELINE.md`](documentation/security/SECURITY-BASELINE.md).
+
+Done: the graphics crate validates its input and uses checked arithmetic.
+Not done: privilege levels, user accounts, capability model, permissions,
+sandboxing, secure boot chain, update signing, audit log.
+Depends on: M3, M4, M7.
+Risks: retrofitting least privilege after applications exist is expensive.
+Required tests: a user process cannot read kernel memory; a denied capability
+returns an error, not a crash.
+Completion criteria: a process runs with a declared capability set and cannot
+exceed it.
+Next milestone: **M12**.
+
+---
+
+## 14. System services
+
+**Status:** Scaffold (`nova-logging`, `nova-time`, plus the service manager
+described in the architecture document).
+
+Done: none. The kernel writes to COM1 with a local helper.
+Not done: logging service, time and clock sources, service manager,
+configuration store, notification service.
+Depends on: M4, M7.
+Risks: services are where policy creep starts. Keep each service small.
+Required tests: log rotation and retention; a clock that survives a tick
+wraparound.
+Completion criteria: the service manager lists, starts and stops a service and
+records the change.
+Next milestone: **M13**.
+
+---
+
+## 15. Application framework and SDK
+
+**Status:** Planned.
+
+Done: none.
+Not done: native executable format, loader, ABI, system call interface,
+libraries, packaging, permissions, application lifecycle, SDK, debugger.
+Depends on: M3, M4, M12.
+Risks: committing to a binary format before the ABI stabilises creates
+compatibility debt.
+Required tests: an application loads, runs, exits with a code, and is cleaned
+up; a permission violation is rejected.
+Completion criteria: a minimal native application prints to stdout and exits.
+Next milestone: **M14**.
+
+See
+[`documentation/applications/APPLICATION-ARCHITECTURE.md`](documentation/applications/APPLICATION-ARCHITECTURE.md).
+
+---
+
+## 16. Desktop environment
+
+**Status:** Planned. No desktop shell, window manager or compositor exists.
+
+Done: none.
+Not done: window manager, focus, taskbar, launcher, settings, notifications,
+file manager, desktop icons, wallpaper, display settings, audio and network
+controls, sessions, themes, accessibility, multi-monitor.
+Depends on: M8, M9, M14.
+Risks: a compositor designed before the graphics abstraction is settled will
+be rewritten.
+Required tests: window create, move, resize, focus and close; a theme switch
+applied to a dialog; a screen-reader path over a test widget tree.
+Completion criteria: two windows move, resize, overlap and receive input
+correctly on one display.
+Next milestone: **M15**.
+
+See
+[`documentation/desktop/DESKTOP-ARCHITECTURE.md`](documentation/desktop/DESKTOP-ARCHITECTURE.md).
+
+---
+
+## 17. Native applications
+
+**Status:** Planned. Names are working examples only; see decision D-042 and
+D-043.
+
+Not done: file manager, system monitor, taskbar, terminal, text editor,
+settings application, calculator, media viewer.
+Depends on: M14, M15.
+Risks: building applications before the toolchain and API settle wastes work.
+Required tests: each application starts, performs its primary action, and
+exits without leaking handles.
+Completion criteria: one application is usable end to end by a person who did
+not write it.
+Next milestone: **M16**.
+
+---
+
+## 18. Scripting and managed runtimes
+
+**Status:** Deferred (planned direction).
+
+Done: none.
+Not done: Lua embedding, sandbox, permission model for scripts; C# or other
+managed runtime; JavaScript engine; WebAssembly.
+Depends on: M12, M14.
+Risks: a scripting engine in the kernel would be a security and maintenance
+problem. Scripting belongs in user space.
+Required tests: a script cannot call a forbidden API; runaway scripts can be
+stopped.
+Completion criteria: a sandboxed script runs a permitted action and is denied a
+forbidden one.
+Next milestone: after M16.
+
+---
+
+## 19. Developer tools
+
+**Status:** Partial. Host tools exist; in-system tools do not.
+
+Done: build, test, check, format, clean and boot-test scripts. `Verify-Project`
+checks structure. CI runs checks and tests.
+Not done: kernel debugger, in-system shell, trace and log viewer, crash dump
+analysis, profiler, driver inspection, build tool in the system, first-run
+simulation.
+Depends on: M4, M13.
+Risks: debug tooling is much cheaper before the system is complex.
+Required tests: a serial or debug-console command that dumps state.
+Completion criteria: a developer can read kernel logs and inspect a device from
+inside the system.
+Next milestone: alongside M4.
+
+---
+
+## 20. Installation, updates and recovery
+
+**Status:** Planned. The boot ISO is a test image, not an installer.
+
+Done: an ISO that boots in QEMU.
+Not done: disk detection, partitioning, filesystem creation, installation,
+boot configuration, updates, rollback, recovery environment, factory reset.
+Depends on: M7, M12, M14.
+Risks: an installer is the fastest way to destroy a user's data. It must
+confirm the target disk explicitly.
+Required tests: install into a disposable image, boot it, update it, roll it
+back.
+Completion criteria: a clean install boots, updates once, and recovers from a
+deliberately broken update.
+Next milestone: after M15.
+
+---
+
+## 21. Testing and validation
+
+**Status:** Partial.
+
+Available and run today:
+- `cargo fmt --all -- --check` - run, pass.
+- `cargo test --workspace --exclude nova-kernel` - run. 105 of 106 passed on
+  one run; 106 of 106 on 23 later runs. **One unexplained failure is open.**
+- `cargo check` host and freestanding - run, pass.
+- `cargo clippy` host and freestanding with `-D warnings` - run, pass.
+- `scripts/Verify-Project.ps1` - run, pass.
+- `scripts/Check-Environment.ps1` - run, pass.
+- `scripts/Build-NOVA.ps1` - run, pass. ISO SHA-256
+  `dcce3d2dc2dfc3f963ca71e4c4c310f015d1181378e649db03561dcb3405f886`.
+- `scripts/Test-NOVA.ps1` - run, pass. Serial markers present; resolution
+  1024x768, pitch 4096, 32 bpp.
+
+In CI: formatting, both checks, workspace tests, `Verify-Project`.
+Not in CI: Clippy, ISO build, boot test, graphical check.
+Not possible here: physical hardware tests.
+Missing: integration tests, screenshot comparison, performance benchmarks,
+fault injection, fuzzing of input parsers.
+
+Required next steps: explain the one graphics failure; add Clippy and the boot
+test to CI; add a screenshot regression check.
+Completion criteria: every check that can run unattended runs on every pull
+request.
+Next milestone: **M0**.
+
+---
+
+## 22. Documentation
+
+**Status:** Verified at commit `aa9147c`, with known gaps.
+
+Done: architecture, operating model, decisions, engineering standards, driver
+research, third-party inventory, audit, per-topic documents.
+Not done: no document yet covers the desktop architecture, the application
+architecture or this roadmap's per-subsystem detail (this file closes two of
+those three); no user guide.
+Depends on: nothing.
+Risks: documentation that outruns the code becomes fiction. Every status here
+must be re-checked each milestone.
+Required checks: link check, `Verify-Project`, and an honest status review.
+Completion criteria: every claimed capability in every document maps to a
+passing check.
+Next milestone: continuous.
+
+---
+
+## 23. Hardware support roadmap
+
+Status is per device class. "Detected" never means "supported".
+
+| Class | Status | Depends on | Next step |
+| --- | --- | --- | --- |
+| UEFI firmware | Verified in QEMU (OVMF) | - | Keep OVMF as the test firmware |
+| Limine boot | Verified in QEMU | - | Keep as the only boot path |
+| Serial (COM1) | Verified in QEMU | - | Keep as the diagnostic path |
+| Framebuffer output | Verified in QEMU | - | Keep as the fallback display |
+| CPU identification | Not implemented | M2 | CPUID report on COM1 |
+| PCI/PCIe bus | Not implemented | M5 | Enumerate QEMU devices |
+| Storage controller | Not implemented | M7 | AHCI first, then NVMe |
+| USB controller | Not implemented | M6, M7 | xHCI after PCI works |
+| Keyboard and pointer | Not implemented | M9 | PS/2, then USB HID |
+| Audio (HDA) | Not implemented | M10 | One codec on QEMU |
+| Networking | Not implemented | M11 | Virtual NIC |
+| Wi-Fi | Deferred | M11 | Out of scope for now |
+| NVIDIA GPU | Research only | M6, M8 | PCI identity only |
+| AMD GPU | Research only | M6, M8 | Evaluate after NVIDIA |
+| Intel GPU | Research only | M6, M8 | Evaluate after NVIDIA |
+| Laptop hardware | Not tested | M16 | After QEMU milestones |
+| Desktop hardware | Not tested | M16 | After QEMU milestones |
+| External monitor 2560x1440 @ 144 Hz | Not tested | M8 | After a display mode API exists |
+
+The GPU progression is in
+[`documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md`](documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md).
+No GPU driver work is authorised.
+
+---
+
+## 24. Milestone sequence
+
+| ID | Milestone | Entry criteria | Exit criteria |
+| --- | --- | --- | --- |
+| M0 | Restore a fully green verification chain | Current tree | 106/106 tests pass on 100 consecutive runs; Clippy and boot test in CI |
+| M1 | Kernel owns its machine state | M0 | Own GDT, IDT, stack, memory map request parsed and validated |
+| M2 | CPU and exception handling | M1 | CPUID report, all exception classes handled and reported |
+| M3 | Physical and virtual memory | M2 | Frame allocator, page tables, mapping API, kernel heap |
+| M4 | Interrupts, timer and scheduler | M3 | Timer ticks, two threads switch, first syscall |
+| M5 | PCI enumeration | M3, M4 | Full device inventory with BAR ranges |
+| M6 | Driver model, DMA and interrupts for devices | M5 | Stub driver binds, MSI works, DMA buffer round-trip |
+| M7 | Storage and a read-only filesystem | M6 | GPT parsed, FAT image mounted and read |
+| M8 | Display abstraction and compositor | M3, M7 | Back buffer, alpha, damage tracking, two windows |
+| M9 | Keyboard and pointer input | M4 | Key and pointer events reach user space |
+| M10 | Audio playback | M6 | One codec plays a tone |
+| M11 | Networking | M6 | IPv4 socket exchange |
+| M12 | Security and permissions | M4, M14 | Capability set enforced |
+| M13 | System services | M4, M7 | Service manager starts and stops a service |
+| M14 | Application framework and SDK | M3, M4, M12 | Minimal native application runs |
+| M15 | Desktop environment | M8, M9, M14 | Two windows usable with input |
+| M16 | Installer, updates, recovery | M7, M14 | Clean install, update, rollback |
+
+---
+
+## 25. Next five milestones, prioritised
+
+1. **M0 - Restore a fully green chain.** Explain the single graphics test
+   failure, then add Clippy and the boot test to CI. Why first: every later
+   milestone depends on trusting the checks. Depends on: nothing. Expected
+   result: a red result can never be mistaken for a green one.
+2. **M1 - Kernel owns its machine state.** Request and validate the Limine
+   memory map and HHDM; build a GDT, IDT and stack. Why: nothing else can be
+   built safely without it. Expected result: the kernel stops depending on
+   bootloader leftovers.
+3. **M2 - CPU and exceptions.** CPUID report and exception handlers. Why: a
+   fault you cannot see is a bug you cannot fix. Expected result: a deliberate
+   page fault prints a readable report.
+4. **M5 - PCI enumeration.** Why: it unblocks every device, including the GPU
+   research target. Expected result: a printed device inventory on COM1.
+5. **M3 - Memory management.** Why: mapping, drivers and user space all need
+   it. Expected result: a validated frame allocator and page-table API.
+
+M5 is listed before full M3 completion because a read-only PCI walk needs only
+identity-mapped MMIO and gives early hardware feedback. If the mapping work
+stalls, do M3 first.
+
+---
+
+## 26. Decisions that need your approval
+
+These are recorded as open. None is decided here.
+
+| ID | Decision | Why it matters |
+| --- | --- | --- |
+| A-1 | Language policy wording | The current decision D-010 says language-neutral with no quotas. This brief says Rust is the primary language where practical. These agree in practice but not in wording. Choose one statement. |
+| A-2 | Roadmap location | This file is at the root. The master architecture document now points here. Confirm, or fold it back. |
+| A-3 | GitHub language statistics | Excluding `tools/` and `documentation/` from Linguist would show NOVA-authored code only. It changes `.gitattributes`. Needs approval. |
+| A-4 | OVMF licence text | The repository ships EDK II firmware with no licence file. Adding one is a licensing change. |
+| A-5 | Test failure policy | Whether a flaky test may ever be merged. Recommended: no. |
+| A-6 | CI scope | Adding Clippy and the QEMU boot test to CI increases run time and cost. |
+| A-7 | Native executable format | `.nexe` is a proposal. Committing to it blocks other choices. |
+| A-8 | Installer and recovery sequencing | Both are risky. Confirm they stay after the desktop. |
+
+---
+
+## 27. Change log
+
+| Date | Change |
+| --- | --- |
+| 2026-12-10 | Created. Records the state at `aa9147c`, the one open test failure, the verification results, the milestone sequence and the open decisions. |

@@ -36,6 +36,8 @@ using Limine and tested in QEMU. It is complete.
   record of settled direction.
 - [`documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md`](documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md):
   GPU and driver feasibility research.
+- [`ROADMAP.md`](ROADMAP.md): per-subsystem status, dependencies, risks and
+  the next milestone.
 - [`PROJECT-STATUS.md`](PROJECT-STATUS.md): current implemented state.
 - [`third-party/INVENTORY.md`](third-party/INVENTORY.md): third-party
   components and their licenses.

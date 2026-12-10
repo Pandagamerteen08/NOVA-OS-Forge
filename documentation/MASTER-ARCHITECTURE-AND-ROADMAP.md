@@ -1,8 +1,13 @@
 # NOVA OS Master Architecture and Roadmap
 
-**Status:** Draft for owner review. This is the canonical architecture and
-roadmap document. It replaces the phase list in `PROJECT-ROADMAP.md` and the
-separate portability and hardware-abstraction notes, which now point here.
+**Status:** Draft for owner review. This is the canonical architecture
+document. It replaces the phase list in `PROJECT-ROADMAP.md` and the separate
+portability and hardware-abstraction notes, which now point here.
+
+The per-subsystem roadmap - status, dependencies, risks, required tests, exit
+criteria and the next milestone for each area - is in
+[`../ROADMAP.md`](../ROADMAP.md). That file is updated as work lands; this one
+changes only when the architecture changes.
 
 **Last updated:** 2026-12-10
 
@@ -39,7 +44,8 @@ At commit `3eeb6a7` the repository contains:
   screen into the firmware framebuffer, reports the framebuffer geometry on
   COM1 and halts.
 - A graphics crate with validated framebuffer setup, drawing primitives, 5x7
-  text and 106 unit tests.
+  text and 106 unit tests. One of those tests failed once and did not
+  reproduce; see [`../ROADMAP.md`](../ROADMAP.md) section 21.
 - A boot-protocol crate with the Limine request and response types in use.
 - Thirteen workspace crates that are compile-only scaffolds.
 
@@ -363,7 +369,9 @@ A 4 TB drive holds 4,000,000,000,000 bytes, which is 4.00 TB or about
 ## 11. Roadmap
 
 Phases are ordered by dependency, not by date. Status is honest as of
-2026-12-10.
+2026-12-10. This section gives the phase shape only. The detailed roadmap,
+with per-subsystem status, dependencies, risks, required tests and exit
+criteria, is [`../ROADMAP.md`](../ROADMAP.md).
 
 ### Phase 0 - Development foundation: **complete**
 
@@ -464,6 +472,10 @@ scheduled into a kernel phase.
 | Security baseline | [`security/SECURITY-BASELINE.md`](security/SECURITY-BASELINE.md) |
 | Storage | [`storage/STORAGE-ARCHITECTURE.md`](storage/STORAGE-ARCHITECTURE.md) |
 | Testing | [`testing/TESTING-STRATEGY.md`](testing/TESTING-STRATEGY.md) |
+| Detailed per-subsystem roadmap | [`../ROADMAP.md`](../ROADMAP.md) |
+| Desktop architecture | [`desktop/DESKTOP-ARCHITECTURE.md`](desktop/DESKTOP-ARCHITECTURE.md) |
+| Application architecture | [`applications/APPLICATION-ARCHITECTURE.md`](applications/APPLICATION-ARCHITECTURE.md) |
+| Language and licence report | [`audit/LANGUAGE-AND-LICENSING-REPORT-2026-12-10.md`](audit/LANGUAGE-AND-LICENSING-REPORT-2026-12-10.md) |
 | Third-party inventory | [`../third-party/INVENTORY.md`](../third-party/INVENTORY.md) |
 | Audit that produced this set | [`audit/REPOSITORY-AUDIT-2026-12-10.md`](audit/REPOSITORY-AUDIT-2026-12-10.md) |
 

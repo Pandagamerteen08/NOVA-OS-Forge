@@ -6,6 +6,13 @@ build output was modified, moved or deleted to produce this report.
 **Repository:** `Pandagamerteen08/NOVA-OS-Forge` (private)
 **Audited commit:** `3eeb6a77de6d5c55ca6127be4c70a70816f92776`
 
+> **Correction, 2026-12-10.** This report states that the graphics crate has
+> 106 passing tests. That was true when it was written. A later run produced
+> one failure in `tests::clips_line_crossing_boundaries`, which did not
+> reproduce in 23 subsequent runs. Do not use this file alone as evidence that
+> the suite is deterministic. See
+> [`SUBSYSTEM-AUDIT-2026-12-10.md`](SUBSYSTEM-AUDIT-2026-12-10.md) section 1.
+
 This is Phase 1 of the documentation alignment task. It records what exists,
 what the documentation claims, and where the two disagree. Section 13 lists
 the proposed documentation changes that require owner approval before any
