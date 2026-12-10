@@ -1,4 +1,3 @@
-
 //! Native x86-64 processor infrastructure.
 
 pub mod gdt;

@@ -1,4 +1,3 @@
-
 //! NOVA OS x86-64 Global Descriptor Table.
 
 use core::ptr::{addr_of_mut, copy_nonoverlapping, write_unaligned};
