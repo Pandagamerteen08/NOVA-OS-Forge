@@ -1,0 +1,283 @@
+# NOVA OS Repository and Engineering Standards
+
+**Status:** Draft for owner review. This document defines how the repository
+is organized and how work is accepted.
+**Last updated:** 2026-12-10
+
+Where this document and a script disagree, the script is the enforced rule and
+this document is the description. Fix whichever is wrong; do not let them
+diverge.
+
+---
+
+## 1. Repository layout
+
+### Current tracked layout
+
+| Path | Purpose | State |
+| --- | --- | --- |
+| `kernel/` | Kernel library and executable, linker script | Real |
+| `crates/` | Reusable Rust subsystems | 3 real, 13 scaffolds |
+| `boot/limine/` | Bootloader configuration | Real |
+| `tools/` | Limine and OVMF payloads, tool notes | Protected |
+| `scripts/` | Host-side PowerShell build and check scripts | Real |
+| `documentation/` | Architecture, standards, research, plans | Real |
+| `architecture/` | CPU-port boundary notes | Real |
+| `licenses/` | License texts referenced by `LICENSES.md` | Real |
+| `.github/workflows/` | CI | Real |
+
+### Reserved directories
+
+These directories are planned but contain no tracked files. They are listed
+here so nobody is surprised that a clone does not contain them:
+
+```text
+applications/  assets/     audio/      benchmarks/  compatibility/
+configuration/ desktop/    drivers/    engines/     examples/
+formats/       graphics/   input/      installer/   networking/
+recovery/      runtime/    sdk/        storage/     system/
+tests/         third-party/
+```
+
+Do not create an empty directory in Git to "make the tree match". Empty
+directories are not tracked. Create the directory when it has content.
+
+### Naming rules
+
+- **Directories:** lowercase, hyphens or no separator. `Verify-Project.ps1`
+  fails on any directory below the root that contains an uppercase letter.
+- **Documents:** `UPPERCASE-WITH-HYPHENS.md`.
+- **Rust files:** `snake_case.rs`.
+- **Scripts:** `Verb-Noun.ps1`, matching the existing set.
+- **Build output:** never tracked. `build/` and `target/` are ignored.
+
+### Documentation roots
+
+`documentation/` is the only documentation root. Do not create a second root
+such as `docs/`.
+
+---
+
+## 2. Documentation rules
+
+1. **One canonical document per topic.** If a second document covers the same
+   topic, reduce it to a short pointer that names the canonical file.
+2. **Label claims.** Every statement about capability is one of: implemented,
+   tested, runtime-verified, planned, deferred. Do not let "planned" read as
+   "works".
+3. **No invented finality.** Application names, product branding, file
+   extensions and formats are marked as working names or proposals until the
+   owner settles them.
+4. **No silent deletion.** When content is superseded, move the useful part to
+   the canonical document and leave a pointer. Git already keeps the old text;
+   a short history note is still useful to a reader.
+5. **Links must resolve.** Relative links are checked before a documentation
+   commit.
+6. **Keep the personal guide out.** Owner-facing personal notes stay outside
+   the repository unless the owner asks for them to be committed.
+7. **Documentation is not a feature.** A folder, a header file or a design
+   document does not make a subsystem exist.
+
+---
+
+## 3. Protected paths
+
+These paths are protected. Do not edit, move, rename, regenerate, replace or
+delete them without an explicit owner exception recorded in the commit
+message:
+
+- `tools/` in full, including `tools/README.md`, `tools/limine/`,
+  `tools/ovmf/`.
+- `tools/limine/limine.c` is the protected C source. It may be read and
+  described. It must not be reformatted.
+- `licenses/` and `LICENSE`: legal text is preserved exactly.
+- `build/known-good/`, `build/candidate/`, `build/ovmf-vars.fd` and
+  `build/reports/latest-build.txt` are local, untracked and preserved. A
+  failed build must never remove them.
+- `Cargo.lock`: change only when a dependency change is intended.
+
+If a protected file contains a factual error, record the error in the audit or
+in a nearby unprotected document. Do not fix it in place without approval.
+
+---
+
+## 4. Git workflow
+
+### Branches
+
+- `main` is the integration branch. It must build and pass CI.
+- Substantial changes go on a branch named for the work, for example
+  `docs/reconciliation`, `feat/pci-enumeration`, `fix/graphics-clip`.
+- A branch that performs a broad reorganization needs its own approval and its
+  own move-map review before the first commit.
+
+### Commits
+
+- One coherent change per commit. Split by area when a change touches
+  independent subsystems.
+- Use conventional-commit prefixes: `feat:`, `fix:`, `docs:`, `refactor:`,
+  `test:`, `build:`, `chore:`.
+- The subject line says what changed. The body says why.
+- Stage only the files of the change. Never stage unrelated work.
+- Never use `git reset --hard`, `git clean`, force push or history rewrite.
+- Never commit build output, secrets, temporary files or editor state.
+
+### Push and review
+
+- Push only when the owner asks.
+- After a push, confirm the CI result before calling the work done.
+- Do not merge your own change to `main` without the owner's approval when the
+  change is major.
+
+---
+
+## 5. Required checks
+
+Run the smallest set that covers the change. For any change to Rust code or
+workspace configuration, the full set is:
+
+```powershell
+cargo fmt --all
+cargo fmt --all -- --check
+cargo test --workspace --exclude nova-kernel
+cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings
+cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
+cargo check --workspace --exclude nova-kernel
+cargo check --workspace --target x86_64-unknown-none
+./scripts/Verify-Project.ps1
+./scripts/Build-NOVA.ps1
+./scripts/Test-NOVA.ps1
+```
+
+For documentation-only changes:
+
+```powershell
+git diff --check
+./scripts/Verify-Project.ps1
+```
+
+plus a relative-link check over the changed Markdown.
+
+A graphical change also needs a graphical check. A serial log proves the kernel
+ran; it does not prove the screen is correct.
+
+### Reporting results
+
+Report each check as **PASS**, **FAIL** or **NOT RUN**. Never report NOT RUN as
+PASS. Distinguish "implemented", "tested" and "runtime-verified".
+
+---
+
+## 6. Code standards
+
+### General
+
+- `no_std` where the target has no hosted environment.
+- No panics in library code for input-driven conditions. Return an error.
+- Checked arithmetic for any size, offset or index derived from external
+  input. `checked_mul` and `checked_add`, not `+` and `*`.
+- Every `unsafe` block has a comment that states the invariant it relies on.
+- Keep `unsafe` blocks small and give them narrow interfaces.
+- Do not duplicate logic between the kernel and a crate. If the kernel needs
+  it, it belongs in the crate.
+- No new dependency without a reason, a licence check and an owner decision
+  for anything non-trivial.
+- Public API has documentation comments. Behaviour that a caller could get
+  wrong is stated, not implied.
+
+### Geometry and buffers
+
+- Validate every buffer before writing: address, alignment, dimensions, bytes
+  per pixel, format, masks, pitch, minimum row size, total size.
+- Clip with signed arithmetic so a negative coordinate cannot wrap.
+- Treat a size or offset overflow as a rejected input, not as a wrapped value.
+
+### Subsystem boundaries
+
+- Architecture-specific code stays in the architecture area.
+- Portable policy stays out of the HAL.
+- A crate does not reach into kernel internals.
+- Drivers do not contain global policy.
+
+---
+
+## 7. Third-party code and assets
+
+Before adding any third-party file:
+
+1. Record the exact origin, version and URL.
+2. Record the license and the file that proves it.
+3. Record redistribution duties, not just the license name.
+4. Add it to [`../../third-party/INVENTORY.md`](../../third-party/INVENTORY.md).
+5. Keep any required notice text in the repository.
+6. Never copy code, firmware or binaries "to try it" into a tracked path.
+
+Attribution alone does not satisfy every licence. GPL, BSD-style and firmware
+licences each impose different duties.
+
+Do not change a license, a copyright line, a trademark statement or SPDX
+metadata without owner approval.
+
+---
+
+## 8. Build and output policy
+
+- A failed build never removes or replaces the previous candidate ISO.
+- `build/candidate/nova-os-uefi-candidate.iso` is only replaced after the new
+  image passes ISO9660 and El Torito validation.
+- `build/known-good/` is never written by a build.
+- `build/ovmf-vars.fd` and `tools/ovmf/x64/vars.fd` are never modified by a
+  test; every run uses a temporary copy.
+- The build writes a SHA-256 next to the candidate.
+- `Clean.ps1` removes disposable staging only. It does not remove candidates,
+  known-good images, reports or the OVMF variable store unless asked.
+
+---
+
+## 9. Continuous integration
+
+### Current workflow
+
+`.github/workflows/rust-check.yml`, on `windows-latest`, runs two `cargo check`
+runs, a formatting check, the workspace tests and `Verify-Project.ps1`.
+
+### Known gaps
+
+- Clippy is installed but not run.
+- The ISO build and the QEMU boot test do not run in CI, so the boot path has
+  no continuous verification.
+- Only one operating system is tested.
+- No dependency or licence audit runs.
+
+These are recorded gaps. Closing them is a separate, owner-approved change to
+the workflow.
+
+---
+
+## 10. Definition of done
+
+A change is done when:
+
+1. The code or document is written, and no unrelated file is touched.
+2. Formatting is clean.
+3. The relevant checks pass, and the exact commands and results are reported.
+4. Behaviour that cannot be checked automatically is stated as not checked.
+5. Documentation is updated where behaviour, paths or expectations changed.
+6. Protected paths are unchanged, or an approved exception is named.
+7. If a commit was authorised, it is coherent and its message explains why.
+
+---
+
+## 11. Decision records
+
+Significant decisions go in
+[`NOVA-OS-PROJECT-DECISIONS.md`](NOVA-OS-PROJECT-DECISIONS.md) with:
+
+- A stable identifier.
+- The decision in one sentence.
+- The reason.
+- Status: accepted, provisional or superseded.
+- Date.
+
+A decision that is later reversed is not deleted. It gets status `superseded`
+and a pointer to the decision that replaced it.

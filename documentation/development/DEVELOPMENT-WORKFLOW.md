@@ -19,6 +19,9 @@ the expected local tool layout and firmware sources.
 6. Record architectural changes in documentation.
 7. Test boot changes in QEMU before physical hardware.
 
+The exact command set, commit rules and definition of done are in
+[`REPOSITORY-AND-ENGINEERING-STANDARDS.md`](REPOSITORY-AND-ENGINEERING-STANDARDS.md).
+
 ## Build scripts
 
 Scripts in `scripts/` are host-side convenience tools. They must explain what

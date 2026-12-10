@@ -9,10 +9,13 @@
 - Virtual firmware: OVMF.
 - Kernel language: Rust, `no_std` where appropriate.
 
-Provision the local firmware and bootloader payloads using
-[`../../tools/README.md`](../../tools/README.md). The required OVMF and Limine
-firmware binaries are intentionally ignored by Git, so a fresh clone must
-obtain them before image assembly can work.
+The required OVMF and Limine payloads are tracked project inputs, not
+ignored files. `.gitignore` deliberately does not exclude `*.efi`, `*.fd` or
+`*.bin`, and `scripts/Verify-Project.ps1` fails if those rules appear. A fresh
+clone can build and boot-test the ISO without extra downloads.
+
+See [`../../tools/README.md`](../../tools/README.md) for the payload inventory,
+versions and upstream sources.
 
 The bootloader is used initially to avoid making custom bootloader development
 a prerequisite for kernel experimentation.
@@ -31,6 +34,16 @@ a prerequisite for kernel experimentation.
 10. Enumerate virtual PCI devices and establish driver interfaces.
 11. Add a minimal process, thread, and scheduler foundation after address-space
     and interrupt foundations are stable.
+
+Milestones 1 to 6 are complete. The remaining milestones are planned; see
+[`../MASTER-ARCHITECTURE-AND-ROADMAP.md`](../MASTER-ARCHITECTURE-AND-ROADMAP.md).
+
+## Display handoff
+
+The kernel requests the Limine framebuffer and draws through the
+`nova-graphics` crate. The firmware framebuffer stays the display path until a
+native GPU driver exists, and it stays as the fallback afterwards. A failed GPU
+driver must never be the reason a machine has no display output.
 
 The first boot target is QEMU. Physical validation on the Lenovo LOQ is a
 separate future milestone and must not replace the existing Windows boot path.

@@ -1,6 +1,15 @@
 # NOVA OS Desktop Components
 
-## NOVA Explorer
+**Status note.** Official applications use independent names. A mandatory
+"NOVA" prefix is not used, and final names are not settled. The names in this
+document are working examples. The operating model and the desktop layer are
+described in
+[`../MASTER-ARCHITECTURE-AND-ROADMAP.md`](../MASTER-ARCHITECTURE-AND-ROADMAP.md).
+
+No desktop shell, window manager, or compositor exists. Nothing here is
+implemented.
+
+## File manager (working name: NOVA Explorer)
 
 A native file manager planned to provide:
 - Multiple tabs and panes.
@@ -16,7 +25,7 @@ A native file manager planned to provide:
 Storage reporting must show decimal TB/GB and binary TiB/GiB with explicit
 labels. It must distinguish device capacity from formatted usable space.
 
-## NOVA Task Monitor
+## System monitor (working name: NOVA Task Monitor)
 
 A native process and resource monitor planned to provide:
 - Process list and hierarchy.
@@ -32,7 +41,7 @@ A native process and resource monitor planned to provide:
 
 Process termination and privileged operations must enforce permissions.
 
-## NOVA Taskbar
+## Taskbar (working name: NOVA Taskbar)
 
 A native configurable taskbar planned to support:
 - Position and alignment.

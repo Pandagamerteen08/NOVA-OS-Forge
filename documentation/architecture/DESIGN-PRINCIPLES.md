@@ -12,9 +12,14 @@ implemented and tested.
 
 ## 2. Language policy
 
-Rust is the default implementation language for kernel and system code where
-it is technically suitable. `no_std` is used for kernel components that cannot
-depend on a hosted operating-system environment.
+Language is chosen per component by technical suitability. There are no
+language quotas, and no language has a privileged status. Rust is the current
+kernel and system language because it fits the existing code and the `no_std`
+target. `no_std` is used for kernel components that cannot depend on a hosted
+operating-system environment.
+
+Configuration and data formats such as TOML, JSON, and CFG are not
+programming languages and are not listed as such.
 
 Assembly is limited to code that genuinely requires direct control of CPU
 state, boot protocols, exception entry, context switching, or architecture

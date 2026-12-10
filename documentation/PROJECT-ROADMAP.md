@@ -1,107 +1,25 @@
 # NOVA OS Development Roadmap
 
-The roadmap is a sequence of engineering milestones, not a promise of dates.
+**Superseded.** The roadmap now lives in
+[`MASTER-ARCHITECTURE-AND-ROADMAP.md`](MASTER-ARCHITECTURE-AND-ROADMAP.md),
+section 11, together with the architecture it depends on.
 
-## Phase 0: Development foundation
+The move exists because the roadmap alone could not state which phases were
+done. The master document carries a status for each phase, so a reader cannot
+mistake a plan for work already completed.
 
-- Project structure.
-- Rust workspace.
-- Toolchain verification.
-- Documentation baseline.
-- Git repository setup.
-- Reproducible host build checks.
-- Reproducible freestanding `x86_64-unknown-none` workspace check.
-- Documented local provisioning of ignored OVMF and Limine firmware files.
+Historic content from this file that is worth keeping:
 
-## Phase 1: First boot
+- The roadmap was written as a sequence of engineering milestones, not dates.
+- It placed graphics entirely after memory, interrupts, and storage.
+- It used "NOVA Explorer", "NOVA Task Monitor", and "NOVA Taskbar" as settled
+  application names.
 
-- Limine integration.
-- x86-64 kernel entry.
-- QEMU and OVMF workflow.
-- Serial or debug output.
-- CPU initialization and platform-information validation.
-- Boot information validation.
-- Panic and failure reporting.
+Current corrections:
 
-## Phase 2: Kernel foundations
+- Graphics did not wait for storage. The firmware framebuffer path shipped
+  directly after first boot, because it was the smallest useful step. The
+  master document records the real order.
+- Application names are working examples, not final names.
 
-- Physical memory manager.
-- Virtual memory manager.
-- CPU and feature discovery.
-- Exception and interrupt handling.
-- Timer support.
-- Basic keyboard and pointer input.
-- Scheduler foundations.
-- System call design.
-
-## Phase 3: Device and storage foundations
-
-- PCI/PCIe enumeration.
-- Device manager.
-- USB controller research and implementation.
-- SATA/AHCI.
-- NVMe.
-- USB mass storage.
-- GPT parsing and partition management.
-- Initial filesystem support.
-- Capacity reporting and tests.
-
-## Phase 4: Core system services
-
-- Process model.
-- Security and permissions.
-- Logging.
-- Networking.
-- Input.
-- Audio.
-- Power management.
-
-## Phase 5: Display and graphics
-
-- UEFI framebuffer.
-- Display abstraction.
-- Software rendering.
-- Compositor.
-- Window manager.
-- GPU driver architecture.
-- Accelerated backend research and implementation.
-
-## Phase 6: Desktop
-
-- Desktop shell.
-- NOVA Explorer.
-- NOVA Task Monitor.
-- NOVA Taskbar.
-- Settings and notifications.
-- Accessibility.
-
-## Phase 7: Applications and SDK
-
-- Native application format.
-- SDK and documentation.
-- Developer tools.
-- Application permissions.
-- Package management.
-
-## Phase 8: Installer and recovery
-
-- Hardware detection.
-- Disk selection and confirmation.
-- Partitioning.
-- Filesystem creation.
-- Installation and boot configuration.
-- Recovery and repair environment.
-
-## Phase 9: Additional architecture ports
-
-Evaluate AArch64, ARMv7, RISC-V, and other targets individually after the
-initial x86-64 kernel foundations are stable.
-
-The first physical validation target is the Lenovo LOQ 15ARP9. A passing
-QEMU boot is required before testing on dedicated physical media; no laptop
-hardware is considered supported until the relevant devices are validated.
-
-## Phase 10: Compatibility research
-
-Investigate selected foreign application formats and runtimes after the native
-application platform is established.
+Git history keeps the full earlier text.

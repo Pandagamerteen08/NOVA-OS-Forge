@@ -22,6 +22,19 @@
 - Recovery environment: planned.
 - Additional CPU architecture ports: planned.
 
+## Workspace maturity
+
+The workspace has 16 members. Only three contain working code:
+
+| Crate | State |
+| --- | --- |
+| `nova-kernel` | Real. Boots, draws the boot screen, reports geometry, halts. |
+| `nova-boot-protocol` | Real. Limine base and framebuffer request types. |
+| `nova-graphics` | Real. Framebuffer validation, primitives, 5x7 text, 106 tests. |
+| `nova-audio`, `nova-device-manager`, `nova-drivers`, `nova-filesystem`, `nova-hal`, `nova-input`, `nova-logging`, `nova-memory`, `nova-networking`, `nova-process`, `nova-security`, `nova-storage`, `nova-time` | Compile-only scaffolds. Each exports one `MODULE_NAME` constant. |
+
+A crate being a workspace member does not mean the subsystem exists.
+
 ## Build pipeline
 
 | Script                        | Purpose                                                |
@@ -44,6 +57,37 @@ Build output goes to `build/`:
 
 `build/` is not tracked by Git. It is local output and must be preserved
 between builds.
+
+## Continuous integration
+
+`.github/workflows/rust-check.yml` runs two `cargo check` runs, a formatting
+check, the workspace tests, and `scripts/Verify-Project.ps1` on
+`windows-latest`. The latest run on `main` is green.
+
+Known gaps, recorded and not hidden:
+
+- Clippy is installed but never run.
+- The ISO build and the QEMU boot test do not run in CI, so the boot path has
+  no continuous verification.
+- Only one host operating system is tested.
+- No dependency or license audit runs.
+
+## Documentation
+
+The canonical documents are:
+
+- [`documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`](documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md):
+  architecture, operating model, roadmap, phase status.
+- [`documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md`](documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md):
+  repository rules, protected paths, required checks.
+- [`documentation/development/NOVA-OS-PROJECT-DECISIONS.md`](documentation/development/NOVA-OS-PROJECT-DECISIONS.md):
+  decision record and open questions.
+- [`documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md`](documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md):
+  driver feasibility research with primary sources.
+- [`documentation/audit/REPOSITORY-AUDIT-2026-12-10.md`](documentation/audit/REPOSITORY-AUDIT-2026-12-10.md):
+  repository audit and documentation reconciliation record.
+- [`third-party/INVENTORY.md`](third-party/INVENTORY.md): third-party
+  components, versions, and licenses.
 
 ## Important
 

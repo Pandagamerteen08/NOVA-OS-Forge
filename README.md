@@ -3,10 +3,11 @@
 NOVA OS is an independent operating-system research and development project.
 It is not based on Linux, Unix, or Windows.
 
-The project is Rust-first. Rust is the preferred implementation language where
-it is technically appropriate. Small amounts of assembly and other languages
-may be used when hardware interfaces, boot requirements, tooling, or ecosystem
-compatibility justify them.
+Language is chosen per component by technical suitability. There are no
+language quotas, and no language has a privileged status. Rust is the current
+kernel and crate language. Assembly, C, C++, C#, Python, Lua, and GLSL may be
+used where a component needs them. TOML, JSON, and CFG are configuration and
+data formats, not programming languages.
 
 ## Project status
 
@@ -19,8 +20,25 @@ halts.
 Memory management, interrupts, paging, drivers, storage, and physical hardware
 support are not implemented. This is not a usable operating system.
 
+Thirteen of the sixteen workspace crates are compile-only scaffolds. Only the
+kernel, the boot-protocol crate, and the graphics crate contain working code.
+
 The first engineering milestone is a minimal x86-64 kernel booted through UEFI
-using Limine and tested in QEMU.
+using Limine and tested in QEMU. It is complete.
+
+## Project documents
+
+- [`documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`](documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md):
+  architecture, operating model, and roadmap.
+- [`documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md`](documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md):
+  repository rules and required checks.
+- [`documentation/development/NOVA-OS-PROJECT-DECISIONS.md`](documentation/development/NOVA-OS-PROJECT-DECISIONS.md):
+  record of settled direction.
+- [`documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md`](documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md):
+  GPU and driver feasibility research.
+- [`PROJECT-STATUS.md`](PROJECT-STATUS.md): current implemented state.
+- [`third-party/INVENTORY.md`](third-party/INVENTORY.md): third-party
+  components and their licenses.
 
 ## Initial platform
 
@@ -59,47 +77,75 @@ timers, device support, and testing on representative hardware.
 
 ## Languages
 
-- Rust: kernel, services, drivers, and native applications where practical.
+Language is chosen per component by technical suitability. There are no
+language quotas.
+
+Programming languages:
+
+- Rust: current kernel and crate language, and systems code where `no_std`
+  suits it.
 - Assembly: boot, CPU startup, interrupt entry, context switching, and other
   architecture-specific operations.
 - C: selected low-level interfaces or interoperability where justified.
 - C++: selected components only where there is a clear technical reason.
 - C#: development utilities, SDK tools, and selected user applications after a
   suitable runtime exists.
-- GLSL: shader source.
-- TOML and JSON: project and system configuration.
 - Python: optional development automation.
+- Lua: planned scripting surface, if a sandbox and runtime are approved.
+- GLSL: shader source, if and when a graphics backend exists.
+
+Configuration and data formats, which are not programming languages:
+
+- TOML: project and build configuration.
+- JSON: machine-readable data and interchange.
+- CFG: simple key-value system configuration, if adopted.
 
 The kernel must not depend on a managed runtime.
 
-## Operating modes
+## Operating model
 
-- Core Mode: headless, server, maintenance, and recovery-oriented operation.
-- Desktop Mode: graphical shell, applications, window management, and desktop
-  services.
+NOVA OS has one everyday operating mode: the desktop experience a normal user
+gets after sign-in. A headless or server role is a configuration of the same
+system, not a second mode. The earlier "Core Mode" and "Desktop Mode" split is
+retired; see the project decisions document.
 
-## Planned desktop components
+First-run setup offers profiles: Everyday, Gaming, School, Work, Creative,
+Development, Privacy, and Accessibility. A profile is a configuration bundle
+that can be combined and changed later. Each profile screen explains what it
+installs, which services start, the storage and RAM estimate, power and
+performance effects, permissions, and how to reverse it. Nothing is installed
+without explicit consent.
 
-### NOVA Explorer
+Recovery, the installer, diagnostics, and development tools are specialized
+environments and utilities, not everyday modes.
+
+## Desktop components (working names)
+
+Official applications use independent names. A mandatory "NOVA" prefix is not
+used, and final names are not settled. The names below are working examples
+only.
+
+### File manager (working name: NOVA Explorer)
 
 A native file manager planned to include tabs, panes, navigation, bookmarks,
 search, metadata, previews, file operations, sorting, filtering, keyboard
 shortcuts, accessibility, and transparent storage reporting.
 
-### NOVA Task Monitor
+### System monitor (working name: NOVA Task Monitor)
 
 A native system monitor planned to include process lists and hierarchies,
 per-core CPU use, memory, disk and network activity, GPU information where
 drivers expose it, services, startup applications, process details, and
 performance history.
 
-### NOVA Taskbar
+### Taskbar (working name: NOVA Taskbar)
 
 A configurable taskbar planned to support position, size, alignment, icon
 spacing, themes, transparency, auto-hide, multiple displays, clock, system
 tray, application grouping, notifications, and accessibility options.
 
-These are goals, not existing features.
+These are goals, not existing features. No desktop shell, window manager, or
+compositor exists.
 
 ## Hardware strategy
 
@@ -132,12 +178,19 @@ claim that formatting creates additional physical capacity.
 
 ## Graphics direction
 
-Planned technologies include Vulkan, OpenGL, OpenGL ES, OpenCL, GLSL, SPIR-V,
-and software rendering where practical.
+There is no GPU driver, no acceleration, and no Vulkan, OpenGL, or OpenCL
+backend. Display output is the firmware framebuffer drawn by the
+`nova-graphics` crate, and that is the only working path.
+
+Long-term research targets include Vulkan, OpenGL, OpenGL ES, OpenCL, GLSL,
+SPIR-V, and software rendering where practical. The GPU architecture is
+vendor-neutral; NVIDIA is the first research target. The bootloader framebuffer
+stays as the fallback display path.
 
 A graphics API is not operational merely because its headers or loader exist.
 Native device drivers, memory management, command submission, synchronization,
-and backend validation are required.
+and backend validation are required. See
+[`documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md`](documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md).
 
 ## Compatibility direction
 
@@ -158,24 +211,42 @@ boot process and recovery procedure are understood.
 
 ## Repository structure
 
-- `boot/`: bootloader and firmware integration.
+Tracked directories:
+
+- `boot/`: bootloader configuration.
 - `kernel/`: kernel core.
-- `architecture/`: CPU-specific implementations.
+- `architecture/`: CPU-specific boundaries and port notes.
 - `crates/`: reusable Rust subsystems.
-- `drivers/`: device and bus driver work.
-- `storage/`: storage stack and filesystem work.
-- `graphics/`: rendering and display stack.
-- `system/`: system services.
-- `desktop/`: graphical desktop components.
-- `applications/`: native applications.
-- `compatibility/`: foreign application formats and runtimes.
-- `installer/`: installation workflow.
-- `recovery/`: diagnostics and repair.
-- `tests/`: automated tests.
-- `documentation/`: design and engineering documents.
+- `documentation/`: architecture, standards, research, and plans.
+- `licenses/`: license texts referenced by `LICENSES.md`.
 - `scripts/`: host-side build, check and boot-test scripts.
-- `tools/`: locally provisioned boot and development tools; see
+- `tools/`: tracked Limine and OVMF build inputs; see
   [`tools/README.md`](tools/README.md).
+- `third-party/`: third-party component inventory.
+
+Reserved directories. These are planned and contain no tracked files, so a
+fresh clone does not contain them. Git does not store empty directories.
+
+- `applications/`: native applications.
+- `assets/`: shared visual assets.
+- `benchmarks/`: performance benchmarks.
+- `compatibility/`: foreign application formats and runtimes.
+- `configuration/`: system configuration and profiles.
+- `desktop/`: graphical desktop components.
+- `drivers/`: device and bus drivers.
+- `engines/`: runtime and rendering engines.
+- `examples/`: example applications and drivers.
+- `formats/`: native file format definitions.
+- `graphics/`: rendering and display stack beyond the graphics crate.
+- `input/`: input subsystem.
+- `installer/`: installation workflow.
+- `networking/`: network stack.
+- `recovery/`: diagnostics and repair.
+- `runtime/`: language and application runtimes.
+- `sdk/`: software development kit.
+- `storage/`: storage stack and filesystems.
+- `system/`: system services.
+- `tests/`: integration and hardware tests.
 
 ## Build and verification
 
@@ -220,6 +291,7 @@ NOVA-authored documentation is licensed under Creative Commons Attribution
 These licenses apply only to material NOVA contributors have the right to
 license. Third-party code, binaries, firmware, assets, trademarks, and other
 materials retain their own terms; review the notices alongside each component.
-In particular, see [tools/limine/3RDPARTY.md](tools/limine/3RDPARTY.md).
+In particular, see [tools/limine/3RDPARTY.md](tools/limine/3RDPARTY.md) and
+[third-party/INVENTORY.md](third-party/INVENTORY.md).
 Application and file-format compatibility goals do not grant rights to
 redistribute proprietary applications, codecs, firmware, or other materials.
