@@ -1,35 +1,25 @@
 # NOVA OS file attributes.
 # Language names come from GitHub Linguist lib/linguist/languages.yml.
-# Programming and markup languages count by default. Data and prose languages
-# count only with linguist-detectable=true. CFG sets it. Prose (MD, TXT) sets
-# false, so GitHub leaves Markdown and Text out of the language list.
+# Rule: code and project formats are counted; prose (MD, TXT, licence text)
+# is not counted at all. Types with no files cost nothing and take effect when
+# the first file of that type is added.
+# GitHub shows a language by name only when it reaches 1% of counted bytes.
+# Smaller languages are grouped as "Other".
 
 # Normalize text files; Git stores LF in the index unless stated otherwise.
 * text=auto
 
-# Rust, build and configuration files
+# ---------------------------------------------------------------- kernel code
+# Rust: kernel, memory, drivers, system services.
 *.rs text eol=lf linguist-language=Rust
-*.toml text eol=lf linguist-language=TOML
-Cargo.lock text eol=lf linguist-language=TOML
-*.json text eol=lf linguist-language=JSON
-*.yml text eol=lf linguist-language=YAML
-*.yaml text eol=lf linguist-language=YAML
-*.md text eol=lf linguist-language=Markdown linguist-detectable=false
-*.txt text eol=lf linguist-language=Text linguist-detectable=false
-*.cfg text eol=lf linguist-language=INI linguist-detectable=true
-*.conf text eol=lf linguist-language=INI
-*.ini text eol=lf linguist-language=INI
 
-# Linker and kernel build inputs
-*.ld text eol=lf linguist-language=Linker-Script linguist-detectable=true
-*.lds text eol=lf linguist-language=Linker-Script
-Makefile text eol=lf linguist-language=Makefile
-makefile text eol=lf linguist-language=Makefile
-GNUmakefile text eol=lf linguist-language=Makefile
-*.mk text eol=lf linguist-language=Makefile
-*.mak text eol=lf linguist-language=Makefile
+# x86-64 assembly: boot entry, exception stubs, context switching.
+*.asm text eol=lf linguist-language=Assembly
+*.s text eol=lf linguist-language=Assembly
+*.S text eol=lf linguist-language=Assembly
+*.nasm text eol=lf linguist-language=Assembly
 
-# C and C++ interop and third-party source
+# C and C++: optional interoperability and reused third-party source.
 *.c text eol=lf linguist-language=C
 *.h text eol=lf linguist-language=C
 *.cc text eol=lf linguist-language=C++
@@ -39,23 +29,79 @@ GNUmakefile text eol=lf linguist-language=Makefile
 *.hxx text eol=lf linguist-language=C++
 *.hh text eol=lf linguist-language=C++
 
-# Assembly
-*.asm text eol=lf linguist-language=Assembly
-*.S text eol=lf linguist-language=Assembly
-*.s text eol=lf linguist-language=Assembly
-
-# Host scripts
+# ------------------------------------------------------------- host tooling
+# PowerShell: Windows build, test and verification scripts.
 *.ps1 text eol=crlf linguist-language=PowerShell
 *.psm1 text eol=crlf linguist-language=PowerShell
 *.psd1 text eol=crlf linguist-language=PowerShell
 *.bat text eol=crlf linguist-language=Batchfile
 *.cmd text eol=crlf linguist-language=Batchfile
 *.sh text eol=lf linguist-language=Shell
+*.bash text eol=lf linguist-language=Shell
+*.zsh text eol=lf linguist-language=Shell
 
-# Git metadata
-.gitattributes text eol=lf linguist-language=Git-Attributes
-.gitignore text eol=lf linguist-language=Ignore-List
+# Build inputs.
+Makefile text eol=lf linguist-language=Makefile
+makefile text eol=lf linguist-language=Makefile
+GNUmakefile text eol=lf linguist-language=Makefile
+*.mk text eol=lf linguist-language=Makefile
+*.mak text eol=lf linguist-language=Makefile
+*.ld text eol=lf linguist-language=Linker-Script linguist-detectable=true
+*.lds text eol=lf linguist-language=Linker-Script linguist-detectable=true
+
+# ------------------------------------------------------- project data formats
+# Config and data are data types, so they need linguist-detectable=true.
+*.toml text eol=lf linguist-language=TOML linguist-detectable=true
+Cargo.lock text eol=lf linguist-language=TOML linguist-detectable=true
+*.json text eol=lf linguist-language=JSON linguist-detectable=true
+*.yml text eol=lf linguist-language=YAML linguist-detectable=true
+*.yaml text eol=lf linguist-language=YAML linguist-detectable=true
+*.cfg text eol=lf linguist-language=INI linguist-detectable=true
+*.conf text eol=lf linguist-language=INI linguist-detectable=true
+*.ini text eol=lf linguist-language=INI linguist-detectable=true
+
+# ------------------------------------------------------------ future languages
+# Listed in documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md.
+# C#: SDK and desktop tooling after a runtime exists.
+*.cs text eol=lf linguist-language=C#
+# GLSL: shaders when a GPU graphics backend exists.
+*.glsl text eol=lf linguist-language=GLSL
+*.vert text eol=lf linguist-language=GLSL
+*.frag text eol=lf linguist-language=GLSL
+*.comp text eol=lf linguist-language=GLSL
+*.geom text eol=lf linguist-language=GLSL
+# Lua and WebAssembly: sandboxed scripting and portable modules.
+*.lua text eol=lf linguist-language=Lua
+*.wat text eol=lf linguist-language=WebAssembly
+*.wast text eol=lf linguist-language=WebAssembly
+# Host automation and user-space application languages.
+*.py text eol=lf linguist-language=Python
+*.js text eol=lf linguist-language=JavaScript
+*.mjs text eol=lf linguist-language=JavaScript
+*.cjs text eol=lf linguist-language=JavaScript
+*.ts text eol=lf linguist-language=TypeScript
+*.tsx text eol=lf linguist-language=TypeScript
+*.java text eol=lf linguist-language=Java
+*.kt text eol=lf linguist-language=Kotlin
+*.kts text eol=lf linguist-language=Kotlin
+*.go text eol=lf linguist-language=Go
+*.swift text eol=lf linguist-language=Swift
+# ACPI source when platform tables are written by hand.
+*.asl text eol=lf linguist-language=ASL
+*.dsl text eol=lf linguist-language=ASL
+
+# ---------------------------------------------------------------------- prose
+# Not counted. Documents, notes, licence text and plain text stay in the repo
+# but do not appear in the GitHub language list.
+*.md text eol=lf linguist-language=Markdown linguist-detectable=false
+*.txt text eol=lf linguist-language=Text linguist-detectable=false
+*.rst text eol=lf linguist-language=reStructuredText linguist-detectable=false
 LICENSE text eol=lf linguist-language=Text linguist-detectable=false
+COPYING text eol=lf linguist-language=Text linguist-detectable=false
+
+# Git metadata: not code, not counted.
+.gitattributes text eol=lf linguist-language=Git-Attributes linguist-detectable=false
+.gitignore text eol=lf linguist-language=Ignore-List linguist-detectable=false
 
 # Tracked binaries: no diff, merge or line-ending conversion.
 *.bin binary
