@@ -35,6 +35,11 @@ fn make_framebuffer(storage: &mut [u32], width: usize, height: usize, pitch: usi
 /// Creates an in-memory display with guard words after the payload.
 ///
 /// The guard words catch any write outside the reported framebuffer region.
+///
+/// The returned vector owns the pixels. It must stay alive while the display
+/// is used. Binding it to `_` drops it immediately and leaves the display
+/// writing through a dangling pointer; that bug corrupted the test heap and
+/// made `clips_line_crossing_boundaries` fail intermittently.
 fn make_display(width: usize, height: usize, pitch: usize) -> (std::vec::Vec<u32>, Display) {
     let payload = pitch * height / 4;
     let mut storage = std::vec![0u32; payload + GUARD_WORDS];
@@ -873,7 +878,7 @@ fn ignores_text_entirely_outside_display() {
 
 #[test]
 fn measures_empty_text_as_zero() {
-    let (_, display) = make_display(8, 8, 32);
+    let (_storage, display) = make_display(8, 8, 32);
 
     assert_eq!(
         display.measure_text("", 1),
@@ -887,7 +892,7 @@ fn measures_empty_text_as_zero() {
 
 #[test]
 fn measures_single_line_text() {
-    let (_, display) = make_display(8, 8, 32);
+    let (_storage, display) = make_display(8, 8, 32);
 
     assert_eq!(
         display.measure_text("AB", 1),
@@ -901,7 +906,7 @@ fn measures_single_line_text() {
 
 #[test]
 fn measures_multiline_text() {
-    let (_, display) = make_display(8, 8, 32);
+    let (_storage, display) = make_display(8, 8, 32);
 
     assert_eq!(
         display.measure_text("AB\nC", 1),
@@ -924,7 +929,7 @@ fn measures_multiline_text() {
 
 #[test]
 fn measures_scaled_text() {
-    let (_, display) = make_display(8, 8, 32);
+    let (_storage, display) = make_display(8, 8, 32);
 
     assert_eq!(
         display.measure_text("AB", 2),
@@ -940,7 +945,7 @@ fn measures_scaled_text() {
 
 #[test]
 fn measures_text_ignoring_carriage_returns() {
-    let (_, display) = make_display(8, 8, 32);
+    let (_storage, display) = make_display(8, 8, 32);
 
     assert_eq!(
         display.measure_text("A\rB", 1),
@@ -950,7 +955,7 @@ fn measures_text_ignoring_carriage_returns() {
 
 #[test]
 fn measures_text_that_ends_with_newline() {
-    let (_, display) = make_display(8, 8, 32);
+    let (_storage, display) = make_display(8, 8, 32);
 
     assert_eq!(
         display.measure_text("AB\n", 1),
@@ -1043,13 +1048,18 @@ fn centred_text_aligns_block_on_display() {
 
 #[test]
 fn centred_text_reports_measured_size() {
-    let (_, mut display) = make_display(64, 16, 256);
+    let (storage, mut display) = make_display(64, 16, 256);
 
     let metrics = display.draw_text_centered(0, "NOVA", Color::WHITE, 2);
 
     assert_eq!(metrics.width, 48);
     assert_eq!(metrics.height, 14);
     assert_eq!(metrics.lines, 1);
+
+    // The storage must be live when the display writes through its raw
+    // pointer; the count also proves the glyphs reached the live buffer.
+    assert!(painted_count(&storage, 256, 64, 16, 0x00ff_ffff) > 0);
+    assert_guards_intact(&storage);
 }
 
 #[test]

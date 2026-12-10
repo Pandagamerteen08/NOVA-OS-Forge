@@ -34,9 +34,49 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      # Clippy is separate from the build check so a lint failure is
+      # visible and cannot be mistaken for a compile failure.
+      - name: Run Clippy on Windows host workspace
+        run: cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings
+
+      - name: Run Clippy on freestanding target
+        run: cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
+
       - name: Run workspace tests
         run: cargo test --workspace --exclude nova-kernel
 
       - name: Verify project structure
         shell: pwsh
         run: ./scripts/Verify-Project.ps1
+
+  # The boot path needs xorriso and QEMU, which the runner image does not
+  # ship. This job installs both, builds the ISO and boots it with OVMF.
+  # It is a separate job so a boot regression is distinct from a lint one.
+  boot:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-none
+
+      - name: Install xorriso
+        uses: msys2/setup-msys2@v2
+        with:
+          update: false
+          install: xorriso
+
+      - name: Install QEMU
+        run: choco install qemu --yes --no-progress
+
+      - name: Build NOVA ISO
+        shell: pwsh
+        run: ./scripts/Build-NOVA.ps1
+
+      - name: Boot NOVA in QEMU
+        shell: pwsh
+        run: ./scripts/Test-NOVA.ps1
