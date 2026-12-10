@@ -1,7 +1,8 @@
 # NOVA OS file attributes.
 # Language names come from GitHub Linguist lib/linguist/languages.yml.
 # Programming and markup languages count by default. Data and prose languages
-# count only with linguist-detectable=true, so TXT, MD and CFG set it here.
+# count only with linguist-detectable=true. CFG sets it. Prose (MD, TXT) sets
+# false, so GitHub leaves Markdown and Text out of the language list.
 
 # Normalize text files; Git stores LF in the index unless stated otherwise.
 * text=auto
@@ -13,8 +14,8 @@ Cargo.lock text eol=lf linguist-language=TOML
 *.json text eol=lf linguist-language=JSON
 *.yml text eol=lf linguist-language=YAML
 *.yaml text eol=lf linguist-language=YAML
-*.md text eol=lf linguist-language=Markdown linguist-detectable=true linguist-documentation=false
-*.txt text eol=lf linguist-language=Text linguist-detectable=true linguist-documentation=false
+*.md text eol=lf linguist-language=Markdown linguist-detectable=false
+*.txt text eol=lf linguist-language=Text linguist-detectable=false
 *.cfg text eol=lf linguist-language=INI linguist-detectable=true
 *.conf text eol=lf linguist-language=INI
 *.ini text eol=lf linguist-language=INI
@@ -54,7 +55,7 @@ GNUmakefile text eol=lf linguist-language=Makefile
 # Git metadata
 .gitattributes text eol=lf linguist-language=Git-Attributes
 .gitignore text eol=lf linguist-language=Ignore-List
-LICENSE text eol=lf linguist-language=Text
+LICENSE text eol=lf linguist-language=Text linguist-detectable=false
 
 # Tracked binaries: no diff, merge or line-ending conversion.
 *.bin binary
