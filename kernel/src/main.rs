@@ -288,20 +288,42 @@ pub extern "C" fn _start() -> ! {
         serial::write_line("[BOOT] Serial interface: COM1");
         serial::write_line("[BOOT] Kernel initialization started.");
 
-        // Prepare the NOVA GDT and TSS.
+        // Prepare the NOVA GDT and TSS structures.
         arch::x86_64::gdt::initialize();
 
         serial::write_line("[CPU] GDT structures initialized.");
         serial::write_line("[CPU] TSS initialized.");
         serial::write_line("[CPU] Kernel privilege-transition stack configured.");
 
-        // Prepare the NOVA Interrupt Descriptor Table.
+        // Prepare the permanent NOVA IDT.
         arch::x86_64::idt::initialize();
 
-        serial::write_line("[CPU] IDT initialized.");
+        serial::write_line("[CPU] Permanent IDT structures initialized.");
         serial::write_line("[CPU] 32 exception gates configured.");
-        serial::write_line("[CPU] GDT and IDT prepared in memory.");
-        serial::write_line("[CPU] Descriptor table activation deferred.");
+
+        // Install a temporary IDT while Limine's GDT is still active.
+        // This must happen before loading the NOVA GDT.
+        arch::x86_64::idt::activate_transition();
+
+        serial::write_line("[CPU] Temporary transition IDT loaded.");
+
+        // Load the NOVA GDT, reload segment registers and activate the TSS.
+        arch::x86_64::gdt::activate();
+
+        serial::write_line("[CPU] NOVA GDT loaded.");
+        serial::write_line("[CPU] Kernel segment registers reloaded.");
+        serial::write_line("[CPU] Task State Segment activated.");
+
+        // Replace the temporary IDT with the permanent NOVA IDT.
+        arch::x86_64::idt::activate();
+
+        serial::write_line("[CPU] Permanent NOVA IDT loaded.");
+        serial::write_line("[CPU] 32 CPU exception gates active.");
+        serial::write_line("[CPU] Descriptor table activation successful.");
+
+        // Interrupts deliberately remain disabled.
+        // PIC/APIC initialization and interrupt routing are future work.
+        serial::write_line("[CPU] External interrupts remain disabled.");
 
         serial::write_line("[GRAPHICS] Requesting framebuffer.");
     }

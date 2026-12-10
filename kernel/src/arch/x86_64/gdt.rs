@@ -1,4 +1,3 @@
-
 // NOVA OS x86-64 Global Descriptor Table.
 
 use core::mem::size_of;

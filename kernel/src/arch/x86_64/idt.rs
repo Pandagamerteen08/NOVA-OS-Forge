@@ -1,10 +1,10 @@
-//! NOVA OS x86-64 Interrupt Descriptor Table.
+// NOVA OS x86-64 Interrupt Descriptor Table.
 
+use core::arch::asm;
 use core::mem::size_of;
 use core::ptr::addr_of_mut;
 
-use super::gdt::KERNEL_CODE_SELECTOR;
-
+use super::gdt::{KERNEL_CODE_SELECTOR, LIMINE_CODE_SELECTOR};
 use super::tss::{DOUBLE_FAULT_IST_INDEX, MACHINE_CHECK_IST_INDEX, NMI_IST_INDEX};
 
 /// Number of entries in the x86-64 IDT.
@@ -43,11 +43,16 @@ impl IdtEntry {
         }
     }
 
-    /// Creates a present 64-bit interrupt gate.
+    /// Creates a present 64-bit interrupt gate using the NOVA code selector.
     pub const fn new(handler: u64, ist_index: u8) -> Self {
+        Self::new_with_selector(handler, KERNEL_CODE_SELECTOR, ist_index)
+    }
+
+    /// Creates a present 64-bit interrupt gate using a specified code selector.
+    const fn new_with_selector(handler: u64, selector: u16, ist_index: u8) -> Self {
         Self {
             offset_low: handler as u16,
-            selector: KERNEL_CODE_SELECTOR,
+            selector,
             ist: ist_index & 0x07,
             attributes: INTERRUPT_GATE_ATTRIBUTES,
             offset_middle: (handler >> 16) as u16,
@@ -80,8 +85,31 @@ pub static mut IDT: [IdtEntry; IDT_ENTRY_COUNT] = [IdtEntry::missing(); IDT_ENTR
 /// Permanent IDTR descriptor.
 static mut IDTR: IdtPointer = IdtPointer::empty();
 
+/// Temporary IDT used while transitioning away from Limine's GDT.
+static mut TRANSITION_IDT: [IdtEntry; IDT_ENTRY_COUNT] = [IdtEntry::missing(); IDT_ENTRY_COUNT];
+
+/// IDTR descriptor for the temporary transition IDT.
+static mut TRANSITION_IDTR: IdtPointer = IdtPointer::empty();
+
 const _: () = assert!(size_of::<IdtEntry>() == 16);
 const _: () = assert!(size_of::<IdtPointer>() == 10);
+
+// ============================================================
+// TRANSITION EXCEPTION HANDLER
+// ============================================================
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_transition_exception
+    nova_transition_exception:
+        cli
+    1:
+        hlt
+        jmp 1b
+"#
+);
 
 // ============================================================
 // EXCEPTION ENTRY ASSEMBLY
@@ -324,6 +352,8 @@ core::arch::global_asm!(
 // ============================================================
 
 unsafe extern "C" {
+    fn nova_transition_exception();
+
     fn nova_exception_0();
     fn nova_exception_1();
     fn nova_exception_2();
@@ -413,17 +443,12 @@ fn exception_handler_address(vector: usize) -> u64 {
 /// another execution context accesses or modifies the IDT.
 pub unsafe fn initialize() {
     unsafe {
-        // Obtain a pointer to the permanent IDT array.
         let idt_ptr = addr_of_mut!(IDT);
-
-        // Convert the array pointer into a pointer to individual entries.
         let entries = idt_ptr.cast::<IdtEntry>();
 
-        // Install a gate for each CPU exception vector.
         for vector in 0..EXCEPTION_COUNT {
             let handler = exception_handler_address(vector);
 
-            // Assign dedicated stacks to critical exceptions.
             let ist_index = match vector {
                 2 => NMI_IST_INDEX,
                 8 => DOUBLE_FAULT_IST_INDEX,
@@ -434,11 +459,84 @@ pub unsafe fn initialize() {
             entries.add(vector).write(IdtEntry::new(handler, ist_index));
         }
 
-        // Prepare the IDTR descriptor.
         addr_of_mut!(IDTR).write(IdtPointer {
             limit: (size_of::<[IdtEntry; IDT_ENTRY_COUNT]>() - 1) as u16,
             base: idt_ptr as u64,
         });
+    }
+}
+
+// ============================================================
+// IDT ACTIVATION
+// ============================================================
+
+/// Installs a temporary IDT while Limine's GDT is still active.
+///
+/// Every vector points to a minimal emergency handler using Limine's
+/// existing code selector. This protects the GDT transition from an
+/// unexpected exception before the permanent NOVA IDT is installed.
+///
+/// # Safety
+///
+/// - Must run before the NOVA GDT is loaded.
+/// - Limine's code selector must still be valid.
+/// - Interrupts must remain disabled.
+pub unsafe fn activate_transition() {
+    unsafe {
+        asm!("cli", options(nomem, nostack));
+
+        let handler = nova_transition_exception as *const () as usize as u64;
+        let idt_ptr = addr_of_mut!(TRANSITION_IDT);
+        let entries = idt_ptr.cast::<IdtEntry>();
+
+        for vector in 0..IDT_ENTRY_COUNT {
+            entries.add(vector).write(IdtEntry::new_with_selector(
+                handler,
+                LIMINE_CODE_SELECTOR,
+                0,
+            ));
+        }
+
+        addr_of_mut!(TRANSITION_IDTR).write(IdtPointer {
+            limit: (size_of::<[IdtEntry; IDT_ENTRY_COUNT]>() - 1) as u16,
+            base: idt_ptr as u64,
+        });
+
+        let idtr_ptr = addr_of_mut!(TRANSITION_IDTR);
+
+        asm!(
+            "lidt [{}]",
+            in(reg) idtr_ptr,
+            options(nostack, preserves_flags)
+        );
+    }
+}
+
+/// Installs the permanent NOVA IDT.
+///
+/// This must be called after the NOVA GDT is active and the TSS has
+/// been loaded. The permanent IDT uses the NOVA kernel code selector
+/// and the configured IST stacks.
+///
+/// Interrupts remain disabled.
+///
+/// # Safety
+///
+/// - The permanent IDT must have been initialized.
+/// - The NOVA GDT must be active.
+/// - The TSS must have been loaded with LTR.
+/// - Interrupts must remain disabled.
+pub unsafe fn activate() {
+    unsafe {
+        asm!("cli", options(nomem, nostack));
+
+        let idtr_ptr = addr_of_mut!(IDTR);
+
+        asm!(
+            "lidt [{}]",
+            in(reg) idtr_ptr,
+            options(nostack, preserves_flags)
+        );
     }
 }
 
