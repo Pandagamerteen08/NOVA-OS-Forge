@@ -1,6 +1,8 @@
-//! NOVA OS x86-64 Global Descriptor Table.
 
-use core::ptr::{addr_of_mut, copy_nonoverlapping, write_unaligned};
+// NOVA OS x86-64 Global Descriptor Table.
+
+use core::mem::size_of;
+use core::ptr::{addr_of, addr_of_mut, copy_nonoverlapping, write_unaligned};
 
 use super::tss::{
     self, DOUBLE_FAULT_IST_INDEX, KERNEL_STACK_SIZE, MACHINE_CHECK_IST_INDEX, NMI_IST_INDEX,
@@ -9,8 +11,10 @@ use super::tss::{
 
 /// Number of 64-bit entries in the NOVA GDT.
 ///
-/// The TSS descriptor occupies two consecutive entries.
-pub const GDT_ENTRY_COUNT: usize = 5;
+/// The TSS descriptor occupies two entries.
+/// Two additional entries preserve Limine's existing selectors
+/// during the descriptor-table transition.
+pub const GDT_ENTRY_COUNT: usize = 7;
 
 /// Kernel code segment selector.
 pub const KERNEL_CODE_SELECTOR: u16 = 0x08;
@@ -20,6 +24,9 @@ pub const KERNEL_DATA_SELECTOR: u16 = 0x10;
 
 /// Task State Segment selector.
 pub const TSS_SELECTOR: u16 = 0x18;
+
+/// Limine's existing x86-64 code selector.
+pub const LIMINE_CODE_SELECTOR: u16 = 0x28;
 
 const NULL_DESCRIPTOR: u64 = 0;
 const KERNEL_CODE_DESCRIPTOR: u64 = 0x00AF_9A00_0000_FFFF;
@@ -53,11 +60,74 @@ pub fn build(tss_base: u64) -> [u64; GDT_ENTRY_COUNT] {
         KERNEL_DATA_DESCRIPTOR,
         tss_low,
         tss_high,
+        KERNEL_CODE_DESCRIPTOR,
+        KERNEL_DATA_DESCRIPTOR,
     ]
+}
+
+/// The descriptor loaded into the GDTR register.
+#[repr(C, packed)]
+#[derive(Clone, Copy)]
+struct GdtPointer {
+    limit: u16,
+    base: u64,
 }
 
 /// Permanently stored NOVA Global Descriptor Table.
 pub static mut KERNEL_GDT: [u64; GDT_ENTRY_COUNT] = [0; GDT_ENTRY_COUNT];
+
+/// Permanent GDTR descriptor.
+static mut GDTR: GdtPointer = GdtPointer { limit: 0, base: 0 };
+
+// ============================================================
+// GDT ACTIVATION ASSEMBLY
+// ============================================================
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_load_gdt
+    nova_load_gdt:
+        // RDI points to the new GDTR descriptor.
+        lgdt [rdi]
+
+        // Reload CS using a far return.
+        push {code_selector}
+        lea rax, [rip + .Lnova_gdt_reloaded]
+        push rax
+        retfq
+
+    .Lnova_gdt_reloaded:
+        // Reload kernel data segments.
+        mov ax, {data_selector}
+        mov ds, ax
+        mov es, ax
+        mov ss, ax
+
+        // Clear the FS and GS selectors.
+        xor eax, eax
+        mov fs, ax
+        mov gs, ax
+
+        // Activate the Task State Segment.
+        mov ax, {tss_selector}
+        ltr ax
+
+        ret
+    "#,
+    code_selector = const KERNEL_CODE_SELECTOR,
+    data_selector = const KERNEL_DATA_SELECTOR,
+    tss_selector = const TSS_SELECTOR,
+);
+
+unsafe extern "C" {
+    fn nova_load_gdt(gdt_pointer: *const GdtPointer);
+}
+
+// ============================================================
+// GDT AND TSS INITIALIZATION
+// ============================================================
 
 /// Prepares the NOVA GDT and TSS in permanent kernel memory.
 ///
@@ -67,10 +137,9 @@ pub static mut KERNEL_GDT: [u64; GDT_ENTRY_COUNT] = [0; GDT_ENTRY_COUNT];
 /// - IST 2: Double Fault stack.
 /// - IST 3: Machine Check stack.
 ///
-/// Constructs the TSS descriptor inside the GDT.
+/// Constructs the GDT and GDTR descriptors.
 ///
-/// This function does not load the GDT into the CPU or activate
-/// the TSS.
+/// This function does not activate the GDT or TSS.
 ///
 /// # Safety
 ///
@@ -129,5 +198,31 @@ pub unsafe fn initialize() {
             addr_of_mut!(KERNEL_GDT).cast::<u64>(),
             GDT_ENTRY_COUNT,
         );
+
+        // Prepare the GDTR descriptor.
+        addr_of_mut!(GDTR).write(GdtPointer {
+            limit: (size_of::<[u64; GDT_ENTRY_COUNT]>() - 1) as u16,
+            base: addr_of!(KERNEL_GDT) as u64,
+        });
+    }
+}
+
+/// Loads the NOVA GDT, reloads the segment registers and activates the TSS.
+///
+/// A temporary IDT must already be installed before calling this function.
+///
+/// # Safety
+///
+/// - GDT and TSS initialization must have completed.
+/// - The temporary IDT must be active.
+/// - Must execute during single-core initialization.
+/// - Interrupts must remain disabled.
+pub unsafe fn activate() {
+    unsafe {
+        // Ensure maskable interrupts remain disabled during activation.
+        core::arch::asm!("cli", options(nomem, nostack));
+
+        // Load the GDT, reload segment registers and execute LTR.
+        nova_load_gdt(addr_of!(GDTR));
     }
 }
