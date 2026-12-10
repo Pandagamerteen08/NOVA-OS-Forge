@@ -15,7 +15,8 @@ This repository contains project scaffolding, architectural planning, and a
 first bootable kernel baseline. `scripts/Build-NOVA.ps1` produces a validated
 UEFI ISO candidate. `scripts/Test-NOVA.ps1` boots that image in QEMU with OVMF
 firmware. The kernel initializes COM1 serial output, prints a banner, requests
-and validates the Limine memory map and HHDM, reports their values, renders
+and validates the Limine memory map and the Higher Half Direct Map (HHDM)
+offset, reports their values, renders
 the boot screen, and halts.
 
 Memory discovery is implemented. A frame allocator, paging, MMIO mapping,
@@ -28,7 +29,8 @@ working code.
 
 The first engineering milestone, a minimal x86-64 kernel booted through UEFI
 using Limine and tested in QEMU, is complete. The current milestone, K1
-(Limine memory map and HHDM discovery), is also complete and verified in QEMU.
+(Limine memory map and Higher Half Direct Map discovery), is also complete and
+verified in QEMU.
 The next milestone is K2 (owned CPU state and exception handling).
 
 ## Project documents

@@ -316,7 +316,10 @@ Source: <https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html>
 "If no framebuffer is available, no response will be provided." The response
 carries `address`, `width`, `height`, `pitch`, `bpp`, `memory_model`, the RGB
 mask sizes and shifts, `edid`, `mode_count`, `modes` and `upright_rotation`.
-All non-null pointers already have the higher-half direct map offset applied.
+All non-null pointers already point into the Higher Half Direct Map (HHDM);
+Limine has applied the HHDM offset to them. The HHDM is a virtual mapping that
+the bootloader sets up. Its coverage depends on the reported response, and it
+is not a guarantee that every physical page is mapped or safe to access.
 Source: <https://github.com/Limine-Bootloader/limine-protocol/blob/trunk/PROTOCOL.md>
 
 **Verified.** The older path

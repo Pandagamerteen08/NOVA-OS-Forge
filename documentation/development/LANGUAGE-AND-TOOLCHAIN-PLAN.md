@@ -166,7 +166,7 @@ These are the blockers. Each one is verified, not assumed.
 | No GDT or IDT | absent | `grep gdt/idt/lgdt/lidt` finds nothing |
 | No interrupt handling | absent | interrupts are never enabled; the kernel ends in `cli; hlt` |
 | No page-table code | absent | paging is set by Limine, not by NOVA |
-| Memory map and HHDM | validated, not used for allocation | K1 validates and reports both; the allocator is K3 |
+| Memory map and Higher Half Direct Map (HHDM) | validated, not used for allocation | K1 validates and reports both; the allocator is K3 |
 | No user mode | absent | no `iretq`, no ring 3, no syscall entry |
 | No ELF loader | absent | no loader, no user ABI |
 | No stack unwinding | forbidden | the linker discards `.eh_frame` |

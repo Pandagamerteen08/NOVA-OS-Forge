@@ -65,10 +65,11 @@ criteria.
 Done:
 
 - Limine request region: base revision, bootloader info, framebuffer, memory
-  map and HHDM.
+  map and the Higher Half Direct Map (HHDM) offset.
 - Higher-half linker script with separate request, text, rodata, data and
   stack segments.
-- `_start` writes a serial banner, validates the memory map and HHDM, prints
+- `_start` writes a serial banner, validates the memory map and HHDM offset,
+  prints
   their real values, initializes the framebuffer, renders the boot screen and
   halts.
 - Panic handler writes a serial message and halts.
@@ -116,8 +117,18 @@ Next milestone: **M2**.
 
 ## 4. Memory management
 
-**Status:** Partial. K1 validates and reports the Limine memory map and HHDM.
-No allocator, paging or heap exists.
+**Status:** Partial. K1 validates and reports the Limine memory map and the
+Higher Half Direct Map (HHDM). No allocator, paging or heap exists.
+
+Terminology used in this section:
+
+- A **physical address** identifies a location in RAM.
+- A **virtual address** is the address the CPU uses after paging is enabled.
+- The **HHDM offset** is the value Limine returns in the HHDM response.
+- The **direct-map address** of a physical address is `physical + offset`.
+- The HHDM covers the regions that Limine actually maps. The response proves
+  the offset arithmetic, not that every physical page is present or safe. Check
+  the memory map and the response before any access.
 
 Done (K1, verified in QEMU):
 
@@ -128,7 +139,7 @@ Done (K1, verified in QEMU):
   size overflow, the entry-count limit, entry layout and HHDM alignment.
 - The kernel prints the entry count, usable bytes, usable regions and HHDM
   base on COM1 and keeps booting. QEMU reported 36 entries, 463 MiB usable
-  and HHDM base `0xffff800000000000`.
+  and HHDM offset `0xffff800000000000`.
 
 Not done: physical frame allocator, virtual address space, page-table
 management, kernel heap, MMIO mapping, guard pages, copy-on-write, swapping.
@@ -525,7 +536,7 @@ Status is per device class. "Detected" never means "supported".
 | UEFI firmware | Verified in QEMU (OVMF) | - | Keep OVMF as the test firmware |
 | Limine boot | Verified in QEMU | - | Keep as the only boot path |
 | Serial (COM1) | Verified in QEMU | - | Keep as the diagnostic path |
-| Kernel memory map and HHDM | Verified in QEMU (K1) | - | Use it as the source for K3 |
+| Kernel memory map and HHDM offset | Verified in QEMU (K1) | - | Use it as the source for K3 |
 | Framebuffer output | Verified in QEMU | - | Keep as the fallback display |
 | CPU identification | Not implemented | M2 | CPUID report on COM1 |
 | PCI/PCIe bus | Not implemented | M5 | Enumerate QEMU devices |
@@ -623,7 +634,7 @@ These are recorded as open. None is decided here.
 | 2026-12-10 | Added section 28 and the language plan. No kernel or build change. |
 | 2026-12-10 | Section 28 corrected after owner review: L0 to L7 reclassified, C no longer described as the driver foundation, file-format plan added as section 28.1. No code change. |
 | 2026-12-10 | **V0 complete.** Root cause of the intermittent graphics failure: a test dropped its framebuffer vector while the display still wrote through the raw pointer, corrupting the test heap. Fixed in `crates/graphics/src/tests.rs`; 400 consecutive runs clean. Clippy and an ISO/QEMU boot job added to CI. |
-| 2026-12-10 | **K1 complete.** Limine memory map and HHDM requests, protocol types, validation in `nova-memory`, kernel reporting, 31 tests, and QEMU markers. Boot shows 36 entries, 463 MiB usable, HHDM base `0xffff800000000000`; graphics unchanged. |
+| 2026-12-10 | **K1 complete.** Limine memory map and HHDM requests, protocol types, validation in `nova-memory`, kernel reporting, 31 tests, and QEMU markers. Boot shows 36 entries, 463 MiB usable, HHDM offset `0xffff800000000000`; graphics unchanged. |
 
 ---
 

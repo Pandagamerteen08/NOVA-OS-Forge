@@ -8,7 +8,8 @@
 - Initial CPU target: x86-64.
 - Bootloader integration: Limine 12 UEFI payload staged from `tools/limine/`.
 - Bootable kernel: minimal baseline. The kernel sets up COM1 serial output,
-  validates the Limine memory map and HHDM, renders the NOVA boot screen
+  validates the Limine memory map and the Higher Half Direct Map (HHDM)
+  offset, renders the NOVA boot screen
   through the graphics crate, and halts. It boots from a validated UEFI ISO
   candidate in QEMU with OVMF firmware.
 - Graphics: `crates/graphics` draws into the Limine framebuffer with validated
@@ -18,8 +19,11 @@
   on COM1. Software rendering only; no GPU backend or display driver.
 - Memory discovery (K1): the Limine memory map and HHDM are requested,
   validated and reported on COM1. QEMU reported 36 entries, 463 MiB usable
-  and HHDM base `0xffff800000000000`. No allocator, paging, MMIO mapping or
-  kernel heap exists yet.
+  and HHDM offset `0xffff800000000000`. The HHDM is a virtual mapping that
+  Limine sets up; its response gives an offset, so `virtual = physical +
+  offset`. Only the regions Limine maps are covered, and K1 does not assume
+  that all physical memory is accessible. No allocator, paging, MMIO mapping
+  or kernel heap exists yet.
 - Interrupts and CPU state: not implemented.
 - Physical hardware support: not implemented.
 - Desktop environment: planned.
