@@ -104,19 +104,19 @@ Processes, user mode, syscalls, scheduling, permissions, application loading and
 
 ## 10. System phases
 
-| Phase | Scope | Direction |
-| --- | --- | --- |
-| 0 | Workspace and development foundation | Baseline complete |
-| 1 | First boot and framebuffer | Baseline complete |
-| 2 | CPU foundations, memory management, exceptions and interrupts | Current engineering focus |
-| 3 | ACPI, PCI, device resources and drivers | Planned |
-| 4 | Storage and core services | Planned |
-| 5 | Display abstraction, compositor and GPU | Framebuffer only today |
-| 6 | Desktop environment | Planned |
-| 7 | Applications and SDK | Planned |
-| 8 | Installer, updates and recovery | Planned |
-| 9 | Additional architectures | Deferred |
-| 10 | Foreign application compatibility | Deferred |
+| Phase | Scope                                                         | Direction                 |
+| ----- | ------------------------------------------------------------- | ------------------------- |
+| 0     | Workspace and development foundation                          | Baseline complete         |
+| 1     | First boot and framebuffer                                    | Baseline complete         |
+| 2     | CPU foundations, memory management, exceptions and interrupts | Current engineering focus |
+| 3     | ACPI, PCI, device resources and drivers                       | Planned                   |
+| 4     | Storage and core services                                     | Planned                   |
+| 5     | Display abstraction, compositor and GPU                       | Framebuffer only today    |
+| 6     | Desktop environment                                           | Planned                   |
+| 7     | Applications and SDK                                          | Planned                   |
+| 8     | Installer, updates and recovery                               | Planned                   |
+| 9     | Additional architectures                                      | Deferred                  |
+| 10    | Foreign application compatibility                             | Deferred                  |
 
 ## 11. Engineering and verification rules
 
