@@ -1,16 +1,68 @@
+# NOVA OS file attributes.
+# Language names come from GitHub Linguist lib/linguist/languages.yml.
+# Programming and markup languages count by default. Data and prose languages
+# count only with linguist-detectable=true, so TXT, MD and CFG set it here.
+
+# Normalize text files; Git stores LF in the index unless stated otherwise.
 * text=auto
-*.rs text eol=lf
-*.toml text eol=lf
-*.md text eol=lf
-*.yml text eol=lf
-*.yaml text eol=lf
-*.json text eol=lf
-*.ps1 text eol=crlf
-*.bat text eol=crlf
-*.asm text eol=lf
-*.S text eol=lf
-*.s text eol=lf
+
+# Rust, build and configuration files
+*.rs text eol=lf linguist-language=Rust
+*.toml text eol=lf linguist-language=TOML
+Cargo.lock text eol=lf linguist-language=TOML
+*.json text eol=lf linguist-language=JSON
+*.yml text eol=lf linguist-language=YAML
+*.yaml text eol=lf linguist-language=YAML
+*.md text eol=lf linguist-language=Markdown linguist-detectable=true linguist-documentation=false
+*.txt text eol=lf linguist-language=Text linguist-detectable=true linguist-documentation=false
+*.cfg text eol=lf linguist-language=INI linguist-detectable=true
+*.conf text eol=lf linguist-language=INI
+*.ini text eol=lf linguist-language=INI
+
+# Linker and kernel build inputs
+*.ld text eol=lf linguist-language=Linker-Script linguist-detectable=true
+*.lds text eol=lf linguist-language=Linker-Script
+Makefile text eol=lf linguist-language=Makefile
+makefile text eol=lf linguist-language=Makefile
+GNUmakefile text eol=lf linguist-language=Makefile
+*.mk text eol=lf linguist-language=Makefile
+*.mak text eol=lf linguist-language=Makefile
+
+# C and C++ interop and third-party source
+*.c text eol=lf linguist-language=C
+*.h text eol=lf linguist-language=C
+*.cc text eol=lf linguist-language=C++
+*.cpp text eol=lf linguist-language=C++
+*.cxx text eol=lf linguist-language=C++
+*.hpp text eol=lf linguist-language=C++
+*.hxx text eol=lf linguist-language=C++
+*.hh text eol=lf linguist-language=C++
+
+# Assembly
+*.asm text eol=lf linguist-language=Assembly
+*.S text eol=lf linguist-language=Assembly
+*.s text eol=lf linguist-language=Assembly
+
+# Host scripts
+*.ps1 text eol=crlf linguist-language=PowerShell
+*.psm1 text eol=crlf linguist-language=PowerShell
+*.psd1 text eol=crlf linguist-language=PowerShell
+*.bat text eol=crlf linguist-language=Batchfile
+*.cmd text eol=crlf linguist-language=Batchfile
+*.sh text eol=lf linguist-language=Shell
+
+# Git metadata
+.gitattributes text eol=lf linguist-language=Git-Attributes
+.gitignore text eol=lf linguist-language=Ignore-List
+LICENSE text eol=lf linguist-language=Text
+
+# Tracked binaries: no diff, merge or line-ending conversion.
 *.bin binary
 *.img binary
 *.iso binary
 *.elf binary
+*.efi binary
+*.EFI binary
+*.fd binary
+*.sys binary
+*.exe binary

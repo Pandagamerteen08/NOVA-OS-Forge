@@ -19,6 +19,7 @@ use nova_graphics::{CHARACTER_ADVANCE, Color, Display, GLYPH_HEIGHT, GraphicsErr
 use nova_kernel::{KERNEL_ARCHITECTURE, KERNEL_NAME, KERNEL_STAGE, KERNEL_VERSION};
 use nova_memory::{inspect_limine_hhdm, inspect_limine_memory_map};
 
+mod arch;
 mod serial;
 
 // ============================================================
@@ -286,6 +287,22 @@ pub extern "C" fn _start() -> ! {
         serial::write_line("[BOOT] Bootloader: Limine");
         serial::write_line("[BOOT] Serial interface: COM1");
         serial::write_line("[BOOT] Kernel initialization started.");
+
+        // Prepare the NOVA GDT and TSS.
+        arch::x86_64::gdt::initialize();
+
+        serial::write_line("[CPU] GDT structures initialized.");
+        serial::write_line("[CPU] TSS initialized.");
+        serial::write_line("[CPU] Kernel privilege-transition stack configured.");
+
+        // Prepare the NOVA Interrupt Descriptor Table.
+        arch::x86_64::idt::initialize();
+
+        serial::write_line("[CPU] IDT initialized.");
+        serial::write_line("[CPU] 32 exception gates configured.");
+        serial::write_line("[CPU] GDT and IDT prepared in memory.");
+        serial::write_line("[CPU] Descriptor table activation deferred.");
+
         serial::write_line("[GRAPHICS] Requesting framebuffer.");
     }
 

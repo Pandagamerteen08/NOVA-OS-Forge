@@ -1,144 +1,88 @@
 # NOVA OS Project Status
 
-## Current repository state
+**Status date:** 2026-12-10  
+**Repository baseline reviewed:** `main` at `2ed95d334029399a99fe3444ca0e8d7537908a3e`  
+**Important:** This status describes the GitHub baseline plus the separately identified local K2 work. Local, uncommitted work is not represented as merged or verified.
 
-- Project scaffolding: generated.
-- Rust workspace: builds and is checked for the Windows host and the
-  freestanding `x86_64-unknown-none` target.
-- Initial CPU target: x86-64.
-- Bootloader integration: Limine 12 UEFI payload staged from `tools/limine/`.
-- Bootable kernel: minimal baseline. The kernel sets up COM1 serial output,
-  validates the Limine memory map and the Higher Half Direct Map (HHDM)
-  offset, renders the NOVA boot screen
-  through the graphics crate, and halts. It boots from a validated UEFI ISO
-  candidate in QEMU with OVMF firmware.
-- Graphics: `crates/graphics` draws into the Limine framebuffer with validated
-  initialization, pixel, rectangle, line, circle, character and 5x7 text
-  primitives, checked offset arithmetic, and centred text support. The kernel
-  consumes the crate for the boot screen and reports the framebuffer geometry
-  on COM1. Software rendering only; no GPU backend or display driver.
-- Memory discovery (K1): the Limine memory map and HHDM are requested,
-  validated and reported on COM1. QEMU reported 36 entries, 463 MiB usable
-  and HHDM offset `0xffff800000000000`. The HHDM is a virtual mapping that
-  Limine sets up; its response gives an offset, so `virtual = physical +
-  offset`. Only the regions Limine maps are covered, and K1 does not assume
-  that all physical memory is accessible. No allocator, paging, MMIO mapping
-  or kernel heap exists yet.
-- Interrupts and CPU state: not implemented.
-- Physical hardware support: not implemented.
-- Desktop environment: planned.
-- Installer: planned.
-- Recovery environment: planned.
-- Additional CPU architecture ports: planned.
+## Current project state
+
+NOVA OS is an independent operating-system research and development project. It is not yet a usable general-purpose operating system.
+
+| Area | Status | Evidence / qualification |
+|---|---|---|
+| x86-64 UEFI boot | Verified baseline | Limine boot path and QEMU/OVMF workflow are present in the repository. |
+| Serial diagnostics | Verified baseline | Kernel initializes COM1 and emits boot diagnostics. |
+| Framebuffer boot display | Verified baseline | Kernel renders through the Limine-provided framebuffer and `nova-graphics`. |
+| Memory discovery (K1) | Verified baseline | Limine memory-map and HHDM responses are validated and reported. This is discovery, not memory management. |
+| GDT/TSS/IDT and exception foundation (K2) | In progress locally; not verified on `main` | GDT, TSS, IDT and exception-entry work has been developed in the local working tree. Activation, exception tests, full validation and merge are not confirmed here. |
+| Physical memory allocator | Not implemented | No frame allocator. |
+| Virtual memory and page-table manager | Not implemented | Limine-provided mappings are still relied upon. |
+| Kernel heap | Not implemented | No general kernel allocator. |
+| IRQ controllers and timer | Not implemented | No operational interrupt-controller or timer subsystem. |
+| PCI/ACPI discovery | Not implemented | No native device inventory yet. |
+| Driver framework | Scaffold | Workspace crates exist, but this is not a functioning driver model. |
+| GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
+| Storage/filesystems | Scaffold / planned | No working native storage stack or filesystem. |
+| Scheduler, processes and user mode | Not implemented | No user-space execution model. |
+| Desktop environment | Planned | No compositor, window manager or desktop shell. |
+| Physical hardware compatibility | Not verified | QEMU validation does not establish laptop hardware support. |
 
 ## Workspace maturity
 
-The workspace has 16 members. Only four contain working code:
+The repository contains a Rust workspace with 16 members. The kernel, boot-protocol, graphics and memory crates contain working code. The other subsystem crates are compile-only scaffolds unless their individual implementation and tests establish otherwise.
 
-| Crate                                                                                                                                                                                             | State                                                                                         |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `nova-kernel`                                                                                                                                                                                     | Real. Boots, reports the memory map and HHDM, draws the boot screen, reports geometry, halts. |
-| `nova-boot-protocol`                                                                                                                                                                              | Real. Limine base, framebuffer, memory map and HHDM request types.                            |
-| `nova-graphics`                                                                                                                                                                                   | Real. Framebuffer validation, primitives, 5x7 text, 106 tests.                                |
-| `nova-memory`                                                                                                                                                                                     | Real. Memory map and HHDM validation and reporting data, 31 tests.                            |
-| `nova-audio`, `nova-device-manager`, `nova-drivers`, `nova-filesystem`, `nova-hal`, `nova-input`, `nova-logging`, `nova-networking`, `nova-process`, `nova-security`, `nova-storage`, `nova-time` | Compile-only scaffolds. Each exports one `MODULE_NAME` constant.                              |
+A workspace member or directory is not evidence that a subsystem is implemented.
 
-A crate being a workspace member does not mean the subsystem exists.
+## Current verified baseline
 
-## Build pipeline
+The repository's recorded baseline reports:
 
-| Script                          | Purpose                                               |
-| ------------------------------- | ----------------------------------------------------- |
-| `scripts/Check-Environment.ps1` | Check host tools, firmware payloads and source files  |
-| `scripts/Check-Workspace.ps1`   | Host and freestanding `cargo check`                   |
-| `scripts/Build-NOVA.ps1`        | Build the kernel and the validated UEFI ISO candidate |
-| `scripts/Test-NOVA.ps1`         | QEMU boot test with OVMF                              |
-| `scripts/Test.ps1`              | Host-side Rust workspace tests                        |
-| `scripts/Format.ps1`            | Rust formatting check (`-Fix` applies changes)        |
-| `scripts/Verify-Project.ps1`    | Repository structure and reference validation         |
-| `scripts/Report-Toolchains.ps1` | Read-only inventory of installed compilers and tools  |
-| `scripts/Clean.ps1`             | Remove disposable build staging only                  |
+- Rust formatting and host/freestanding checks passed.
+- Host and freestanding Clippy checks passed at the recorded baseline.
+- 137 unit tests passed: 106 graphics and 31 memory.
+- The UEFI ISO build passed.
+- The QEMU/OVMF boot test passed.
+- Physical hardware was not tested by NOVA.
 
-Build output goes to `build/`:
+These are historical results recorded in the repository. They must not be presented as fresh verification of later local K2 changes. Run the current verification scripts again after K2 is complete.
 
-- `build/candidate/nova-os-uefi-candidate.iso` and its `.sha256` file.
-- `build/candidate/nova-os-uefi-previous.iso`, the previous candidate.
-- `build/known-good/nova-os-uefi-working.iso`, the known-working baseline.
-- `build/reports/`, build transcripts and QEMU serial logs.
+## Build and verification workflow
 
-`build/` is not tracked by Git. It is local output and must be preserved
-between builds.
+| Script | Purpose |
+|---|---|
+| `scripts/Check-Environment.ps1` | Check host tools, firmware payloads and source files |
+| `scripts/Check-Workspace.ps1` | Host and freestanding Cargo checks |
+| `scripts/Build-NOVA.ps1` | Build kernel and UEFI ISO candidate |
+| `scripts/Test-NOVA.ps1` | Boot candidate in QEMU with OVMF and inspect serial output |
+| `scripts/Test.ps1` | Run workspace tests |
+| `scripts/Format.ps1` | Check formatting; `-Fix` applies formatting |
+| `scripts/Verify-Project.ps1` | Validate repository structure and references |
+| `scripts/Report-Toolchains.ps1` | Read-only toolchain inventory |
 
-## Continuous integration
+Preserve `build/` outputs between builds. Do not remove known-good images or firmware payloads as part of routine cleanup.
 
-`.github/workflows/rust-check.yml` has two jobs on `windows-latest`:
+## Immediate engineering priorities
 
-- `check`: two `cargo check` runs, a formatting check, two Clippy runs with
-  `-D warnings`, the workspace tests, and `scripts/Verify-Project.ps1`.
-- `boot`: installs xorriso and QEMU, runs `scripts/Build-NOVA.ps1`, then runs
-  `scripts/Test-NOVA.ps1` with OVMF.
+1. Finish K2 CPU descriptor and exception infrastructure in the local working tree.
+2. Validate the GDT/TSS/IDT transition and exception handling in QEMU.
+3. Update the status and roadmap only after the actual test results are known.
+4. Implement physical memory management and page-table ownership.
+5. Add ACPI and PCI discovery.
+6. Establish a native driver/resource framework before attempting GPU initialization.
 
-The last run on `main` at commit `3eeb6a7` passed the previous, smaller
-workflow. The Clippy and boot-job changes have not yet run on GitHub; confirm
-them on the next push.
+## Language policy summary
 
-Known gaps, recorded and not hidden:
+Rust is the current kernel implementation language. x86-64 assembly is used for operations that require architecture-specific entry or processor control. PowerShell remains the host-side build and verification language. C and C++ are optional interoperability choices, not prerequisites. C#, GLSL, Lua, WebAssembly and other languages are future possibilities tied to specific product needs; none is a current kernel dependency.
 
-- The boot job has not been exercised on GitHub yet.
-- Only one host operating system is tested.
-- No dependency or license audit runs.
-- No screenshot comparison in CI.
+See `documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`.
 
-## Current verification
+## Documentation ownership
 
-Results on 2026-12-10, after V0 and K1:
+- `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`: canonical architecture and system direction.
+- `ROADMAP.md`: detailed subsystem status, dependencies, tests and milestones.
+- `PROJECT-STATUS.md`: concise implementation snapshot.
+- `documentation/boot/BOOT-PLAN.md`: boot path and boot-related milestones.
+- `documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`: language roles and toolchain policy.
+- `documentation/development/NOVA-OS-PROJECT-DECISIONS.md`: settled decisions and open questions.
 
-- Formatting, host and freestanding checks, host and freestanding Clippy with
-  `-D warnings`: pass.
-- Unit tests: 137 pass (106 graphics, 31 memory).
-- Graphics stress: 400 consecutive runs, zero failures, after fixing a
-  use-after-free in the test harness (the framebuffer vector was dropped while
-  the display still wrote through its raw pointer).
-- ISO build: pass. Candidate SHA-256
-  `1ab1684335203d3dc5c716000622448e232e19941c8957a5078b25a2a8f17436`.
-- QEMU boot: pass. Memory map and validation markers present; 1024x768,
-  pitch 4096, 32 bpp; the NOVA boot screen rendered.
-- Physical hardware: not tested by NOVA.
-
-## Documentation
-
-The canonical documents are:
-
-- [`documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`](documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md):
-  architecture, operating model, roadmap, phase status.
-- [`documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md`](documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md):
-  repository rules, protected paths, required checks.
-- [`documentation/development/NOVA-OS-PROJECT-DECISIONS.md`](documentation/development/NOVA-OS-PROJECT-DECISIONS.md):
-  decision record and open questions.
-- [`documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`](documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md):
-  language inventory, toolchain state and staged language plan.
-- [`documentation/applications/FILE-FORMAT-COMPATIBILITY-PLAN.md`](documentation/applications/FILE-FORMAT-COMPATIBILITY-PLAN.md):
-  file-format capability levels, format families and the modular format
-  service proposal.
-- [`documentation/formats/NOVA-OS-FILE-FORMAT-CATALOG.md`](documentation/formats/NOVA-OS-FILE-FORMAT-CATALOG.md):
-  native and established file-format inventory, handling classes and
-  verification gaps.
-- [`documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md`](documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md):
-  driver feasibility research with primary sources.
-- [`ROADMAP.md`](ROADMAP.md): per-subsystem status, dependencies, risks,
-  required tests and the next milestone.
-- [`documentation/audit/REPOSITORY-AUDIT-2026-12-10.md`](documentation/audit/REPOSITORY-AUDIT-2026-12-10.md):
-  repository audit and documentation reconciliation record.
-- [`documentation/audit/SUBSYSTEM-AUDIT-2026-12-10.md`](documentation/audit/SUBSYSTEM-AUDIT-2026-12-10.md):
-  verified subsystem state, graphics detail and verification results.
-- [`documentation/audit/LANGUAGE-AND-LICENSING-REPORT-2026-12-10.md`](documentation/audit/LANGUAGE-AND-LICENSING-REPORT-2026-12-10.md):
-  language strategy, GitHub statistics and licence audit.
-- [`third-party/INVENTORY.md`](third-party/INVENTORY.md): third-party
-  components, versions, and licenses.
-
-## Important
-
-Generated folders and documentation are organizational scaffolding. They do
-not represent completed implementations or compatibility guarantees.
-
-Update this document as real milestones are completed and tested.
+Update implementation claims only from code and test evidence. Do not describe local uncommitted work as merged, verified or released.

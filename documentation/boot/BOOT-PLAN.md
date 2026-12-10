@@ -1,61 +1,93 @@
 # NOVA OS Boot Plan
 
-## Initial boot path
+## 1. Current boot configuration
 
-- CPU target: x86-64.
+- CPU architecture: x86-64.
 - Firmware: UEFI.
 - Bootloader: Limine.
 - Virtual machine: QEMU.
 - Virtual firmware: OVMF.
-- Kernel language: Rust, `no_std` where appropriate.
+- Kernel: Rust `no_std` where appropriate.
+- Low-level CPU operations: x86-64 assembly where required.
+- Serial diagnostics: COM1.
+- Initial display: Limine-provided framebuffer.
 
-The required OVMF and Limine payloads are tracked project inputs, not
-ignored files. `.gitignore` deliberately does not exclude `*.efi`, `*.fd` or
-`*.bin`, and `scripts/Verify-Project.ps1` fails if those rules appear. A fresh
-clone can build and boot-test the ISO without extra downloads.
+The tracked Limine and OVMF payloads are project inputs. Consult `../../tools/README.md` for versions, inventory and upstream notices. Do not remove, replace or modify protected third-party payloads without approval.
 
-See [`../../tools/README.md`](../../tools/README.md) for the payload inventory,
-versions and upstream sources.
+## 2. Current verified boot path
 
-The bootloader is used initially to avoid making custom bootloader development
-a prerequisite for kernel experimentation.
+The repository baseline:
+1. Boots through UEFI and Limine.
+2. Enters the kernel at `_start`.
+3. Initializes COM1 serial output and prints boot diagnostics.
+4. Requests and validates Limine boot information, framebuffer, memory map and HHDM information.
+5. Reports memory discovery results.
+6. Initializes the framebuffer display through `nova-graphics`.
+7. Renders the NOVA boot screen and halts.
 
-## Milestones
+The baseline QEMU/OVMF workflow has been recorded as passing. Re-run the current scripts when validating later local changes.
 
-1. Build a minimal kernel artifact.
-2. Create a bootable image using documented tooling.
-3. Boot the image in QEMU with UEFI firmware.
-4. Confirm kernel entry and serial/debug output.
-5. Initialize and report the CPU and firmware-provided platform state.
-6. Read and validate the bootloader memory map.
-7. Initialize early physical and virtual memory management.
-8. Add exception and interrupt handling.
-9. Add timer support and basic input devices.
-10. Enumerate virtual PCI devices and establish driver interfaces.
-11. Add a minimal process, thread, and scheduler foundation after address-space
-    and interrupt foundations are stable.
+## 3. CPU-state ownership work
 
-Milestones 1 to 6 are complete. The remaining milestones are planned; see
-[`../MASTER-ARCHITECTURE-AND-ROADMAP.md`](../MASTER-ARCHITECTURE-AND-ROADMAP.md).
+K2 is the current CPU foundation milestone. GDT, TSS, IDT and exception-entry work has been developed locally, but it must not be marked complete until activation and exception tests pass.
 
-## Display handoff
+Required sequence:
+1. Disable maskable interrupts before descriptor-table changes.
+2. Initialize and validate the TSS and dedicated exception stacks.
+3. Build and validate the GDT, including the 64-bit TSS descriptor.
+4. Build the IDT and exception stubs.
+5. Review the transition from the bootloader's active descriptor state to NOVA's GDT. Do not assume the bootloader's active CS selector without checking the boot contract and current state.
+6. Load the GDT and reload code/data segment state safely.
+7. Load the TSS with `LTR`.
+8. Load the IDT after its selectors and handlers are valid.
+9. Keep maskable interrupts disabled until interrupt controllers and IRQ handlers are ready.
+10. Run controlled exception tests in QEMU and verify serial diagnostics.
 
-The kernel requests the Limine framebuffer and draws through the
-`nova-graphics` crate. The firmware framebuffer stays the display path until a
-native GPU driver exists, and it stays as the fallback afterwards. A failed GPU
-driver must never be the reason a machine has no display output.
+NMI is not blocked by `CLI`. The GDT transition and NMI path must be considered explicitly. Do not activate a partially prepared IDT or enable interrupts merely because the structures compile.
 
-The first boot target is QEMU. Physical validation on the Lenovo LOQ is a
-separate future milestone and must not replace the existing Windows boot path.
+## 4. Boot milestones
 
-## Safety
+| Milestone | Scope | Status |
+|---|---|---|
+| B0 | Build a minimal kernel artifact | Verified baseline |
+| B1 | Produce a UEFI ISO candidate | Verified baseline |
+| B2 | Boot in QEMU with OVMF | Verified baseline |
+| B3 | Confirm kernel entry and serial output | Verified baseline |
+| B4 | Request and validate firmware/bootloader state | Verified baseline |
+| B5 | Validate memory map and HHDM (K1) | Verified baseline |
+| B6 | Prepare NOVA GDT, TSS, IDT and exception entry (K2) | In progress locally |
+| B7 | Activate descriptor tables and validate exceptions | Not yet verified |
+| B8 | Add CPU feature detection | Planned |
+| B9 | Add ACPI, interrupt-controller and timer foundations | Planned |
+| B10 | Add memory manager and device discovery | Planned |
 
-Do not use the host's primary Windows disk as a kernel test target. Use QEMU
-first. Later physical tests must use a dedicated test drive and a verified
-recovery method.
+## 5. Display handoff
 
-## Future ports
+The kernel requests the Limine framebuffer and draws through `nova-graphics`. This remains the initial display path and fallback even after native GPU work begins. A failed GPU initialization must not remove the fallback display path.
 
-Other CPU architectures will need their own boot configuration and firmware
-requirements. The x86-64 Limine workflow must not be assumed to work unchanged
-on every architecture.
+## 6. Validation workflow
+
+Use the repository scripts from the project root:
+
+```powershell
+.\scripts\Check-Environment.ps1
+.\scripts\Check-Workspace.ps1
+cargo fmt --all -- --check
+cargo check -p nova-kernel --target x86_64-unknown-none
+.\scripts\Build-NOVA.ps1
+.\scripts\Test-NOVA.ps1
+```
+
+Run the exact checks required by the current milestone. Do not infer that a successful `cargo check` proves runtime exception handling or safe descriptor-table activation.
+
+## 7. Safety
+
+- Use QEMU before physical hardware.
+- Do not write experimental boot sectors, partition tables or disk images to the host's primary Windows disk.
+- Preserve the known-good ISO and build reports.
+- Physical tests require a dedicated test device and a verified recovery method.
+- Do not change the host Windows boot configuration as part of kernel experimentation.
+
+## 8. Future architecture ports
+
+The x86-64 Limine workflow is not assumed to work unchanged on other architectures. Each future port needs its own boot and firmware plan, CPU initialization, memory management, exception and timer handling, device discovery, tests and recovery procedure.
