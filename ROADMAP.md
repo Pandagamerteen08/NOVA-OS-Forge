@@ -63,6 +63,7 @@ criteria.
 **Status:** Verified for the current boot path.
 
 Done:
+
 - Limine request region: base revision, bootloader info, framebuffer, memory
   map and HHDM.
 - Higher-half linker script with separate request, text, rodata, data and
@@ -74,6 +75,7 @@ Done:
 - Build produces a validated UEFI ISO; the QEMU boot test passes.
 
 Not done:
+
 - No stack setup beyond what Limine provides.
 - No GDT or IDT setup inside the kernel.
 - No ACPI table discovery.
@@ -118,6 +120,7 @@ Next milestone: **M2**.
 No allocator, paging or heap exists.
 
 Done (K1, verified in QEMU):
+
 - Limine memory map and HHDM request and response types in
   `nova-boot-protocol`, matching the Limine protocol layout (24-byte entries).
 - Pure validation in `nova-memory` with 31 tests: null responses, empty maps,
@@ -220,6 +223,7 @@ Next milestone: **M7**.
 exists.
 
 Done:
+
 - Framebuffer validation: dimensions, pitch, 32 bpp, RGB model, masks,
   alignment, size overflow.
 - Checked pixel offsets; every write is bounds-checked.
@@ -231,6 +235,7 @@ Done:
 - 106 unit tests.
 
 Not done:
+
 - Surface abstraction, back buffer, double buffering, damage tracking.
 - Alpha blending, pixel format conversion beyond 32-bit RGB.
 - Multiple framebuffers or displays.
@@ -462,6 +467,7 @@ Next milestone: after M15.
 **Status:** Partial.
 
 Available and run today:
+
 - `cargo fmt --all -- --check` - run, pass.
 - `cargo test --workspace --exclude nova-kernel` - run, pass. 137 tests: 106
   in `nova-graphics`, 31 in `nova-memory`.
@@ -668,6 +674,11 @@ File-format compatibility is planned separately in
 That document defines six capability levels, from recognising a file type (F0)
 to full editing (F5), and a format service so applications do not each write a
 parser.
+
+The format inventory is in
+[`documentation/formats/NOVA-OS-FILE-FORMAT-CATALOG.md`](documentation/formats/NOVA-OS-FILE-FORMAT-CATALOG.md).
+It lists native and established formats, handling classes, collision gaps and
+implementation priorities.
 
 The first format work needs a file system (M7). Only design and test corpora
 can happen before that. The plan stages are FF0 to FF9, and none is approved.

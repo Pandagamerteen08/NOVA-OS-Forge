@@ -47,6 +47,8 @@ The next milestone is K2 (owned CPU state and exception handling).
   language and toolchain inventory, support levels and staged plan.
 - [`documentation/applications/FILE-FORMAT-COMPATIBILITY-PLAN.md`](documentation/applications/FILE-FORMAT-COMPATIBILITY-PLAN.md):
   file-format capability levels and modular compatibility architecture.
+- [`documentation/formats/NOVA-OS-FILE-FORMAT-CATALOG.md`](documentation/formats/NOVA-OS-FILE-FORMAT-CATALOG.md):
+  native and standard file-format catalogue, handling classes and gaps.
 - [`PROJECT-STATUS.md`](PROJECT-STATUS.md): current implemented state.
 - [`third-party/INVENTORY.md`](third-party/INVENTORY.md): third-party
   components and their licenses.
@@ -263,16 +265,16 @@ fresh clone does not contain them. Git does not store empty directories.
 
 The scripts in `scripts/` run on Windows PowerShell 5.1 or later.
 
-| Script                          | Purpose                                                |
-| ------------------------------- | ------------------------------------------------------ |
-| `scripts/Check-Environment.ps1` | Check host tools, firmware payloads and source files   |
-| `scripts/Check-Workspace.ps1`   | Check Windows-compatible crates and the full freestanding workspace |
-| `scripts/Build-NOVA.ps1`        | Build the kernel and the validated UEFI ISO candidate  |
-| `scripts/Test-NOVA.ps1`         | Boot the candidate ISO in QEMU and check serial output |
-| `scripts/Test.ps1`              | Run the host-side Rust workspace tests                 |
-| `scripts/Format.ps1`            | Check formatting; `-Fix` applies formatting            |
-| `scripts/Verify-Project.ps1`    | Validate repository structure and references          |
-| `scripts/Clean.ps1`             | Remove disposable build staging only                  |
+| Script | Purpose |
+| --- | --- |
+| `scripts/Check-Environment.ps1` | Check host tools, firmware payloads and source files |
+| `scripts/Check-Workspace.ps1` | Check Windows-compatible crates and the full freestanding workspace |
+| `scripts/Build-NOVA.ps1` | Build the kernel and the validated UEFI ISO candidate |
+| `scripts/Test-NOVA.ps1` | Boot the candidate ISO in QEMU and check serial output |
+| `scripts/Test.ps1` | Run the host-side Rust workspace tests |
+| `scripts/Format.ps1` | Check formatting; `-Fix` applies formatting |
+| `scripts/Verify-Project.ps1` | Validate repository structure and references |
+| `scripts/Clean.ps1` | Remove disposable build staging only |
 
 Typical sequence:
 

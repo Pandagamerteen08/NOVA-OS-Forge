@@ -6,13 +6,14 @@
 export, preview and edit established file formats, without every application
 carrying its own parsers.
 **Related:** [`../development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`](../development/LANGUAGE-AND-TOOLCHAIN-PLAN.md),
+[`../formats/NOVA-OS-FILE-FORMAT-CATALOG.md`](../formats/NOVA-OS-FILE-FORMAT-CATALOG.md),
 [`APPLICATION-ARCHITECTURE.md`](APPLICATION-ARCHITECTURE.md),
 [`../../ROADMAP.md`](../../ROADMAP.md),
 [`../../third-party/INVENTORY.md`](../../third-party/INVENTORY.md).
 
-> The complete file-format inventory will be supplied separately. The list in
-> section 5 is a starting set taken from the assignment. It is not exhaustive,
-> and it makes no compatibility claim.
+> The complete planning inventory is in
+> [`../formats/NOVA-OS-FILE-FORMAT-CATALOG.md`](../formats/NOVA-OS-FILE-FORMAT-CATALOG.md).
+> Section 5 keeps the difficulty summary for the families in this plan.
 
 ## 1. Purpose
 
@@ -59,6 +60,13 @@ Two rules:
 1. A format is never called "supported" without the level.
 2. Lossy operations must report what is lost. Silent data loss is a defect.
 
+### 3.1 Handling classes
+
+The catalogue uses a second classification that is separate from F0 to F5:
+Native, Compatible, Preserve, Recognise and Unsupported. The level says how far
+support goes. The class says what kind of support it is. A format can be
+recognised at F0 and have no reader. See section 3 of the catalogue.
+
 ## 4. Design rules
 
 1. **One format service, many parsers.** Applications ask a service. The service
@@ -83,7 +91,8 @@ Two rules:
 ## 5. Format families and difficulty
 
 Difficulty is engineering judgement for a first working version, not a promise.
-"Container" means the file is an archive with XML or binary parts inside.
+"Container" means the file is an archive with XML or binary parts inside. The
+full inventory, including formats not covered here, is in the catalogue.
 
 ### 5.1 Documents and text
 
@@ -361,8 +370,8 @@ None of these is approved by this document.
 
 ## 11. Limits of this assessment
 
-- The complete inventory was not available. Section 5 covers the families named
-  in the assignment only.
+- The catalogue is a planning inventory. It has no verified collision check and
+  no parser test.
 - No parser was written or benchmarked.
 - Difficulty ratings are engineering judgement.
 - Nothing here was tested on NOVA OS, because NOVA has no file system yet.
@@ -372,3 +381,4 @@ None of these is approved by this document.
 | Date | Change |
 | --- | --- |
 | 2026-12-10 | Created. Capability levels, format families, modular architecture, staged plan FF0 to FF9, security and licence rules. |
+| 2026-12-10 | Linked the full catalogue and added the handling classes. No code change. |

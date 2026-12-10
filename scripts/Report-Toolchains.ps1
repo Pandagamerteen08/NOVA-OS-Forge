@@ -24,12 +24,12 @@ function Resolve-ToolPath {
     $Command = Get-Command $Name -ErrorAction SilentlyContinue
 
     if ($Command) {
-        return $Command.Source
+        return [pscustomobject]@{ Path = $Command.Source; OnPath = $true }
     }
 
     foreach ($FallbackPath in $FallbackPaths) {
         if (Test-Path -LiteralPath $FallbackPath -PathType Leaf) {
-            return $FallbackPath
+            return [pscustomobject]@{ Path = $FallbackPath; OnPath = $false }
         }
     }
 
@@ -41,7 +41,7 @@ function Resolve-ToolPath {
             Select-Object -First 1
 
         if ($Match) {
-            return $Match.FullName
+            return [pscustomobject]@{ Path = $Match.FullName; OnPath = $false }
         }
     }
 
@@ -83,9 +83,9 @@ function Report-Tool {
         [switch]$Required
     )
 
-    $Path = Resolve-ToolPath -Name $Name -FallbackPaths $FallbackPaths -FallbackGlob $FallbackGlob
+    $Resolved = Resolve-ToolPath -Name $Name -FallbackPaths $FallbackPaths -FallbackGlob $FallbackGlob
 
-    if (-not $Path) {
+    if (-not $Resolved) {
         if ($Required) {
             Write-Host "[FAIL] $Name is missing and is required." -ForegroundColor Red
         }
@@ -97,9 +97,15 @@ function Report-Tool {
         return
     }
 
-    $Version = Get-FirstLine -ToolPath $Path -Arguments $VersionArguments
+    $Version = Get-FirstLine -ToolPath $Resolved.Path -Arguments $VersionArguments
 
-    Write-Host ("[READY] {0,-22} {1}" -f $Name, $Version) -ForegroundColor Green
+    if ($Resolved.OnPath) {
+        Write-Host ("[READY] {0,-22} {1}" -f $Name, $Version) -ForegroundColor Green
+    }
+    else {
+        Write-Host ("[READY] {0,-22} {1} (not on PATH)" -f $Name, $Version) -ForegroundColor Yellow
+    }
+
     $script:Ready++
 }
 
@@ -116,6 +122,10 @@ Write-Host '        NOVA OS TOOLCHAIN REPORT' -ForegroundColor Cyan
 Write-Host '========================================' -ForegroundColor Cyan
 Write-Host "Project: $ProjectRoot"
 Write-Host "Date:    $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+Write-Host ''
+Write-Host '[READY] means the tool exists on this machine.'
+Write-Host 'It does not mean NOVA OS supports the language.'
+Write-Host 'Only a QEMU boot test proves in-kernel code.'
 
 # ============================================================
 # REQUIRED FOR THE NOVA BUILD
@@ -132,7 +142,12 @@ Report-Tool -Name 'qemu-system-x86_64' -VersionArguments @('--version') -Fallbac
     'C:\Program Files\qemu\qemu-system-x86_64w.exe'
 ) -Required
 
-$RustupPath = Resolve-ToolPath -Name 'rustup'
+$RustupResolved = Resolve-ToolPath -Name 'rustup'
+$RustupPath = $null
+
+if ($RustupResolved) {
+    $RustupPath = $RustupResolved.Path
+}
 
 if ($RustupPath) {
     $Targets = @(& $RustupPath target list --installed 2>&1)

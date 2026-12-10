@@ -31,29 +31,29 @@
 
 The workspace has 16 members. Only four contain working code:
 
-| Crate | State |
-| --- | --- |
-| `nova-kernel` | Real. Boots, reports the memory map and HHDM, draws the boot screen, reports geometry, halts. |
-| `nova-boot-protocol` | Real. Limine base, framebuffer, memory map and HHDM request types. |
-| `nova-graphics` | Real. Framebuffer validation, primitives, 5x7 text, 106 tests. |
-| `nova-memory` | Real. Memory map and HHDM validation and reporting data, 31 tests. |
-| `nova-audio`, `nova-device-manager`, `nova-drivers`, `nova-filesystem`, `nova-hal`, `nova-input`, `nova-logging`, `nova-networking`, `nova-process`, `nova-security`, `nova-storage`, `nova-time` | Compile-only scaffolds. Each exports one `MODULE_NAME` constant. |
+| Crate                                                                                                                                                                                             | State                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `nova-kernel`                                                                                                                                                                                     | Real. Boots, reports the memory map and HHDM, draws the boot screen, reports geometry, halts. |
+| `nova-boot-protocol`                                                                                                                                                                              | Real. Limine base, framebuffer, memory map and HHDM request types.                            |
+| `nova-graphics`                                                                                                                                                                                   | Real. Framebuffer validation, primitives, 5x7 text, 106 tests.                                |
+| `nova-memory`                                                                                                                                                                                     | Real. Memory map and HHDM validation and reporting data, 31 tests.                            |
+| `nova-audio`, `nova-device-manager`, `nova-drivers`, `nova-filesystem`, `nova-hal`, `nova-input`, `nova-logging`, `nova-networking`, `nova-process`, `nova-security`, `nova-storage`, `nova-time` | Compile-only scaffolds. Each exports one `MODULE_NAME` constant.                              |
 
 A crate being a workspace member does not mean the subsystem exists.
 
 ## Build pipeline
 
-| Script                        | Purpose                                                |
-| ----------------------------- | ------------------------------------------------------ |
-| `scripts/Check-Environment.ps1` | Check host tools, firmware payloads and source files |
-| `scripts/Check-Workspace.ps1`   | Host and freestanding `cargo check`                  |
+| Script                          | Purpose                                               |
+| ------------------------------- | ----------------------------------------------------- |
+| `scripts/Check-Environment.ps1` | Check host tools, firmware payloads and source files  |
+| `scripts/Check-Workspace.ps1`   | Host and freestanding `cargo check`                   |
 | `scripts/Build-NOVA.ps1`        | Build the kernel and the validated UEFI ISO candidate |
 | `scripts/Test-NOVA.ps1`         | QEMU boot test with OVMF                              |
 | `scripts/Test.ps1`              | Host-side Rust workspace tests                        |
-| `scripts/Format.ps1`            | Rust formatting check (`-Fix` applies changes)         |
-| `scripts/Verify-Project.ps1`    | Repository structure and reference validation          |
-| `scripts/Report-Toolchains.ps1` | Read-only inventory of installed compilers and tools   |
-| `scripts/Clean.ps1`             | Remove disposable build staging only                   |
+| `scripts/Format.ps1`            | Rust formatting check (`-Fix` applies changes)        |
+| `scripts/Verify-Project.ps1`    | Repository structure and reference validation         |
+| `scripts/Report-Toolchains.ps1` | Read-only inventory of installed compilers and tools  |
+| `scripts/Clean.ps1`             | Remove disposable build staging only                  |
 
 Build output goes to `build/`:
 
@@ -116,6 +116,9 @@ The canonical documents are:
 - [`documentation/applications/FILE-FORMAT-COMPATIBILITY-PLAN.md`](documentation/applications/FILE-FORMAT-COMPATIBILITY-PLAN.md):
   file-format capability levels, format families and the modular format
   service proposal.
+- [`documentation/formats/NOVA-OS-FILE-FORMAT-CATALOG.md`](documentation/formats/NOVA-OS-FILE-FORMAT-CATALOG.md):
+  native and established file-format inventory, handling classes and
+  verification gaps.
 - [`documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md`](documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md):
   driver feasibility research with primary sources.
 - [`ROADMAP.md`](ROADMAP.md): per-subsystem status, dependencies, risks,
