@@ -30,7 +30,7 @@ Source: <https://docs.kernel.org/PCI/acpi-info.html>
 is no standard hardware mechanism for enumerating PCI host bridges, so the
 ACPI namespace must describe each host bridge, the method for accessing PCI
 config space below it, the address space windows the host bridge forwards to
-PCI (using _CRS), and the routing of legacy INTx interrupts (using _PRT)."
+PCI (using `_CRS`), and the routing of legacy INTx interrupts (using `_PRT`)."
 Host bridges are `PNP0A03` (PCI) and `PNP0A08` (PCIe).
 Source: <https://docs.kernel.org/PCI/acpi-info.html>
 
@@ -317,9 +317,14 @@ Source: <https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html>
 carries `address`, `width`, `height`, `pitch`, `bpp`, `memory_model`, the RGB
 mask sizes and shifts, `edid`, `mode_count`, `modes` and `upright_rotation`.
 All non-null pointers already point into the Higher Half Direct Map (HHDM);
-Limine has applied the HHDM offset to them. The HHDM is a virtual mapping that
-the bootloader sets up. Its coverage depends on the reported response, and it
-is not a guarantee that every physical page is mapped or safe to access.
+Limine has applied the HHDM offset to them. A framebuffer response's `address`
+is therefore already a virtual address. Do not add the HHDM offset to it a
+second time. Subtracting the offset recovers the physical address only when the
+framebuffer's physical range is covered by the direct map; the framebuffer is
+mapped write-combining and is not ordinary usable RAM. The HHDM is a virtual
+mapping that the bootloader sets up. Its coverage depends on the reported
+response, and it is not a guarantee that every physical page is mapped or safe
+to access.
 Source: <https://github.com/Limine-Bootloader/limine-protocol/blob/trunk/PROTOCOL.md>
 
 **Verified.** The older path
