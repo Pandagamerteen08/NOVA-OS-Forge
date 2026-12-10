@@ -1,7 +1,7 @@
 # NOVA OS Roadmap
 
 **Status:** Permanent development roadmap. Update it as work lands.
-**Last verified against the repository:** 2026-12-10, commit `9e492e6` on
+**Last verified against the repository:** 2026-12-10, commit `7623702` on
 `main`. The code was measured at `aa9147c`; only documentation changed after
 that commit.
 
@@ -598,3 +598,39 @@ These are recorded as open. None is decided here.
 | --- | --- |
 | 2026-12-10 | Created. Records the state at `aa9147c`, the one open test failure, the verification results, the milestone sequence and the open decisions. |
 | 2026-12-10 | Consolidated onto `main` at `9e492e6`. The temporary documentation branch was fast-forwarded; no content changed. |
+| 2026-12-10 | Added section 28 and the language plan. No kernel or build change. |
+
+---
+
+## 28. Language and toolchain support
+
+The detailed plan is
+[`documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`](documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md).
+That file owns the inventory, the four support levels, the per-language
+findings, the security and licence analysis and the acceptance test for the
+first integration.
+
+Current state: Rust is the only language that reaches in-kernel code. The
+repository has no C compiler configured, no external crates, no allocator, no
+syscalls and no user space. PowerShell is host-only.
+
+Four support levels, in order: host tool, freestanding object, in-kernel code,
+NOVA process. No language skips a level.
+
+| ID | Milestone | Entry criteria | Exit criteria |
+| --- | --- | --- | --- |
+| L0 | Repeatable toolchain inventory | none | `scripts/Report-Toolchains.ps1` lists every compiler and interpreter with a version or "missing" |
+| L1 | C function linked into the kernel | L0, M0 | A freestanding C file is called from Rust, prints a serial marker, and the boot test passes |
+| L2 | C++ subset linked into the kernel | L1 | One class with no exceptions, no RTTI and no global constructors, verified by the boot test |
+| L3 | External assembly routine | L1 | One `.S` routine assembled by clang and called from the kernel |
+| L4 | Kernel allocator and `alloc` | M1, M3 | `Box`, `Vec` and `String` work in the kernel |
+| L5 | WebAssembly sandbox | L4, M2 | A bounded module runs with a fuel limit and cannot read outside its memory |
+| L6 | Lua scripting surface | L4, L5 | A script reads configuration through a host ABI |
+| L7 | User-space runtime host | M4, M14 | One interpreted language runs in its own process |
+
+L0 and L1 do not need memory management and can run beside M0. L4 onwards
+depends on work that does not exist yet.
+
+Decisions B-1 to B-9 in the plan need owner approval before their milestone
+starts. The first one is small: choose the C front end, then add one C function
+with no runtime.

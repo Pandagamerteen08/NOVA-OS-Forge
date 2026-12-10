@@ -46,6 +46,7 @@ A crate being a workspace member does not mean the subsystem exists.
 | `scripts/Test.ps1`              | Host-side Rust workspace tests                        |
 | `scripts/Format.ps1`            | Rust formatting check (`-Fix` applies changes)         |
 | `scripts/Verify-Project.ps1`    | Repository structure and reference validation          |
+| `scripts/Report-Toolchains.ps1` | Read-only inventory of installed compilers and tools   |
 | `scripts/Clean.ps1`             | Remove disposable build staging only                   |
 
 Build output goes to `build/`:
@@ -87,6 +88,8 @@ The canonical documents are:
   repository rules, protected paths, required checks.
 - [`documentation/development/NOVA-OS-PROJECT-DECISIONS.md`](documentation/development/NOVA-OS-PROJECT-DECISIONS.md):
   decision record and open questions.
+- [`documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`](documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md):
+  language inventory, toolchain state and staged language plan.
 - [`documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md`](documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md):
   driver feasibility research with primary sources.
 - [`ROADMAP.md`](ROADMAP.md): per-subsystem status, dependencies, risks,

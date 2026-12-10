@@ -38,6 +38,8 @@ using Limine and tested in QEMU. It is complete.
   GPU and driver feasibility research.
 - [`ROADMAP.md`](ROADMAP.md): per-subsystem status, dependencies, risks and
   the next milestone.
+- [`documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`](documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md):
+  language and toolchain inventory, support levels and staged plan.
 - [`PROJECT-STATUS.md`](PROJECT-STATUS.md): current implemented state.
 - [`third-party/INVENTORY.md`](third-party/INVENTORY.md): third-party
   components and their licenses.
