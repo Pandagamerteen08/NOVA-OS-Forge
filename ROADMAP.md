@@ -1,44 +1,45 @@
 # NOVA OS Roadmap
 
-**Status:** Active development roadmap  
-**Last reviewed:** 2026-12-10  
+**Status:** Active development roadmap
+**Last reviewed:** 2026-12-10
 **Repository baseline:** `main` at `2ed95d334029399a99fe3444ca0e8d7537908a3e`
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
 ## Status vocabulary
 
-| Status | Meaning |
-|---|---|
-| Verified | Implemented and confirmed by a recorded test or run |
+| Status                  | Meaning                                                         |
+| ----------------------- | --------------------------------------------------------------- |
+| Verified                | Implemented and confirmed by a recorded test or run             |
 | Implemented, unverified | Code exists, but the required validation has not been confirmed |
-| In progress | Work is actively being developed |
-| Partial | Some of the subsystem works |
-| Scaffold | Structure exists, but functional implementation does not |
-| Planned | Approved direction, no implementation |
-| Deferred | Deliberately postponed |
+| In progress             | Work is actively being developed                                |
+| Partial                 | Some of the subsystem works                                     |
+| Scaffold                | Structure exists, but functional implementation does not        |
+| Planned                 | Approved direction, no implementation                           |
+| Deferred                | Deliberately postponed                                          |
 
 ## Phase overview
 
-| Phase | Scope | Status |
-|---|---|---|
-| 0 | Workspace, scripts, tracked boot inputs | Verified baseline |
-| 1 | Limine, UEFI, QEMU, serial, framebuffer | Verified baseline |
-| 2 | CPU foundations, memory management, exceptions and interrupts | In progress |
-| 3 | ACPI, PCI, device resources and drivers | Planned |
-| 4 | Storage, filesystems and core services | Planned |
-| 5 | Display abstraction, compositor and GPU architecture | Partial: framebuffer only |
-| 6 | Desktop environment | Planned |
-| 7 | Applications, SDK and user-space runtimes | Planned |
-| 8 | Installer, updates and recovery | Planned |
-| 9 | Additional CPU architectures | Deferred |
-| 10 | Foreign application compatibility | Deferred |
+| Phase | Scope                                                         | Status                    |
+| ----- | ------------------------------------------------------------- | ------------------------- |
+| 0     | Workspace, scripts, tracked boot inputs                       | Verified baseline         |
+| 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline         |
+| 2     | CPU foundations, memory management, exceptions and interrupts | In progress               |
+| 3     | ACPI, PCI, device resources and drivers                       | Planned                   |
+| 4     | Storage, filesystems and core services                        | Planned                   |
+| 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only |
+| 6     | Desktop environment                                           | Planned                   |
+| 7     | Applications, SDK and user-space runtimes                     | Planned                   |
+| 8     | Installer, updates and recovery                               | Planned                   |
+| 9     | Additional CPU architectures                                  | Deferred                  |
+| 10    | Foreign application compatibility                             | Deferred                  |
 
 ## 1. Boot and kernel entry
 
 **Status:** Verified baseline.
 
 Implemented in the baseline:
+
 - Limine UEFI boot path.
 - Kernel entry and COM1 serial initialization.
 - Limine framebuffer request and boot-screen rendering.
@@ -47,6 +48,7 @@ Implemented in the baseline:
 - QEMU/OVMF ISO build and boot-test scripts.
 
 Not yet established:
+
 - Complete ownership of descriptor tables and interrupt state.
 - Complete ownership of page tables and memory mappings.
 - A stable interrupt and timer subsystem.
@@ -58,6 +60,7 @@ Not yet established:
 Local development has covered GDT, TSS, IDT and exception-entry structures. The local changes must be reviewed and compiled before any implementation status is upgraded. Descriptor-table activation and controlled exception tests are not confirmed complete.
 
 Required sequence:
+
 1. Validate TSS layout and dedicated exception stacks.
 2. Validate GDT descriptors and TSS descriptor construction.
 3. Validate IDT gates and exception stubs, including CPU-pushed error-code handling.
@@ -68,6 +71,7 @@ Required sequence:
 8. Add CPU feature detection with CPUID and report supported features without enabling unsupported facilities.
 
 Exit criteria:
+
 - GDT, TSS and IDT are activated by NOVA.
 - Exception handlers report the expected vector and machine state.
 - Dedicated stacks are used for the designated critical exceptions.
@@ -82,11 +86,13 @@ Do not claim that exceptions or interrupts are fully operational merely because 
 **Status:** Partial.
 
 Verified baseline:
+
 - Limine memory map and HHDM responses are requested and validated.
 - Memory regions and usable capacity are reported.
 - The HHDM is treated as a mapping supplied by Limine, not as proof that every physical address is mapped.
 
 Next work:
+
 1. Define physical frame ownership and reservation rules.
 2. Implement a physical frame allocator with overflow and double-free protection.
 3. Define page-table abstractions behind the x86-64 architecture boundary.
@@ -96,6 +102,7 @@ Next work:
 7. Add guard pages and mapping validation when the required page-table controls exist.
 
 Exit criteria:
+
 - Allocator tests cover exhaustion, invalid frees, overlap and alignment.
 - Page-table tests cover mapping, unmapping, permissions and conflicts.
 - QEMU tests demonstrate expected page-fault handling.
@@ -106,11 +113,13 @@ Exit criteria:
 **Status:** Planned; exception foundation is part of K2.
 
 Dependencies:
+
 - Stable IDT and exception entry.
 - Interrupt-controller discovery and initialization.
 - Memory management for stacks and per-CPU structures.
 
 Sequence:
+
 1. ACPI MADT discovery and controller topology.
 2. Local APIC and I/O APIC support where required.
 3. Timer source selection and interrupt delivery.
@@ -126,6 +135,7 @@ Keep IF disabled until all required interrupt gates and controller paths are ins
 **Status:** Planned.
 
 Sequence:
+
 1. Locate and validate ACPI RSDP and root tables.
 2. Parse the tables needed for platform and PCI discovery.
 3. Support PCI configuration access, including ECAM where available.
@@ -133,6 +143,7 @@ Sequence:
 5. Validate resource ranges before mapping or touching devices.
 
 Exit criteria:
+
 - QEMU inventory matches configured virtual devices.
 - Unknown devices are reported safely.
 - BAR information is validated and not blindly reallocated.
@@ -142,6 +153,7 @@ Exit criteria:
 **Status:** Scaffold.
 
 The driver framework follows discovery and resource management. It should provide:
+
 - Device identity and matching.
 - Probe, bind and failure handling.
 - Owned MMIO and I/O resources.
@@ -157,6 +169,7 @@ New drivers should normally be written in Rust. Existing C or C++ code may be in
 **Status:** Partial. Firmware framebuffer rendering is implemented; native GPU support is not.
 
 Sequence:
+
 1. Preserve the Limine framebuffer as a fallback.
 2. Establish stable memory mapping and PCI discovery.
 3. Build vendor-neutral device and display abstractions.
@@ -172,6 +185,7 @@ No GPU reset, firmware loading or register programming should be attempted durin
 **Status:** Scaffold.
 
 Sequence:
+
 1. PCI and device resource framework.
 2. Read-only block device interface.
 3. GPT parsing and validation.
@@ -192,6 +206,7 @@ These subsystems depend on device discovery, resource ownership, interrupts and 
 **Status:** Planned.
 
 Prerequisites:
+
 - Stable memory management.
 - Scheduler, user/kernel boundary and syscalls.
 - Storage and filesystem interfaces.

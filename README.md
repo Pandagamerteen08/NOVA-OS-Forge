@@ -31,7 +31,7 @@ x86-64 is the only current target. Other CPU architectures are future ports, not
 Language is selected by the needs of each component. The current kernel language set is Rust plus x86-64 assembly. PowerShell is used for the Windows development and verification workflow.
 
 | Language | Intended role | Status |
-|---|---|---|
+| --- | --- | --- |
 | Rust | Kernel, memory, hardware abstractions, drivers and system services | Current |
 | x86-64 assembly | CPU entry, exception entry, context switching and architecture-specific operations | Current, as needed |
 | PowerShell | Host build, test and repository scripts | Existing host tooling |

@@ -1,11 +1,12 @@
 # NOVA OS Master Architecture and Roadmap
 
-**Status:** Canonical architecture direction  
+**Status:** Canonical architecture direction
 **Last updated:** 2026-12-10
 
 This document defines NOVA OS architecture and long-term direction. `ROADMAP.md` owns detailed subsystem status, dependencies, risks, tests and exit criteria. `PROJECT-STATUS.md` is the concise implementation snapshot.
 
 Implementation claims must distinguish:
+
 - **Verified:** implemented and confirmed by a recorded test.
 - **Implemented, unverified:** code exists but the required validation is not confirmed.
 - **Planned:** approved direction without implementation.
@@ -48,6 +49,7 @@ The initial implementation is x86-64. Future ports may include AArch64, ARMv7 an
 ## 5. Boot and CPU initialization
 
 The current boot path is:
+
 1. UEFI firmware starts Limine.
 2. Limine loads the NOVA kernel and supplies boot protocol responses.
 3. Kernel entry initializes serial diagnostics and validates required responses.
@@ -55,6 +57,7 @@ The current boot path is:
 5. The kernel remains in a controlled halt state.
 
 The CPU ownership sequence is being developed:
+
 1. Establish safe early kernel execution and explicitly control maskable interrupts.
 2. Prepare NOVA's GDT and TSS.
 3. Prepare NOVA's IDT and exception stubs.
@@ -69,6 +72,7 @@ Do not enable maskable interrupts before valid gates, controller setup and ackno
 ## 6. Memory architecture
 
 K1 validates the Limine memory map and HHDM information. Future memory work must establish:
+
 - Physical frame ownership and reservations.
 - Physical frame allocation and release.
 - Page-table creation and controlled mappings.
@@ -101,7 +105,7 @@ Processes, user mode, syscalls, scheduling, permissions, application loading and
 ## 10. System phases
 
 | Phase | Scope | Direction |
-|---|---|---|
+| --- | --- | --- |
 | 0 | Workspace and development foundation | Baseline complete |
 | 1 | First boot and framebuffer | Baseline complete |
 | 2 | CPU foundations, memory management, exceptions and interrupts | Current engineering focus |

@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
-**Status date:** 2026-12-10  
-**Repository baseline reviewed:** `main` at `2ed95d334029399a99fe3444ca0e8d7537908a3e`  
+**Status date:** 2026-12-10
+**Repository baseline reviewed:** `main` at `2ed95d334029399a99fe3444ca0e8d7537908a3e`
 **Important:** This status describes the GitHub baseline plus the separately identified local K2 work. Local, uncommitted work is not represented as merged or verified.
 
 ## Current project state
@@ -9,7 +9,7 @@
 NOVA OS is an independent operating-system research and development project. It is not yet a usable general-purpose operating system.
 
 | Area | Status | Evidence / qualification |
-|---|---|---|
+| --- | --- | --- |
 | x86-64 UEFI boot | Verified baseline | Limine boot path and QEMU/OVMF workflow are present in the repository. |
 | Serial diagnostics | Verified baseline | Kernel initializes COM1 and emits boot diagnostics. |
 | Framebuffer boot display | Verified baseline | Kernel renders through the Limine-provided framebuffer and `nova-graphics`. |
@@ -49,7 +49,7 @@ These are historical results recorded in the repository. They must not be presen
 ## Build and verification workflow
 
 | Script | Purpose |
-|---|---|
+| --- | --- |
 | `scripts/Check-Environment.ps1` | Check host tools, firmware payloads and source files |
 | `scripts/Check-Workspace.ps1` | Host and freestanding Cargo checks |
 | `scripts/Build-NOVA.ps1` | Build kernel and UEFI ISO candidate |

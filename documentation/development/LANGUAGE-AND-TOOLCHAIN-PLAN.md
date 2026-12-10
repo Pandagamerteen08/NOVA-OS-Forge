@@ -1,6 +1,6 @@
 # NOVA OS Language and Toolchain Plan
 
-**Status:** Working language policy and staged adoption plan  
+**Status:** Working language policy and staged adoption plan
 **Last updated:** 2026-12-10
 
 ## 1. Purpose
@@ -23,7 +23,7 @@ Language is selected per component. There are no quotas and no promise that ever
 ## 3. Current languages and roles
 
 | Language | Current role | Status |
-|---|---|---|
+| --- | --- | --- |
 | Rust | Kernel and implemented Rust crates | In use |
 | x86-64 assembly | Architecture-specific instructions and entry code, including assembly embedded in Rust | In use as needed |
 | PowerShell | Windows build, test, environment and verification scripts | In use |
@@ -33,7 +33,7 @@ The repository's third-party Limine source includes C, but that does not mean NO
 ## 4. Conditional future languages
 
 | Language | Possible use | Gate before adoption |
-|---|---|---|
+| --- | --- | --- |
 | C | Existing low-level interfaces, firmware tables or mature libraries | A real reuse/interoperability need, ABI and licence review |
 | C++ | Selected vendor integrations or components with a compelling technical case | Demonstrated need, restricted runtime policy, ABI and licence review |
 | C# | SDK, desktop utilities or developer tools | Stable user-space process model, runtime and UI/toolkit decision |
@@ -55,6 +55,7 @@ Adding C or C++ now would not make GDT, TSS, IDT, memory management or PCI disco
 ## 6. Assembly policy
 
 Use assembly only where it provides a necessary capability:
+
 - Boot and CPU entry.
 - Exception and interrupt entry/return.
 - Context switching.
@@ -68,6 +69,7 @@ Do not add NASM or another standalone assembler unless a concrete source or tool
 ## 7. C and C++ integration rules if needed later
 
 Before linking C or C++ into the kernel:
+
 1. Identify the concrete component and why Rust is not the best fit.
 2. Select and pin a freestanding-capable compiler.
 3. Document target flags, ABI, symbol naming and link behaviour.
@@ -86,7 +88,7 @@ A compiler being available does not make the language a project dependency.
 These are not programming languages:
 
 | Format | Use |
-|---|---|
+| --- | --- |
 | TOML | Cargo, Rust toolchain and project configuration |
 | JSON | Machine-readable data and editor configuration |
 | YAML | CI workflow configuration |
@@ -99,7 +101,7 @@ Use a single format per job where possible. Any format parsed in the kernel need
 ## 9. Adoption sequence
 
 | Stage | Work | Status |
-|---|---|---|
+| --- | --- | --- |
 | L0 | Maintain a read-only toolchain inventory | Existing |
 | L1 | Complete K2 CPU and exception foundation using Rust and assembly | Current engineering work |
 | L2 | Implement physical and virtual memory foundations in Rust | Next |
