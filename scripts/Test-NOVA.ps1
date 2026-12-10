@@ -89,6 +89,8 @@ New-Item -ItemType Directory -Path $ReportsRoot -Force | Out-Null
 $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $SerialLogPath = Join-Path $ReportsRoot "boot-$Timestamp.log"
 $LatestLogPath = Join-Path $ReportsRoot 'latest-boot.log'
+$QemuStdoutLog = Join-Path $ReportsRoot "qemu-stdout-$Timestamp.log"
+$QemuStderrLog = Join-Path $ReportsRoot "qemu-stderr-$Timestamp.log"
 
 $TemporaryVars = Join-Path ([System.IO.Path]::GetTempPath()) "nova-ovmf-vars-$Timestamp.fd"
 Copy-Item -LiteralPath $VarsTemplate -Destination $TemporaryVars -Force
@@ -128,8 +130,12 @@ try {
     $QemuProcess = Start-Process `
         -FilePath $QemuPath `
         -ArgumentList $QemuArguments `
+        -RedirectStandardOutput $QemuStdoutLog `
+        -RedirectStandardError $QemuStderrLog `
         -PassThru `
         -WindowStyle Hidden
+
+    $QemuExitedEarly = $false
 
     $Deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 
@@ -161,6 +167,7 @@ try {
         }
 
         if ($QemuProcess.HasExited) {
+            $QemuExitedEarly = $true
             break
         }
     }
@@ -196,6 +203,28 @@ if (-not $SerialLog) {
     Write-Host ''
     Write-Host '[FAIL] QEMU produced no serial output.' -ForegroundColor Red
     Write-Host 'The ISO did not reach the NOVA kernel.' -ForegroundColor Red
+
+    if ($QemuExitedEarly) {
+        Write-Host "QEMU exit code: $($QemuProcess.ExitCode)" -ForegroundColor Yellow
+    }
+
+    foreach ($LogPath in @($QemuStderrLog, $QemuStdoutLog)) {
+        if (Test-Path -LiteralPath $LogPath -PathType Leaf) {
+            $QemuOutput = Get-Content -LiteralPath $LogPath -Raw -ErrorAction SilentlyContinue
+
+            if ($QemuOutput) {
+                if ($LogPath -eq $QemuStderrLog) {
+                    Write-Host 'QEMU standard error:' -ForegroundColor Yellow
+                }
+                else {
+                    Write-Host 'QEMU standard output:' -ForegroundColor Yellow
+                }
+
+                Write-Host $QemuOutput.TrimEnd()
+            }
+        }
+    }
+
     exit 1
 }
 

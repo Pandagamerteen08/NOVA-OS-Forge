@@ -86,8 +86,11 @@ jobs:
 
           $MsysBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
+      # Pin QEMU to the stable 11.1.0 package. The 2026-12-05
+      # pre-release (12.0.0-rc3) hangs at startup on Windows and
+      # produces no serial output, so the boot gate cannot use it.
       - name: Install QEMU
-        run: choco install qemu --yes --no-progress
+        run: choco install qemu --version=2026.8.11 --yes --no-progress
 
       - name: Build NOVA ISO
         shell: pwsh
