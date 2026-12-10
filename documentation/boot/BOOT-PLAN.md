@@ -17,7 +17,6 @@ The tracked Limine and OVMF payloads are project inputs. Consult `../../tools/RE
 ## 2. Current verified boot path
 
 The repository baseline:
-
 1. Boots through UEFI and Limine.
 2. Enters the kernel at `_start`.
 3. Initializes COM1 serial output and prints boot diagnostics.
@@ -33,7 +32,6 @@ The baseline QEMU/OVMF workflow has been recorded as passing. Re-run the current
 K2 is the current CPU foundation milestone. GDT, TSS, IDT and exception-entry work has been developed locally, but it must not be marked complete until activation and exception tests pass.
 
 Required sequence:
-
 1. Disable maskable interrupts before descriptor-table changes.
 2. Initialize and validate the TSS and dedicated exception stacks.
 3. Build and validate the GDT, including the 64-bit TSS descriptor.
@@ -50,7 +48,7 @@ NMI is not blocked by `CLI`. The GDT transition and NMI path must be considered 
 ## 4. Boot milestones
 
 | Milestone | Scope | Status |
-| --- | --- | --- |
+|---|---|---|
 | B0 | Build a minimal kernel artifact | Verified baseline |
 | B1 | Produce a UEFI ISO candidate | Verified baseline |
 | B2 | Boot in QEMU with OVMF | Verified baseline |
