@@ -8,6 +8,7 @@ documented system APIs and a stable SDK.
 ## Potential foreign application environments
 
 Research may include:
+
 - Windows PE executable loading.
 - Windows user-mode API compatibility.
 - Windows DLL loading and runtime dependencies.

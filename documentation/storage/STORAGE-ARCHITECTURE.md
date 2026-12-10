@@ -13,12 +13,14 @@ mean eliminating necessary metadata or safety mechanisms.
 ## Capacity units
 
 Use decimal SI units:
+
 - 1 kB = 1,000 bytes.
 - 1 MB = 1,000,000 bytes.
 - 1 GB = 1,000,000,000 bytes.
 - 1 TB = 1,000,000,000,000 bytes.
 
 Use binary IEC units:
+
 - 1 KiB = 1,024 bytes.
 - 1 MiB = 1,048,576 bytes.
 - 1 GiB = 1,073,741,824 bytes.
@@ -32,6 +34,7 @@ A drive marketed as 4 TB contains 4,000,000,000,000 bytes when its full
 advertised capacity is present.
 
 That is:
+
 - 4.00 TB in decimal units.
 - Approximately 3.64 TiB in binary units.
 
@@ -42,6 +45,7 @@ other explicitly allocated data affect formatted and user-available capacity.
 ## Required reporting layers
 
 Storage interfaces should distinguish:
+
 1. Device-reported physical capacity in bytes.
 2. Decimal representation, such as TB.
 3. Binary representation, such as TiB.
@@ -58,6 +62,7 @@ when that information is available.
 ## Storage hardware roadmap
 
 Potential interfaces and device classes:
+
 - SATA HDD and SSD through a supported host controller.
 - NVMe over PCIe.
 - USB mass-storage devices, including USB 2.0 and later.
@@ -77,6 +82,7 @@ may use SATA or PCIe/NVMe.
 ## Filesystem roadmap
 
 Potential read/write support:
+
 - FAT variants, including FAT32.
 - exFAT.
 - NTFS, subject to implementation and compatibility constraints.
@@ -89,6 +95,7 @@ clearly distinguished from full read/write support.
 ## NOVA filesystem research
 
 Potential design topics:
+
 - Journaling or another crash-consistency strategy.
 - Metadata and data checksums.
 - Permissions and ownership.
@@ -107,6 +114,7 @@ These are research topics, not existing features.
 
 Any reserved space must have a documented purpose and a visible size. Users
 should be able to inspect:
+
 - Operating-system files.
 - Installed applications.
 - Updates and rollback data.
@@ -122,6 +130,7 @@ indexing, snapshots, and other storage-intensive features configurable.
 ## Testing
 
 Test:
+
 - Large drives beyond 2 TB.
 - GPT partitioning.
 - MBR compatibility where implemented.

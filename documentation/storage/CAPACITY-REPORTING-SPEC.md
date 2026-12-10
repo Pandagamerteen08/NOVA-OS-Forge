@@ -22,6 +22,7 @@ stack. Do not use floating-point values as the canonical capacity.
 ## Four-terabyte example
 
 For exactly 4,000,000,000,000 bytes:
+
 - Decimal: 4.00 TB.
 - Binary: approximately 3.64 TiB.
 

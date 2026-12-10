@@ -284,7 +284,7 @@ runtime port or a large ABI project.
   toolchain.
 - Verdict: experimental only. Never a project dependency without approval.
 
-### 8.8 C#
+### 8.8 C\#
 
 - Current: .NET SDK 11 on the host.
 - Facts: Native AOT compiles to native code for Windows and Linux targets, needs

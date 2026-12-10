@@ -386,6 +386,7 @@ Steps 1 and 2 do not need a heap or a GPU. Steps 3 and later do.
 Checked: every tracked Markdown file, links, tables, headings, claims.
 
 Resolved in Phase Two (branch `docs/reconciliation`):
+
 - Two-mode operating model replaced by one mode plus profiles.
 - "Rust-first" replaced by a language-neutral policy.
 - Configuration formats separated from programming languages.
@@ -410,6 +411,7 @@ Still open after this audit:
 | D-8 | `tools/ovmf/README.md` still says the firmware is ignored | protected path | Owner decision only |
 
 Formatting observations:
+
 - All tables observed are well formed.
 - Line lengths are mostly inside 100 characters.
 - All relative links resolve; the link check was run.
@@ -472,6 +474,7 @@ does not prove the picture is correct. No screenshot was taken in this audit.
 ## 10. Files changed by this audit
 
 New:
+
 - `ROADMAP.md`
 - `documentation/audit/SUBSYSTEM-AUDIT-2026-12-10.md`
 - `documentation/audit/LANGUAGE-AND-LICENSING-REPORT-2026-12-10.md`
@@ -479,6 +482,7 @@ New:
 - `documentation/applications/APPLICATION-ARCHITECTURE.md`
 
 Modified:
+
 - `documentation/audit/REPOSITORY-AUDIT-2026-12-10.md` (correction note only)
 - `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md` (roadmap pointer only)
 

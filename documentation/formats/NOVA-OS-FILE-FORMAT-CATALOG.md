@@ -1436,8 +1436,8 @@ valid signature does not make a file safe.
 | BMP | `BM` plus a plausible header size |
 | ICO / CUR | `00 00 01 00` / `00 00 02 00` |
 | WebP | `RIFF` then `WEBP` at offset 8 |
-| WAV / AVI | `RIFF` then `WAVE` / `AVI ` at offset 8 |
-| JPEG XL | `FF 0A` codestream or `JXL ` box signature |
+| WAV / AVI | `RIFF` then `WAVE` / `AVI` at offset 8 |
+| JPEG XL | `FF 0A` codestream or `JXL` box signature |
 | JPEG 2000 | `00 00 00 0C 6A 50 20 20` (JP2 box) or `FF 4F FF 51` codestream |
 | OpenEXR | `76 2F 31 01` |
 | AVIF / HEIC | ISO BMFF `ftyp` with `avif`, `avis`, `heic`, `heix`, `mif1` |
@@ -1474,7 +1474,7 @@ valid signature does not make a file safe.
 | FITS | `SIMPLE  =` in the first 80-byte card |
 | DICOM | `DICM` at offset 128 |
 | OpenPGP | `-----BEGIN PGP` or a binary packet header |
-| PEM | `-----BEGIN ` |
+| PEM | `-----BEGIN` |
 | CBOR | major type in the first byte; weak without a schema |
 | MessagePack | first byte types; weak without a schema |
 | BSON | little-endian document length; weak without a schema |
@@ -2046,5 +2046,3 @@ source was found, the entry is marked unverified and the unknown is stated.
 | --- | --- |
 | 2026-12-10 | Created from the owner's file-format catalogue notes. Added the native format inventory, standard format families, handling classes, collision checks, implementation priorities and open decisions. No code change. |
 | 2026-12-10 | Expanded to a full established-format inventory across documents, office, PDF, images, RAW, audio, video, subtitles, fonts, archives, packages, disk and VM images, file systems, databases, structured data, programming, executables, CAD, games, science, GIS, email, security, OS files, backup and industry formats. Added the licensing, patent and attribution register, expanded collisions and content signatures, and separated the native review state from the handling class. Documentation only; no code change. |
-
-

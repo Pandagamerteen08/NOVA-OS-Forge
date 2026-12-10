@@ -12,6 +12,7 @@ implemented.
 ## File manager (working name: NOVA Explorer)
 
 A native file manager planned to provide:
+
 - Multiple tabs and panes.
 - Navigation history and bookmarks.
 - File and folder search.
@@ -28,6 +29,7 @@ labels. It must distinguish device capacity from formatted usable space.
 ## System monitor (working name: NOVA Task Monitor)
 
 A native process and resource monitor planned to provide:
+
 - Process list and hierarchy.
 - CPU and per-core utilization.
 - Memory use and pressure.
@@ -44,6 +46,7 @@ Process termination and privileged operations must enforce permissions.
 ## Taskbar (working name: NOVA Taskbar)
 
 A native configurable taskbar planned to support:
+
 - Position and alignment.
 - Width, height, and thickness.
 - Icon size and spacing.
