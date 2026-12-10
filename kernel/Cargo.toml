@@ -17,6 +17,7 @@ bench = false
 [dependencies]
 nova-boot-protocol = { path = "../crates/boot-protocol" }
 nova-graphics = { path = "../crates/graphics" }
+nova-memory = { path = "../crates/memory" }
 
 [lints]
 workspace = true

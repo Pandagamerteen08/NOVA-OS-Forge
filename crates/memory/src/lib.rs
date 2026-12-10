@@ -1,4 +1,338 @@
 #![no_std]
 
-// Initial module scaffold. Functionality will be implemented incrementally.
-pub const MODULE_NAME: &str = "memory";
+//! NOVA OS physical memory discovery.
+//!
+//! K1 scope: validate the Limine memory map and HHDM (higher-half direct map)
+//! responses and report what the bootloader discovered.
+//!
+//! This crate does not allocate frames, build page tables, map MMIO or switch
+//! CR3 yet. Those belong to K3, after the CPU state (K2) is owned by the
+//! kernel. The validation here is pure logic over the boot report, so it can
+//! be tested on the host without a bootloader.
+//!
+//! # Safety model
+//!
+//! The `inspect_*` functions read bootloader memory through raw pointers. The
+//! caller must guarantee that the response and the arrays it points to are
+//! readable and initialized. Limine satisfies that guarantee for a response it
+//! filled in. Validation rejects null pointers, absurd entry counts, unknown
+//! entry types, zero-length regions and arithmetic overflow; it cannot prove
+//! that a non-null pointer is mapped.
+
+use nova_boot_protocol::{
+    HhdmResponse, MEMMAP_ACPI_NVS, MEMMAP_ACPI_RECLAIMABLE, MEMMAP_BAD_MEMORY,
+    MEMMAP_BOOTLOADER_RECLAIMABLE, MEMMAP_EXECUTABLE_AND_MODULES, MEMMAP_FRAMEBUFFER,
+    MEMMAP_RESERVED, MEMMAP_RESERVED_MAPPED, MEMMAP_USABLE, MemoryMapEntry, MemoryMapResponse,
+};
+
+/// Size of one x86-64 page in bytes.
+pub const PAGE_SIZE: u64 = 4096;
+
+/// Largest memory map entry count the validator accepts.
+///
+/// A real machine reports far fewer entries. The limit stops a corrupt or
+/// hostile response from making the kernel walk an unreasonable array.
+pub const MAX_MEMORY_MAP_ENTRIES: usize = 4096;
+
+/// Kind of a memory map region.
+///
+/// A region of a known kind is still not necessarily safe to use. Only
+/// [`MemoryType::Usable`] can become allocatable RAM, and only after K3
+/// installs its own page tables.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MemoryType {
+    /// Free RAM that the kernel may allocate.
+    Usable,
+    /// Reserved by the firmware or the platform.
+    Reserved,
+    /// ACPI tables that the kernel may reclaim after parsing them.
+    AcpiReclaimable,
+    /// ACPI non-volatile storage.
+    AcpiNvs,
+    /// Memory that reported errors and must not be used.
+    BadMemory,
+    /// Bootloader memory that the kernel may reclaim.
+    BootloaderReclaimable,
+    /// The kernel image and loaded modules.
+    ExecutableAndModules,
+    /// The framebuffer.
+    Framebuffer,
+    /// Reserved physical memory that the HHDM maps, base revision 4 or later.
+    ReservedMapped,
+}
+
+impl MemoryType {
+    /// Maps a raw Limine entry type to a known kind.
+    ///
+    /// Unknown values are rejected instead of guessed. A newer bootloader may
+    /// define a type that this kernel does not know, and silently treating it
+    /// as usable memory would be unsafe.
+    pub const fn from_raw(raw: u64) -> Option<Self> {
+        match raw {
+            MEMMAP_USABLE => Some(Self::Usable),
+            MEMMAP_RESERVED => Some(Self::Reserved),
+            MEMMAP_ACPI_RECLAIMABLE => Some(Self::AcpiReclaimable),
+            MEMMAP_ACPI_NVS => Some(Self::AcpiNvs),
+            MEMMAP_BAD_MEMORY => Some(Self::BadMemory),
+            MEMMAP_BOOTLOADER_RECLAIMABLE => Some(Self::BootloaderReclaimable),
+            MEMMAP_EXECUTABLE_AND_MODULES => Some(Self::ExecutableAndModules),
+            MEMMAP_FRAMEBUFFER => Some(Self::Framebuffer),
+            MEMMAP_RESERVED_MAPPED => Some(Self::ReservedMapped),
+            _ => None,
+        }
+    }
+}
+
+/// A rejected boot report.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MemoryError {
+    /// The bootloader returned no response pointer.
+    NullResponse,
+    /// The response reports entries but the entry array is null.
+    NullEntryArray,
+    /// The memory map contains no entries.
+    EmptyMemoryMap,
+    /// The entry count exceeds [`MAX_MEMORY_MAP_ENTRIES`].
+    TooManyEntries {
+        /// The reported entry count.
+        count: u64,
+    },
+    /// One entry pointer is null.
+    NullEntry {
+        /// Position of the entry in the response array.
+        index: usize,
+    },
+    /// One entry has a type this kernel does not know.
+    UnknownEntryType {
+        /// Position of the entry in the response array.
+        index: usize,
+        /// The raw type value.
+        entry_type: u64,
+    },
+    /// One entry describes an empty region.
+    ZeroLengthEntry {
+        /// Position of the entry in the response array.
+        index: usize,
+    },
+    /// One region ends before it starts because the address wraps.
+    AddressOverflow {
+        /// Position of the entry in the response array.
+        index: usize,
+    },
+    /// The sum of all usable regions does not fit in 64 bits.
+    UsableSizeOverflow,
+    /// The HHDM offset is zero or not page aligned.
+    InvalidHhdmOffset,
+    /// The HHDM offset plus the highest physical address wraps.
+    HhdmCoverageOverflow,
+}
+
+impl MemoryError {
+    /// Returns a short reason suitable for serial output.
+    pub const fn description(&self) -> &'static str {
+        match self {
+            Self::NullResponse => "bootloader returned no response",
+            Self::NullEntryArray => "memory map entry array is null",
+            Self::EmptyMemoryMap => "memory map contains no entries",
+            Self::TooManyEntries { .. } => "memory map entry count exceeds the limit",
+            Self::NullEntry { .. } => "memory map contains a null entry",
+            Self::UnknownEntryType { .. } => "memory map contains an unknown entry type",
+            Self::ZeroLengthEntry { .. } => "memory map contains a zero-length region",
+            Self::AddressOverflow { .. } => "memory map region wraps the address space",
+            Self::UsableSizeOverflow => "usable memory size overflows 64 bits",
+            Self::InvalidHhdmOffset => "HHDM offset is zero or not page aligned",
+            Self::HhdmCoverageOverflow => "HHDM offset plus the highest address overflows",
+        }
+    }
+}
+
+/// Summary of a validated memory map.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MemoryMapSummary {
+    /// Number of entries in the response.
+    pub entry_count: usize,
+    /// Total size of all usable regions in bytes.
+    pub usable_bytes: u64,
+    /// Number of usable regions.
+    pub usable_regions: usize,
+    /// Highest physical address covered by any region (exclusive).
+    pub highest_address: u64,
+}
+
+/// Summary of a validated higher-half direct map.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HhdmSummary {
+    /// Virtual base address of the direct map.
+    pub offset: u64,
+}
+
+/// Accumulates a summary one entry at a time.
+#[derive(Default)]
+struct SummaryBuilder {
+    entry_count: usize,
+    usable_bytes: u64,
+    usable_regions: usize,
+    highest_address: u64,
+}
+
+impl SummaryBuilder {
+    /// Validates one entry and adds it to the summary.
+    fn push(&mut self, entry: &MemoryMapEntry, index: usize) -> Result<(), MemoryError> {
+        let kind = MemoryType::from_raw(entry.entry_type).ok_or(MemoryError::UnknownEntryType {
+            index,
+            entry_type: entry.entry_type,
+        })?;
+
+        if entry.length == 0 {
+            return Err(MemoryError::ZeroLengthEntry { index });
+        }
+
+        let end = entry
+            .base
+            .checked_add(entry.length)
+            .ok_or(MemoryError::AddressOverflow { index })?;
+
+        self.entry_count += 1;
+
+        if end > self.highest_address {
+            self.highest_address = end;
+        }
+
+        if kind == MemoryType::Usable {
+            self.usable_bytes = self
+                .usable_bytes
+                .checked_add(entry.length)
+                .ok_or(MemoryError::UsableSizeOverflow)?;
+
+            self.usable_regions += 1;
+        }
+
+        Ok(())
+    }
+
+    /// Returns the summary, rejecting an empty map.
+    fn finish(self) -> Result<MemoryMapSummary, MemoryError> {
+        if self.entry_count == 0 {
+            return Err(MemoryError::EmptyMemoryMap);
+        }
+
+        Ok(MemoryMapSummary {
+            entry_count: self.entry_count,
+            usable_bytes: self.usable_bytes,
+            usable_regions: self.usable_regions,
+            highest_address: self.highest_address,
+        })
+    }
+}
+
+/// Validates a memory map that is already readable as a slice.
+///
+/// This is the testable core: it never dereferences a pointer. Unknown entry
+/// types, zero-length regions, wrapping regions and an overflowing usable
+/// total are rejected.
+pub fn validate_entries(entries: &[MemoryMapEntry]) -> Result<MemoryMapSummary, MemoryError> {
+    if entries.is_empty() {
+        return Err(MemoryError::EmptyMemoryMap);
+    }
+
+    if entries.len() > MAX_MEMORY_MAP_ENTRIES {
+        return Err(MemoryError::TooManyEntries {
+            count: entries.len() as u64,
+        });
+    }
+
+    let mut builder = SummaryBuilder::default();
+
+    for (index, entry) in entries.iter().enumerate() {
+        builder.push(entry, index)?;
+    }
+
+    builder.finish()
+}
+
+/// Validates the Limine memory map response.
+///
+/// # Safety
+///
+/// `response` must be null or point to a readable and initialized
+/// [`MemoryMapResponse`]. When it is non-null, the entry pointer array it
+/// describes must hold `entry_count` readable pointers to initialized
+/// [`MemoryMapEntry`] values that stay valid for the duration of the call.
+pub unsafe fn inspect_limine_memory_map(
+    response: *mut MemoryMapResponse,
+) -> Result<MemoryMapSummary, MemoryError> {
+    let Some(response) = (unsafe { response.as_ref() }) else {
+        return Err(MemoryError::NullResponse);
+    };
+
+    if response.entry_count == 0 {
+        return Err(MemoryError::EmptyMemoryMap);
+    }
+
+    if response.entry_count > MAX_MEMORY_MAP_ENTRIES as u64 {
+        return Err(MemoryError::TooManyEntries {
+            count: response.entry_count,
+        });
+    }
+
+    if response.entries.is_null() {
+        return Err(MemoryError::NullEntryArray);
+    }
+
+    let mut builder = SummaryBuilder::default();
+
+    for index in 0..response.entry_count as usize {
+        // Safety: the caller guarantees that the array holds `entry_count`
+        // readable pointers and that each pointer is initialized.
+        let entry_pointer = unsafe { core::ptr::read_volatile(response.entries.add(index)) };
+
+        let Some(entry) = (unsafe { entry_pointer.as_ref() }) else {
+            return Err(MemoryError::NullEntry { index });
+        };
+
+        builder.push(entry, index)?;
+    }
+
+    builder.finish()
+}
+
+/// Validates an HHDM offset against a validated memory map.
+///
+/// The offset must be non-zero and page aligned. It must also be able to map
+/// the highest physical address of the memory map without wrapping.
+pub fn validate_hhdm_offset(offset: u64, highest_address: u64) -> Result<HhdmSummary, MemoryError> {
+    if offset == 0 || !offset.is_multiple_of(PAGE_SIZE) {
+        return Err(MemoryError::InvalidHhdmOffset);
+    }
+
+    if offset.checked_add(highest_address).is_none() {
+        return Err(MemoryError::HhdmCoverageOverflow);
+    }
+
+    Ok(HhdmSummary { offset })
+}
+
+/// Validates the Limine HHDM response against a validated memory map.
+///
+/// # Safety
+///
+/// `response` must be null or point to a readable and initialized
+/// [`HhdmResponse`] that Limine filled for the HHDM request.
+pub unsafe fn inspect_limine_hhdm(
+    response: *mut HhdmResponse,
+    highest_address: u64,
+) -> Result<HhdmSummary, MemoryError> {
+    let Some(response) = (unsafe { response.as_ref() }) else {
+        return Err(MemoryError::NullResponse);
+    };
+
+    validate_hhdm_offset(response.offset, highest_address)
+}
+
+// ============================================================
+// UNIT TESTS
+// ============================================================
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

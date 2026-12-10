@@ -202,6 +202,8 @@ if (-not $SerialLog) {
 $RequiredMarkers = @(
     @{ Text = 'NOVA OS'; Description = 'kernel banner' },
     @{ Text = 'Kernel entry point reached.'; Description = 'kernel entry point' },
+    @{ Text = '[MEMORY] Limine memory map discovered.'; Description = 'memory map discovery' },
+    @{ Text = '[MEMORY] Memory map validation successful.'; Description = 'memory map validation' },
     @{ Text = 'NOVA kernel is alive.'; Description = 'kernel liveness' }
 )
 

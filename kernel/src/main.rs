@@ -11,12 +11,13 @@ use core::arch::asm;
 use core::panic::PanicInfo;
 
 use nova_boot_protocol::{
-    BaseRevisionTag, BootloaderInfoRequest, FramebufferRequest, LIMINE_BASE_REVISION,
-    REQUESTS_END_MARKER, REQUESTS_START_MARKER,
+    BaseRevisionTag, BootloaderInfoRequest, FramebufferRequest, HhdmRequest, LIMINE_BASE_REVISION,
+    MemoryMapRequest, REQUESTS_END_MARKER, REQUESTS_START_MARKER,
 };
 
 use nova_graphics::{CHARACTER_ADVANCE, Color, Display, GLYPH_HEIGHT, GraphicsError};
 use nova_kernel::{KERNEL_ARCHITECTURE, KERNEL_NAME, KERNEL_STAGE, KERNEL_VERSION};
+use nova_memory::{inspect_limine_hhdm, inspect_limine_memory_map};
 
 mod serial;
 
@@ -44,6 +45,16 @@ static mut BOOTLOADER_INFO: BootloaderInfoRequest = BootloaderInfoRequest::new()
 #[unsafe(link_section = ".limine_requests")]
 static mut FRAMEBUFFER_REQUEST: FramebufferRequest = FramebufferRequest::new();
 
+/// Requests the bootloader memory map.
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static mut MEMORY_MAP_REQUEST: MemoryMapRequest = MemoryMapRequest::new();
+
+/// Requests the higher-half direct map (HHDM) offset.
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static mut HHDM_REQUEST: HhdmRequest = HhdmRequest::new();
+
 /// Marks the end of the Limine request region.
 #[used]
 #[unsafe(link_section = ".limine_requests_end")]
@@ -70,7 +81,7 @@ fn halt() -> ! {
 ///
 /// This small helper keeps the early serial diagnostics free of a formatting
 /// dependency. The kernel does not use the graphics crate for serial output.
-unsafe fn write_number(mut value: usize) {
+fn write_number(mut value: u64) {
     let mut buffer = [0u8; 20];
     let mut index = buffer.len();
 
@@ -89,6 +100,93 @@ unsafe fn write_number(mut value: usize) {
         for byte in &buffer[index..] {
             serial::write_byte(*byte);
         }
+    }
+}
+
+/// Writes a 64-bit value as lowercase hexadecimal with a `0x` prefix.
+fn write_hex_u64(value: u64) {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+    unsafe {
+        serial::write_string("0x");
+    }
+
+    let mut started = false;
+
+    for shift in (0..16).rev() {
+        let digit = ((value >> (shift * 4)) & 0xf) as usize;
+
+        if digit != 0 || started || shift == 0 {
+            started = true;
+
+            // Safety: `digit` is in 0..16 and indexes the local table.
+            unsafe {
+                serial::write_byte(DIGITS[digit]);
+            }
+        }
+    }
+}
+
+// ============================================================
+// MEMORY DISCOVERY (K1)
+// ============================================================
+
+/// Reports the bootloader memory map and HHDM discovery on COM1.
+///
+/// K1 only validates and reports the responses. It does not allocate memory,
+/// install page tables or switch CR3. A rejected response is reported and the
+/// boot continues with the firmware framebuffer.
+fn report_memory_discovery() {
+    let map_response =
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(MEMORY_MAP_REQUEST.response)) };
+
+    let summary = match unsafe { inspect_limine_memory_map(map_response) } {
+        Ok(summary) => summary,
+
+        Err(error) => {
+            unsafe {
+                serial::write_string("[MEMORY] Memory map validation failed: ");
+                serial::write_line(error.description());
+            }
+
+            return;
+        }
+    };
+
+    unsafe {
+        serial::write_line("[MEMORY] Limine memory map discovered.");
+
+        serial::write_string("[MEMORY] Memory map entries: ");
+        write_number(summary.entry_count as u64);
+        serial::write_line("");
+
+        serial::write_string("[MEMORY] Usable memory: ");
+        write_number(summary.usable_bytes);
+        serial::write_string(" bytes (");
+        write_number(summary.usable_bytes / 1024 / 1024);
+        serial::write_line(" MiB)");
+
+        serial::write_string("[MEMORY] Usable regions: ");
+        write_number(summary.usable_regions as u64);
+        serial::write_line("");
+    }
+
+    let hhdm_response =
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(HHDM_REQUEST.response)) };
+
+    match unsafe { inspect_limine_hhdm(hhdm_response, summary.highest_address) } {
+        Ok(hhdm) => unsafe {
+            serial::write_string("[MEMORY] HHDM base: ");
+            write_hex_u64(hhdm.offset);
+            serial::write_line("");
+
+            serial::write_line("[MEMORY] Memory map validation successful.");
+        },
+
+        Err(error) => unsafe {
+            serial::write_string("[MEMORY] HHDM validation failed: ");
+            serial::write_line(error.description());
+        },
     }
 }
 
@@ -191,6 +289,8 @@ pub extern "C" fn _start() -> ! {
         serial::write_line("[GRAPHICS] Requesting framebuffer.");
     }
 
+    report_memory_discovery();
+
     let framebuffer_response =
         unsafe { core::ptr::read_volatile(core::ptr::addr_of!(FRAMEBUFFER_REQUEST.response)) };
 
@@ -202,15 +302,15 @@ pub extern "C" fn _start() -> ! {
                 serial::write_line("[GRAPHICS] Framebuffer initialized.");
 
                 serial::write_string("[GRAPHICS] Resolution: ");
-                write_number(info.width);
+                write_number(info.width as u64);
                 serial::write_string("x");
-                write_number(info.height);
+                write_number(info.height as u64);
                 serial::write_line("");
 
                 serial::write_string("[GRAPHICS] Pitch: ");
-                write_number(info.pitch);
+                write_number(info.pitch as u64);
                 serial::write_string(" bytes, ");
-                write_number(info.bits_per_pixel as usize);
+                write_number(info.bits_per_pixel as u64);
                 serial::write_line(" bits per pixel.");
             }
 

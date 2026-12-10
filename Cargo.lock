@@ -43,6 +43,7 @@ version = "0.0.1"
 dependencies = [
  "nova-boot-protocol",
  "nova-graphics",
+ "nova-memory",
 ]
 
 [[package]]
@@ -52,6 +53,9 @@ version = "0.0.1"
 [[package]]
 name = "nova-memory"
 version = "0.0.1"
+dependencies = [
+ "nova-boot-protocol",
+]
 
 [[package]]
 name = "nova-networking"

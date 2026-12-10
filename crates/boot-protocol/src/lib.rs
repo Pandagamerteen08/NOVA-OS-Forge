@@ -165,3 +165,137 @@ impl Default for FramebufferRequest {
         Self::new()
     }
 }
+
+// ============================================================
+// MEMORY MAP
+// ============================================================
+
+/// Memory map request identifier.
+pub const MEMMAP_REQUEST_ID: [u64; 4] = [
+    COMMON_MAGIC[0],
+    COMMON_MAGIC[1],
+    0x67cf_3d9d_378a_806f,
+    0xe304_acdf_c50c_3c62,
+];
+
+/// Memory map entry type: usable RAM.
+pub const MEMMAP_USABLE: u64 = 0;
+
+/// Memory map entry type: reserved.
+pub const MEMMAP_RESERVED: u64 = 1;
+
+/// Memory map entry type: ACPI reclaimable.
+pub const MEMMAP_ACPI_RECLAIMABLE: u64 = 2;
+
+/// Memory map entry type: ACPI non-volatile storage.
+pub const MEMMAP_ACPI_NVS: u64 = 3;
+
+/// Memory map entry type: bad memory.
+pub const MEMMAP_BAD_MEMORY: u64 = 4;
+
+/// Memory map entry type: bootloader reclaimable.
+pub const MEMMAP_BOOTLOADER_RECLAIMABLE: u64 = 5;
+
+/// Memory map entry type: executable and loaded modules.
+pub const MEMMAP_EXECUTABLE_AND_MODULES: u64 = 6;
+
+/// Memory map entry type: framebuffer.
+pub const MEMMAP_FRAMEBUFFER: u64 = 7;
+
+/// Memory map entry type: reserved but mapped by the HHDM.
+///
+/// This type requires Limine base revision 4 or later. NOVA requests 6.
+pub const MEMMAP_RESERVED_MAPPED: u64 = 8;
+
+/// One Limine memory map entry.
+///
+/// The layout matches `struct limine_memmap_entry` from the Limine protocol
+/// exactly: three 64-bit fields, 24 bytes, no padding.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MemoryMapEntry {
+    /// First physical address of the region.
+    pub base: u64,
+    /// Size of the region in bytes.
+    pub length: u64,
+    /// Region type, one of the `MEMMAP_*` constants.
+    pub entry_type: u64,
+}
+
+/// Limine memory map response.
+#[repr(C)]
+pub struct MemoryMapResponse {
+    pub revision: u64,
+    pub entry_count: u64,
+    pub entries: *mut *mut MemoryMapEntry,
+}
+
+/// Limine memory map request.
+#[repr(C)]
+pub struct MemoryMapRequest {
+    pub id: [u64; 4],
+    pub revision: u64,
+    pub response: *mut MemoryMapResponse,
+}
+
+impl MemoryMapRequest {
+    pub const fn new() -> Self {
+        Self {
+            id: MEMMAP_REQUEST_ID,
+            revision: 0,
+            response: core::ptr::null_mut(),
+        }
+    }
+}
+
+impl Default for MemoryMapRequest {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================
+// HIGHER-HALF DIRECT MAP (HHDM)
+// ============================================================
+
+/// HHDM request identifier.
+pub const HHDM_REQUEST_ID: [u64; 4] = [
+    COMMON_MAGIC[0],
+    COMMON_MAGIC[1],
+    0x48dc_f1cb_8ad2_b852,
+    0x6398_4e95_9a98_244b,
+];
+
+/// Limine HHDM response.
+///
+/// The offset is a virtual address. For every physical address that the
+/// direct map covers, `offset + physical_address` is its virtual address.
+#[repr(C)]
+pub struct HhdmResponse {
+    pub revision: u64,
+    pub offset: u64,
+}
+
+/// Limine HHDM request.
+#[repr(C)]
+pub struct HhdmRequest {
+    pub id: [u64; 4],
+    pub revision: u64,
+    pub response: *mut HhdmResponse,
+}
+
+impl HhdmRequest {
+    pub const fn new() -> Self {
+        Self {
+            id: HHDM_REQUEST_ID,
+            revision: 0,
+            response: core::ptr::null_mut(),
+        }
+    }
+}
+
+impl Default for HhdmRequest {
+    fn default() -> Self {
+        Self::new()
+    }
+}
