@@ -580,7 +580,7 @@ These are recorded as open. None is decided here.
 
 | ID | Decision | Why it matters |
 | --- | --- | --- |
-| A-1 | Language policy wording | The current decision D-010 says language-neutral with no quotas. This brief says Rust is the primary language where practical. These agree in practice but not in wording. Choose one statement. |
+| A-1 | Language policy wording | **Resolved 2026-12-10.** D-010 now reads: Rust is primary by current practice, every component's language is justified on its own merits, no language is mandated by quota. Applied to the README, design principles and master document. |
 | A-2 | Roadmap location | This file is at the root. The master architecture document now points here. Confirm, or fold it back. |
 | A-3 | GitHub language statistics | Excluding `tools/` and `documentation/` from Linguist would show NOVA-authored code only. It changes `.gitattributes`. Needs approval. |
 | A-4 | OVMF licence text | The repository ships EDK II firmware with no licence file. Adding one is a licensing change. |

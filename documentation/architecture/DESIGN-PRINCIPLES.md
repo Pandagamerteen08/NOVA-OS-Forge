@@ -12,11 +12,11 @@ implemented and tested.
 
 ## 2. Language policy
 
-Language is chosen per component by technical suitability. There are no
-language quotas, and no language has a privileged status. Rust is the current
-kernel and system language because it fits the existing code and the `no_std`
-target. `no_std` is used for kernel components that cannot depend on a hosted
-operating-system environment.
+Rust is the primary implementation language by current practice. Every
+component's language is justified on its own merits. No language is mandated
+by quota. Rust is the current kernel and system language because it fits the
+existing code and the `no_std` target. `no_std` is used for kernel components
+that cannot depend on a hosted operating-system environment.
 
 Configuration and data formats such as TOML, JSON, and CFG are not
 programming languages and are not listed as such.

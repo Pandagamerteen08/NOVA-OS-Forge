@@ -33,7 +33,7 @@ direction, may change), `superseded` (replaced), `open` (not decided).
 
 | ID | Decision | Status |
 | --- | --- | --- |
-| D-010 | Language is chosen per component by technical suitability. There are no language quotas. | accepted |
+| D-010 | Rust is the primary implementation language by current practice. Every component's language is justified on its own merits. No language is mandated by quota, and configuration formats are not programming languages. | accepted |
 | D-011 | Rust is the current kernel and crate language. This is a present fact, not a universal rule. | accepted |
 | D-012 | C, C++, C#, Python, Lua and GLSL may be used where a component justifies them. | accepted |
 | D-013 | TOML, JSON and CFG are configuration and data formats, not programming languages. Documentation must not list them as languages. | accepted |
@@ -41,6 +41,12 @@ direction, may change), `superseded` (replaced), `open` (not decided).
 
 Supersedes the earlier "Rust-first, Rust is the preferred implementation
 language" policy, which appeared in the README and design principles.
+
+Wording note (2026-12-10): an earlier version of D-010 said only that language
+is chosen per component with no quotas. That satisfied "no privileged status"
+but did not state the practical position. The current wording states both: Rust
+is primary in practice, and no language is mandated. This is a wording change,
+not a change of direction.
 
 ---
 

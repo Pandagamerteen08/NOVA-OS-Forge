@@ -3,11 +3,11 @@
 NOVA OS is an independent operating-system research and development project.
 It is not based on Linux, Unix, or Windows.
 
-Language is chosen per component by technical suitability. There are no
-language quotas, and no language has a privileged status. Rust is the current
-kernel and crate language. Assembly, C, C++, C#, Python, Lua, and GLSL may be
-used where a component needs them. TOML, JSON, and CFG are configuration and
-data formats, not programming languages.
+Rust is the primary implementation language by current practice. Every
+component's language is justified on its own merits. No language is mandated
+by quota, and configuration formats are not programming languages. Assembly,
+C, C++, C#, Python, Lua, and GLSL may be used where a component needs them.
+TOML, JSON, and CFG are configuration and data formats.
 
 ## Project status
 

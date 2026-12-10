@@ -57,8 +57,10 @@ system.
 
 ## 2. Language policy
 
-Language is chosen per component by technical suitability. No language has a
-quota, a privileged status or a promise of exclusivity.
+Rust is the primary implementation language by current practice. Every
+component's language is justified on its own merits. No language has a quota
+or a promise of exclusivity, and configuration formats are not programming
+languages.
 
 **Programming languages in use or planned:**
 

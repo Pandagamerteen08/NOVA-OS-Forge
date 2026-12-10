@@ -22,11 +22,12 @@ practical" and "Rust as the primary language wherever technically practical."
 **Conflict.** Those two statements agree about the present and differ about the
 future. D-010 forbids a privileged status; the brief asks for primary status.
 
-**Recommendation.** Keep one sentence that satisfies both: "Rust is the
-primary implementation language by current practice; every component's
-language is justified on its own merits, and no language is mandated by
-quota." That is a wording change to D-010 and needs approval. It is not made
-here. See decision **A-1**.
+**Recommendation, approved and applied on 2026-12-10.** The blended sentence
+is now in decision D-010, the README, the design principles and the master
+architecture document: "Rust is the primary implementation language by
+current practice. Every component's language is justified on its own merits.
+No language is mandated by quota." This is a wording change; the direction did
+not change. Decision **A-1** is resolved.
 
 ### 1.2 Layer-by-layer recommendation
 
@@ -280,7 +281,7 @@ present, so nothing is currently at risk.
 
 | ID | Decision | Recommended answer |
 | --- | --- | --- |
-| A-1 | Language policy wording: neutral (D-010) or "Rust primary" | One sentence that states Rust is primary by practice and no language is mandated |
+| A-1 | Language policy wording | **Resolved.** Blended sentence applied to D-010, README, design principles and master document |
 | A-3 | Exclude `tools/`, `documentation/` and `third-party/` from GitHub language statistics | Yes, so the figure describes NOVA's code |
 | A-4 | Add the EDK II licence text and a firmware version manifest | Yes, before any public image |
 | L-6 | Copy licence notices into the ISO staging directory | Yes, before any public image |
