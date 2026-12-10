@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$IsoPath,
-    [int]$TimeoutSeconds = 90
+    [int]$TimeoutSeconds = 90,
+    [switch]$ExceptionTest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,6 +53,12 @@ function Find-ToolPath {
     return $null
 }
 
+function ConvertTo-QemuPath {
+    param([string]$Path)
+
+    return $Path.Replace('\', '/')
+}
+
 Write-Host ''
 Write-Host '========================================' -ForegroundColor Cyan
 Write-Host '        NOVA OS QEMU BOOT TEST' -ForegroundColor Cyan
@@ -96,12 +103,7 @@ $TemporaryVars = Join-Path ([System.IO.Path]::GetTempPath()) "nova-ovmf-vars-$Ti
 Copy-Item -LiteralPath $VarsTemplate -Destination $TemporaryVars -Force
 
 $QemuProcess = $null
-
-function ConvertTo-QemuPath {
-    param([string]$Path)
-
-    return $Path.Replace('\', '/')
-}
+$QemuExitedEarly = $false
 
 try {
     $QemuArguments = @(
@@ -124,6 +126,10 @@ try {
     Write-Host "Serial log: $SerialLogPath"
     Write-Host "Timeout: $TimeoutSeconds seconds"
 
+    if ($ExceptionTest) {
+        Write-Host 'Test mode: CPU exception (#UD, vector 6)' -ForegroundColor Yellow
+    }
+
     Write-Host ''
     Write-Host 'Starting QEMU...' -ForegroundColor Cyan
 
@@ -135,14 +141,20 @@ try {
         -PassThru `
         -WindowStyle Hidden
 
-    $QemuExitedEarly = $false
-
     $Deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 
     $Markers = @(
         'Kernel entry point reached.',
         'NOVA kernel is alive.'
     )
+
+    if ($ExceptionTest) {
+        $Markers += @(
+            '[EXCEPTION] Type: INVALID OPCODE',
+            '[EXCEPTION] Vector: 0x6',
+            '[EXCEPTION] System halted.'
+        )
+    }
 
     while ((Get-Date) -lt $Deadline) {
         Start-Sleep -Milliseconds 500
@@ -172,7 +184,7 @@ try {
         }
     }
 
-    if (-not $QemuProcess.HasExited) {
+    if ($QemuProcess -and -not $QemuProcess.HasExited) {
         Write-Host 'Stopping QEMU...' -ForegroundColor Yellow
         Stop-Process -Id $QemuProcess.Id -Force -ErrorAction SilentlyContinue
         $QemuProcess.WaitForExit(10000) | Out-Null
@@ -204,7 +216,7 @@ if (-not $SerialLog) {
     Write-Host '[FAIL] QEMU produced no serial output.' -ForegroundColor Red
     Write-Host 'The ISO did not reach the NOVA kernel.' -ForegroundColor Red
 
-    if ($QemuExitedEarly) {
+    if ($QemuExitedEarly -and $QemuProcess) {
         Write-Host "QEMU exit code: $($QemuProcess.ExitCode)" -ForegroundColor Yellow
     }
 
@@ -235,6 +247,15 @@ $RequiredMarkers = @(
     @{ Text = '[MEMORY] Memory map validation successful.'; Description = 'memory map validation' },
     @{ Text = 'NOVA kernel is alive.'; Description = 'kernel liveness' }
 )
+
+if ($ExceptionTest) {
+    $RequiredMarkers += @(
+        @{ Text = '[EXCEPTION] NOVA CPU EXCEPTION'; Description = 'CPU exception handler entered' },
+        @{ Text = '[EXCEPTION] Type: INVALID OPCODE'; Description = 'invalid-opcode exception identified' },
+        @{ Text = '[EXCEPTION] Vector: 0x6'; Description = 'exception vector 6' },
+        @{ Text = '[EXCEPTION] System halted.'; Description = 'exception handler halted safely' }
+    )
+}
 
 $MissingMarkers = @()
 
