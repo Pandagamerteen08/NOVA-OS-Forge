@@ -14,6 +14,9 @@ What exists today, and nothing more:
 - A validated 32-bit RGB framebuffer, with checked pixel offsets.
 - Software primitives, a 5x7 bitmap font and text measurement.
 - A boot screen drawn by the kernel through the `nova-graphics` crate.
+- Verified in QEMU after K1: the memory discovery lines appear on COM1 and the
+  1024x768 boot screen is unchanged. A broken test-harness lifetime bug was
+  found and fixed; it was not a rendering defect.
 
 What does not exist: surfaces, back buffers, alpha blending, damage tracking,
 multiple displays, rotation handling, a compositor, a window manager, any GPU

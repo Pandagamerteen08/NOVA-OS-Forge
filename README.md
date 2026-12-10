@@ -14,17 +14,22 @@ TOML, JSON, and CFG are configuration and data formats.
 This repository contains project scaffolding, architectural planning, and a
 first bootable kernel baseline. `scripts/Build-NOVA.ps1` produces a validated
 UEFI ISO candidate. `scripts/Test-NOVA.ps1` boots that image in QEMU with OVMF
-firmware. The kernel initializes COM1 serial output, prints a banner, and
-halts.
+firmware. The kernel initializes COM1 serial output, prints a banner, requests
+and validates the Limine memory map and HHDM, reports their values, renders
+the boot screen, and halts.
 
-Memory management, interrupts, paging, drivers, storage, and physical hardware
-support are not implemented. This is not a usable operating system.
+Memory discovery is implemented. A frame allocator, paging, MMIO mapping,
+interrupts, drivers, storage, and physical hardware support are not. This is
+not a usable operating system.
 
-Thirteen of the sixteen workspace crates are compile-only scaffolds. Only the
-kernel, the boot-protocol crate, and the graphics crate contain working code.
+Twelve of the sixteen workspace crates are compile-only scaffolds. The kernel,
+the boot-protocol crate, the graphics crate, and the memory crate contain
+working code.
 
-The first engineering milestone is a minimal x86-64 kernel booted through UEFI
-using Limine and tested in QEMU. It is complete.
+The first engineering milestone, a minimal x86-64 kernel booted through UEFI
+using Limine and tested in QEMU, is complete. The current milestone, K1
+(Limine memory map and HHDM discovery), is also complete and verified in QEMU.
+The next milestone is K2 (owned CPU state and exception handling).
 
 ## Project documents
 
@@ -40,6 +45,8 @@ using Limine and tested in QEMU. It is complete.
   the next milestone.
 - [`documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`](documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md):
   language and toolchain inventory, support levels and staged plan.
+- [`documentation/applications/FILE-FORMAT-COMPATIBILITY-PLAN.md`](documentation/applications/FILE-FORMAT-COMPATIBILITY-PLAN.md):
+  file-format capability levels and modular compatibility architecture.
 - [`PROJECT-STATUS.md`](PROJECT-STATUS.md): current implemented state.
 - [`third-party/INVENTORY.md`](third-party/INVENTORY.md): third-party
   components and their licenses.

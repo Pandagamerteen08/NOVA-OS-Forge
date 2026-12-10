@@ -8,14 +8,19 @@
 - Initial CPU target: x86-64.
 - Bootloader integration: Limine 12 UEFI payload staged from `tools/limine/`.
 - Bootable kernel: minimal baseline. The kernel sets up COM1 serial output,
-  renders the NOVA boot screen through the graphics crate, and halts. It boots
-  from a validated UEFI ISO candidate in QEMU with OVMF firmware.
+  validates the Limine memory map and HHDM, renders the NOVA boot screen
+  through the graphics crate, and halts. It boots from a validated UEFI ISO
+  candidate in QEMU with OVMF firmware.
 - Graphics: `crates/graphics` draws into the Limine framebuffer with validated
   initialization, pixel, rectangle, line, circle, character and 5x7 text
   primitives, checked offset arithmetic, and centred text support. The kernel
   consumes the crate for the boot screen and reports the framebuffer geometry
   on COM1. Software rendering only; no GPU backend or display driver.
-- Memory management, interrupts, paging: not implemented.
+- Memory discovery (K1): the Limine memory map and HHDM are requested,
+  validated and reported on COM1. QEMU reported 36 entries, 463 MiB usable
+  and HHDM base `0xffff800000000000`. No allocator, paging, MMIO mapping or
+  kernel heap exists yet.
+- Interrupts and CPU state: not implemented.
 - Physical hardware support: not implemented.
 - Desktop environment: planned.
 - Installer: planned.
@@ -24,14 +29,15 @@
 
 ## Workspace maturity
 
-The workspace has 16 members. Only three contain working code:
+The workspace has 16 members. Only four contain working code:
 
 | Crate | State |
 | --- | --- |
-| `nova-kernel` | Real. Boots, draws the boot screen, reports geometry, halts. |
-| `nova-boot-protocol` | Real. Limine base and framebuffer request types. |
+| `nova-kernel` | Real. Boots, reports the memory map and HHDM, draws the boot screen, reports geometry, halts. |
+| `nova-boot-protocol` | Real. Limine base, framebuffer, memory map and HHDM request types. |
 | `nova-graphics` | Real. Framebuffer validation, primitives, 5x7 text, 106 tests. |
-| `nova-audio`, `nova-device-manager`, `nova-drivers`, `nova-filesystem`, `nova-hal`, `nova-input`, `nova-logging`, `nova-memory`, `nova-networking`, `nova-process`, `nova-security`, `nova-storage`, `nova-time` | Compile-only scaffolds. Each exports one `MODULE_NAME` constant. |
+| `nova-memory` | Real. Memory map and HHDM validation and reporting data, 31 tests. |
+| `nova-audio`, `nova-device-manager`, `nova-drivers`, `nova-filesystem`, `nova-hal`, `nova-input`, `nova-logging`, `nova-networking`, `nova-process`, `nova-security`, `nova-storage`, `nova-time` | Compile-only scaffolds. Each exports one `MODULE_NAME` constant. |
 
 A crate being a workspace member does not mean the subsystem exists.
 
@@ -61,22 +67,39 @@ between builds.
 
 ## Continuous integration
 
-`.github/workflows/rust-check.yml` runs two `cargo check` runs, a formatting
-check, the workspace tests, and `scripts/Verify-Project.ps1` on
-`windows-latest`.
+`.github/workflows/rust-check.yml` has two jobs on `windows-latest`:
 
-The last run on `main` at commit `3eeb6a7` passed. Commits `769266c` to
-`9e492e6` passed the same checks on a pull-request branch and are now on
-`main`, but no workflow run has been triggered on `main` for them, because
-nothing was pushed after they landed.
+- `check`: two `cargo check` runs, a formatting check, two Clippy runs with
+  `-D warnings`, the workspace tests, and `scripts/Verify-Project.ps1`.
+- `boot`: installs xorriso and QEMU, runs `scripts/Build-NOVA.ps1`, then runs
+  `scripts/Test-NOVA.ps1` with OVMF.
+
+The last run on `main` at commit `3eeb6a7` passed the previous, smaller
+workflow. The Clippy and boot-job changes have not yet run on GitHub; confirm
+them on the next push.
 
 Known gaps, recorded and not hidden:
 
-- Clippy is installed but never run.
-- The ISO build and the QEMU boot test do not run in CI, so the boot path has
-  no continuous verification.
+- The boot job has not been exercised on GitHub yet.
 - Only one host operating system is tested.
 - No dependency or license audit runs.
+- No screenshot comparison in CI.
+
+## Current verification
+
+Results on 2026-12-10, after V0 and K1:
+
+- Formatting, host and freestanding checks, host and freestanding Clippy with
+  `-D warnings`: pass.
+- Unit tests: 137 pass (106 graphics, 31 memory).
+- Graphics stress: 400 consecutive runs, zero failures, after fixing a
+  use-after-free in the test harness (the framebuffer vector was dropped while
+  the display still wrote through its raw pointer).
+- ISO build: pass. Candidate SHA-256
+  `1ab1684335203d3dc5c716000622448e232e19941c8957a5078b25a2a8f17436`.
+- QEMU boot: pass. Memory map and validation markers present; 1024x768,
+  pitch 4096, 32 bpp; the NOVA boot screen rendered.
+- Physical hardware: not tested by NOVA.
 
 ## Documentation
 
@@ -90,6 +113,9 @@ The canonical documents are:
   decision record and open questions.
 - [`documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`](documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md):
   language inventory, toolchain state and staged language plan.
+- [`documentation/applications/FILE-FORMAT-COMPATIBILITY-PLAN.md`](documentation/applications/FILE-FORMAT-COMPATIBILITY-PLAN.md):
+  file-format capability levels, format families and the modular format
+  service proposal.
 - [`documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md`](documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md):
   driver feasibility research with primary sources.
 - [`ROADMAP.md`](ROADMAP.md): per-subsystem status, dependencies, risks,

@@ -468,6 +468,22 @@ the hardware lacks GSP". Treat it as inference, not quotation.
 **Open question.** Whether the laptop GPU's GSP is usable from a non-Linux OS
 cannot be answered without a driver, and no source claims it is.
 
+### 9.1 Package verification, 2026-12-10
+
+- The current stable open-module release is **620.85.02** (2026-12-02).
+  621.73.03 is a pre-release Vulkan developer beta, not a foundation target.
+- The Ada firmware file in that package is **`gsp_ga10x.bin`**, installed as
+  `/lib/firmware/nvidia/620.85.02/gsp_ga10x.bin`. linux-firmware's
+  `gsp-<version>.bin` naming is a different packaging scheme.
+- NVIDIA publishes the `.run` SHA-256 but no per-firmware checksum. A
+  third-party driver analysis lists the file as 18,290,840 bytes.
+- The firmware is proprietary, signed and version-locked. The EULA allows
+  copying and redistribution only for operating systems under an OSI-approved
+  open-source licence, with the binary unmodified and the licence included.
+  It forbids reverse engineering and is not GPL-compatible. Do not commit it.
+- There is **no public GSP-RM porting interface** for a non-Linux kernel, and
+  **no documented GSP-free Ada display-initialization path**. Both stay open.
+
 ---
 
 ## 10. NVIDIA Linux open module boundaries

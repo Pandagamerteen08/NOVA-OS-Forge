@@ -1,9 +1,10 @@
 # NOVA OS Roadmap
 
 **Status:** Permanent development roadmap. Update it as work lands.
-**Last verified against the repository:** 2026-12-10, commit `7623702` on
-`main`. The code was measured at `aa9147c`; only documentation changed after
-that commit.
+**Last verified against the repository:** 2026-12-10, after the V0 and K1
+implementation milestones. The kernel now requests and validates the Limine
+memory map and HHDM. The V0 checks, the 137 unit tests, the ISO build and the
+QEMU boot test passed locally on this date. Commit SHAs are in section 27.
 
 This is the single detailed roadmap for the whole operating system. The
 architecture and operating model are in
@@ -62,17 +63,17 @@ criteria.
 **Status:** Verified for the current boot path.
 
 Done:
-- Limine request region: base revision, bootloader info, framebuffer.
+- Limine request region: base revision, bootloader info, framebuffer, memory
+  map and HHDM.
 - Higher-half linker script with separate request, text, rodata, data and
   stack segments.
-- `_start` writes a serial banner, initializes the framebuffer, renders the
-  boot screen and halts.
+- `_start` writes a serial banner, validates the memory map and HHDM, prints
+  their real values, initializes the framebuffer, renders the boot screen and
+  halts.
 - Panic handler writes a serial message and halts.
 - Build produces a validated UEFI ISO; the QEMU boot test passes.
 
 Not done:
-- No memory map request (Limine `MemmapRequest`).
-- No HHDM (higher-half direct map) request.
 - No stack setup beyond what Limine provides.
 - No GDT or IDT setup inside the kernel.
 - No ACPI table discovery.
@@ -113,12 +114,22 @@ Next milestone: **M2**.
 
 ## 4. Memory management
 
-**Status:** Scaffold (`nova-memory` exports one constant).
+**Status:** Partial. K1 validates and reports the Limine memory map and HHDM.
+No allocator, paging or heap exists.
 
-Done: nothing.
+Done (K1, verified in QEMU):
+- Limine memory map and HHDM request and response types in
+  `nova-boot-protocol`, matching the Limine protocol layout (24-byte entries).
+- Pure validation in `nova-memory` with 31 tests: null responses, empty maps,
+  null entries, unknown entry types, zero-length regions, address and usable
+  size overflow, the entry-count limit, entry layout and HHDM alignment.
+- The kernel prints the entry count, usable bytes, usable regions and HHDM
+  base on COM1 and keeps booting. QEMU reported 36 entries, 463 MiB usable
+  and HHDM base `0xffff800000000000`.
+
 Not done: physical frame allocator, virtual address space, page-table
-management, kernel heap, mapping APIs, guard pages, copy-on-write, swapping.
-Depends on: M1 (memory map) and M2 (paging structures).
+management, kernel heap, MMIO mapping, guard pages, copy-on-write, swapping.
+Depends on: M1 (memory map, done) and M2 (paging structures).
 Risks: the graphics crate writes to a raw framebuffer pointer that is only
 valid while the bootloader mapping exists. A page-table switch without mapping
 the framebuffer will fault.
@@ -452,28 +463,31 @@ Next milestone: after M15.
 
 Available and run today:
 - `cargo fmt --all -- --check` - run, pass.
-- `cargo test --workspace --exclude nova-kernel` - run. 105 of 106 passed on
-  one run; 106 of 106 on 23 later runs. **One unexplained failure is open.**
+- `cargo test --workspace --exclude nova-kernel` - run, pass. 137 tests: 106
+  in `nova-graphics`, 31 in `nova-memory`.
+- The graphic suite ran 400 consecutive times after the V0 fix (300 with
+  default threads, 100 with two threads) with zero failures.
 - `cargo check` host and freestanding - run, pass.
 - `cargo clippy` host and freestanding with `-D warnings` - run, pass.
 - `scripts/Verify-Project.ps1` - run, pass.
 - `scripts/Check-Environment.ps1` - run, pass.
 - `scripts/Build-NOVA.ps1` - run, pass. ISO SHA-256
-  `dcce3d2dc2dfc3f963ca71e4c4c310f015d1181378e649db03561dcb3405f886`.
-- `scripts/Test-NOVA.ps1` - run, pass. Serial markers present; resolution
-  1024x768, pitch 4096, 32 bpp.
+  `1ab1684335203d3dc5c716000622448e232e19941c8957a5078b25a2a8f17436`.
+- `scripts/Test-NOVA.ps1` - run, pass. Serial markers include memory map
+  discovery and validation; resolution 1024x768, pitch 4096, 32 bpp. A QEMU
+  screen capture showed the unchanged NOVA boot screen.
 
-In CI: formatting, both checks, workspace tests, `Verify-Project`.
-Not in CI: Clippy, ISO build, boot test, graphical check.
-Not possible here: physical hardware tests.
-Missing: integration tests, screenshot comparison, performance benchmarks,
-fault injection, fuzzing of input parsers.
+In CI: formatting, both checks, both Clippy runs, workspace tests and
+`Verify-Project`. A separate boot job installs xorriso and QEMU, builds the
+ISO and runs the QEMU test. The workflow change has not yet run on GitHub.
+Not possible here: physical hardware tests, screenshot comparison, performance
+benchmarks, fault injection, fuzzing of input parsers.
 
-Required next steps: explain the one graphics failure; add Clippy and the boot
-test to CI; add a screenshot regression check.
+Required next steps: confirm the new boot job on the first CI run; add a
+screenshot regression check.
 Completion criteria: every check that can run unattended runs on every pull
 request.
-Next milestone: **M0**.
+Next milestone: **M0 complete; continue with K2**.
 
 ---
 
@@ -505,6 +519,7 @@ Status is per device class. "Detected" never means "supported".
 | UEFI firmware | Verified in QEMU (OVMF) | - | Keep OVMF as the test firmware |
 | Limine boot | Verified in QEMU | - | Keep as the only boot path |
 | Serial (COM1) | Verified in QEMU | - | Keep as the diagnostic path |
+| Kernel memory map and HHDM | Verified in QEMU (K1) | - | Use it as the source for K3 |
 | Framebuffer output | Verified in QEMU | - | Keep as the fallback display |
 | CPU identification | Not implemented | M2 | CPUID report on COM1 |
 | PCI/PCIe bus | Not implemented | M5 | Enumerate QEMU devices |
@@ -549,29 +564,30 @@ No GPU driver work is authorised.
 | M15 | Desktop environment | M8, M9, M14 | Two windows usable with input |
 | M16 | Installer, updates, recovery | M7, M14 | Clean install, update, rollback |
 
+Milestone status: **M0 is complete.** The M1 memory-map half is complete
+(K1); the CPU-state half (GDT, IDT, TSS, owned stack, exception handlers) is
+next.
+
 ---
 
-## 25. Next five milestones, prioritised
+## 25. Next milestones, prioritised
 
-1. **M0 - Restore a fully green chain.** Explain the single graphics test
-   failure, then add Clippy and the boot test to CI. Why first: every later
-   milestone depends on trusting the checks. Depends on: nothing. Expected
-   result: a red result can never be mistaken for a green one.
-2. **M1 - Kernel owns its machine state.** Request and validate the Limine
-   memory map and HHDM; build a GDT, IDT and stack. Why: nothing else can be
-   built safely without it. Expected result: the kernel stops depending on
-   bootloader leftovers.
-3. **M2 - CPU and exceptions.** CPUID report and exception handlers. Why: a
-   fault you cannot see is a bug you cannot fix. Expected result: a deliberate
-   page fault prints a readable report.
-4. **M5 - PCI enumeration.** Why: it unblocks every device, including the GPU
-   research target. Expected result: a printed device inventory on COM1.
-5. **M3 - Memory management.** Why: mapping, drivers and user space all need
-   it. Expected result: a validated frame allocator and page-table API.
-
-M5 is listed before full M3 completion because a read-only PCI walk needs only
-identity-mapped MMIO and gives early hardware feedback. If the mapping work
-stalls, do M3 first.
+1. **K2 - CPU and exception handling.** Own GDT, IDT, TSS, stack and exception
+   handlers. Why: a fault you cannot see is a bug you cannot fix, and K3 needs
+   controlled page faults. Expected result: a deliberate breakpoint prints a
+   readable report.
+2. **K3 - Physical and virtual memory.** Frame allocator, page tables, MMIO
+   mapping and kernel heap. Why: mapping, drivers and user space all need it.
+   Expected result: a validated frame allocator and page-table API.
+3. **H1 - ACPI and PCI enumeration.** Why: it unblocks every device, including
+   the GPU research target. Expected result: a printed device inventory on
+   COM1.
+4. **H2 - Driver framework, DMA, MSI/MSI-X.** Why: a device needs owned
+   resources and interrupts before a driver can bind. Expected result: a stub
+   driver binds to a QEMU device.
+5. **G1 - Vendor-neutral GPU discovery.** Why: identity before
+   initialization. Expected result: vendor, device, revision and BARs for the
+   RTX 4060 are reported, with no reset and no firmware load.
 
 ---
 
@@ -585,8 +601,8 @@ These are recorded as open. None is decided here.
 | A-2 | Roadmap location | This file is at the root. The master architecture document now points here. Confirm, or fold it back. |
 | A-3 | GitHub language statistics | Excluding `tools/` and `documentation/` from Linguist would show NOVA-authored code only. It changes `.gitattributes`. Needs approval. |
 | A-4 | OVMF licence text | The repository ships EDK II firmware with no licence file. Adding one is a licensing change. |
-| A-5 | Test failure policy | Whether a flaky test may ever be merged. Recommended: no. |
-| A-6 | CI scope | Adding Clippy and the QEMU boot test to CI increases run time and cost. |
+| A-5 | Test failure policy | **Resolved 2026-12-10.** The intermittent graphics failure was a use-after-free in the test harness, not the rasterizer. Fixed; 400 consecutive runs passed. Policy: a flaky test blocks a merge. |
+| A-6 | CI scope | **Resolved 2026-12-10.** Clippy and a separate ISO/QEMU boot job were added at owner direction. Confirm the boot job on its first GitHub run. |
 | A-7 | Native executable format | `.nexe` is a proposal. Committing to it blocks other choices. |
 | A-8 | Installer and recovery sequencing | Both are risky. Confirm they stay after the desktop. |
 
@@ -599,6 +615,9 @@ These are recorded as open. None is decided here.
 | 2026-12-10 | Created. Records the state at `aa9147c`, the one open test failure, the verification results, the milestone sequence and the open decisions. |
 | 2026-12-10 | Consolidated onto `main` at `9e492e6`. The temporary documentation branch was fast-forwarded; no content changed. |
 | 2026-12-10 | Added section 28 and the language plan. No kernel or build change. |
+| 2026-12-10 | Section 28 corrected after owner review: L0 to L7 reclassified, C no longer described as the driver foundation, file-format plan added as section 28.1. No code change. |
+| 2026-12-10 | **V0 complete.** Root cause of the intermittent graphics failure: a test dropped its framebuffer vector while the display still wrote through the raw pointer, corrupting the test heap. Fixed in `crates/graphics/src/tests.rs`; 400 consecutive runs clean. Clippy and an ISO/QEMU boot job added to CI. |
+| 2026-12-10 | **K1 complete.** Limine memory map and HHDM requests, protocol types, validation in `nova-memory`, kernel reporting, 31 tests, and QEMU markers. Boot shows 36 entries, 463 MiB usable, HHDM base `0xffff800000000000`; graphics unchanged. |
 
 ---
 
@@ -617,20 +636,38 @@ syscalls and no user space. PowerShell is host-only.
 Four support levels, in order: host tool, freestanding object, in-kernel code,
 NOVA process. No language skips a level.
 
-| ID | Milestone | Entry criteria | Exit criteria |
-| --- | --- | --- | --- |
-| L0 | Repeatable toolchain inventory | none | `scripts/Report-Toolchains.ps1` lists every compiler and interpreter with a version or "missing" |
-| L1 | C function linked into the kernel | L0, M0 | A freestanding C file is called from Rust, prints a serial marker, and the boot test passes |
-| L2 | C++ subset linked into the kernel | L1 | One class with no exceptions, no RTTI and no global constructors, verified by the boot test |
-| L3 | External assembly routine | L1 | One `.S` routine assembled by clang and called from the kernel |
-| L4 | Kernel allocator and `alloc` | M1, M3 | `Box`, `Vec` and `String` work in the kernel |
-| L5 | WebAssembly sandbox | L4, M2 | A bounded module runs with a fuel limit and cannot read outside its memory |
-| L6 | Lua scripting surface | L4, L5 | A script reads configuration through a host ABI |
-| L7 | User-space runtime host | M4, M14 | One interpreted language runs in its own process |
+| ID | Milestone | Depends on | Class | Exit criteria |
+| --- | --- | --- | --- | --- |
+| L0 | Repeatable toolchain inventory | none | **foundational, done** | The script lists every compiler and interpreter with a version or "missing" |
+| L1 | One C link test in the kernel | M0, a C front end | next, small, needs approval | One freestanding C call prints a serial marker and the boot test passes |
+| L2 | C++ subset in the kernel | L1 | premature | No component needs it yet |
+| L3 | External assembly routine | L1 | premature | Inline assembly covers current needs |
+| L4 | Kernel allocator and `alloc` | M1, M3 | **foundational** | `Box`, `Vec` and `String` work in the kernel |
+| L5 | WebAssembly sandbox | L4, M2, M4 | long-term | A bounded module runs with a fuel limit |
+| L6 | Lua scripting surface | L4, L5, M7 | long-term | A script reads configuration through a host ABI |
+| L7 | User-space runtime host | M4, M8, M14 | long-term | One interpreted language runs in its own process |
 
-L0 and L1 do not need memory management and can run beside M0. L4 onwards
-depends on work that does not exist yet.
+Corrections after owner review:
 
-Decisions B-1 to B-9 in the plan need owner approval before their milestone
-starts. The first one is small: choose the C front end, then add one C function
-with no runtime.
+- C is not the foundation of every driver. Language choice is per component.
+  See section 9 of the plan.
+- L2 and L3 are premature, not foundational. Do them when a real component
+  needs them.
+- L1 is one link test, not the start of a C kernel. It is not approved.
+- L5 and L6 moved later: they need memory management, and L6 needs a file
+  system.
+- L7 moved behind the application framework, because a runtime host with no
+  application model has nothing to run.
+
+No completion time is promised for any milestone.
+
+### 28.1 File formats
+
+File-format compatibility is planned separately in
+[`documentation/applications/FILE-FORMAT-COMPATIBILITY-PLAN.md`](documentation/applications/FILE-FORMAT-COMPATIBILITY-PLAN.md).
+That document defines six capability levels, from recognising a file type (F0)
+to full editing (F5), and a format service so applications do not each write a
+parser.
+
+The first format work needs a file system (M7). Only design and test corpora
+can happen before that. The plan stages are FF0 to FF9, and none is approved.

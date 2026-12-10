@@ -1,35 +1,63 @@
 # NOVA OS Language and Toolchain Support Plan
 
-**Status:** Proposal for owner approval. No code, runtime or dependency is added
-by this document.
-**Written:** 2026-12-10.
-**Measured against:** `main` at `7623702`, and the development machine described
-in section 4.
+**Status:** Proposal for owner review. Nothing here is approved unless section 20
+says so. No code, runtime, compiler or dependency is added by this document.
+**Written:** 2026-12-10. **Revised:** 2026-12-10, after owner review.
+**Measured against:** `main` at `ee8c680`, and the development machine described
+in section 6.
 **Related:** [`ROADMAP.md`](../../ROADMAP.md),
+[`../applications/FILE-FORMAT-COMPATIBILITY-PLAN.md`](../applications/FILE-FORMAT-COMPATIBILITY-PLAN.md),
 [`../audit/LANGUAGE-AND-LICENSING-REPORT-2026-12-10.md`](../audit/LANGUAGE-AND-LICENSING-REPORT-2026-12-10.md),
 [`REPOSITORY-AND-ENGINEERING-STANDARDS.md`](REPOSITORY-AND-ENGINEERING-STANDARDS.md),
 [`NOVA-OS-PROJECT-DECISIONS.md`](NOVA-OS-PROJECT-DECISIONS.md).
 
 > The owner's catalogue file
 > `NOVA-OS-Programming-Languages-and-Configuration-Formats-Catalog.md` was not
-> present in the workspace when this plan was written. The plan covers every
-> language and format named in the assignment. Send the catalogue and the
-> table in section 8 can be checked against it line by line.
+> present in the workspace. This plan covers every language and format named in
+> the assignment. Send the catalogue and section 8 can be checked against it
+> line by line.
 
-## 1. Purpose
+## 1. Purpose and scope
 
 NOVA OS has one working language: Rust, in a freestanding kernel. It has one
 working host language: PowerShell. It has no user space at all.
 
 The owner wants broader language support without adding complexity before the
-system can carry it. This document answers one question:
+system can carry it. This document answers two questions:
 
 > Which language can be added at which stage, and what must exist first?
+> Which language is suitable for which job, without a quota or a favourite?
 
 It does not promise a language because its compiler runs on Windows. A compiler
 on the development machine proves nothing about the operating system.
 
-## 2. How to read the support levels
+File formats, document compatibility and media codecs are a separate but related
+subject. They are planned in
+[`../applications/FILE-FORMAT-COMPATIBILITY-PLAN.md`](../applications/FILE-FORMAT-COMPATIBILITY-PLAN.md).
+This document covers programming languages, configuration and data formats, and
+the build toolchain only.
+
+## 2. Status: recommendation or decision
+
+Every statement in this document is one of three things:
+
+| Kind | Meaning |
+| --- | --- |
+| Fact | Measured on this machine or read from the repository. Has a command behind it. |
+| Recommendation | An engineering proposal. Needs owner approval before work starts. |
+| Open decision | Cannot be answered well yet, or needs legal or technical study. |
+
+Section 20 lists the decisions. A recommendation never becomes a decision just
+because it appears in a table.
+
+The project already has settled decisions that this plan must respect:
+
+- No mandated primary language and no language quotas (decision A-1, resolved).
+- Licences are not changed without owner approval.
+- The protected Limine C source is not modified.
+- Kernel changes need approval and a milestone.
+
+## 3. Support levels
 
 A language is "supported" at one of four levels. The levels are strict. A
 language never skips a level.
@@ -48,33 +76,30 @@ Assembly is the exception in one sense: inline assembly already runs in the
 kernel through `core::arch::asm!` (`cli`, `hlt`, `out`). That is Rust with
 assembly inside it, not a separate assembler file.
 
-## 3. Method and evidence
+## 4. Method and evidence
 
 Every status below comes from a command that was run, not from a folder name.
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Language inventory | `git ls-files` by extension, `wc -c` | section 4 |
-| Rust toolchain | `rustc -V`, `cargo -V`, `rustup toolchain list`, `rustup target list --installed`, `rustup component list --installed` | section 5 |
-| Host compilers | `command -v` for cl, gcc, clang, nasm, ld, go, lua, zig, swift, dotnet, java, python, node | section 5 |
-| MSVC toolset | direct search under `Microsoft Visual Studio/18/Community/VC` | section 5 |
-| Kernel constraints | `grep` for `global_allocator`, `alloc::`, `syscall`, `cr3`, `pgtable`, `gdt`, `idt` | zero matches |
+| Language inventory | `git ls-files` by extension, `wc -c` | section 5 |
+| Rust toolchain | `rustc -V`, `cargo -V`, `rustup toolchain list`, `rustup target list --installed`, `rustup component list --installed` | section 6 |
+| Host compilers | `scripts/Report-Toolchains.ps1` and `command -v` for cl, gcc, clang, nasm, ld, go, lua, zig, swift, dotnet, java, python, node | section 6 |
+| MSVC toolset | direct search under `Microsoft Visual Studio/*/*/VC` | section 6 |
+| Kernel constraints | `grep` for `global_allocator`, `alloc::`, `syscall`, `cr3`, `pgtable`, `gdt`, `idt` | section 7 |
 | External crates | `grep -c 'source = "registry' Cargo.lock` | 0 |
 | Kernel link | `.cargo/config.toml`, `kernel/linker.ld` | higher half, custom script |
-| Formats in use | `git ls-files` for toml, json, yml, conf, ld, Makefile | section 9 |
+| Formats in use | `git ls-files` for toml, json, yml, conf, ld, Makefile | section 10 |
 
-Commands were run on 2026-12-10 on the owner's Windows machine. Results are
-recorded in section 5 and in the final report.
-
-## 4. Current language inventory
+## 5. Language inventory
 
 Measured at `aa9147c`. Only documentation changed since then.
 
 | Language | Files | Bytes | Where | Level |
 | --- | --- | --- | --- | --- |
 | Rust | 19 | 91,197 | `kernel/`, `crates/*/src/` | L-C |
-| C | 1 | 69,094 | `tools/limine/limine.c`, protected | L-A (third-party, not NOVA code) |
-| C header | 1 | 164,984 | `tools/limine/limine-bios-hdd.h` | not compiled by NOVA |
+| C | 1 | 69,094 | `tools/limine/limine.c`, protected | third-party, not built by NOVA |
+| C header | 1 | 164,984 | `tools/limine/limine-bios-hdd.h` | not compiled |
 | PowerShell | 9 | 47,244 | `scripts/*.ps1` | L-A |
 | Markdown | 34 | 238,301 | repository documentation | not code |
 | TOML | 20 | - | Cargo, toolchain, cargo config | data |
@@ -82,61 +107,55 @@ Measured at `aa9147c`. Only documentation changed since then.
 | YAML | 1 | - | `.github/workflows/rust-check.yml` | data |
 | Limine config | 1 | - | `boot/limine/limine.conf` | data |
 | Linker script | 1 | - | `kernel/linker.ld` | build input |
-| Makefile | 1 | - | `tools/limine/Makefile`, third-party release file | not used by NOVA |
-| Assembly | 0 files | - | inline `asm!` in `kernel/src/main.rs` | L-C (inline only) |
+| Makefile | 1 | - | `tools/limine/Makefile`, third-party | not used by NOVA |
+| Assembly | 0 files | - | inline `asm!` in `kernel/src/main.rs` | L-C, inline only |
 
-Facts that follow from the table:
+Facts that follow:
 
 - NOVA-authored code is Rust and PowerShell only.
 - All C in the repository is the Limine bootloader release. NOVA does not
   compile it, and it is protected.
-- No C++, no C#, no Java, no Go, no JavaScript, no Lua, no Python is tracked.
-- There is no `.S`, `.asm` or `.s` file. Boot entry is Limine's `_start` into
-  the Rust `_start` symbol.
-- The workspace has zero external Rust crates. `Cargo.lock` lists no registry
-  source.
+- No C++, C#, Java, Go, JavaScript, Lua or Python is tracked.
+- There is no `.S`, `.asm` or `.s` file.
+- The workspace has zero external Rust crates.
 
-## 5. Current toolchain inventory
+## 6. Toolchain inventory
 
-Measured on the development machine.
+Measured with `scripts/Report-Toolchains.ps1` and direct commands.
 
 | Tool | State | Version | Notes |
 | --- | --- | --- | --- |
-| `rustc` | ready | 1.100.1 | toolchain `stable-x86_64-pc-windows-msvc` |
-| `cargo` | ready | 1.100.1 | workspace build and test driver |
+| `rustc`, `cargo` | ready | 1.100.1 | toolchain `stable-x86_64-pc-windows-msvc` |
 | `rustup` | ready | 1.29.3 | manages targets and components |
-| Rust target `x86_64-unknown-none` | ready | std component installed | `core`, `alloc`, `compiler_builtins` in sysroot |
-| Rust components | ready | rustfmt, clippy, rust-src, llvm-tools, rust-docs | Clippy is installed but not run in CI |
-| `rust-lld` | ready | with toolchain | bare-metal targets link with it |
-| LLVM utilities | ready | with `llvm-tools` | `llvm-ar`, `llvm-objcopy`, `llvm-nm`, `llvm-objdump`, `llvm-size`, `llc` |
-| `clang` | **missing** | - | no C/C++ front end on PATH |
-| `gcc` | **missing** | - | none |
-| `nasm` | **missing** | - | no external assembler |
-| MSVC `cl.exe` | installed, not on PATH | 14.52.37025 | VS 18 Community; needs a Developer PowerShell |
-| MSVC `link.exe` | installed, not on PATH | 14.52.37025 | same |
+| Rust target `x86_64-unknown-none` | ready | std component installed | `core`, `alloc`, `compiler_builtins` present |
+| Rust components | ready | rustfmt, clippy, rust-src, llvm-tools | Clippy is not run in CI |
+| `rust-lld` | ready | LLD 23.1.5 | bare-metal targets link with it |
+| LLVM utilities | ready | with `llvm-tools` | `llvm-ar`, `llvm-objcopy`, `llvm-nm`, `llvm-objdump`, `llc` |
+| `clang`, `gcc`, `zig` | **missing** | - | no C or C++ front end on PATH |
+| `nasm`, `ld`, `ld.lld`, `lld-link` | **missing** | - | no external assembler or standalone linker |
+| MSVC `cl.exe`, `link.exe` | installed, **not on PATH** | 19.52.37029 | VS 18 Community; needs a Developer PowerShell |
 | MSBuild | installed, not on PATH | VS 18 | same |
-| Windows SDK | ready | 10.0.26100.0 | several older SDKs also present |
-| Python | ready | 3.14.10 | also 3.15 and a uv-managed 3.14 |
-| Node.js / npm | ready | 26.12.1 / 11.20.0 | no JavaScript in the repository |
+| Windows SDK | ready | 10.0.26100.0 | older SDKs also present |
+| Python | ready | 3.14.10 | no Python in the repository |
+| Node.js, npm | ready | 26.12.1, 11.20.0 | no JavaScript in the repository |
 | .NET SDK | ready | 10.0.404 and 11.0.100 | no .NET code in the repository |
 | JDK | ready | 17.0.21 (Adoptium) | no Java code in the repository |
 | CMake | ready | 4.5.1 | not used by NOVA |
 | Git | ready | 2.56.0 | |
 | xorriso | ready | MSYS2 | found by the build script fallback path |
-| QEMU x86_64 | ready | Program Files | found by the test script fallback path |
-| Go, Lua, Zig, Swift, Kotlin, Ruby, PHP, Deno, make, ninja | **missing** | - | not installed |
+| QEMU x86_64 | ready | 11.1.0 | found by the test script fallback path |
+| Go, Lua, Swift, Kotlin, Ruby, PHP, Deno, make, ninja | **missing** | - | not installed |
 
-Important reading of this table:
+How to read this table:
 
-- The presence of .NET, the JDK, Node and Python means the owner can *write*
-  tools. It does not mean NOVA can run anything they produce.
-- There is no C compiler available to the build today. MSVC exists on the
-  machine, but it is a Windows compiler. It cannot produce freestanding kernel
-  objects, and its runtime libraries must not be linked into NOVA.
-- The Rust toolchain already contains a full LLVM back end and linker. Adding a
-  C/C++ front end is a smaller step than it looks.
+- A ready interpreter or SDK is a *host* tool. It says nothing about NOVA.
+- MSVC can build Windows programs. It cannot make freestanding kernel objects,
+  and its runtime libraries must not enter a NOVA image.
+- The Rust toolchain already carries a full LLVM back end and a linker. A C or
+  C++ front end would reuse that, which is why it is cheap to add. Cheap to add
+  is not the same as needed.
 
-## 6. Platform constraints that decide language adoption
+## 7. Platform constraints
 
 These are the blockers. Each one is verified, not assumed.
 
@@ -145,174 +164,175 @@ These are the blockers. Each one is verified, not assumed.
 | No memory allocator | absent | `grep global_allocator` finds nothing |
 | No heap | absent | no allocator, so `alloc` cannot be used |
 | No GDT or IDT | absent | `grep gdt/idt/lgdt/lidt` finds nothing |
-| No interrupt handling | absent | interrupts are never enabled; kernel halts with `cli; hlt` |
-| No page-table code | absent | paging is set up by Limine, not by NOVA |
-| No memory map use | absent | only the framebuffer request is used |
+| No interrupt handling | absent | interrupts are never enabled; the kernel ends in `cli; hlt` |
+| No page-table code | absent | paging is set by Limine, not by NOVA |
+| Memory map and HHDM | validated, not used for allocation | K1 validates and reports both; the allocator is K3 |
 | No user mode | absent | no `iretq`, no ring 3, no syscall entry |
-| No ELF loader | absent | no loader code, no user ABI |
-| No stack unwinding | forbidden | kernel discards `.eh_frame` |
+| No ELF loader | absent | no loader, no user ABI |
+| No stack unwinding | forbidden | the linker discards `.eh_frame` |
 | No libc | absent | `no_std`, no runtime |
-| No TLS | absent | no thread-local storage, needed by many runtimes |
+| No TLS | absent | no thread-local storage |
 | Single core, no SMP | absent | not started |
 
-Consequences for language support:
+Consequences:
 
-1. Any language that needs `malloc`, `printf`, files, threads or a clock cannot
-   run in the kernel today. That removes every managed runtime and every
-   script engine that expects a C library.
-2. Adding a language to the *kernel* must not need a runtime. Freestanding C,
-   C++ with restrictions, Zig, and Rust `core` meet this rule.
-3. Adding a language to *user space* is a different project. It needs an ELF
-   loader, address spaces, syscalls, and a runtime port.
-4. A sandboxed interpreter is the cheapest route to many languages, because one
-   runtime can serve them all. It still needs an allocator and a host interface.
+1. A language that needs `malloc`, files, threads or a clock cannot run in the
+   kernel today. That removes every managed runtime and most interpreters.
+2. A language added to the *kernel* must not need a runtime. Freestanding Rust,
+   C, restricted C++, Zig and assembly meet this rule.
+3. A language added to *user space* needs an ELF loader, address spaces,
+   syscalls and a runtime port.
+4. A sandboxed interpreter is the cheapest route to many languages. It still
+   needs an allocator and a host interface.
 
-## 7. What each language can reach, and when
+## 8. Language-by-language evaluation
 
 Legend: **Now** = possible without new kernel work; **Soon** = needs the
 allocator and basic kernel work; **Later** = needs user space; **Far** = needs a
 runtime port or a large ABI project.
 
-| Language | Host build today | Freestanding object today | In kernel | As NOVA process | Verdict |
+| Language | Host build today | Freestanding object today | In kernel | As NOVA process | Stage |
 | --- | --- | --- | --- | --- | --- |
-| Rust | yes | yes | yes, already | needs user space | keep as kernel language |
-| C | needs a front end | yes, after clang | yes, after L-C link | needs user space | add second |
-| C++ | needs a front end | yes, restricted subset | yes, carefully | needs user space | add third |
-| Assembly | needs nasm or clang | yes | yes | not a process language | add with C |
-| Zig | not installed | yes, one download | yes | needs user space | optional compiler alternative |
-| Go | not installed | **no** | no | only through WASI | far |
+| Rust | yes | yes | yes, already | needs user space | keep |
+| C | needs a front end | yes, after clang | yes, after L-C link | needs user space | available option |
+| C++ | needs a front end | yes, restricted subset | yes, carefully | needs user space | available option, restricted |
+| Assembly | needs nasm or clang | yes | yes | not a process language | use where needed |
+| Zig | not installed | yes, one download | yes | needs user space | optional |
 | Swift | not installed | experimental | experimental | no | experimental only |
+| Go | not installed | **no** | no | only through WASI | far |
 | C# | yes (.NET 11) | **no** | no | needs a .NET port | far |
 | Java | yes (JDK 17) | **no** | no | needs a JVM port | far |
 | Kotlin | needs kotlinc | **no** | no | needs JVM or Kotlin/Native port | far |
-| JavaScript | yes (Node 26) | **no** | no | needs an engine port | later, via an engine |
-| TypeScript | yes, through Node | **no** | no | compiles to JavaScript | later, with JavaScript |
-| Lua | not installed | **no** | possible, small | needs allocator and C shim | soon-ish |
+| JavaScript | yes (Node 26) | **no** | no | needs an engine port | later |
+| TypeScript | yes, through Node | **no** | no | compiles to JavaScript | later |
+| Lua | not installed | **no** | possible, small | needs allocator and C shim | later |
 | Python | yes (3.14) | **no** | no | needs MicroPython or CPython port | later |
-| PowerShell | yes | no | no | never | host-only, keep |
+| PowerShell | yes | no | no | never | host-only |
 | WebAssembly | no toolchain yet | yes, via Rust | interpreter only | needs a runtime | later, high value |
-| GLSL | no | no | no | no | wait for a GPU backend |
+| GLSL | no | no | no | no | blocked, no GPU backend |
 
-### 7.1 Rust
+### 8.1 Rust
 
 - Current: kernel, crates, all tests. `no_std`, `no_main`, custom linker script,
   higher-half base `0xffffffff80000000`.
 - Freestanding: proven by the existing build.
 - Missing for more Rust: a global allocator, then `alloc` (`Vec`, `Box`,
   `String`). The sysroot already ships `liballoc` for the target.
-- Do not add external crates until a vendor or lock policy exists. The workspace
-  currently has zero, which is a strength.
+- Do not add external crates until a vendor or lock policy exists. Zero crates
+  today is a strength.
 
-### 7.2 C
+### 8.2 C
 
 - Current: only third-party Limine source, protected, not built.
-- Why add it: the C ABI is the interchange format for drivers, firmware tables,
-  ACPI, and portable libraries. Ported drivers will be C.
-- Requirements: a C front end (clang, or `zig cc`), flags
-  `-ffreestanding -fno-stack-protector -mno-red-zone -mcmodel=kernel
-  -fno-pic`, and a link step through `rust-lld`.
-- Risk: C in the kernel gives up Rust's memory safety. Keep the boundary small
-  and typed.
+- Strength: the C ABI is the interchange point that every compiler and every
+  portable driver library already speaks. Firmware tables, ACPI and many driver
+  ports are C.
+- Weakness: C removes memory safety. It is the wrong default for new kernel
+  logic.
+- Requirements if adopted: a C front end (clang or `zig cc`), flags
+  `-ffreestanding -fno-stack-protector -mno-red-zone -mcmodel=kernel -fno-pic`,
+  and a link step through `rust-lld`.
+- Verdict: a capability worth having. Not a foundation for all drivers and not
+  a default language.
 
-### 7.3 C++
+### 8.3 C++
 
 - Current: none.
-- Status: viable with a restricted subset. Exceptions, RTTI, thread-safe
-  statics, global constructors and the standard library all need runtime
-  support that does not exist.
+- Viable only as a restricted subset. Exceptions, RTTI, thread-safe statics,
+  global constructors and the standard library need runtime support that does
+  not exist.
 - Required flags: `-ffreestanding -fno-exceptions -fno-rtti
   -fno-threadsafe-statics -fno-use-cxa-atexit -fno-stack-protector
   -mno-red-zone`.
-- Verdict: use only where a component gains real value. Do not let C++ spread
-  into core kernel interfaces.
+- Verdict: evaluate on its own merits. Use only where a component gains real
+  value, for example a ported driver or a third-party library with a C++ API.
+  Do not let C++ spread into core kernel interfaces.
 
-### 7.4 Assembly
+### 8.4 Assembly
 
 - Current: inline `asm!` only.
 - External assembly needs a syntax choice: GNU (`clang -c file.S`) or Intel
-  (`nasm`). Both cost one dependency.
-- Verdict: add GNU syntax with clang, because it reuses the C front end. Add
-  `nasm` only if a ported driver needs it.
+  (`nasm`).
+- Verdict: GNU syntax with the chosen C front end, because it needs no extra
+  install. Add `nasm` only if a port needs Intel syntax. Assembly stays limited
+  to entry code, CPU setup, interrupt stubs and context switches.
 
-### 7.5 Zig
+### 8.5 Zig
 
 - Current: not installed.
 - Facts: Zig targets `x86_64-freestanding` with no libc and no sysroot. The
   standard library works without an OS. One download gives a compiler and a
   cross linker.
-- Two possible roles: a Zig component, or `zig cc` as the C/C++ compiler with no
-  separate install.
-- Verdict: optional. Choose one C front end. Do not install both clang and Zig
-  without a reason.
+- Two possible roles: a Zig component, or `zig cc` as the C/C++ compiler.
+- Verdict: a credible alternative to clang, not an addition to it. Choose one
+  C front end.
 
-### 7.6 Go
+### 8.6 Go
 
 - Current: not installed.
 - Facts: the Go compiler supports Windows, Linux, macOS, the BSDs, Plan 9 and
-  `wasip1`. There is no bare-metal `x86_64` port. The Go runtime needs an OS for
+  `wasip1`. There is no bare-metal `x86_64` port. The runtime needs an OS for
   threads, memory and timers.
-- Verdict: far. A Go program could run only through WASI or a full Go runtime
-  port. Neither is near.
+- Verdict: far. Go could run only through WASI or a full runtime port.
 
-### 7.7 Swift
+### 8.7 Swift
 
 - Current: not installed.
 - Facts: Embedded Swift removes reflection and runtime metadata and produces
-  freestanding objects. Public releases do not fully support it; the official
-  documentation calls it experimental. Toolchain work for x86-64 kernels exists
-  but needs a custom toolchain.
-- Verdict: experimental only. Do not make it a project dependency.
+  freestanding objects. The official documentation calls it experimental, and
+  public releases do not fully support it. x86-64 kernel work needs a custom
+  toolchain.
+- Verdict: experimental only. Never a project dependency without approval.
 
-### 7.8 C#
+### 8.8 C#
 
 - Current: .NET SDK 11 on the host.
-- Facts: Native AOT compiles to native code for Windows and Linux targets. It
-  needs the platform C toolchain and a platform abstraction layer. There is no
+- Facts: Native AOT compiles to native code for Windows and Linux targets, needs
+  the platform C toolchain, and needs a platform abstraction layer. There is no
   bare-metal target.
-- Verdict: far. C# is usable for *host* tools only.
+- Verdict: far, and host tools only for now.
 
-### 7.9 Java and Kotlin
+### 8.9 Java and Kotlin
 
 - Current: JDK 17 on the host. No Kotlin compiler.
 - Facts: a JVM needs threads, files, a clock and a large runtime. Kotlin runs on
-  the JVM or compiles through Kotlin/Native, which also expects a C library.
+  the JVM or through Kotlin/Native, which expects a C library.
 - Verdict: far. Not a realistic early target.
 
-### 7.10 JavaScript and TypeScript
+### 8.10 JavaScript and TypeScript
 
 - Current: Node 26 on the host only.
 - Facts: V8 cannot be ported in reasonable time. QuickJS is small, MIT-licensed
-  C, and portable, but still needs memory and a host interface.
-- TypeScript is not a runtime. It compiles to JavaScript and inherits whatever
-  engine exists.
-- Verdict: later, and only through a small engine that is chosen deliberately.
+  C and portable, but needs memory and a host interface. TypeScript is not a
+  runtime; it compiles to JavaScript.
+- Verdict: later, and only through a small engine chosen deliberately.
 
-### 7.11 Lua
+### 8.11 Lua
 
 - Current: not installed.
-- Facts: Lua 5.4 is small, MIT-licensed C, and has no OS dependency beyond a
-  custom allocator and a few C library functions that can be replaced.
+- Facts: Lua 5.4 is small, MIT-licensed C, and needs only a custom allocator and
+  a few replaceable C library functions.
 - Value: a scripting surface for configuration, tooling and plug-ins with a
-  small and auditable attack surface.
-- Verdict: the best first scripting language, after the allocator exists.
+  small, auditable attack surface.
+- Verdict: a strong first scripting candidate, after the allocator exists.
 
-### 7.12 Python
+### 8.12 Python
 
 - Current: 3.14 on the host only.
-- Facts: CPython needs POSIX. MicroPython is MIT-licensed, written in C, and
-  designed for constrained systems.
-- Verdict: later. Useful for user-facing automation, not before user space.
+- Facts: CPython needs POSIX. MicroPython is MIT, written in C, and designed for
+  constrained systems.
+- Verdict: later. Useful for user automation, not before user space.
 
-### 7.13 PowerShell
+### 8.13 PowerShell
 
 - Current: all nine build and test scripts.
 - Verdict: host-only. It is not a NOVA language and never will be. Keep it as
-  the canonical host automation language, because it is already proven here.
+  the canonical host automation language, because it already works here.
 
-### 7.14 WebAssembly and WASI
+### 8.14 WebAssembly and WASI
 
-- Current: nothing. Rust can emit `wasm32-unknown-unknown` and
-  `wasm32-wasip1` if the target is added.
+- Current: nothing. Rust can emit `wasm32-unknown-unknown` and `wasm32-wasip1`
+  if those targets are added.
 - Why it matters: one sandboxed format can carry Rust, C, C++, Zig and Go
   programs. It gives memory isolation without a full process model, and fuel
   metering gives a CPU budget.
@@ -320,76 +340,149 @@ runtime port or a large ABI project.
   features are off, is dual MIT/Apache-2.0, and supports fuel metering. `wasm3`
   is a C interpreter with a very small footprint. Wasmtime needs an OS.
 - Requirements in NOVA: a linear-memory allocator, a host function table, and a
-  defined ABI for imports and exports.
-- Verdict: later, but the highest-value language project after C and C++. It
-  multiplies the value of every other language.
+  defined import and export ABI.
+- Verdict: later, but the highest-value language project after the allocator.
+  It multiplies the value of every other language.
 
-### 7.15 GLSL
+### 8.15 GLSL
 
 - Current: none.
-- Verdict: blocked. No GPU driver, no shader compiler, no backend. Do not
-  pretend shader support by installing a compiler on Windows.
+- Verdict: blocked. No GPU driver, no shader compiler, no backend. Installing a
+  shader compiler on Windows would not change that.
 
-## 8. Configuration and data format evaluation
+## 9. Language strategy: no single foundation
+
+The previous revision of this plan put C first and called it "the base of every
+driver port". That was too strong. This section replaces it.
+
+### 9.1 Selection criteria
+
+Each component is judged on these, in this order:
+
+1. **Safety.** Memory safety matters most in kernel and service code.
+2. **Fit for the job.** Driver port, parser, UI, script, or build tool.
+3. **Interoperability.** Can it speak the chosen ABI without a runtime?
+4. **Tooling.** Compiler quality, debugger, formatter, test runner.
+5. **Memory and performance.** Bounded memory, predictable timing.
+6. **Licence and redistribution.** Can the result be shipped under the project
+   licence?
+7. **Maintenance.** Who fixes bugs, and how often does the language change?
+8. **Cost to keep working.** Every language is a permanent build and CI cost.
+
+### 9.2 Role-based recommendations
+
+These are recommendations, not decisions.
+
+| Role | First choice | Alternative | Why |
+| --- | --- | --- | --- |
+| Kernel core, memory, scheduling, IPC | Rust | — | memory safety without a GC, already proven here |
+| CPU entry, interrupt stubs, context switch | Assembly, inside Rust | C | small, hand-checked, no runtime |
+| Hardware drivers written new | Rust | Zig | safe MMIO and bounds checks |
+| Ported drivers and firmware tables (ACPI, PCI quirks) | C | C++, Zig | the reference code and ABI are C |
+| Third-party libraries | whichever the library uses, behind a thin boundary | — | rewriting a library is usually waste |
+| System services | Rust | C++ | long-running, security-sensitive |
+| Native applications | Rust | C++, C#, Zig | needs a stable toolkit, not yet designed |
+| Application scripting | Lua or WebAssembly | MicroPython | small sandbox, low memory |
+| Build and host tools | PowerShell | Python, C# | already installed and proven |
+| SDK and developer tools | undecided | C#, Rust | depends on the application toolkit |
+
+Notes:
+
+- Rust stays an important systems-language option. Nothing here replaces it.
+- C and C++ are evaluated separately. Sharing a compiler does not make them the
+  same choice. C++ carries more runtime assumptions and more complexity.
+- Zig is a genuine option for new systems code and as the C compiler. It is not
+  required.
+- C# for applications is plausible only after a runtime and UI toolkit exist.
+  It is listed for completeness, not as a near-term step.
+
+### 9.3 Recommended adoption order
+
+Ordered by dependency and cost, not by preference.
+
+| Order | Item | Level | Status | Reason |
+| --- | --- | --- | --- | --- |
+| 1 | Keep Rust for the kernel | L-C | current | it works and it is the safest option today |
+| 2 | Allocator, then `alloc` in Rust | L-C | foundational | needed by parsers, drivers and every runtime |
+| 3 | Choose one C front end (clang or Zig) | L-B | capability | opens C, C++, assembly and ported libraries |
+| 4 | One small C or C++ link test | L-C | validation | proves the ABI before any port is planned |
+| 5 | WebAssembly sandbox | L-C | later but high value | one runtime serves many languages |
+| 6 | Lua | L-C | later | small scripting surface |
+| 7 | User-space process, ELF loader, syscalls | L-D | foundational for apps | the gate to application languages |
+| 8 | MicroPython, QuickJS | L-D | later | scripting with a process boundary |
+| 9 | Go, Swift, C#, Java, Kotlin | far | ambition | months of runtime work each |
+
+The order does not make C the foundation. It says: keep Rust, get memory, then
+add a C compiler as a *capability*, then prove it once. Which driver uses which
+language stays a per-component decision.
+
+### 9.4 What is deliberately not first
+
+- C# and Java: large runtime ports, and no application toolkit exists.
+- Go: no bare-metal target.
+- Python: CPython needs POSIX.
+- JavaScript: one engine port is a project on its own.
+- Any language whose only value is popularity.
+
+## 10. Configuration and data formats in the repository
 
 Formats are not languages. They are listed because the assignment asks for
-them.
+them. The wider file-format plan, including documents, spreadsheets,
+presentations, databases and media, is in
+[`../applications/FILE-FORMAT-COMPATIBILITY-PLAN.md`](../applications/FILE-FORMAT-COMPATIBILITY-PLAN.md).
 
 | Format | In use | Verdict |
 | --- | --- | --- |
 | TOML | 20 files: Cargo, toolchain, cargo config, rustfmt | keep. Best candidate for future system configuration: simple, typed, no surprises |
 | JSON | 3 `.vscode` files | keep for machine interchange. Small parser, no comments |
-| YAML | 1 CI workflow | host-only. Do not adopt inside NOVA: anchors and implicit typing make it hard to validate |
-| XML | none | do not adopt |
+| YAML | 1 CI workflow | host-only. Do not adopt inside NOVA: anchors and implicit typing are hard to validate |
+| XML | none | do not adopt as a configuration language. It is required for office formats, which is a different job |
 | INI / CFG | none; Limine has its own `key: value` syntax | define a strict grammar before adopting anything |
-| CMake | none | do not adopt. Cargo is the build system |
-| Make | only Limine's release file | third-party. Do not base the NOVA build on it |
-| MSBuild | none | do not adopt |
+| CMake, Make, MSBuild | Limine release file only | do not adopt. Cargo is the build system |
 | Cargo | the build system | keep |
 | Linker script | `kernel/linker.ld` | keep; version it with the ABI |
-| SPDX | `LICENSES.md`, licence files | keep; consider per-file headers as a separate approval |
 
 Two rules for the future:
 
 1. One format per job. TOML for human-authored configuration, JSON for
-   machine-generated data. Nothing else inside NOVA.
-2. Any format parsed by the kernel needs a hand-written parser with a size limit
-   and a test suite. No third-party parser in ring 0.
+   machine-generated data.
+2. Any format parsed by the kernel needs a hand-written parser with size limits
+   and tests. No third-party parser in ring 0.
 
-## 9. ABI and FFI strategy
+## 11. ABI and FFI strategy
 
-This is the part that makes multi-language support real instead of decorative.
+This is what makes multi-language support real instead of decorative.
 
 1. **One interchange ABI: the System V x86-64 C ABI.** Every language must
-   expose and consume `extern "C"` functions with `#[repr(C)]` types. Rust
-   already supports this.
+   expose and consume `extern "C"` functions with `#[repr(C)]` types. This is a
+   technical fact about compilers, not a preference for the C language.
 2. **No exceptions across boundaries.** C++ is compiled with exceptions off.
    Rust panics abort.
-3. **No unwinding.** `.eh_frame` is discarded by the linker script. This stays.
-4. **No global constructors.** C++ objects are initialised explicitly, by call,
-   in a defined order.
+3. **No unwinding.** The linker discards `.eh_frame`. This stays.
+4. **No global constructors.** C++ objects are initialised by explicit calls in
+   a defined order.
 5. **No shared libraries.** Static linking only until an ELF loader and a
    relocation model exist.
 6. **No TLS.** A language that needs thread-local storage waits for the
    scheduler.
 7. **Explicit allocator passing.** Any language that allocates receives an
    allocator interface. It never calls a hidden global `malloc`.
-8. **One panic and error path.** Every language maps failure to a NOVA error
-   value. No aborts inside drivers.
+8. **One error path.** Every language maps failure to a NOVA error value. No
+   aborts inside drivers.
 9. **Symbol discipline.** Prefix exported symbols (`nova_c_*`) and check them
-   with `llvm-nm` in the test.
+   with `llvm-nm` in a test.
 10. **Target flags are the contract.** `-mno-red-zone`, `-mcmodel=kernel`,
-    `-fno-pic`, no stack protector. A component that does not accept these flags
+    `-fno-pic`, no stack protector. A component that cannot accept these flags
     is not eligible for kernel linkage.
 
-## 10. Staged language plan
+## 12. Staged language plan
 
 The six groups the assignment asks for.
 
 ### Group 1: Supported today
 
 - Rust: kernel and crates, freestanding, tested.
-- PowerShell: build, test, verification scripts.
+- PowerShell: build, test and verification scripts.
 - Inline assembly through Rust `asm!`.
 
 ### Group 2: Can join the build now, host side only
@@ -398,260 +491,263 @@ The six groups the assignment asks for.
   with no kernel benefit. Recommendation: allow it for one-off analysis, do not
   make it a build dependency.
 - CMake, Make, MSBuild: not required. Do not add.
-- Node.js, .NET, JDK: already installed, unrelated to NOVA binaries. Leave them
-  alone.
+- Node.js, .NET, JDK: installed, unrelated to NOVA binaries. Leave them alone.
 
 No host-only addition is worth the maintenance cost today. The build works.
 
 ### Group 3: Compile for NOVA with limited extra infrastructure
 
-These reach L-C with one toolchain install and a small build change.
+1. C with one chosen front end.
+2. C++ with the same front end and a restricted subset.
+3. Assembly in GNU syntax through that front end.
+4. Zig as an alternative compiler, if chosen instead of clang.
 
-1. **C** with clang (or `zig cc`). Needs a C front end and freestanding flags.
-2. **C++** with the same front end and a restricted subset.
-3. **Assembly** with GNU syntax through clang.
-4. **Zig** as an alternative compiler, if chosen instead of clang.
-
-Estimated build work: one new `build.rs`-free path, a `cc` invocation from a
-PowerShell script or a small `just`-style wrapper, and a link check. Keep it
-outside Cargo first, so Cargo remains the single source of truth for Rust.
+Estimated work: one new build path, a flag set kept in one place, and a link
+check. Keep it outside Cargo first, so Cargo remains the single source of truth
+for Rust.
 
 ### Group 4: Need a user-space runtime
 
-- Lua (small C runtime, custom allocator).
-- WebAssembly (interpreter, host ABI, fuel).
-- MicroPython.
-- QuickJS.
-- TypeScript, through a JavaScript engine.
-
-All need: memory management, a heap, syscalls or a host shim, and a process or
-sandbox boundary.
+- Lua, WebAssembly, MicroPython, QuickJS, TypeScript through a JavaScript engine.
+- All need: memory management, a heap, syscalls or a host shim, and a process or
+  sandbox boundary.
 
 ### Group 5: Need substantial kernel or ABI work
 
-- Go: runtime and `wasip1` only, or a full port.
-- C#: .NET runtime port with a platform abstraction layer.
-- Java: JVM port.
-- Kotlin: JVM or Kotlin/Native port.
-- Swift (full): runtime, reflection, ABI stability.
-- Dynamic linking for any of the above.
+- Go, C#, Java, Kotlin, full Swift, and dynamic linking for any of them.
 
 ### Group 6: Optional or experimental
 
-- Zig as a second systems language.
-- Swift Embedded.
-- Kotlin/Native.
-- GLSL, and any GPU shading work.
-- Any proprietary or non-redistributable SDK.
+- Zig as a second systems language, Embedded Swift, Kotlin/Native, GLSL, and any
+  proprietary SDK.
 
-## 11. Recommended adoption order
+## 13. Required dependencies and infrastructure
 
-| Order | Language or format | Stage | Why this position |
-| --- | --- | --- | --- |
-| 1 | C (clang) + external assembly | L-C | The C ABI is the base of every driver port; cost is one tool download |
-| 2 | C++ (restricted subset) | L-C | Reuses the same front end; needed for some ported drivers only |
-| 3 | Allocator + `alloc` in Rust | L-B to L-C | Unlocks data structures, parsers and every later runtime |
-| 4 | WebAssembly (wasmi, no_std) | L-C sandbox | One runtime serves many languages; strong isolation story |
-| 5 | Lua | L-C sandbox | Small, MIT, easy to audit, good for configuration and plug-ins |
-| 6 | User-space ELF loader and syscalls | L-D | The gate to all managed runtimes |
-| 7 | MicroPython, QuickJS | L-D | Scripting with a real process boundary |
-| 8 | Go (WASI), Swift, C#, Java, Kotlin | Far | Large runtime ports; only after the ABI and tooling are stable |
-
-Reasoning for the first three:
-
-- The kernel needs drivers more than it needs application languages. Drivers
-  arrive as C.
-- A language without an allocator is limited to fixed buffers. Every serious
-  runtime needs memory. So the allocator comes before any interpreter.
-- A sandboxed WebAssembly runtime gives more language reach per unit of work
-  than any single language port.
-
-What is deliberately *not* first: C#, Java, Go, Python, JavaScript. Each is a
-runtime port measured in months, and each would be dead weight until user space
-exists.
-
-## 12. Required dependencies and infrastructure
-
-| Stage | Dependency | Size of change | Licence | Notes |
+| Stage | Dependency | Cost | Licence | Notes |
 | --- | --- | --- | --- | --- |
-| C/C++ build | clang + lld (LLVM) or `zig cc` | one install, one script path | Apache-2.0 with LLVM exception / MIT | Build tool only; not shipped in the ISO |
-| Assembly | clang integrated assembler | none extra | same | GNU syntax |
-| Alternate assembler | nasm | one install | BSD-2-Clause | only if a port needs Intel syntax |
-| Rust `alloc` | global allocator in the kernel | code + tests | NOVA (GPL-3.0-or-later) | needs physical memory first |
-| WebAssembly | `wasmi` (no_std, fuel metering) or `wasm3` | one crate or one C vendor drop | MIT/Apache-2.0; wasm3 MIT | pin a version, vendor the source, record the checksum |
+| C / C++ / assembly | clang + lld, or `zig cc` | one install, one script path | Apache-2.0 with LLVM exception; Zig MIT | build tool only, not shipped |
+| Optional assembler | nasm | one install | BSD-2-Clause | only if a port needs Intel syntax |
+| Rust structures | global allocator in the kernel | code and tests | NOVA GPL-3.0-or-later | needs memory management first |
+| WebAssembly | `wasmi` crate or `wasm3` source | one vendored dependency | MIT/Apache-2.0; MIT | pin, vendor, checksum |
 | Lua | Lua 5.4 source | vendor drop | MIT | custom allocator required |
-| MicroPython | source | large vendor drop | MIT | later |
-| QuickJS | source | vendor drop | MIT | later |
+| MicroPython, QuickJS | source | large vendor drop | MIT | later |
 | Go | toolchain | large | BSD-3-Clause | no bare-metal target |
-| C# | .NET runtime port | very large | MIT + Microsoft terms | not for NOVA binaries |
-| Java | JVM port | very large | GPL-2.0 with Classpath Exception | licence interaction needs review |
+| C# | .NET runtime port | very large | MIT + Microsoft terms | not for NOVA binaries yet |
+| Java | JVM port | very large | GPL-2.0 with Classpath Exception | licence review required |
 
-Every vendor drop must go into `third-party/`, with the checksum, version,
-licence text and duties recorded in [`third-party/INVENTORY.md`](../../third-party/INVENTORY.md).
-No crate may be added to `Cargo.lock` without a recorded reason.
+Every drop goes into `third-party/` with a version, checksum, licence text and
+duties recorded in [`third-party/INVENTORY.md`](../../third-party/INVENTORY.md).
 
-## 13. Estimated engineering complexity
+## 14. Estimated engineering complexity
 
-Estimates assume one experienced developer and the current code base. They are
-planning figures, not commitments.
+Planning ranges, not commitments, for one experienced developer.
 
-| Work item | Estimate | Main risk |
+| Work item | Range | Main risk |
 | --- | --- | --- |
-| clang install and freestanding flag set | 0.5 day | flag mistakes that produce code that faults |
-| C function called from the kernel, verified by boot test | 1 to 3 days | ABI mismatch, stack alignment |
-| C++ freestanding subset, one class, no runtime | 3 to 5 days | hidden runtime calls (`__cxa_*`) |
-| External assembly file, one routine | 1 to 2 days | syntax and section placement |
-| Global allocator + `alloc` in kernel | 5 to 10 days | needs memory map first; needs a heap design |
-| TOML parser in `no_std` | 3 to 5 days | correctness and size limits |
-| WebAssembly interpreter integration | 15 to 30 days | host ABI, memory limits, fuel, testing |
-| Lua port with custom allocator | 10 to 20 days | C library shims |
-| User-space ELF loader + syscalls + ring 3 | 30 to 60 days | security-critical; needs paging and scheduling |
-| MicroPython or QuickJS on NOVA | 1 to 3 months each | runtime assumptions about POSIX |
-| Go runtime on NOVA | 6 to 12 months | threads, signals, memory model |
-| .NET or JVM on NOVA | 12+ months | platform layer, JIT, security model |
+| C front end install and freestanding flags | 0.5 day | flags that produce code which faults |
+| One C function linked into the kernel | 1 to 3 days | ABI mismatch, stack alignment |
+| C++ freestanding subset | 3 to 5 days | hidden runtime calls (`__cxa_*`) |
+| External assembly routine | 1 to 2 days | syntax and section placement |
+| Allocator and `alloc` in the kernel | 5 to 10 days | needs the memory map and a heap design |
+| `no_std` TOML parser | 3 to 5 days | correctness and size limits |
+| WebAssembly interpreter | 15 to 30 days | host ABI, memory limits, fuel, tests |
+| Lua port | 10 to 20 days | C library shims |
+| ELF loader, syscalls, ring 3 | 30 to 60 days | security-critical; needs paging and scheduling |
+| MicroPython or QuickJS | 1 to 3 months each | POSIX assumptions |
+| Go runtime | 6 to 12 months | threads, signals, memory model |
+| .NET or JVM | 12+ months | platform layer, JIT, security model |
 
-## 14. Security concerns
+## 15. Security concerns
 
-1. **C and C++ remove memory safety.** A driver bug becomes a kernel bug. Keep
-   C code out of core paths and review every boundary.
-2. **No exploit mitigations exist.** No stack protector in kernel code, no NX
-   enforcement owned by NOVA, no W^X, no ASLR, no guard pages. Any interpreter
-   must be sandboxed by construction, not by hardware.
-3. **JIT needs W^X.** A JIT that writes code pages needs page permissions that
-   NOVA does not control yet. Prefer interpreters (wasmi, wasm3, Lua, QuickJS
-   interpreter mode) until paging is owned.
-4. **Interpreter bugs are a new attack surface.** A malicious WebAssembly or
-   script input must not be able to reach kernel memory. Linear memory bounds
-   and fuel limits are mandatory, not optional.
-5. **Supply chain.** Zero external crates today. Each new dependency is a
-   review, a pin, a checksum and a licence entry. Do not add a dependency for a
-   feature the standard library does not have but the project does not need.
-6. **Host tools can mislead.** A compiler that runs on Windows says nothing
-   about NOVA. Every claim of support needs a QEMU boot test.
-7. **Debugging is weak.** Serial output only. A multi-language kernel makes
-   debugging harder, not easier. Improve diagnostics before adding runtimes.
-8. **Build reproducibility.** LLVM version changes code generation. Record the
-   clang/LLVM version with the kernel hash.
+1. C and C++ remove memory safety. A driver bug becomes a kernel bug.
+2. NOVA owns no mitigations yet: no stack protector policy, no NX it controls,
+   no W^X, no ASLR, no guard pages.
+3. A JIT needs W^X page permissions that do not exist. Prefer interpreters.
+4. An interpreter is a new attack surface. Linear-memory bounds, recursion
+   limits and fuel limits are mandatory.
+5. Zero external crates today is a strength. Each new one needs review, a pin,
+   a checksum and a licence entry.
+6. A host compiler says nothing about NOVA. Every claim needs a QEMU boot test.
+7. Debugging is serial output only. Multi-language kernels make debugging
+   harder. Improve diagnostics first.
+8. Code generation changes with LLVM versions. Record the compiler version with
+   the kernel hash.
 
-## 15. Licensing concerns
+## 16. Licensing concerns
 
 The project is GPL-3.0-or-later. That decides what can be linked.
 
 | Component | Licence | Position |
 | --- | --- | --- |
-| Rust toolchain, std, core | MIT/Apache-2.0 | fine; not shipped |
-| clang, LLVM, lld | Apache-2.0 with LLVM exception | fine; build tool, not shipped |
+| Rust toolchain, core, std | MIT/Apache-2.0 | fine; not shipped |
+| clang, LLVM, lld | Apache-2.0 with LLVM exception | fine; build tool |
 | Zig | MIT | fine |
 | wasmi | MIT/Apache-2.0 | fine; record the choice |
-| wasm3 | MIT | fine |
-| Lua | MIT | fine |
-| MicroPython | MIT | fine |
-| QuickJS | MIT | fine |
-| Go runtime | BSD-3-Clause | fine, but the port is a research project |
-| .NET runtime | MIT plus Microsoft redistribution terms | needs review before any binary ships |
-| OpenJDK | GPL-2.0 with Classpath Exception | **needs legal review** before linking into a GPL-3.0 work |
-| MSVC runtime libraries | Microsoft redistributable terms | Windows targets only; must not enter NOVA images |
-| EDK II / OVMF | BSD-2-Clause-Patent | already recorded as an open item |
-| Proprietary SDKs | varies | do not adopt without written permission |
+| wasm3, Lua, MicroPython, QuickJS | MIT | fine |
+| Go runtime | BSD-3-Clause | fine, but the port is research |
+| .NET runtime | MIT plus Microsoft redistribution terms | review before any binary ships |
+| OpenJDK | GPL-2.0 with Classpath Exception | **legal review required** before linking |
+| MSVC runtime libraries | Microsoft terms | Windows only; must not enter NOVA images |
+| EDK II / OVMF | BSD-2-Clause-Patent | already an open item |
 
 Rules:
 
-- Do not change the root licence or any legal text. This is an owner decision.
+- Do not change the root licence or legal text. That is an owner decision.
 - A dependency with no licence file is not adopted.
 - Attribution alone does not satisfy every licence. Add notices when code is
   distributed inside an image.
-- OpenJDK's GPL-2.0-only-with-exception terms need legal review before a JVM is
-  ever linked into NOVA. Record it; do not decide it here.
 
-## 16. Concrete roadmap
+## 17. Roadmap L0 to L7, corrected
 
-Milestones are numbered L0 to L7 and are separate from the M0 to M16 system
-milestones in [`ROADMAP.md`](../../ROADMAP.md). L0 and L1 can run in parallel
-with M0.
+The earlier revision mixed immediate work with long-term ambition. This table
+separates them. It is separate from the M0 to M16 system milestones in
+[`ROADMAP.md`](../../ROADMAP.md).
 
-| ID | Milestone | Entry criteria | Exit criteria | Work |
+| ID | Milestone | Depends on | Classification | Note |
 | --- | --- | --- | --- | --- |
-| L0 | Toolchain inventory is repeatable | none | `scripts/Report-Toolchains.ps1` runs and lists every compiler, interpreter and linker with a version or a clear "missing" | script |
-| L1 | C function linked into the kernel | L0, M0 | A C file compiled with freestanding flags is called from Rust, prints one serial line, and `Test-NOVA.ps1` passes with the new marker | 1 to 3 days |
-| L2 | C++ subset linked into the kernel | L1 | One C++ class with no exceptions, no RTTI and no global constructors is used from Rust and verified by the boot test | 3 to 5 days |
-| L3 | External assembly routine | L1 | One `.S` routine assembled by clang, linked, called, verified by serial output | 1 to 2 days |
-| L4 | Kernel allocator and `alloc` | M1, M3 | `Box`, `Vec`, `String` work inside the kernel; a test proves no overlap with the frame allocator | 5 to 10 days |
-| L5 | WebAssembly sandbox | L4, M2 | A tiny `.wasm` module runs with bounded memory and a fuel limit, returns a value to the kernel, and cannot read outside its memory | 15 to 30 days |
-| L6 | Lua scripting surface | L4, L5 | A Lua script reads a TOML-derived configuration and reports a value through the host ABI | 10 to 20 days |
-| L7 | User-space runtime host | M4, M14 | One interpreted language runs in its own process, with syscalls and no kernel memory access | 1 to 3 months |
+| L0 | Repeatable toolchain inventory | none | **foundational, done** | `scripts/Report-Toolchains.ps1` runs and reads only |
+| L1 | One C function linked into the kernel | M0, a C front end | **next, small, needs approval** | proves the ABI once; not a driver strategy |
+| L2 | C++ subset in the kernel | L1 | premature | no component needs it yet |
+| L3 | External assembly routine | L1 | premature | inline assembly covers today's needs |
+| L4 | Allocator and `alloc` | M1, M3 | **foundational** | the real unlock; cannot start before memory management |
+| L5 | WebAssembly sandbox | L4, M2, M4 | long-term | highest-value runtime project, but needs memory and interrupts |
+| L6 | Lua surface | L4, L5, M7 | long-term | needs a file system and configuration source |
+| L7 | User-space runtime host | M4, M8, M14 | long-term | the gate to application languages |
 
-L1 and L2 are the only milestones that change the kernel in this plan. L3 is a
-build check. L4 onwards needs memory management that does not exist yet.
+Corrections against the first version:
 
-## 17. The first practical language integration milestone
+- L2 and L3 were not foundational. They are optional proofs of concept and are
+  marked premature. Do them only when a real component needs them.
+- L1 is not the beginning of a C kernel. It is one link test. It needs approval
+  and it is not approved in this document.
+- L5 and L6 were moved later because they need memory management and, for Lua,
+  a file system. Without those they cannot be tested.
+- L7 was moved behind the application framework (M14), because a runtime host
+  with no application model has nothing to run.
+- No dates or completion times are promised anywhere in this table.
 
-**L1: a C function called from the Rust kernel, proven by the existing boot
-test.**
+Dependencies in plain terms: nothing beyond L0 can start until M0 (a trusted
+verification chain) is finished. L4 needs real memory management. L5 to L7 need
+processes and user space.
+
+## 18. Immediate priorities and long-term ambitions
+
+**Immediate engineering priority** is not language work. It is:
+
+1. M0: a trusted verification chain, including the one unexplained test failure.
+2. M1 and M3: the kernel owns its machine state and its memory.
+3. M4: interrupts, timer and a first thread.
+
+Language work supports those. The only language item that fits beside them is
+L0, which is done, and possibly the single L1 link test.
+
+**Long-term ambition:**
+
+- a sandboxed WebAssembly runtime as the portable application format;
+- a small scripting surface for configuration and plug-ins;
+- a native application toolkit that several languages can target;
+- optional managed runtimes (C#, Java, Go) only if a real need appears.
+
+**Deferred, not dropped:** C++, Zig components, Swift, Kotlin, Go, Java, C#.
+
+## 19. First practical milestone, as a recommendation
+
+This is a proposal. It is not approved. Do not start it before B-1 and B-2 in
+section 20 are answered.
+
+**L1: one C function called from the Rust kernel, proven by the boot test.**
 
 Scope:
 
-1. Install one C front end. Recommend clang/LLVM, because the LLVM back end and
-   `rust-lld` are already present through the Rust toolchain. `zig cc` is an
-   acceptable single-download alternative. Record the choice and the version.
-2. Add `kernel/c/` with one file, for example `serial_probe.c`, exporting
+1. Choose one C front end: clang, or `zig cc`. Record the choice and version.
+2. Add one file, for example `kernel/c/serial_probe.c`, exporting
    `void nova_c_probe(void)` that writes a fixed string to COM1.
-3. Add build steps to `scripts/Build-NOVA.ps1` that compile it with
-   `--target=x86_64-unknown-none -ffreestanding -fno-stack-protector
-   -fno-pic -mno-red-zone -mcmodel=kernel -O2 -c` and pass the object to the
-   kernel link. Keep the flags in one place, not duplicated.
+3. Compile it with `--target=x86_64-unknown-none -ffreestanding
+   -fno-stack-protector -fno-pic -mno-red-zone -mcmodel=kernel -O2 -c`, with
+   the flags held in one place.
 4. Declare `extern "C" { fn nova_c_probe(); }` in the kernel and call it after
    the existing banner.
-5. Extend `scripts/Test-NOVA.ps1` to require the new serial marker.
+5. Add the serial marker to `scripts/Test-NOVA.ps1`.
 
 Acceptance criteria:
 
 - `cargo fmt --all -- --check` passes.
-- `cargo test --workspace --exclude nova-kernel` passes (106 tests).
+- `cargo test --workspace --exclude nova-kernel` passes.
 - `scripts/Build-NOVA.ps1` produces a new ISO and checksum.
-- `scripts/Test-NOVA.ps1` passes and the serial log shows the C marker after
-  the existing banner.
-- `llvm-nm` shows exactly one new exported symbol, `nova_c_probe`.
-- The protected file `tools/limine/limine.c` is untouched, with the same
-  checksum.
-- No allocator, no libc, no new crate, no licence change.
+- `scripts/Test-NOVA.ps1` passes and the serial log shows the C marker.
+- `llvm-nm` shows exactly one new exported symbol.
+- `tools/limine/limine.c` keeps its checksum.
+- No allocator, libc, crate or licence change.
 
-Why this is the right first step:
+Why it is reasonable: it proves the ABI in the real kernel, it is small and
+reversible, and it creates the build pattern that C++, assembly and Zig would
+reuse. Why it is not urgent: the kernel has no driver to write yet, and the
+memory work matters more.
 
-- It proves the C ABI in the real kernel, not on Windows.
-- It is small and reversible: one file, one function, one script change.
-- It unlocks driver porting, which is the actual blocker for the rest of the
-  system.
-- It creates the build pattern that C++, assembly and Zig reuse.
+## 20. Decisions
 
-What it explicitly does not do: no runtime, no user space, no dependency, no
-language "support" claim beyond L-C.
+Nothing in this document approves a language. The tables separate the four kinds
+of decision.
 
-## 18. Decisions that need owner approval
+### 20.1 Existing project decisions
 
-| ID | Decision | Recommendation |
+| ID | Decision | State |
 | --- | --- | --- |
-| B-1 | First C front end: clang/LLVM or Zig | clang, because LLVM and `rust-lld` are already installed |
-| B-2 | May C enter the kernel under the L1 milestone | yes, one function, reviewed |
-| B-3 | C++ subset rules (no exceptions, no RTTI, no global constructors) | adopt as a written rule before any C++ code |
-| B-4 | Allocator design and heap placement | after M1 and M3; not now |
-| B-5 | WebAssembly runtime choice (`wasmi` or `wasm3`) | `wasmi`, Rust and `no_std`, dual MIT/Apache-2.0 |
-| B-6 | Whether a scripting surface ships in the first release | recommend no |
-| B-7 | Per-file SPDX headers | separate decision; not part of this plan |
-| B-8 | OpenJDK/.NET legal review before any runtime port | required before work starts |
-| B-9 | Vendor or crate policy for third-party code | required before L5 |
+| A-1 | No mandated primary language, no quotas; Rust primary by current practice | resolved 2026-12-10 |
+| D-010 | Language policy wording | resolved |
+| — | Licences are not changed without approval | standing rule |
+| — | `tools/` and the Limine C source are protected | standing rule |
 
-## 19. Limits of this assessment
+### 20.2 Recommendations awaiting approval
 
-- The owner's catalogue document was not available. Section 7 covers the
+| ID | Recommendation | Effect if approved | Effect if not approved |
+| --- | --- | --- | --- |
+| B-1 | Choose clang as the single C/C++ front end | one install, one build path | stay Rust-only; C ports wait |
+| B-2 | Allow one C link test in the kernel (L1) | one file, one call, boot test | no C linkage at all |
+| B-3 | Write the C++ subset rules before any C++ code | a short standards addition | C++ stays unavailable |
+| B-5 | Choose `wasmi` if a WebAssembly runtime is built | a named dependency | choice stays open |
+| B-6 | Do not ship a scripting surface in the first release | scope stays small | scripting becomes a release task |
+| B-7 | Per-file SPDX headers | a repository-wide edit | headers stay in central files |
+
+These are not approved by this document. B-1 and B-2 are the only ones that
+matter in the near term.
+
+### 20.3 Decisions that must wait for later architecture
+
+| ID | Question | Blocked by |
+| --- | --- | --- |
+| B-4 | Allocator design and heap placement | M1, M3 |
+| B-10 | Application toolkit and UI binding for native apps | M14, the desktop design |
+| B-11 | Sandbox model for interpreters: process, capability, or library | M4, M12 |
+| B-12 | Whether a managed runtime is ever a release goal | user need, not technology |
+| B-13 | Native executable format and ABI stability | A-7 |
+
+### 20.4 Dependencies needing technical or legal investigation
+
+| ID | Subject | Why |
+| --- | --- | --- |
+| I-1 | OpenJDK (GPL-2.0 with Classpath Exception) linked into a GPL-3.0 project | licence compatibility question |
+| I-2 | .NET runtime redistribution terms | shipping a runtime and libraries |
+| I-3 | Codec patents for audio and video | independent of the software licence |
+| I-4 | Firmware redistribution for GPU drivers | separate from source licences |
+| I-5 | Vendor policy for crates and vendor drops | reproducibility and supply chain |
+
+No legal conclusion is drawn here. Each needs a qualified review before use.
+
+## 21. Limits of this assessment
+
+- The owner's catalogue document was not available. Section 8 covers the
   languages named in the assignment, not the catalogue's exact wording.
 - No C, C++, Zig or Swift build was attempted. Those compilers are not
-  installed, so their freestanding behaviour is documented from their official
+  installed, so their freestanding behaviour is documented from official
   documentation, not measured here.
-- No language was run on NOVA. Nothing in this document is a support claim.
-- Estimates are planning figures, not measured durations.
+- No language was run on NOVA. Nothing here is a support claim.
+- Estimates are planning ranges.
+- File formats are planned separately and are not covered in depth here.
 
-## 20. Change log
+## 22. Change log
 
 | Date | Change |
 | --- | --- |
-| 2026-12-10 | Created. Records the language and toolchain inventory, the four support levels, per-language findings, the staged plan, the L0 to L7 roadmap and the L1 milestone proposal. |
+| 2026-12-10 | Created. Inventory, four support levels, per-language findings, staged plan, L0 to L7, L1 proposal. |
+| 2026-12-10 | Revised after owner review. C is no longer described as the foundation of drivers. Language choice is role-based. Roadmap L0 to L7 reclassified as foundational, next, premature or long-term. Decisions split into four groups. File-format planning moved to its own document. |

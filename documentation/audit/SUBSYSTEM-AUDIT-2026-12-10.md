@@ -9,6 +9,11 @@
 > between that commit and `9e492e6` is documentation text, so every code fact
 > here still holds. The work was later fast-forwarded onto `main`, which is now
 > the only development branch. See section 3.1.
+>
+> **Update, 2026-12-10:** K1 was implemented after this audit. The kernel now
+> requests and validates the Limine memory map and HHDM; QEMU reported 36
+> entries, 463 MiB usable and HHDM base `0xffff800000000000`. The statements
+> below remain the record of the audited commit.
 
 This audit extends
 [`REPOSITORY-AUDIT-2026-12-10.md`](REPOSITORY-AUDIT-2026-12-10.md). That
