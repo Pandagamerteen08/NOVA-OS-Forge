@@ -36,8 +36,9 @@ publish versioned releases yet, so entries are grouped by date.
   `documentation/audit/VALIDATION-RESULTS-2026-12-11.md`.
 - `documentation/README.md`, an index of every document.
 - 327 `.gitkeep` placeholders, so the planned folders appear on GitHub.
-- `documentation/images/`, with `screenshots/` and `diagrams/`, for files
-  that a reader can open. The rules sit in `documentation/README.md`.
+- `images/`, with `screenshots/` and `diagrams/`, for files that a reader can
+  open. It holds media of NOVA itself. Shipped icons, fonts, sounds, themes
+  and wallpapers stay in `assets/`.
 - Section 6 of `RELEASE-PROCESS.md`: the checklist to run before the
   repository becomes public.
 
@@ -49,6 +50,10 @@ publish versioned releases yet, so entries are grouped by date.
   removed. The kept names are `filesystems`, `partitioning`, `window-manager`,
   `nova-explorer`, `nova-taskbar`, `nova-task-monitor`, `code-generation`,
   `debugger` and `packaging`.
+- The media folders moved from `documentation/images/` to `images/` at the
+  repository root. `documentation/README.md` lost its Media section.
+- `README.md` gained a Documentation section. It links the documentation
+  index, `CONTRIBUTING.md`, `SECURITY.md` and `images/`.
 - `.gitattributes` marks PNG, JPEG, GIF, WebP, MP4 and WebM as binary, and
   SVG as text with LF line endings.
 - `audio/drivers/` was removed. Audio driver work belongs in `drivers/audio/`.

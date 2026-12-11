@@ -77,23 +77,6 @@ folder, so `../` means the repository root.
 | [desktop/](desktop/) | The user environment |
 | [applications/](applications/) | Programs that run on NOVA |
 | [formats/](formats/) | On-disk and in-memory formats |
-
-## Media
-
-| Folder | Contents |
-| --- | --- |
-| [images/screenshots/](images/screenshots/) | Screenshots of NOVA running, shown by the README and the documents |
-| [images/diagrams/](images/diagrams/) | Diagrams that explain the design |
-| [../assets/](../assets/) | Icons, fonts, sounds, themes and wallpapers used by NOVA |
-
-Rules for media files:
-
-- A screenshot is PNG or JPEG. A diagram is SVG. A short animation is GIF.
-- A boot video is MP4 or WebM. GitHub does not play it inside a document, so
-  the reader downloads it.
-- Add a file only when a document uses it. Do not add a file to fill a folder.
-- The `assets/` folders hold media that NOVA ships or uses. The `audio/`
-  folders hold audio code, not audio files.
 | [security/](security/) | Security model |
 
 ## Keeping this list correct

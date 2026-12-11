@@ -40,6 +40,17 @@ Capability labels used by this project: **implemented**, **unit-tested**,
 **build-verified**, **QEMU-verified**, **tested on physical hardware**, and
 **planned**. A planned feature is not a working feature.
 
+## Documentation
+
+The [`documentation/README.md`](documentation/README.md) index lists every
+document in the repository. Start there.
+
+- To build NOVA or send a change: [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- To report a security problem: [`SECURITY.md`](SECURITY.md). Use the private
+  channel. Do not open a public issue.
+- Media of NOVA itself, such as screenshots, diagrams and video, belongs in
+  [`images/`](images/).
+
 ## Target platform
 
 - CPU architecture: x86-64. This is the only current target.

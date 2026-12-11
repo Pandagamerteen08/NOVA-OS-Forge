@@ -67,8 +67,8 @@ checklist first. It needs owner approval like a release.
 4. Review `documentation/hardware/DEVELOPMENT-LAPTOP.md`. It records BIOS,
    PCI identifiers, display and monitor details. Generalize or remove what you
    do not want public.
-5. Check every screenshot, log and report under `documentation/` and
-   `build/reports/` for host names, user names and serial numbers.
+5. Check every screenshot, log and report under `images/`, `documentation/`
+   and `build/reports/` for host names, user names and serial numbers.
 6. Check the issue templates. Tell reporters not to post serial numbers,
    unique identifiers or unredacted logs.
 
