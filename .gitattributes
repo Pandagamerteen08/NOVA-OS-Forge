@@ -105,6 +105,9 @@ Cargo.lock text eol=lf linguist-language=TOML linguist-detectable=false
 # language of a Rust project. Only this exact file is excluded. The *.c and
 # *.h rules above stay active, so genuine NOVA C code counts as C.
 tools/limine/limine.c linguist-detectable=false
+# The Limine build file arrived with that source. NOVA builds with Cargo and
+# the scripts, so this vendored Makefile is not a NOVA build language either.
+tools/limine/Makefile linguist-detectable=false
 # The second Limine file is a generated binary blob written as a C array, so
 # it is data, not source, and is not counted.
 tools/limine/limine-bios-hdd.h linguist-generated linguist-detectable=false

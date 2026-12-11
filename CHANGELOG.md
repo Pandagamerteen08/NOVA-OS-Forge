@@ -10,14 +10,9 @@ publish versioned releases yet, so entries are grouped by date.
 
 ### Added
 
-- A `.gitkeep` file in every directory that `.gitignore` does not exclude, so
-  the whole planned tree is visible on GitHub. Empty folders keep their
-  placeholder; populated folders gained one too.
 - Mermaid diagrams: the verified boot path in `documentation/boot/BOOT-PLAN.md`
   and the development workflow in
   `documentation/development/DEVELOPMENT-WORKFLOW.md`.
-
-
 - Repository operations documents: `MAINTAINERS.md`,
   `RELEASE-PROCESS.md`, `ACKNOWLEDGMENTS.md`, `TRADEMARKS.md`,
   `DEPLOYMENT.md`, `COPYRIGHT.md`, `HARDWARE-SECURITY.md`,
@@ -43,7 +38,9 @@ publish versioned releases yet, so entries are grouped by date.
   `documentation/audit/INFRASTRUCTURE-AUDIT-2026-12-11.md` and
   `documentation/audit/VALIDATION-RESULTS-2026-12-11.md`.
 - `documentation/README.md`, an index of every document.
-- 327 `.gitkeep` placeholders, so the planned folders appear on GitHub.
+- A `.gitkeep` placeholder in every directory that `.gitignore` does not
+  exclude (426 files), so the whole planned tree appears on GitHub. Populated
+  folders hold one too, not only empty ones.
 - `images/`, with `screenshots/` and `diagrams/`, for files that a reader can
   open. It holds media of NOVA itself. Shipped icons, fonts, sounds, themes
   and wallpapers stay in `assets/`.
@@ -56,9 +53,10 @@ publish versioned releases yet, so entries are grouped by date.
   contributing guide and the security policy. Repeated links were removed from
   the document and governance lists, and the closing Security section moved
   into Hardware compatibility.
-- `.gitattributes` stops counting `tools/limine/limine.c`, vendored Limine
-  source that was about a quarter of the tree by bytes. The `*.c` and `*.h`
-  rules stay active, so NOVA C code still counts as C.
+- `.gitattributes` stops counting `tools/limine/limine.c` and
+  `tools/limine/Makefile`, vendored Limine files that are not NOVA source. The
+  C source was about a quarter of the tree by bytes. The `*.c` and `*.h` rules
+  stay active, so NOVA C code still counts as C.
 
 
 - The repository became public on 2026-12-11. Private vulnerability reporting,
