@@ -8,5 +8,12 @@ Place the x64 OVMF firmware files in this directory:
 
 The expected source is the x64 payload from the prebuilt
 [`edk2-stable202605-r1` release](https://github.com/rust-osdev/ovmf-prebuilt/releases/tag/edk2-stable202605-r1).
-Firmware binaries are ignored by Git. See [`../README.md`](../README.md) for
-the local provisioning notes.
+
+The firmware binaries are tracked in Git, so a clone boots without extra
+downloads. Their SHA-256 hashes are in `third-party/INVENTORY.md`.
+
+The firmware ships under the BSD-2-Clause-Patent licence. The text is in
+[`../../licenses/EDK-II-BSD-2-Clause-Patent.txt`](../../licenses/EDK-II-BSD-2-Clause-Patent.txt).
+Keep that notice with any image that contains these files.
+
+See [`../README.md`](../README.md) for the provisioning notes.

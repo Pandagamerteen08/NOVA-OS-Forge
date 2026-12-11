@@ -7,15 +7,17 @@ passing result means. A successful build is not proof of runtime correctness.
 
 ## Current automated checks
 
-As of 2026-12-10, after the V0 and K1 milestones:
+As of 2026-12-11, after the physical-memory milestone:
 
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
 - Host and freestanding Clippy with `-D warnings`: available, run, and in CI.
-- Unit tests: 106 in `nova-graphics` and 31 in `nova-memory`, all pass.
+- Unit tests: 159 in total. 106 are in `nova-graphics` and 53 in
+  `nova-memory`. All pass.
 - Structure verification: available and run.
-- ISO build and QEMU boot test: available and run. A separate CI job runs
-  both. The job has not yet run on GitHub.
+- ISO build and QEMU boot test: available and run. Two CI jobs run both, one
+  on Windows and one on Linux. The boot test checks the memory-map, frame
+  allocator and PCI markers in the serial log.
 - Integration tests, benchmarks, screenshot comparison and fuzzing: do not
   exist.
 
@@ -36,6 +38,17 @@ Fix: keep the storage alive for every test display and assert that drawing
 lands in the live buffer. After the fix, 400 consecutive runs passed (300 with
 default threads, 100 with two threads). Rule: no test may drop a buffer while
 a display still points at it, and a flaky test blocks a merge.
+
+## Continuous integration
+
+The workflow `.github/workflows/rust-check.yml` runs on every push to `main`.
+On 2026-12-11 the whole workflow passed at commit `84197ed` (run 71): host
+checks on Windows, macOS and Linux, Clippy on both the host and the
+freestanding target, the ISO build and QEMU boot on Windows and Linux, and the
+advisory FreeBSD tooling check.
+
+A green run is evidence for the commit it ran on, not for later commits.
+Re-read the run for the commit you are reviewing.
 
 ## Test layers
 

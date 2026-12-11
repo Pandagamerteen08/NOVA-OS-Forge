@@ -17,7 +17,7 @@ position.
 | --- | --- | --- | --- | --- |
 | Limine bootloader payloads and source | 15 | 12.11.3 | BSD-2-Clause, plus per-component notices | Keep copyright, conditions and disclaimer; keep `3RDPARTY.md` |
 | Limine Windows host utility | 1 binary + 1 notice | 12.11.3 | MinGW-w64 runtime exception text | Keep the MinGW-w64 notice with the binary |
-| OVMF / EDK II firmware | 3 | `edk2-stable202605-r1` (prebuilt) | BSD-2-Clause-Patent | Prebuilt redistribution terms need confirmation |
+| OVMF / EDK II firmware | 3 | `edk2-stable202605-r1` (prebuilt) | BSD-2-Clause-Patent | Keep the licence text and notice with any image |
 | GNU GPL version 3 text | 1 | 3, 29 June 2007 | Verbatim license text, not modifiable | Ship unmodified |
 | Creative Commons BY 4.0 text | 1 | 4.0 | Verbatim license deed | Ship unmodified |
 
@@ -102,20 +102,21 @@ redistributed.
 
 **License text:** [`../licenses/EDK-II-BSD-2-Clause-Patent.txt`](../licenses/EDK-II-BSD-2-Clause-Patent.txt)
 
-**License status.** The exact BSD-2-Clause-Patent license text is kept at
+**License status.** EDK II is released under BSD-2-Clause-Patent. The exact
+text is kept at
 [`../licenses/EDK-II-BSD-2-Clause-Patent.txt`](../licenses/EDK-II-BSD-2-Clause-Patent.txt).
-The repository still needs confirmation that the redistribution terms for the
-prebuilt package are identical to the EDK II source terms before a redistributed
-image ships.
+On 2026-12-11 the owner decided to keep the prebuilt payloads and to cite this
+licence for them. A redistributed image must carry the licence text and this
+notice.
 
-**Required before any redistributed image ships:**
+**Duty for a redistributed image:**
 
-1. Record the exact EDK II license text in the repository.
-2. Confirm whether redistribution terms change for the prebuilt package.
-3. Keep the notice with any image that contains these payloads.
+1. Ship the BSD-2-Clause-Patent text with the image.
+2. Keep the copyright and patent notice intact.
+3. Do not relicense the firmware under the project's GPL-3.0-or-later terms.
 
-The license text is recorded as an owner-approved licensing correction. It does
-not by itself verify third-party redistribution terms for every prebuilt binary.
+This record states the project's position. It is not legal advice, and a later
+upstream change to the prebuilt package terms must be checked again.
 
 `tools/ovmf/x64/vars.fd` is writable virtual-machine state. Every test copies
 it to a temporary file; the tracked template is never modified.
@@ -129,7 +130,7 @@ the project relies on and must not modify.
 
 | Path | Document | Note |
 | --- | --- | --- |
-| `LICENSE` | GNU General Public License version 3, 29 June 2007 | Contains a leading `<!-- markdownlint-disable -->` comment, which makes GitHub report the repository license as "Other". The legal text itself is intact. Do not edit without owner approval. |
+| `LICENSE` | GNU General Public License version 3, 29 June 2007 | Verbatim text. The leading markdownlint comment was removed on 2026-12-11 with owner approval, so GitHub now detects GPL-3.0. Do not edit the legal text. |
 | `licenses/CC-BY-4.0.txt` | Creative Commons Attribution 4.0 International | Verbatim license deed |
 
 ---

@@ -127,7 +127,8 @@ Host compilation is not a substitute for that check.
 ## 8. Known limits
 
 - The FreeBSD path is not confirmed on native hardware.
-- The Linux boot job is new. Its first results are in the Actions tab.
+- The Linux boot job runs on every push. The whole workflow passed on
+  `main` at `84197ed` (run 71, 2026-12-11).
 - macOS is validated for host checks only. A macOS QEMU boot job was not
   added, because nested virtualisation on macOS runners is less reliable.
 - The PowerShell scripts and the shared tooling are two implementations on

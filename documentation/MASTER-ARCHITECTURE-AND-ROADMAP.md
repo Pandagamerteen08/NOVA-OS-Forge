@@ -1,7 +1,7 @@
 # NOVA OS Master Architecture and Roadmap
 
 **Status:** Canonical architecture direction
-**Last updated:** 2026-12-10
+**Last updated:** 2026-12-11
 
 This document defines NOVA OS architecture and long-term direction. `ROADMAP.md` owns detailed subsystem status, dependencies, risks, tests and exit criteria. `PROJECT-STATUS.md` is the concise implementation snapshot.
 
@@ -22,9 +22,11 @@ NOVA does not claim universal hardware compatibility. Support is reported per de
 
 The repository baseline contains a Rust `no_std` kernel that boots through Limine, emits serial diagnostics, validates memory discovery responses, renders through the firmware framebuffer and halts. The graphics, boot-protocol and memory crates contain working code. Other workspace members must be assessed individually and may be scaffolds.
 
-K1 memory discovery is not memory management. NOVA does not yet own a physical frame allocator, complete page-table manager, kernel heap, operational interrupt/timer subsystem, driver framework, scheduler, filesystem, user space or desktop.
+K1 memory discovery is not memory management. NOVA now owns a 4 KiB physical frame allocator, which is implemented, unit-tested and QEMU-verified. NOVA does not yet own a page-table manager, kernel heap, operational interrupt/timer subsystem, driver framework, scheduler, filesystem, user space or desktop.
 
-GDT/TSS/IDT and exception-entry work is in progress in the local development tree. It is not considered complete until activation, exception validation and the required QEMU checks pass. The GitHub baseline does not include uncommitted local changes.
+GDT, TSS and IDT are implemented and activated. The QEMU serial log shows the activation. Controlled exception delivery, handler output and IST behaviour are not yet verified, so CPU foundation work is not complete.
+
+PCI discovery through the legacy configuration mechanism is implemented and QEMU-verified. ACPI, ECAM and BAR management are not implemented.
 
 ## 3. Language and toolchain policy
 
@@ -53,8 +55,11 @@ The current boot path is:
 1. UEFI firmware starts Limine.
 2. Limine loads the NOVA kernel and supplies boot protocol responses.
 3. Kernel entry initializes serial diagnostics and validates required responses.
-4. The kernel renders through the firmware framebuffer.
-5. The kernel remains in a controlled halt state.
+4. The kernel builds its own GDT, TSS and IDT and activates them.
+5. The kernel initializes the physical frame allocator from the memory map.
+6. The kernel enumerates PCI devices.
+7. The kernel renders through the firmware framebuffer.
+8. The kernel remains in a controlled halt state.
 
 The CPU ownership sequence is being developed:
 

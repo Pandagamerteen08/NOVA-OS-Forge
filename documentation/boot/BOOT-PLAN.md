@@ -22,14 +22,17 @@ The repository baseline:
 3. Initializes COM1 serial output and prints boot diagnostics.
 4. Requests and validates Limine boot information, framebuffer, memory map and HHDM information.
 5. Reports memory discovery results.
-6. Initializes the framebuffer display through `nova-graphics`.
-7. Renders the NOVA boot screen and halts.
+6. Builds and activates NOVA's GDT, TSS and IDT.
+7. Initializes the physical frame allocator, allocates and releases a frame.
+8. Enumerates PCI devices through the legacy configuration mechanism.
+9. Initializes the framebuffer display through `nova-graphics`.
+10. Renders the NOVA boot screen and halts.
 
 The baseline QEMU/OVMF workflow has been recorded as passing. Re-run the current scripts when validating later local changes.
 
 ## 3. CPU-state ownership work
 
-K2 is the current CPU foundation milestone. GDT, TSS, IDT and exception-entry work has been developed locally, but it must not be marked complete until activation and exception tests pass.
+K2 is the CPU foundation milestone. GDT, TSS and IDT are implemented, and QEMU shows their activation in the serial log. The milestone stays open until a controlled exception test verifies delivery, handler output and IST behaviour.
 
 Required sequence:
 1. Disable maskable interrupts before descriptor-table changes.
@@ -55,11 +58,11 @@ NMI is not blocked by `CLI`. The GDT transition and NMI path must be considered 
 | B3 | Confirm kernel entry and serial output | Verified baseline |
 | B4 | Request and validate firmware/bootloader state | Verified baseline |
 | B5 | Validate memory map and HHDM (K1) | Verified baseline |
-| B6 | Prepare NOVA GDT, TSS, IDT and exception entry (K2) | In progress locally |
-| B7 | Activate descriptor tables and validate exceptions | Not yet verified |
+| B6 | Prepare NOVA GDT, TSS, IDT and exception entry (K2) | Implemented; activation QEMU-verified |
+| B7 | Validate controlled exceptions | Not yet verified |
 | B8 | Add CPU feature detection | Planned |
 | B9 | Add ACPI, interrupt-controller and timer foundations | Planned |
-| B10 | Add memory manager and device discovery | Planned |
+| B10 | Add virtual memory and page tables | Physical frame allocator done; paging planned |
 
 ## 5. Display handoff
 
