@@ -39,6 +39,20 @@ jobs:
           components: rustfmt, clippy
           targets: x86_64-unknown-none
 
+      # The macOS runner image ships a Homebrew Rust ahead of the rustup
+      # shims, so the rustup toolchain goes first on PATH. A Clippy that
+      # resolves to the Homebrew toolchain fails with exit code 101 and
+      # no lint output.
+      - name: Put the rustup toolchain first on PATH
+        if: runner.os != 'Windows'
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Ensure Clippy and rustfmt components
+        run: rustup component add clippy rustfmt
+
+      - name: Show Clippy version
+        run: cargo clippy --version
+
       - name: Check shared tooling syntax
         run: ${{ matrix.python }} -m compileall -q scripts/core
 
@@ -56,6 +70,14 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      # Tests and structure verification run before Clippy so their
+      # result is reported even when a lint fails the job.
+      - name: Run workspace tests
+        run: cargo test --workspace --exclude nova-kernel
+
+      - name: Verify project structure
+        run: ${{ matrix.python }} scripts/core/cli.py verify
+
       # Clippy is separate from the build check so a lint failure is
       # visible and cannot be mistaken for a compile failure.
       - name: Run Clippy on host workspace
@@ -63,12 +85,6 @@ jobs:
 
       - name: Run Clippy on freestanding target
         run: cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
-
-      - name: Run workspace tests
-        run: cargo test --workspace --exclude nova-kernel
-
-      - name: Verify project structure
-        run: ${{ matrix.python }} scripts/core/cli.py verify
 
   # ----------------------------------------------------------------
   # QEMU boot validation. xorriso and QEMU are not part of the runner
@@ -104,7 +120,6 @@ jobs:
         run: |
           $MsysBin = Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'usr\bin'
           $Xorriso = Join-Path $MsysBin 'xorriso.exe'
-
           if (-not (Test-Path -LiteralPath $Xorriso -PathType Leaf)) {
               throw "xorriso.exe was not found at $Xorriso"
           }
@@ -175,18 +190,3 @@ jobs:
             python3 -m compileall -q scripts/core
             python3 scripts/core/cli.py --help
             python3 scripts/core/cli.py verify
-
-  diagnose-clippy:
-    name: Diagnose Clippy
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Print lint lines only
-        run: |
-          cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings > /tmp/clippy.txt 2>&1 || true
-          echo "---- lint lines ----"
-          grep -E "^(error|warning)" /tmp/clippy.txt | sort | uniq -c | sort -rn | head -n 20
-          echo "---- tail ----"
-          tail -n 12 /tmp/clippy.txt
