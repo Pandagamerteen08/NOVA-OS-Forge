@@ -64,6 +64,9 @@ REQUIRED_FILES = [
 ]
 
 SKIPPED_DIRECTORIES = {".git", "target", ".freebuff", "build", "__pycache__"}
+# GitHub reads issue templates only from ".github/ISSUE_TEMPLATE". The name is
+# fixed by GitHub, so it is the single allowed exception to the lowercase rule.
+ALLOWED_UPPERCASE_DIRECTORIES = {".github/ISSUE_TEMPLATE"}
 PAYLOAD_IGNORE_RULE = re.compile(r"^!?\*\.(efi|fd|bin)$")
 SCRIPT_REFERENCE = re.compile(r"scripts[\\/]([A-Za-z0-9_\-]+\.ps1)")
 WORKSPACE_PREFIX = "${workspaceFolder}"
@@ -84,8 +87,12 @@ def _uppercase_directories():
             name for name in directories if name not in SKIPPED_DIRECTORIES
         ]
         for name in directories:
-            if any(character.isupper() for character in name):
-                offenders.append(str(os.path.join(current, name)))
+            if not any(character.isupper() for character in name):
+                continue
+            relative = os.path.relpath(os.path.join(current, name), p.ROOT)
+            if relative.replace(os.sep, "/") in ALLOWED_UPPERCASE_DIRECTORIES:
+                continue
+            offenders.append(str(os.path.join(current, name)))
     return offenders
 
 
