@@ -1,8 +1,8 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-11
-**Repository baseline:** `main` at `5a33def`, updated by the physical-memory milestone review.
-**Important:** The claims below are based on the source, unit tests, ISO build and QEMU run recorded for this review.
+**Repository baseline:** `main` at `8f46067`, updated by the K3.1 documentation reconciliation.
+**Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
 
@@ -15,8 +15,11 @@ NOVA OS is an independent operating-system research and development project. It 
 | Framebuffer boot display | Verified baseline | Kernel renders through the Limine-provided framebuffer and `nova-graphics`. |
 | Memory discovery (K1) | Verified baseline | Limine memory-map and HHDM responses are validated and reported. This is discovery, not memory management. |
 | CPUID, GDT/TSS/IDT and exception foundation (K2) | Implemented, unit-tested (decoding), QEMU-verified | CPUID reports the vendor, family, model, stepping and 18 feature bits. The kernel loads its own GDT, TSS and IDT and reads the live GDTR, IDTR, CS, DS, ES, SS, TR and TSS descriptor back before boot continues. A controlled test build executes `UD2` and reports a real invalid-opcode exception (vector 6, error code 0, CS 0x8, RIP and RFLAGS). IST selection is proven with three test gates that report a stack pointer inside the correct stack. Real NMI, double-fault and machine-check delivery is not verified. |
-| Physical memory allocator | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests; QEMU allocation and release markers pass. |
-| Virtual memory and page-table manager | Not implemented | Limine-provided mappings are still relied upon. |
+| Physical memory allocator (K1) | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests at the K1 review; QEMU allocation and release markers pass. |
+| Virtual memory foundations (K3.1) | Implemented, unit-tested, QEMU-verified; no page-table manager | Architecture-independent address and page-size types, x86-64 capability decoding, entry rules and NX-aware permission validation live in `crates/memory/src/paging/` and have 55 paging tests. The kernel reads CR0, CR3, CR4 and EFER and reports the live state without writes. Limine's page tables are untouched. |
+| Page-table walk and translation (K3.2) | Not implemented | No read-only page-table walker and no virtual-to-physical translation. Nothing reads the active page tables yet. |
+| Page-table ownership, allocation and mapping API (K3.3) | Not implemented | No map or unmap operation, no owned page tables and no page-fault handler for a NOVA-owned mapping. Limine-provided page tables are still relied upon. |
+| Kernel virtual address space, protection and heap (K3.4) | Not implemented | No kernel virtual layout policy, no protection boundaries and no kernel heap. |
 | Kernel heap | Not implemented | No general kernel allocator. |
 | IRQ controllers and timer | Not implemented | No operational interrupt-controller or timer subsystem. |
 | PCI/ACPI discovery | Partial: PCI implemented and QEMU-verified; ACPI not implemented | Legacy PCI Configuration Mechanism #1 enumeration reports 5 devices in QEMU. No ECAM, BAR management or ACPI table discovery. |
@@ -29,7 +32,7 @@ NOVA OS is an independent operating-system research and development project. It 
 
 ## Workspace maturity
 
-The repository contains a Rust workspace with 16 members. The kernel, boot-protocol, graphics and memory crates contain working code. The other subsystem crates are compile-only scaffolds unless their individual implementation and tests establish otherwise.
+The repository contains a Rust workspace with 17 members. The kernel, boot-protocol, graphics and memory crates contain working code. The other subsystem crates are compile-only scaffolds unless their individual implementation and tests establish otherwise.
 
 A workspace member or directory is not evidence that a subsystem is implemented.
 
@@ -49,6 +52,48 @@ machine-check stacks.
 stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
 
+## K3.1 virtual memory foundations
+
+K3.1 is implemented on commit `f8a8c07`.
+
+The K3.1 local validation reported:
+
+- 242 workspace tests passed and none failed: 116 memory tests (including 55
+  paging tests) and 106 graphics tests.
+- Rust formatting, the host Clippy check and the freestanding Clippy check
+  passed.
+- The UEFI ISO build passed for the normal kernel and the exception-test kernel.
+- QEMU showed the paging capability report, the active-state report and
+  `Active paging validation passed.` The report showed a 40-bit physical width,
+  2 MiB pages supported, and 1 GiB pages, PCID and LA57 not supported.
+- The launcher started the VM and the guest reached `NOVA kernel is alive.`
+
+That test count is the K3.1 report. As a separate check, this documentation
+reconciliation ran `cargo test --workspace` on `8f46067` and observed the same
+result: 242 passed and 0 failed. The reconciliation did not repeat the ISO build
+or the QEMU boot; those results above come from the K3.1 validation and from
+GitHub Actions, not from a new local boot.
+
+GitHub Actions evidence:
+
+- Run 48843107728 for K3.1 commit `f8a8c07` completed successfully.
+- Run 48853117193 (run 96) for `main` commit `8f46067` completed successfully.
+  All jobs passed: host checks on Windows, Ubuntu and macOS; QEMU boot
+  validation on Windows and Linux; controlled exception validation; and the
+  advisory FreeBSD tooling check.
+
+K3.1 limitations that remain current:
+
+- NOVA does not walk the page tables and does not translate a virtual address
+  to a physical address. That is K3.2.
+- NOVA does not write CR0, CR3, CR4 or EFER.
+- NOVA creates, changes or frees no page table and keeps Limine's tables as
+  they are.
+- No virtual mapping or unmapping API exists. That is K3.3.
+- No kernel virtual address-space policy or kernel heap exists. That is K3.4.
+- No page-fault handler exists for a NOVA-owned mapping.
+- Physical hardware was not validated.
+
 ## Build and verification workflow
 
 | Script | Purpose |
@@ -66,14 +111,15 @@ Preserve `build/` outputs between builds. Do not remove known-good images or fir
 
 ## Immediate engineering priorities
 
-1. Prepare x86-64 virtual memory and page-table management (K3).
-2. Add ACPI discovery and extend PCI discovery with ECAM and BAR validation.
-3. Establish a native driver/resource framework before attempting GPU initialization.
-5. Add a kernel heap only after paging is stable.
+1. Implement K3.2: a read-only page-table walker and virtual-to-physical translation that uses the K3.1 entry rules.
+2. Implement K3.3: NOVA-owned page tables, allocation, map and unmap operations, explicit permissions and page-fault reporting.
+3. Add ACPI discovery and extend PCI discovery with ECAM and BAR validation.
+4. Establish a native driver/resource framework before attempting GPU initialization.
+5. Implement K3.4: kernel virtual address-space policy, protection boundaries and a kernel heap after mapping is stable.
 
 ## Language policy summary
 
-Rust is the current kernel implementation language. x86-64 assembly is used for operations that require architecture-specific entry or processor control. PowerShell remains the host-side build and verification language. C and C++ are optional interoperability choices, not prerequisites. C#, GLSL, Lua, WebAssembly and other languages are future possibilities tied to specific product needs; none is a current kernel dependency.
+Rust is the current kernel implementation language. x86-64 assembly is used for operations that require architecture-specific entry or processor control. PowerShell and Python remain host-side tooling, and shell runs the POSIX entry points. C and C++ are optional interoperability choices, not prerequisites. C#, Go, Kotlin, Java, JavaScript, TypeScript, Lua and WebAssembly are future application or tooling possibilities. GLSL, HLSL and WGSL are possible shader languages, SPIR-V is an intermediate format, and ASL describes ACPI tables. None of these future entries is a current kernel dependency.
 
 See `documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`.
 

@@ -32,14 +32,22 @@ code zero, kernel code segment, instruction pointer and processor flags.
 Real NMI, double-fault and machine-check delivery is not verified. Interrupt
 controllers, external IRQ routing, timers and scheduling are still missing.
 
+K3.1 paging foundations are implemented, unit-tested and QEMU-verified. NOVA
+decodes x86-64 paging capabilities, validates page-table entries, flags and
+permissions, and reports the active paging state at boot. The report is
+read-only: the kernel writes no control register and does not change Limine's
+page tables. NOVA does not yet walk the page tables, translate addresses, own a
+page-table manager, map pages or provide a kernel heap.
+
 Legacy PCI Configuration Mechanism #1 enumeration is implemented and
 QEMU-verified. ACPI discovery, PCI ECAM, BAR resource management and driver
 binding are not implemented.
 
 NOVA OS is not yet a usable general-purpose operating system. It has no
-page-table manager, virtual memory, kernel heap, DMA support, operational
-interrupt/timer subsystem, native device-driver framework, storage stack,
-scheduler, user space or desktop environment.
+NOVA-owned page table, page-table walker, virtual-to-physical translation,
+mapping API, kernel heap, DMA support, operational interrupt/timer subsystem,
+native device-driver framework, storage stack, scheduler, user space or desktop
+environment.
 
 Capability labels used by this project: **implemented**, **unit-tested**,
 **build-verified**, **QEMU-verified**, **tested on physical hardware**, and
@@ -54,7 +62,7 @@ document in the repository. Start there.
 - To report a security problem: [`SECURITY.md`](SECURITY.md). Use the private
   channel. Do not open a public issue.
 - Media of NOVA itself, such as screenshots, diagrams and video, belongs in
-  [`images/`](images/).
+  [`media/`](media/).
 
 ## Target platform
 

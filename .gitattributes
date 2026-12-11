@@ -1,35 +1,75 @@
 # NOVA OS file attributes.
-# Language names come from GitHub Linguist lib/linguist/languages.yml.
-# Rule: code and project formats are counted; prose (MD, TXT, licence text)
-# is not counted at all. Types with no files cost nothing and take effect when
-# the first file of that type is added.
-# GitHub shows a language by name only when it reaches 1% of counted bytes.
-# Smaller languages are grouped as "Other".
+#
+# Sections:
+#   1. General line endings
+#   2. Language classification reference
+#   3. Kernel code: Rust and assembly
+#   4. Systems interoperability: C and C++
+#   5. Host tooling
+#   6. Build inputs
+#   7. Project data and configuration
+#   8. Firmware and platform description
+#   9. Graphics and shader languages
+#  10. Future application and runtime languages
+#  11. Third-party exclusions (Limine)
+#  12. Prose and Git metadata
+#  13. Media and tracked binaries
+#
+# A rule here records a classification or a Git behaviour. It does not mean
+# NOVA uses or supports the language. See
+# documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md for adoption status.
 
+# ----------------------------------------------------- 1. General line endings
 # Normalize text files; Git stores LF in the index unless stated otherwise.
 * text=auto
 
-# ---------------------------------------------------------------- kernel code
-# Rust: kernel, memory, drivers, system services.
+# ---------------------------------------- 2. Language classification reference
+# GitHub Linguist defines the recognized language names and aliases:
+#   https://github.com/github-linguist/linguist/blob/master/lib/linguist/languages.yml
+#
+# `linguist-language=<Name>` overrides automatic language detection for the
+# matching paths. The upstream `languages.yml` is the authority for those names
+# and aliases. Do not copy it into this repository.
+#
+# Rule types used below:
+#   text / eol=                 line-ending normalization
+#   binary                      no diff, merge or line-ending conversion
+#   linguist-language=...       language override
+#   linguist-detectable=false   exclude from language statistics
+#   linguist-generated          mark generated content
+#
+# GitHub shows a language by name only when it reaches 1% of counted bytes.
+# Smaller languages are grouped as "Other".
+
+# ------------------------------------------- 3. Kernel code: Rust and assembly
+# Rust: kernel, memory, drivers, system services, tests and macros.
 *.rs text eol=lf linguist-language=Rust
 
-# x86-64 assembly: boot entry, exception stubs, context switching.
-*.asm text eol=lf linguist-language=Assembly
+# Assembly. The extension does not select the assembler or the syntax; the
+# build system does. x86-64 currently uses Rust `asm!` and `global_asm!`.
+#   .s    GNU assembler source (no preprocessing)
+#   .S    GNU assembler source with the C preprocessor
+#   .asm  NASM-style or vendor source; not automatically NASM
+#   .nasm NASM source
+# `.inc` is deliberately not classified: it is shared by several languages.
 *.s text eol=lf linguist-language=Assembly
 *.S text eol=lf linguist-language=Assembly
+*.asm text eol=lf linguist-language=Assembly
 *.nasm text eol=lf linguist-language=Assembly
 
-# C and C++: optional interoperability and reused third-party source.
+# ----------------------------------- 4. Systems interoperability: C and C++
+# Optional interoperability and reused third-party source. Limine exclusions
+# are in section 11; these rules stay active for genuine NOVA C and C++ code.
 *.c text eol=lf linguist-language=C
 *.h text eol=lf linguist-language=C
 *.cc text eol=lf linguist-language=C++
 *.cpp text eol=lf linguist-language=C++
 *.cxx text eol=lf linguist-language=C++
+*.hh text eol=lf linguist-language=C++
 *.hpp text eol=lf linguist-language=C++
 *.hxx text eol=lf linguist-language=C++
-*.hh text eol=lf linguist-language=C++
 
-# ------------------------------------------------------------- host tooling
+# --------------------------------------------------------- 5. Host tooling
 # PowerShell: Windows build, test and verification scripts.
 *.ps1 text eol=crlf linguist-language=PowerShell
 *.psm1 text eol=crlf linguist-language=PowerShell
@@ -42,7 +82,7 @@
 # The POSIX entry point has no extension, so no pattern above matches it.
 scripts/nova text eol=lf linguist-language=Shell
 
-# Build inputs.
+# ---------------------------------------------------------- 6. Build inputs
 Makefile text eol=lf linguist-language=Makefile
 makefile text eol=lf linguist-language=Makefile
 GNUmakefile text eol=lf linguist-language=Makefile
@@ -51,7 +91,7 @@ GNUmakefile text eol=lf linguist-language=Makefile
 *.ld text eol=lf linguist-language=Linker-Script linguist-detectable=true
 *.lds text eol=lf linguist-language=Linker-Script linguist-detectable=true
 
-# ------------------------------------------------------- project data formats
+# ------------------------------------- 7. Project data and configuration
 # TOML, JSON and YAML are data, not code. They are explicitly not counted.
 *.toml text eol=lf linguist-language=TOML linguist-detectable=false
 Cargo.lock text eol=lf linguist-language=TOML linguist-detectable=false
@@ -64,21 +104,39 @@ Cargo.lock text eol=lf linguist-language=TOML linguist-detectable=false
 .editorconfig text eol=lf linguist-language=INI linguist-detectable=false
 # Empty folder placeholders. They hold no content to count.
 .gitkeep text eol=lf linguist-detectable=false
-# INI-style config is counted.
+# INI-style configuration is counted.
 *.cfg text eol=lf linguist-language=INI linguist-detectable=true
 *.conf text eol=lf linguist-language=INI linguist-detectable=true
 *.ini text eol=lf linguist-language=INI linguist-detectable=true
+# The Limine boot configuration is INI data, but it is a vendored boot input,
+# not NOVA source. Keep the INI classification and exclude this exact file from
+# language statistics. Other INI files stay counted.
+boot/limine/limine.conf linguist-language=INI linguist-detectable=false
 
-# ------------------------------------------------------------ future languages
-# Listed in documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md.
-# C#: SDK and desktop tooling after a runtime exists.
-*.cs text eol=lf linguist-language=C#
-# GLSL: shaders when a GPU graphics backend exists.
+# ---------------------------------- 8. Firmware and platform description
+# ACPI Source Language. Human-readable ACPI source; firmware tools compile it
+# to AML. Not CPU assembly. NOVA consumes firmware AML first.
+*.asl text eol=lf linguist-language=ASL
+*.dsl text eol=lf linguist-language=ASL
+
+# -------------------------------------- 9. Graphics and shader languages
+# GLSL: OpenGL- and Vulkan-oriented shader source.
 *.glsl text eol=lf linguist-language=GLSL
 *.vert text eol=lf linguist-language=GLSL
 *.frag text eol=lf linguist-language=GLSL
 *.comp text eol=lf linguist-language=GLSL
 *.geom text eol=lf linguist-language=GLSL
+# HLSL: High Level Shading Language, commonly used with Direct3D.
+*.hlsl text eol=lf linguist-language=HLSL
+*.hlsli text eol=lf linguist-language=HLSL
+# WGSL: WebGPU shader language.
+*.wgsl text eol=lf linguist-language=WGSL
+# SPIR-V is a binary intermediate representation, not source code.
+*.spv binary linguist-detectable=false
+
+# ------------------------------ 10. Future application and runtime languages
+# C#: SDK and desktop tooling after a runtime exists.
+*.cs text eol=lf linguist-language=C#
 # Lua and WebAssembly: sandboxed scripting and portable modules.
 *.lua text eol=lf linguist-language=Lua
 *.wat text eol=lf linguist-language=WebAssembly
@@ -94,16 +152,12 @@ Cargo.lock text eol=lf linguist-language=TOML linguist-detectable=false
 *.kt text eol=lf linguist-language=Kotlin
 *.kts text eol=lf linguist-language=Kotlin
 *.go text eol=lf linguist-language=Go
-*.swift text eol=lf linguist-language=Swift
-# ACPI source when platform tables are written by hand.
-*.asl text eol=lf linguist-language=ASL
-*.dsl text eol=lf linguist-language=ASL
 
-# ----------------------------------------------------------------- third-party
-# tools/limine/limine.c is vendored Limine source, not NOVA source. At 69 KB
-# it is about a quarter of the tree by bytes, so it would report C as a main
+# ------------------------------------- 11. Third-party exclusions (Limine)
+# tools/limine/limine.c is vendored Limine source, not NOVA source. At 69 KB it
+# is about a quarter of the tree by bytes, so it would report C as a main
 # language of a Rust project. Only this exact file is excluded. The *.c and
-# *.h rules above stay active, so genuine NOVA C code counts as C.
+# *.h rules in section 4 stay active, so genuine NOVA C code counts as C.
 tools/limine/limine.c linguist-detectable=false
 # The Limine build file arrived with that source. NOVA builds with Cargo and
 # the scripts, so this vendored Makefile is not a NOVA build language either.
@@ -112,7 +166,7 @@ tools/limine/Makefile linguist-detectable=false
 # it is data, not source, and is not counted.
 tools/limine/limine-bios-hdd.h linguist-generated linguist-detectable=false
 
-# ---------------------------------------------------------------------- prose
+# ------------------------------------------- 12. Prose and Git metadata
 # Not counted. Documents, notes, licence text and plain text stay in the repo
 # but do not appear in the GitHub language list.
 *.md text eol=lf linguist-language=Markdown linguist-detectable=false
@@ -120,11 +174,11 @@ tools/limine/limine-bios-hdd.h linguist-generated linguist-detectable=false
 *.rst text eol=lf linguist-language=reStructuredText linguist-detectable=false
 LICENSE text eol=lf linguist-language=Text linguist-detectable=false
 COPYING text eol=lf linguist-language=Text linguist-detectable=false
-
-# Git metadata: not code, not counted.
+# Git metadata is not code and is not counted.
 .gitattributes text eol=lf linguist-language=Git-Attributes linguist-detectable=false
 .gitignore text eol=lf linguist-language=Ignore-List linguist-detectable=false
 
+# ------------------------------------- 13. Media and tracked binaries
 # Media: PNG, JPEG, GIF, WebP and video are binary; SVG is text.
 *.png binary
 *.jpg binary

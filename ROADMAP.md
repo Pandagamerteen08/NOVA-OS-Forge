@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-11
-**Repository baseline:** `main` at `5a33def`, updated by the physical-memory milestone review.
+**Repository baseline:** `main` at `8f46067`, updated by the K3.1 documentation reconciliation.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -25,7 +25,7 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 0     | Workspace, scripts, tracked boot inputs                       | Verified baseline         |
 | 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline         |
 | 2     | CPU foundations, memory management, exceptions and interrupts | In progress               |
-| 3     | ACPI, PCI, device resources and drivers                      | Partial: PCI enumeration  |
+| 3     | ACPI, PCI, device resources and drivers                       | Partial: PCI enumeration  |
 | 4     | Storage, filesystems and core services                        | Planned                   |
 | 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only |
 | 6     | Desktop environment                                           | Planned                   |
@@ -90,14 +90,14 @@ Exit criteria:
 - Dedicated stacks are used for the designated critical exceptions.
 - Controlled exception tests pass in QEMU. (Satisfied: `UD2` reaches vector 6.)
 - No unhandled interrupt path is enabled. (Satisfied: only vector 0-31 and three
-test gates are present, all other entries absent.)
+  test gates are present, all other entries absent.)
 - Formatting, freestanding checks, ISO build and QEMU boot test pass.
 
 Do not claim that exceptions or interrupts are fully operational merely because descriptor structures compile.
 
-## 3. Memory management (K1 and frame allocator complete; paging planned)
+## 3. Memory management (K1 and K3.1 complete; K3.2 next)
 
-**Status:** Partial. Physical frame allocation is implemented, unit-tested and QEMU-verified. Virtual memory is not implemented.
+**Status:** Partial. Physical frame allocation and the K3.1 paging foundations are implemented, unit-tested and QEMU-verified. NOVA does not yet own or change page tables.
 
 Verified baseline:
 
@@ -110,21 +110,135 @@ Verified baseline:
 - The kernel bitmap covers up to 64 GiB. A larger usable-memory map fails explicitly with `BitmapCapacityExceeded`; usable memory is never silently omitted.
 - Memory-crate tests cover the allocator, Limine response handling and capacity behavior. QEMU verifies allocation and release.
 
-Next work:
+### K3.1 virtual memory foundations (implemented and validated)
 
-1. Define page-table abstractions behind the x86-64 architecture boundary.
-2. Add explicit mapping and unmapping APIs.
-3. Establish safe MMIO mapping rules.
-4. Reserve kernel, bootloader and firmware-owned frames explicitly before general allocation.
-5. Add a kernel heap only after physical and virtual memory foundations are stable.
-6. Add guard pages and mapping validation when the required page-table controls exist.
+K3.1 is implemented on commit `f8a8c07` and validated by GitHub Actions run 48843107728. It adds a paging model that the host can test. The model never
+reads or writes a control register and never touches a page table.
+
+Architecture-independent foundations in `nova-memory`:
+
+- `PhysicalAddress` validates a physical address against a reported width and
+  rejects overflow.
+- `VirtualAddress` validates canonical form for four-level and five-level
+  paging and checks alignment.
+- `PageSize` defines 4 KiB, 2 MiB and 1 GiB, with the byte size, the alignment
+  mask and the alignment check.
+
+x86-64 paging capabilities in `crates/memory/src/paging/capabilities.rs`:
+
+- Physical address width comes from CPUID leaf `0x80000008`, EAX bits 7:0.
+- NX support comes from extended leaf `0x80000001`, EDX bit 20.
+- 1 GiB page support comes from extended leaf `0x80000001`, EDX bit 26.
+- Five-level paging support comes from leaf 7, subleaf 0, ECX bit 16.
+- PCID support comes from leaf 1, ECX bit 17.
+- 2 MiB pages are part of the x86-64 baseline. The model does not use the
+  legacy PSE bit in leaf 1.
+- Decoding reports a feature only when its CPUID leaf exists. A physical width
+  outside 32 to 52 bits is rejected.
+
+Page-table entry rules in `paging/entry.rs`:
+
+- 4 KiB, 2 MiB and 1 GiB leaves each use their own address mask and alignment
+  rule. There is no generic address mask.
+- In a 4 KiB entry, bit 7 is PAT. In a 2 MiB or 1 GiB entry, bit 7 is the page
+  size and bit 12 is PAT. The model encodes PAT at the correct position for
+  each size.
+- Validation rejects reserved bits, a misaligned address, an address wider than
+  the CPU supports, NX on a CPU without NX, a leaf without Present, a large
+  leaf without the page-size bit, and a page size that does not belong to the
+  level.
+- Entries are immutable values. Creating or validating an entry does not
+  change memory.
+
+Permissions in `paging/flags.rs`:
+
+- `PageFlags` holds raw hardware bits.
+- `PagePermissions` holds logical write, user and execute requests.
+- Conversion to flags is NX-aware. It returns an explicit
+  `NoExecuteUnsupported` error when a non-executable mapping is requested on a
+  CPU without NX. The NX bit is never set silently.
+
+Read-only active-state inspection in the kernel:
+
+- The kernel collects the CPUID values and reads CR0, CR3, CR4 and IA32_EFER.
+- It reports physical width, 2 MiB, 1 GiB, NX, PCID, five-level support,
+  active paging, active levels, CR3, PAE, long mode, NXE, PCIDE and LA57.
+- It validates the active state against the reported capabilities. An
+  inconsistent state halts boot with a diagnostic.
+- The kernel writes no control register and creates or changes no page table.
+  Limine's page tables remain untouched, and all Limine mappings stay valid.
+
+Evidence: 242 workspace tests pass, including 55 paging tests (18 capabilities,
+25 entry, 8 flags and 4 levels). QEMU shows the paging report and the
+validation message. GitHub Actions run 48843107728 passed.
+
+### K3.2 read-only page-table walking and translation (next milestone)
+
+K3.2 is not implemented. It will read the page tables that are active on the
+processor and translate a virtual address to a physical address. It will not
+own, create, change or free a page table. Limine's tables stay in place.
+
+1. Start from the live CR3 value and follow the active hierarchy. Support four
+   levels, and five levels only when the CPU reports and enables them.
+2. Decode each entry with the K3.1 entry rules. Reject a not-present entry, a
+   reserved bit, a malformed large leaf, an unsupported NX bit and a page size
+   that does not belong to the level.
+3. Limit the walk to the architectural depth and report a cycle or an
+   unexpected table instead of looping.
+4. Translate a virtual address for 4 KiB, 2 MiB and 1 GiB mappings and return
+   the physical base, offset and effective permissions.
+5. Report a read-only mapping summary at boot, including the framebuffer range
+   and the HHDM range that the bootloader supplied.
+6. Test the walker on the host with synthetic tables, including invalid and
+   malformed cases. In QEMU, compare selected translations with the Limine
+   responses and the framebuffer.
 
 Exit criteria:
 
-- Allocator tests cover exhaustion, invalid frees, overlap, alignment and capacity limits.
+- Host tests cover every level, every supported page size and every rejection path.
+- A QEMU boot reports a consistent translation for the kernel, framebuffer and HHDM.
+- The walk performs no write to CR0, CR3, CR4, EFER or any page-table memory.
+- The framebuffer keeps rendering after the walk.
+
+### K3.3 page-table ownership, allocation, mapping and unmapping (future)
+
+K3.3 is not implemented. It will give NOVA its own page tables and an explicit
+mapping interface.
+
+1. Define an owned page-table representation and a frame source for new tables.
+2. Add explicit map and unmap operations with page size and permission arguments.
+3. Change a mapping only through those operations, never through a raw entry value.
+4. Reserve kernel, bootloader and firmware-owned frames explicitly before general allocation.
+5. Flush the translation lookaside buffer correctly after a change.
+6. Extend the existing page-fault exception handler to report the failed access and to handle a controlled test mapping.
+7. Establish safe MMIO mapping rules and guard pages.
+8. Keep the Limine framebuffer mapping valid across every mapping change.
+
+Exit criteria:
+
 - Page-table tests cover mapping, unmapping, permissions and conflicts.
 - QEMU tests demonstrate expected page-fault handling.
+- The kernel owns its page tables clearly, and no Limine table is changed by accident.
 - Existing framebuffer mapping remains valid across any mapping changes.
+
+### K3.4 kernel virtual address-space policy, protection boundaries and heap (future)
+
+K3.4 is not implemented. It will define the kernel virtual address-space policy,
+protection boundaries and a kernel heap on NOVA-owned mappings. User address
+spaces remain later work.
+
+1. Define the kernel virtual layout, including the direct map and device ranges.
+2. Define protection boundaries between kernel text, read-only data, writable data and the heap.
+3. Add a kernel heap only after mapping and unmapping are stable.
+4. Add allocator tests for exhaustion, fragmentation and invalid free.
+5. Add guard pages around guarded allocations and kernel stacks where the mapping controls allow them.
+
+Exit criteria:
+
+- The kernel uses a documented virtual layout.
+- Heap allocation and release pass host tests and a QEMU boot test.
+- Protection boundaries are enforced by page permissions, not only by convention.
+- The framebuffer fallback path still works.
 
 ## 4. Interrupts, timers and scheduling
 

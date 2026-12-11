@@ -1,98 +1,71 @@
 # Changelog
 
-All notable changes to NOVA OS are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). NOVA OS does not
-publish versioned releases yet, so entries are grouped by date.
+This is a rolling changelog. It describes the latest meaningful project state.
+When a new meaningful update replaces this one, the older entry can be
+overwritten. Git commits, pull requests and tags keep the historical record; a
+date is not used as a cumulative release history.
 
-## Unreleased
-
-## 2026-12-11
+## 2026-12-11 - K3.1 reconciliation and repository organization
 
 ### Added
 
-- Mermaid diagrams: the verified boot path in `documentation/boot/BOOT-PLAN.md`
-  and the development workflow in
-  `documentation/development/DEVELOPMENT-WORKFLOW.md`.
-- Repository operations documents: `MAINTAINERS.md`,
-  `RELEASE-PROCESS.md`, `ACKNOWLEDGMENTS.md`, `TRADEMARKS.md`,
-  `DEPLOYMENT.md`, `COPYRIGHT.md`, `HARDWARE-SECURITY.md`,
-  `API-REFERENCE.md`, `USER-GUIDE.md`, `REPRODUCIBILITY.md`,
-  `NOTICE`, and `CITATION.cff`.
-
-- Shared development tooling in `scripts/core` (Python 3 standard library only)
-  with the `scripts/nova` (POSIX) and `scripts/nova.ps1` (Windows) entry points.
-  Commands: `build`, `boot-test`, `check`, `clean`, `env`, `format`, `report`,
-  `test`, `verify`, `vm`.
-- CI on `windows-latest`, `ubuntu-latest` and `macos-latest`, plus separate
-  Linux and Windows QEMU boot jobs and an advisory FreeBSD job.
-- Root governance documents: `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`,
-  `SECURITY.md`, `SUPPORT.md`, `TERMS_OF_SERVICE.md` (draft),
-  `PRIVACY_POLICY.md` (draft).
-- Issue templates: bug, feature request, architecture proposal, hardware report,
-  tooling problem, documentation, performance, idea or question, with a chooser
-  page that links SECURITY, SUPPORT and CONTRIBUTING.
-- Labels `architecture`, `hardware` and `tooling`.
-- `licenses/EDK-II-BSD-2-Clause-Patent.txt` for the OVMF payloads.
-- `documentation/development/CROSS-PLATFORM-TOOLING.md`,
-  `documentation/development/ARM64-PORTABILITY-NOTES.md`,
-  `documentation/audit/INFRASTRUCTURE-AUDIT-2026-12-11.md` and
-  `documentation/audit/VALIDATION-RESULTS-2026-12-11.md`.
-- `documentation/README.md`, an index of every document.
-- A `.gitkeep` placeholder in every directory that `.gitignore` does not
-  exclude (426 files), so the whole planned tree appears on GitHub. Populated
-  folders hold one too, not only empty ones.
-- `images/`, with `screenshots/` and `diagrams/`, for files that a reader can
-  open. It holds media of NOVA itself. Shipped icons, fonts, sounds, themes
-  and wallpapers stay in `assets/`.
-- Section 6 of `RELEASE-PROCESS.md`: the checklist to run before the
-  repository becomes public.
+- K3.1 paging foundations in the project documentation: address and frame
+  types, canonical virtual addresses, 4 KiB, 2 MiB and 1 GiB page sizes, x86-64
+  capability detection, page-table levels, flags, entry rules and permission
+  validation.
+- Read-only active paging report at boot: the kernel reads the paging control
+  state and halts if it is inconsistent with the CPU. It changes no control
+  register and keeps Limine's page tables.
+- `media/` as the home for visual and reference material, with `diagrams/`,
+  `screenshots/`, `architecture/`, `boot/`, `hardware/`, `graphics/` and
+  `branding/` categories.
+- HLSL, WGSL and SPIR-V classifications. SPIR-V is marked as binary data.
+- Explicit language categories for assembly formats, systems interoperability,
+  graphics and shaders, firmware and platform description, future application
+  languages and project formats.
 
 ### Changed
 
-- `README.md` navigation: one Documentation section points to the index, the
-  contributing guide and the security policy. Repeated links were removed from
-  the document and governance lists, and the closing Security section moved
-  into Hardware compatibility.
-- `.gitattributes` stops counting `tools/limine/limine.c` and
-  `tools/limine/Makefile`, vendored Limine files that are not NOVA source. The
-  C source was about a quarter of the tree by bytes. The `*.c` and `*.h` rules
-  stay active, so NOVA C code still counts as C.
+- The paging sequence is now split and consistent across the documents:
+  K3.1 paging foundations complete; K3.2 read-only page-table walking and
+  translation next; K3.3 page-table ownership, allocation, mapping and
+  unmapping; K3.4 kernel virtual address space, protection boundaries and heap.
+  None of K3.2 to K3.4 is implemented.
+- The language policy separates what the repository uses today from what it
+  only classifies. A `.gitattributes` rule is not a support claim. The policy
+  and the classification file now match the approved language set; the stale
+  classification for the excluded language is removed.
+- `.gitattributes` is organized into labelled sections and links to the
+  upstream Linguist language definitions. The Limine exclusions are unchanged:
+  `tools/limine/limine.c` and `tools/limine/Makefile` stay out of the language
+  statistics, and `tools/limine/limine-bios-hdd.h` stays generated and not
+  counted. `boot/limine/limine.conf` keeps its INI classification but is
+  excluded from statistics by an exact-path rule. Other INI files stay counted.
+- The documentation index now lists every retained document and labels
+  `documentation/PROJECT-ROADMAP.md` as a superseded pointer.
+- `REPOSITORY-AND-ENGINEERING-STANDARDS.md` states the current workspace count:
+  17 members, three with working code and the rest scaffolds.
+- The top-level image directory is replaced by `media/`. Links in the README
+  and release checklist now point to the new path.
+- `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md` and
+  `documentation/boot/BOOT-PLAN.md` describe K3.1 and the split paging
+  milestones.
 
-- The repository became public on 2026-12-11. Private vulnerability reporting,
-  secret scanning and push protection are enabled.
-- Nine placeholder folders that repeated a sibling under a second name were
-  removed. The kept names are `filesystems`, `partitioning`, `window-manager`,
-  `nova-explorer`, `nova-taskbar`, `nova-task-monitor`, `code-generation`,
-  `debugger` and `packaging`.
-- The media folders moved from `documentation/images/` to `images/` at the
-  repository root. `documentation/README.md` lost its Media section.
-- `README.md` gained a Documentation section. It links the documentation
-  index, `CONTRIBUTING.md`, `SECURITY.md` and `images/`.
-- `.gitattributes` marks PNG, JPEG, GIF, WebP, MP4 and WebM as binary, and
-  SVG as text with LF line endings.
-- `audio/drivers/` was removed. Audio driver work belongs in `drivers/audio/`.
-  The rest of `audio/` holds code, not media files.
-- `.vscode/tasks.json` chooses the POSIX or the PowerShell entry point by host.
-- `README.md` describes the host table, the command table and the governance
-  documents, and opens with the repository description.
-- `.gitattributes` counts `scripts/nova` as Shell and keeps Limine's C source
-  counted, so C appears in the language list. Limine's generated binary header
-  and the data and prose formats stay out of the count.
-- `MASTER-ARCHITECTURE-AND-ROADMAP.md`, `BOOT-PLAN.md`, `TESTING-STRATEGY.md`
-  and `CROSS-PLATFORM-TOOLING.md` now describe the allocator, the descriptor
-  tables, PCI discovery and the green CI run as they are.
-- `third-party/INVENTORY.md` records the owner decision to keep the OVMF
-  payloads under BSD-2-Clause-Patent.
+### Validated
 
-### Fixed
+- K3.1 implementation commit: `f8a8c07`.
+- GitHub Actions run 48843107728 for `f8a8c07`: success.
+- GitHub Actions run 48853117193 (run 96) for `8f46067`: success.
+- The K3.1 local validation reported 242 passing workspace tests, a passing
+  ISO build and a QEMU boot with `Active paging validation passed.`
+- This reconciliation is documentation and repository organization only. It
+  did not change kernel source and did not build a new ISO or run QEMU.
 
-- `crates/memory/src/frame.rs` used `(a + b - 1) / b` where Clippy requires
-  `div_ceil`. That lint failed the CI run on `main`.
-- `scripts/core/verify.py` rejected `.github/ISSUE_TEMPLATE`, which GitHub
-  requires in capitals, and failed the verify step on every host.
-- `LICENSE` lost the leading markdownlint comment, so GitHub now detects
-  GPL-3.0 instead of "Other". The GPL text itself is unchanged.
+### Known limitations
 
-### Kept as they were
-
-- The ten PowerShell scripts in `scripts/` are unchanged.
+- No read-only page-table walker and no virtual-to-physical translation (K3.2).
+- No NOVA-owned page tables, allocation, mapping or unmapping (K3.3).
+- No kernel virtual address-space policy, protection boundaries or kernel heap
+  (K3.4).
+- No page-fault handler for a NOVA-owned mapping.
+- No physical-hardware validation.

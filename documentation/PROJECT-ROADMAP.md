@@ -1,18 +1,18 @@
-# NOVA OS Development Roadmap
+# NOVA OS Development Roadmap (superseded)
 
-**Superseded.** The roadmap now lives in
+**Superseded.** The architecture direction and phase table live in
 [`MASTER-ARCHITECTURE-AND-ROADMAP.md`](MASTER-ARCHITECTURE-AND-ROADMAP.md),
-section 11, together with the architecture it depends on.
+section 10. The detailed subsystem milestones, dependencies, tests and exit
+criteria live in [`../ROADMAP.md`](../ROADMAP.md).
 
-The move exists because the roadmap alone could not state which phases were
-done. The master document carries a status for each phase, so a reader cannot
-mistake a plan for work already completed.
+This file is kept as a short historical pointer. It is not a second roadmap and
+must not be treated as the current plan.
 
 Historic content from this file that is worth keeping:
 
 - The roadmap was written as a sequence of engineering milestones, not dates.
-- It placed graphics entirely after memory, interrupts, and storage.
-- It used "NOVA Explorer", "NOVA Task Monitor", and "NOVA Taskbar" as settled
+- It placed graphics entirely after memory, interrupts and storage.
+- It used "NOVA Explorer", "NOVA Task Monitor" and "NOVA Taskbar" as settled
   application names.
 
 Current corrections:
@@ -21,5 +21,9 @@ Current corrections:
   directly after first boot, because it was the smallest useful step. The
   master document records the real order.
 - Application names are working examples, not final names.
+- Paging milestones are now split. K3.1 paging foundations are complete.
+  K3.2 is read-only page-table walking and translation. K3.3 is page-table
+  ownership, allocation, mapping and unmapping. K3.4 is kernel virtual
+  address-space policy, protection boundaries and the heap.
 
 Git history keeps the full earlier text.

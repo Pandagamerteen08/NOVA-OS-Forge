@@ -17,7 +17,7 @@ diverge.
 | Path | Purpose | State |
 | --- | --- | --- |
 | `kernel/` | Kernel library and executable, linker script | Real |
-| `crates/` | Reusable Rust subsystems | 3 real, 13 scaffolds |
+| `crates/` | Reusable Rust subsystems | 17 workspace members; 3 crates with working code, the rest scaffolds |
 | `boot/limine/` | Bootloader configuration | Real |
 | `tools/` | Limine and OVMF payloads, tool notes | Protected |
 | `scripts/` | Host-side PowerShell build and check scripts | Real |

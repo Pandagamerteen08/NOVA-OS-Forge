@@ -17,16 +17,18 @@ The tracked Limine and OVMF payloads are project inputs. Consult `../../tools/RE
 ## 2. Current verified boot path
 
 The repository baseline:
+
 1. Boots through UEFI and Limine.
 2. Enters the kernel at `_start`.
 3. Initializes COM1 serial output and prints boot diagnostics.
 4. Requests and validates Limine boot information, framebuffer, memory map and HHDM information.
 5. Reports memory discovery results.
 6. Builds and activates NOVA's GDT, TSS and IDT.
-7. Initializes the physical frame allocator, allocates and releases a frame.
-8. Enumerates PCI devices through the legacy configuration mechanism.
-9. Initializes the framebuffer display through `nova-graphics`.
-10. Renders the NOVA boot screen and halts.
+7. Reports paging capabilities and reads the active paging state without changing it (K3.1).
+8. Initializes the physical frame allocator, allocates and releases a frame.
+9. Enumerates PCI devices through the legacy configuration mechanism.
+10. Initializes the framebuffer display through `nova-graphics`.
+11. Renders the NOVA boot screen and halts.
 
 The baseline QEMU/OVMF workflow has been recorded as passing. Re-run the current scripts when validating later local changes.
 
@@ -37,15 +39,17 @@ flowchart TD
     C --> D[COM1 serial diagnostics]
     D --> E[Validate Limine boot information, framebuffer, memory map and HHDM]
     E --> F[Load NOVA GDT, TSS and IDT]
-    F --> G[Physical frame allocator: allocate and release a frame]
-    G --> H[PCI enumeration: legacy configuration mechanism]
-    H --> I["nova-graphics: framebuffer display"]
-    I --> J[Boot screen and halt]
+    F --> G[Report paging capabilities and active state, read-only]
+    G --> H[Physical frame allocator: allocate and release a frame]
+    H --> I[PCI enumeration: legacy configuration mechanism]
+    I --> J["nova-graphics: framebuffer display"]
+    J --> K[Boot screen and halt]
 ```
 
 This diagram shows the verified baseline only. Steps that are planned, such as
-ACPI discovery, interrupt controllers, timers, virtual memory and a scheduler,
-are not in it.
+ACPI discovery, interrupt controllers, timers, page-table translation,
+mapping and a scheduler, are not in it. The paging report is read-only: it does
+not change Limine's page tables or any mapping.
 
 ## 3. CPU-state ownership work
 
@@ -75,6 +79,7 @@ These tests prove the IST stack-selection mechanism. They do not prove real
 NMI, double-fault or machine-check delivery.
 
 Required sequence:
+
 1. Disable maskable interrupts before descriptor-table changes.
 2. Initialize and validate the TSS and dedicated exception stacks.
 3. Build and validate the GDT, including the 64-bit TSS descriptor.
@@ -91,7 +96,7 @@ NMI is not blocked by `CLI`. The GDT transition and NMI path must be considered 
 ## 4. Boot milestones
 
 | Milestone | Scope | Status |
-|---|---|---|
+| --- | --- | --- |
 | B0 | Build a minimal kernel artifact | Verified baseline |
 | B1 | Produce a UEFI ISO candidate | Verified baseline |
 | B2 | Boot in QEMU with OVMF | Verified baseline |
@@ -100,9 +105,10 @@ NMI is not blocked by `CLI`. The GDT transition and NMI path must be considered 
 | B5 | Validate memory map and HHDM (K1) | Verified baseline |
 | B6 | Prepare NOVA GDT, TSS, IDT and exception entry (K2) | Implemented; activation and read-back validation QEMU-verified |
 | B7 | Validate controlled exceptions | Verified in QEMU: real #UD (vector 6) and IST stack probes |
-| B8 | Add CPU feature detection | Planned |
+| B8 | Add CPU feature detection | Implemented and QEMU-verified: basic CPUID report, plus K3.1 paging capabilities |
 | B9 | Add ACPI, interrupt-controller and timer foundations | Planned |
-| B10 | Add virtual memory and page tables | Physical frame allocator done; paging planned |
+| B10 | Add paging foundations (K3.1) | Complete; read-only capability and active-state report verified in QEMU |
+| B11 | Add read-only page-table walking and translation (K3.2) | Next; not implemented |
 
 ## 5. Display handoff
 

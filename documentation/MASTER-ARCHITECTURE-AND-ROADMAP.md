@@ -22,7 +22,18 @@ NOVA does not claim universal hardware compatibility. Support is reported per de
 
 The repository baseline contains a Rust `no_std` kernel that boots through Limine, emits serial diagnostics, validates memory discovery responses, renders through the firmware framebuffer and halts. The graphics, boot-protocol and memory crates contain working code. Other workspace members must be assessed individually and may be scaffolds.
 
-K1 memory discovery is not memory management. NOVA now owns a 4 KiB physical frame allocator, which is implemented, unit-tested and QEMU-verified. NOVA does not yet own a page-table manager, kernel heap, operational interrupt/timer subsystem, driver framework, scheduler, filesystem, user space or desktop.
+K1 memory discovery is not memory management. NOVA now owns a 4 KiB physical frame allocator, which is implemented, unit-tested and QEMU-verified.
+
+K3.1 adds the paging foundations: architecture-independent address and page-size
+types, x86-64 paging capability detection, page-table levels, flags and entry
+representation, entry validation, and read-only inspection and reporting of the
+active paging state. The kernel writes no control register and changes no page
+table. NOVA does not yet walk the tables, translate a virtual address, own a
+page-table manager, map or unmap pages, or provide a kernel heap. Limine's page
+tables remain in place and are not owned by NOVA.
+
+NOVA does not yet have an operational interrupt/timer subsystem, driver
+framework, scheduler, filesystem, user space or desktop.
 
 GDT, TSS and IDT are implemented, activated, and validated by reading the live
 processor state back. A controlled `UD2` test produces a real invalid-opcode
@@ -40,11 +51,15 @@ PowerShell is the existing host-side language for Windows build and verification
 
 C and C++ are optional interoperability and component languages. They are not mandatory kernel foundations and are not prerequisites for the current milestones. C may be useful when a mature low-level interface or library already exists. C++ may be useful for a component or vendor integration with a clear technical case. Any such integration must be reviewed for ABI, runtime, allocation, exception, licensing and maintenance implications.
 
-C# may be considered for SDK or desktop tooling after a compatible runtime and application architecture exist. GLSL is relevant only when a shader-capable graphics backend exists. Lua or WebAssembly may be considered for sandboxed scripting later. Python may be used for optional host-side automation, but it is not required by the kernel.
+C# may be considered for SDK or desktop tooling after a compatible runtime and application architecture exist. Go, Kotlin and Java are possible future application or tooling languages under the same condition. Lua, JavaScript, TypeScript and WebAssembly may be considered for sandboxed scripting or applications later. Python may be used for optional host-side automation, but it is not required by the kernel.
 
-No language quota exists. No language or compiler should be added merely for breadth. The kernel must not depend on a managed runtime.
+Graphics shader languages are separate from kernel languages. GLSL and HLSL may be used only when a shader-capable graphics backend exists. WGSL is a possible portable alternative. SPIR-V is an intermediate representation, not a source language. DirectX is an API family, not a programming language; Direct3D is its graphics API and HLSL is commonly used with it. NOVA's graphics direction stays vendor-neutral, and the firmware framebuffer remains the fallback.
 
-TOML, JSON, YAML, linker scripts and other configuration/build formats are not programming languages.
+ACPI Source Language (ASL) describes platform firmware tables. NOVA will initially consume the compiled ACPI Machine Language (AML) tables that firmware supplies. ASL is not CPU assembly.
+
+No language quota exists. No language or compiler should be added merely for breadth. The kernel must not depend on a managed runtime. A file extension in `.gitattributes` records a classification; it does not promise support.
+
+TOML, JSON, YAML, linker scripts, Limine configuration and other configuration or build formats are not programming languages.
 
 ## 4. Architecture boundaries
 
@@ -80,10 +95,17 @@ Do not enable maskable interrupts before valid gates, controller setup and ackno
 
 ## 6. Memory architecture
 
-K1 validates the Limine memory map and HHDM information. Future memory work must establish:
+K1 validates the Limine memory map and HHDM information. K3.1 defines the paging model and reports the active state, but it does not read the tables.
+
+The memory sequence is:
+
+1. K3.2: read the active page tables without changes and translate virtual to physical addresses.
+2. K3.3: own page tables, then add mapping and unmapping with explicit permissions.
+3. K3.4: define the kernel virtual address space, protection boundaries and a kernel heap.
+
+Future memory work must establish:
 
 - Physical frame ownership and reservations.
-- Physical frame allocation and release.
 - Page-table creation and controlled mappings.
 - Kernel virtual address-space policy.
 - MMIO mapping and device memory attributes.
@@ -91,7 +113,7 @@ K1 validates the Limine memory map and HHDM information. Future memory work must
 - Guard pages and protection boundaries.
 - User address spaces when process support is designed.
 
-Do not assume the HHDM maps every physical address. Every physical-memory access must be checked against the memory map and actual mapping coverage.
+Do not assume the HHDM maps every physical address. Every physical-memory access must be checked against the memory map and actual mapping coverage. Until K3.2 exists, do not claim that NOVA can translate an address through the page tables.
 
 ## 7. Device and driver architecture
 
@@ -113,19 +135,19 @@ Processes, user mode, syscalls, scheduling, permissions, application loading and
 
 ## 10. System phases
 
-| Phase | Scope                                                         | Direction                 |
-| ----- | ------------------------------------------------------------- | ------------------------- |
-| 0     | Workspace and development foundation                          | Baseline complete         |
-| 1     | First boot and framebuffer                                    | Baseline complete         |
-| 2     | CPU foundations, memory management, exceptions and interrupts | Current engineering focus |
-| 3     | ACPI, PCI, device resources and drivers                       | Planned                   |
-| 4     | Storage and core services                                     | Planned                   |
-| 5     | Display abstraction, compositor and GPU                       | Framebuffer only today    |
-| 6     | Desktop environment                                           | Planned                   |
-| 7     | Applications and SDK                                          | Planned                   |
-| 8     | Installer, updates and recovery                               | Planned                   |
-| 9     | Additional architectures                                      | Deferred                  |
-| 10    | Foreign application compatibility                             | Deferred                  |
+| Phase | Scope                                                         | Direction                                            |
+| ----- | ------------------------------------------------------------- | ---------------------------------------------------- |
+| 0     | Workspace and development foundation                          | Baseline complete                                    |
+| 1     | First boot and framebuffer                                    | Baseline complete                                    |
+| 2     | CPU foundations, memory management, exceptions and interrupts | Current: K1, K2 and K3.1 complete; K3.2 next         |
+| 3     | ACPI, PCI, device resources and drivers                       | Planned                                              |
+| 4     | Storage and core services                                     | Planned                                              |
+| 5     | Display abstraction, compositor and GPU                       | Framebuffer only today                               |
+| 6     | Desktop environment                                           | Planned                                              |
+| 7     | Applications and SDK                                          | Planned                                              |
+| 8     | Installer, updates and recovery                               | Planned                                              |
+| 9     | Additional architectures                                      | Deferred                                             |
+| 10    | Foreign application compatibility                             | Deferred                                             |
 
 ## 11. Engineering and verification rules
 

@@ -1,72 +1,135 @@
 # NOVA OS Language and Toolchain Plan
 
 **Status:** Working language policy and staged adoption plan
-**Last updated:** 2026-12-10
+**Last updated:** 2026-12-11
 
 ## 1. Purpose
 
-This document defines which languages NOVA uses now, which may be useful later, and the conditions for introducing them. The goal is not to maximize the number of languages. Every additional language adds compiler, build, debugging, ABI, security, licensing and maintenance costs.
+This document defines which languages and formats NOVA uses now, which ones its
+intended architecture may need later, and the conditions for introducing them.
+The goal is not to maximize the number of languages. Every additional language
+adds compiler, build, debugging, ABI, security, licensing and maintenance costs.
 
-## 2. Core policy
+A classification in `.gitattributes` records how a file type is counted by
+GitHub. It does not mean that NOVA uses the language. Only the status labels in
+this document describe adoption.
 
-The current kernel language set is **Rust and x86-64 assembly**.
+## 2. Status vocabulary
 
-- Rust implements kernel logic, data structures, memory management, hardware abstractions, drivers and system services where technically appropriate.
-- x86-64 assembly is used for CPU entry, exception entry, context switching and processor operations that require architecture-specific instructions or exact control of machine state.
-- Assembly may be embedded through Rust `asm!` or `global_asm!`; a separate assembler or standalone assembly source file is not automatically required.
-- PowerShell remains the host-side language for the existing Windows build, test and repository scripts.
-- C and C++ are optional interoperability choices. Neither is a required foundation for the current kernel.
-- The kernel must not depend on a managed runtime.
+| Status | Meaning |
+| --- | --- |
+| Currently used | The repository uses it for real work today. |
+| Classification only | The file type is recognized for repository statistics or future use. No component uses it. |
+| Planned | Approved for a named future purpose, after its gate is met. |
+| Conditional | Adopted only if a concrete technical requirement appears and the owner approves. |
+| Not adopted | Possible in principle, but not current policy and not a dependency. |
 
-Language is selected per component. There are no quotas and no promise that every conceivable language will be supported.
+The kernel language set today is **Rust and x86-64 assembly**. PowerShell,
+Python and shell are host tooling. All other entries are future possibilities.
 
-## 3. Current languages and roles
+## 3. Current kernel languages
+
+### 3.1 Rust
+
+Rust is the primary kernel implementation language. Its expected roles are:
+
+- Kernel logic and core subsystems.
+- Memory management, including the K3.1 paging model and its tests.
+- CPU and architecture abstractions.
+- Drivers and hardware interfaces.
+- System services.
+- Native system libraries.
+- Future native applications and developer tools where appropriate.
+- Unit and integration tests.
+- Macros and other supporting Rust code.
 
 | Language | Current role | Status |
 | --- | --- | --- |
-| Rust | Kernel and implemented Rust crates | In use |
-| x86-64 assembly | Architecture-specific instructions and entry code, including assembly embedded in Rust | In use as needed |
-| PowerShell | Windows build, test, environment and verification scripts | In use |
+| Rust | Kernel and implemented Rust crates | Currently used |
 
-The repository's third-party Limine source includes C, but that does not mean NOVA compiles or owns that C code. Protected third-party code must not be counted as a NOVA kernel language integration.
+The existing `*.rs` rule covers every Rust module. Do not create artificial
+extensions for ordinary modules, generated code or test files.
 
-## 4. Conditional future languages
+Rust is used in two build contexts:
 
-| Language | Possible use | Gate before adoption |
-| --- | --- | --- |
-| C | Existing low-level interfaces, firmware tables or mature libraries | A real reuse/interoperability need, ABI and licence review |
-| C++ | Selected vendor integrations or components with a compelling technical case | Demonstrated need, restricted runtime policy, ABI and licence review |
-| C# | SDK, desktop utilities or developer tools | Stable user-space process model, runtime and UI/toolkit decision |
-| GLSL | Shader source for a future graphics backend | GPU backend, shader compiler/toolchain and API decision |
-| Lua | Small configuration or application scripting surface | Allocator, host API, sandbox and user-space boundary |
-| WebAssembly | Portable sandboxed application/module format | Memory limits, execution fuel, host ABI and runtime |
-| Python | Optional host-side research or automation | Must remain optional and must not become a kernel build dependency |
-| JavaScript / TypeScript | Possible user-space applications or tooling | JavaScript engine port or host runtime, process isolation and APIs |
-| Java / Kotlin / Go / Swift | Possible future application ecosystems | Specific product need and substantial runtime/toolchain evaluation |
+- Host tests and tooling, with the standard test harness.
+- The freestanding `x86_64-unknown-none` kernel, with `no_std` where required.
 
-These are possibilities, not commitments. They do not belong in the immediate kernel milestone sequence.
+The kernel must not depend on a managed runtime. Unsafe Rust stays small and
+documented, especially around privileged instructions and raw pointers.
 
-## 5. Why Rust and assembly are enough now
+### 3.2 x86-64 assembly
 
-The current work involves descriptor tables, CPU exception entry, memory management, PCI discovery and the driver foundation. Rust can implement the data structures, validation, resource ownership and most privileged interfaces. Assembly is available for the small number of operations that require exact register, stack or control-transfer behaviour.
-
-Adding C or C++ now would not make GDT, TSS, IDT, memory management or PCI discovery inherently more correct. It would add another compiler and ABI surface before a real need exists.
-
-## 6. Assembly policy
-
-Use assembly only where it provides a necessary capability:
+x86-64 assembly is the architecture-specific companion to Rust. Its roles are:
 
 - Boot and CPU entry.
-- Exception and interrupt entry/return.
+- Exception and interrupt entry and return.
 - Context switching.
 - Architecture-specific register access or control instructions.
-- Small routines where compiler-generated code cannot meet a documented requirement.
+- Small routines where compiler output cannot meet a documented requirement.
 
-Prefer Rust wrappers around privileged operations so the rest of the kernel does not depend on raw assembly details. Document register inputs/outputs, clobbers, stack alignment, calling convention, interrupt state and safety invariants.
+There are three forms, and they are not interchangeable in the build:
 
-Do not add NASM or another standalone assembler unless a concrete source or toolchain requirement calls for it. Rust's compiler toolchain already supports inline and global assembly.
+| Form | Use today | Notes |
+| --- | --- | --- |
+| Rust `asm!` | Yes | Inline assembly inside a Rust function. The compiler handles register and clobber constraints. |
+| Rust `global_asm!` | Yes | A global assembly block in a Rust source file. Useful for entry stubs that a normal function body cannot express. |
+| Standalone assembly source | No | A separate file assembled by the build. Add only when a concrete requirement exists. |
 
-## 7. C and C++ integration rules if needed later
+The assembler and syntax are selected by the build system and target, not by the
+file extension. A `.s` file is not automatically GNU syntax in every toolchain,
+and an `.asm` file is not automatically NASM.
+
+Do not add NASM or another standalone assembler unless a concrete source or
+toolchain requirement calls for it. Rust's compiler toolchain already supports
+inline and global assembly.
+
+### 3.3 Assembly formats for current and future architectures
+
+NOVA is x86-64 today. A future AArch64 or RISC-V port needs its own boot,
+exception, timer and memory code, and it may need assembly in a different
+syntax. These formats are documented so a future port does not misclassify its
+source:
+
+| Format | Typical convention | Status | Notes |
+| --- | --- | --- | --- |
+| `.s` | GNU assembler source | Classification only | No C preprocessor. Common for AArch64 and RISC-V GNU source. |
+| `.S` | GNU assembler source with preprocessing | Classification only | Allows C macros and includes. Case matters on case-sensitive hosts. |
+| `.asm` | NASM-style or vendor source | Classification only | The extension alone does not prove NASM. |
+| `.nasm` | NASM source | Classification only | Still requires the build to select NASM. |
+| `.inc` | Shared include text | Not classified | Used by assembly, Pascal and other languages. Leave it unclassified unless a precise rule is safe. |
+
+AArch64 GNU assembly uses X0-X30, SP and XZR/WZR, with directives such as
+`.arch`, `.section` and `.type` and instructions such as `bl` and `ret`.
+RISC-V GNU assembly uses x0-x31 with ABI register names, `.option arch`,
+`.section` and `call`. Neither is source-compatible with x86-64 or with the
+other. Do not share raw assembly across ports; share the Rust interface. A port
+must document its assembler, flags, syntax and ABI before it adds source.
+Directory names or file-extension rules do not constitute architecture
+support.
+
+## 4. Current host tooling languages
+
+| Language | Current role | Status |
+| --- | --- | --- |
+| PowerShell | Windows build, test, environment and verification scripts, plus the Windows entry point | Currently used |
+| Python | Shared host tooling in `scripts/core`; standard library only | Currently used |
+| Shell | POSIX entry points such as `scripts/nova` and CI helper commands | Currently used |
+| Batch | Small Windows command wrappers where a `.cmd` or `.bat` file is required | Classification only |
+
+Python is not a kernel dependency and must not become one. It stays optional
+host automation. PowerShell remains the primary Windows workflow.
+
+## 5. Systems and interoperability languages
+
+| Language | Possible role | Gate before adoption | Status |
+| --- | --- | --- | --- |
+| C | Firmware interfaces, low-level interoperability, selected libraries and third-party components | A real reuse or interface need, ABI review and licence review | Conditional |
+| C++ | Selected libraries, graphics components, vendor integrations or native applications | A demonstrated need, a restricted runtime policy, ABI and licence review | Conditional |
+
+C and C++ are optional interoperability choices. Neither is a required
+foundation for the current kernel. A compiler being installed does not make the
+language a project dependency.
 
 Before linking C or C++ into the kernel:
 
@@ -81,52 +144,152 @@ Before linking C or C++ into the kernel:
 9. Add QEMU tests and symbol/link checks.
 10. Keep third-party code and notices recorded in `third-party/INVENTORY.md`.
 
-A compiler being available does not make the language a project dependency.
+The repository's vendored Limine source contains C. That does not mean NOVA
+compiles or owns it for the kernel. Protected third-party code is excluded from
+GitHub language statistics and must not be counted as a NOVA language
+integration.
 
-## 8. Configuration and build formats
+## 6. Future application and runtime languages
+
+| Language | Possible role | Gate before adoption | Status |
+| --- | --- | --- | --- |
+| C# | SDK, desktop utilities, developer tools and applications | A stable user-space process model, a runtime decision and a UI/toolkit decision | Not adopted |
+| Go | Host-side tools, networking utilities or selected standalone services | A concrete tool or service that Rust or Python does not serve well | Not adopted |
+| Kotlin | Future application ecosystem | A JVM or native runtime, system APIs and a process isolation model | Not adopted |
+| Java | Future application ecosystem | A JVM runtime, system APIs and a process isolation model | Not adopted |
+| JavaScript | Future applications or tooling | A JavaScript engine, process isolation and host APIs | Not adopted |
+| TypeScript | Future applications or tooling | A JavaScript toolchain and runtime, plus process isolation | Not adopted |
+| Lua | Optional sandboxed scripting | An allocator, host API, sandbox and user-space boundary | Not adopted |
+| WebAssembly | Portable sandboxed application or module format | Memory limits, execution fuel, a host ABI and a runtime | Not adopted |
+
+These languages are product-layer possibilities. They do not belong in the
+immediate kernel milestone sequence. Adding a language must not imply rewriting
+the kernel in it: the kernel, system APIs, user-space runtime and applications
+are separate layers.
+
+## 7. Graphics and shader languages
+
+| Language or format | Possible role | Gate before adoption | Status |
+| --- | --- | --- | --- |
+| GLSL | Shader source for OpenGL- or Vulkan-oriented backends | A shader-capable GPU backend, compiler and API decision | Not adopted |
+| HLSL | High Level Shading Language, commonly used with Direct3D and usable in other graphics toolchains | A graphics backend that selects it, plus a compiler and runtime | Not adopted |
+| WGSL | WebGPU shader language, potentially relevant to portable graphics tooling | A WebGPU or portable graphics decision | Not adopted |
+| SPIR-V | Shader and GPU intermediate representation | A shader compiler pipeline and runtime that consumes it | Not adopted |
+
+DirectX is a graphics and multimedia API and technology family. It is **not a
+programming language**. Direct3D is its graphics API. HLSL is a shader language
+commonly used with Direct3D. DirectX SDKs, headers, libraries and tools are
+separate toolchain components and are not installed or promised here.
+
+NOVA's graphics architecture is vendor-neutral. NVIDIA, AMD and Intel support
+must not depend on one proprietary graphics API. The firmware framebuffer
+remains the initial display path and fallback, and it must keep working even
+when native GPU work begins.
+
+Do not install or introduce shader compilers, DirectX SDK dependencies, GPU
+drivers or graphics APIs as part of a documentation task.
+
+## 8. Firmware and platform description languages
+
+ASL means **ACPI Source Language**. It is a human-readable language for
+describing ACPI tables. AML means **ACPI Machine Language**: the compiled table
+format that firmware supplies to the operating system.
+
+| Format or language | Role | Status |
+| --- | --- | --- |
+| ASL (`.asl`, `.dsl`) | Human-readable ACPI source | Classification only |
+| AML | Compiled ACPI tables consumed at runtime | Not implemented; future ACPI work |
+
+ASL is not CPU assembly. A `.dsl` file is not a device-tree source merely
+because the extension is similar to other platform descriptions.
+
+NOVA will initially consume and interpret firmware-provided ACPI tables. It does
+not assume that it must author ACPI tables by hand, and it does not ship an ASL
+compiler. Authoring ASL becomes relevant only if NOVA must supply or override
+platform tables, and that needs its own reviewed milestone.
+
+Firmware table formats, platform description source and CPU instruction
+languages stay in separate categories. Do not treat one as evidence for another.
+
+## 9. Configuration, build and intermediate formats
 
 These are not programming languages:
 
-| Format | Use |
+| Format | Use | Status |
+| --- | --- | --- |
+| TOML | Cargo, Rust toolchain and project configuration | Currently used |
+| JSON | Machine-readable data, editor configuration and CI input | Currently used |
+| YAML | CI workflow configuration | Currently used |
+| Linker script | Kernel link layout | Currently used |
+| Limine configuration | Bootloader configuration | Currently used |
+| Makefile | Vendored Limine build file; not a NOVA build system | Present, excluded from counts |
+| INI-style files | Editor and tool configuration | Present |
+| Markdown | Documentation | Currently used |
+| reStructuredText | Possible future documentation | Classification only |
+
+Use one format per job where possible. Any format parsed in the kernel needs
+strict size limits, validation and tests.
+
+## 10. Classification and adoption are different
+
+`.gitattributes` classifies file types. The table below states what each
+classification means in policy terms:
+
+| Classification | Adoption |
 | --- | --- |
-| TOML | Cargo, Rust toolchain and project configuration |
-| JSON | Machine-readable data and editor configuration |
-| YAML | CI workflow configuration |
-| Linker script | Kernel link layout |
-| Limine configuration | Bootloader configuration |
-| PowerShell scripts | Host automation code, not a data format |
+| Rust, x86-64 assembly, PowerShell, Python, Shell | Currently used |
+| C, C++ | Conditional interoperability |
+| C#, Go, Kotlin, Java, JavaScript, TypeScript, Lua, WebAssembly | Future application or tooling, not adopted |
+| GLSL, HLSL, WGSL, SPIR-V | Future graphics, not adopted |
+| ASL | Future firmware work, classification only |
+| TOML, JSON, YAML, linker script, Limine configuration, Markdown | Present project formats |
+| `.inc` | Deliberately unclassified because the extension is ambiguous |
 
-Use a single format per job where possible. Any format parsed in the kernel needs strict size limits, validation and tests.
+Do not add a language, extension or placeholder source file merely to change
+GitHub's language statistics.
 
-## 9. Adoption sequence
+## 11. Adoption sequence
 
 | Stage | Work | Status |
 | --- | --- | --- |
 | L0 | Maintain a read-only toolchain inventory | Existing |
-| L1 | Complete K2 CPU and exception foundation using Rust and assembly | Current engineering work |
-| L2 | Implement physical and virtual memory foundations in Rust | Next |
-| L3 | ACPI and PCI discovery in Rust | Planned |
+| L1 | Complete K2 CPU and exception foundation using Rust and assembly | Complete and QEMU-verified |
+| L2 | Implement K1 physical memory and K3.1 paging foundations in Rust | Complete; K1 and K3.1 validated |
+| L2.1 | Implement K3.2 read-only page-table walking and translation in Rust | Next |
+| L2.2 | Implement K3.3 page-table ownership, allocation, mapping and unmapping in Rust | Future |
+| L2.3 | Implement K3.4 kernel virtual address space, protection boundaries and heap in Rust | Future |
+| L3 | ACPI and PCI discovery in Rust, including AML table consumption | Planned |
 | L4 | Native driver/resource framework in Rust | Planned |
-| L5 | Evaluate a C or C++ integration only if a real driver/library requires it | Conditional |
-| L6 | Evaluate shader tooling when GPU backend work is justified | Later |
+| L5 | Evaluate a C or C++ integration only if a real driver or library requires it | Conditional |
+| L6 | Evaluate shader tooling when a GPU backend is justified | Later |
 | L7 | Evaluate application runtimes after user space and ABI exist | Long-term |
 
-The previous proposal to make a C function-link test the next language milestone is withdrawn. It is not a prerequisite for K2, memory management or PCI discovery.
+The previous proposal to make a C function-link test the next language
+milestone remains withdrawn. It is not a prerequisite for memory management,
+paging or PCI discovery.
 
-## 10. Toolchain rules
+## 12. Toolchain rules
 
 - Keep the current Rust toolchain as the kernel compiler.
 - Keep Cargo as the Rust workspace build system.
-- Keep PowerShell for the current Windows workflow.
-- Do not install a C/C++ compiler, standalone assembler, managed runtime or shader toolchain without a concrete milestone and owner approval.
+- Keep PowerShell and the shared Python tooling for the host workflow.
+- Do not install a C/C++ compiler, managed runtime, standalone assembler,
+  shader compiler or ACPI authoring toolchain without a concrete milestone and
+  owner approval.
 - Pin versions for any new compiler or dependency.
 - Record exact target flags and reproducible build steps.
 - Review every third-party dependency and its licence before adoption.
+- Keep third-party code out of NOVA language-statistics claims.
 
-## 11. Decision summary
+## 13. Decision summary
 
-**Approved working direction:** Rust and x86-64 assembly for the current kernel; PowerShell for existing host scripts.
+**Approved working direction:** Rust and x86-64 assembly for the current kernel;
+PowerShell and Python for host tooling; shell for POSIX entry points.
 
-**Not currently required:** C, C++, C#, Python, Lua, WebAssembly, GLSL, JavaScript, Java, Kotlin, Go or Swift as kernel languages.
+**Not currently required:** C, C++, C#, Go, Kotlin, Java, JavaScript, TypeScript,
+Lua, WebAssembly, GLSL, HLSL, WGSL, SPIR-V or ASL as kernel languages.
 
-**Future flexibility:** C/C++ interoperability and additional application or shader languages remain possible when a subsystem justifies them. No broad language ecosystem is promised before NOVA has a stable user-space ABI, runtime model and application architecture.
+**Future flexibility:** C and C++ interoperability, additional application
+languages, shader languages and platform-description work remain possible when
+a subsystem justifies them. No broad language ecosystem is promised before NOVA
+has a stable user-space ABI, runtime model and application architecture.

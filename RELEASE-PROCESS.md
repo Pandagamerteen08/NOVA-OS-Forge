@@ -64,38 +64,38 @@ checklist first. It needs owner approval like a release.
 
 ### Personal information
 
-4. Review `documentation/hardware/DEVELOPMENT-LAPTOP.md`. It records BIOS,
+1. Review `documentation/hardware/DEVELOPMENT-LAPTOP.md`. It records BIOS,
    PCI identifiers, display and monitor details. Generalize or remove what you
    do not want public.
-5. Check every screenshot, log and report under `images/`, `documentation/`
+2. Check every screenshot, log and report under `media/`, `documentation/`
    and `build/reports/` for host names, user names and serial numbers.
-6. Check the issue templates. Tell reporters not to post serial numbers,
+3. Check the issue templates. Tell reporters not to post serial numbers,
    unique identifiers or unredacted logs.
 
 ### Third-party rights
 
-7. Confirm that `third-party/INVENTORY.md` matches the tracked payloads.
-8. Confirm that every licence text in `licenses/` is present and unmodified.
-9. Confirm the OVMF position record in `third-party/INVENTORY.md` section 4.
+1. Confirm that `third-party/INVENTORY.md` matches the tracked payloads.
+2. Confirm that every licence text in `licenses/` is present and unmodified.
+3. Confirm the OVMF position record in `third-party/INVENTORY.md` section 4.
 
 ### GitHub settings
 
-10. Turn on private vulnerability reporting, because `SECURITY.md` points
+ 1. Turn on private vulnerability reporting, because `SECURITY.md` points
     reporters to it.
-11. Turn on Dependabot alerts, secret scanning and push protection.
-12. Protect `main`. Require a pull request or a passing check before a merge.
-13. Limit Actions permissions to the minimum the workflow needs.
-14. Set the repository description and topics.
-15. Set the social preview image, if there is one.
-16. Confirm the licence label on the repository page. It comes from the first
+ 2. Turn on Dependabot alerts, secret scanning and push protection.
+ 3. Protect `main`. Require a pull request or a passing check before a merge.
+ 4. Limit Actions permissions to the minimum the workflow needs.
+ 5. Set the repository description and topics.
+ 6. Set the social preview image, if there is one.
+ 7. Confirm the licence label on the repository page. It comes from the first
     bytes of `LICENSE`.
 
 ### Documents
 
-17. Confirm that `README.md`, `PROJECT-STATUS.md` and `ROADMAP.md` agree with
+ 1. Confirm that `README.md`, `PROJECT-STATUS.md` and `ROADMAP.md` agree with
     each other and with the code.
-18. Confirm that `CHANGELOG.md` and `CITATION.cff` are current.
-19. Confirm that every document referenced by `documentation/README.md`
+ 2. Confirm that `CHANGELOG.md` and `CITATION.cff` are current.
+ 3. Confirm that every document referenced by `documentation/README.md`
     exists.
 
 Do not switch the repository to public while any item fails.
