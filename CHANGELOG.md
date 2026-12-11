@@ -41,6 +41,8 @@ publish versioned releases yet, so entries are grouped by date.
 
 ### Changed
 
+- The repository became public on 2026-12-11. Private vulnerability reporting,
+  secret scanning and push protection are enabled.
 - `.vscode/tasks.json` chooses the POSIX or the PowerShell entry point by host.
 - `README.md` describes the host table, the command table and the governance
   documents, and opens with the repository description.
