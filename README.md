@@ -1,7 +1,10 @@
 # NOVA OS
 
-NOVA OS is an independent operating-system research and development project.
-It is not based on Linux, Unix or Windows.
+An experimental, independent x86-64 operating system written in Rust, booting
+through UEFI and Limine. Not usable yet.
+
+NOVA OS is an operating-system research and development project. It is not based
+on Linux, Unix or Windows.
 
 ## Project status
 
