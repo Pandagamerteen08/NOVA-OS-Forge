@@ -1,3 +1,8 @@
+[CmdletBinding()]
+param(
+    [switch]$ExceptionTest
+)
+
 $ErrorActionPreference = 'Stop'
 
 # ============================================================
@@ -16,18 +21,38 @@ $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $BuildRoot = Join-Path $ProjectRoot 'build'
 $ReportsRoot = Join-Path $BuildRoot 'reports'
 $HistoryRoot = Join-Path $ReportsRoot 'history'
-$CandidateRoot = Join-Path $BuildRoot 'candidate'
+
+# A controlled exception test build has its own directory and its own ISO
+# names. It never replaces the normal candidate or the known-good ISO.
+if ($ExceptionTest) {
+    $ModeName = 'controlled exception test'
+    $CandidateFolder = 'exception-test'
+    $CandidateIsoName = 'nova-os-uefi-exception-candidate.iso'
+    $PreviousIsoName = 'nova-os-uefi-exception-previous.iso'
+    $TemporaryIsoName = 'nova-os-uefi-exception-building.iso'
+    $KernelFeatures = @('--features', 'exception-test')
+}
+else {
+    $ModeName = 'normal'
+    $CandidateFolder = 'candidate'
+    $CandidateIsoName = 'nova-os-uefi-candidate.iso'
+    $PreviousIsoName = 'nova-os-uefi-previous.iso'
+    $TemporaryIsoName = 'nova-os-uefi-building.iso'
+    $KernelFeatures = @()
+}
+
+$CandidateRoot = Join-Path $BuildRoot $CandidateFolder
 $IsoRoot = Join-Path $CandidateRoot 'iso-root'
 
-$CandidateIso = Join-Path $CandidateRoot 'nova-os-uefi-candidate.iso'
-$PreviousIso = Join-Path $CandidateRoot 'nova-os-uefi-previous.iso'
-$TemporaryIso = Join-Path $CandidateRoot 'nova-os-uefi-building.iso'
-$ChecksumFile = Join-Path $CandidateRoot 'nova-os-uefi-candidate.iso.sha256'
+$CandidateIso = Join-Path $CandidateRoot $CandidateIsoName
+$PreviousIso = Join-Path $CandidateRoot $PreviousIsoName
+$TemporaryIso = Join-Path $CandidateRoot $TemporaryIsoName
+$ChecksumFile = Join-Path $CandidateRoot "$CandidateIsoName.sha256"
 
 # xorriso from MSYS2 expects POSIX-style paths. Relative paths with
 # forward slashes work for both the MSYS2 build and a native Windows build.
-$TemporaryIsoArgument = 'build/candidate/nova-os-uefi-building.iso'
-$IsoRootArgument = 'build/candidate/iso-root'
+$TemporaryIsoArgument = "build/$CandidateFolder/$TemporaryIsoName"
+$IsoRootArgument = "build/$CandidateFolder/iso-root"
 
 $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $ReportPath = Join-Path $HistoryRoot "build-$Timestamp.txt"
@@ -208,7 +233,7 @@ try {
     Write-Host ''
     Write-Host 'Compiling NOVA kernel...' -ForegroundColor Cyan
 
-    & $CargoPath build -p nova-kernel --target x86_64-unknown-none
+    & $CargoPath build -p nova-kernel --target x86_64-unknown-none @KernelFeatures
 
     if ($LASTEXITCODE -ne 0) {
         throw "NOVA kernel compilation failed with exit code $LASTEXITCODE."
@@ -423,7 +448,7 @@ try {
 
     $FinalIso = Get-Item -LiteralPath $CandidateIso
 
-    $ChecksumText = "$($IsoHash.Hash.ToLowerInvariant())  nova-os-uefi-candidate.iso"
+    $ChecksumText = "$($IsoHash.Hash.ToLowerInvariant())  $CandidateIsoName"
     Set-Content -LiteralPath $ChecksumFile -Value $ChecksumText -Encoding ASCII
 
     Write-Host '[PASS] Candidate ISO created' -ForegroundColor Green

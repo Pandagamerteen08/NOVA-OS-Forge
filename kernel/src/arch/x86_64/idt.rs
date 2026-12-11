@@ -4,6 +4,8 @@ use core::arch::asm;
 use core::mem::size_of;
 use core::ptr::addr_of_mut;
 
+use nova_cpu::descriptor::IdtGate;
+
 use super::gdt::{KERNEL_CODE_SELECTOR, LIMINE_CODE_SELECTOR};
 use super::tss::{DOUBLE_FAULT_IST_INDEX, MACHINE_CHECK_IST_INDEX, NMI_IST_INDEX};
 
@@ -13,54 +15,17 @@ pub const IDT_ENTRY_COUNT: usize = 256;
 /// Number of architecturally defined exception vectors.
 pub const EXCEPTION_COUNT: usize = 32;
 
-/// Interrupt gate attributes: present, DPL 0, 64-bit interrupt gate.
-const INTERRUPT_GATE_ATTRIBUTES: u8 = 0x8E;
+/// Alias kept for the existing kernel code. The encoding lives in `nova-cpu`
+/// so the same code is unit-tested on the host.
+pub use nova_cpu::descriptor::IdtGate as IdtEntry;
 
-/// A 64-bit x86-64 interrupt gate.
-#[repr(C, packed)]
-#[derive(Clone, Copy)]
-pub struct IdtEntry {
-    offset_low: u16,
-    selector: u16,
-    ist: u8,
-    attributes: u8,
-    offset_middle: u16,
-    offset_high: u32,
-    reserved: u32,
-}
+/// First software vector used by the controlled IST stack probes.
+#[cfg(feature = "exception-test")]
+pub const IST_PROBE_FIRST_VECTOR: u8 = 0x40;
 
-impl IdtEntry {
-    /// Creates an absent IDT entry.
-    pub const fn missing() -> Self {
-        Self {
-            offset_low: 0,
-            selector: 0,
-            ist: 0,
-            attributes: 0,
-            offset_middle: 0,
-            offset_high: 0,
-            reserved: 0,
-        }
-    }
-
-    /// Creates a present 64-bit interrupt gate using the NOVA code selector.
-    pub const fn new(handler: u64, ist_index: u8) -> Self {
-        Self::new_with_selector(handler, KERNEL_CODE_SELECTOR, ist_index)
-    }
-
-    /// Creates a present 64-bit interrupt gate using a specified code selector.
-    const fn new_with_selector(handler: u64, selector: u16, ist_index: u8) -> Self {
-        Self {
-            offset_low: handler as u16,
-            selector,
-            ist: ist_index & 0x07,
-            attributes: INTERRUPT_GATE_ATTRIBUTES,
-            offset_middle: (handler >> 16) as u16,
-            offset_high: (handler >> 32) as u32,
-            reserved: 0,
-        }
-    }
-}
+/// Last software vector used by the controlled IST stack probes.
+#[cfg(feature = "exception-test")]
+pub const IST_PROBE_LAST_VECTOR: u8 = 0x42;
 
 /// The IDT register descriptor loaded by the LIDT instruction.
 #[repr(C, packed)]
@@ -79,20 +44,30 @@ impl IdtPointer {
 /// Permanent NOVA IDT storage.
 ///
 /// Exception vectors 0 through 31 are populated during initialization.
-/// Other entries remain absent until their handlers are implemented.
-pub static mut IDT: [IdtEntry; IDT_ENTRY_COUNT] = [IdtEntry::missing(); IDT_ENTRY_COUNT];
+/// Other entries remain absent until their handlers are implemented. The
+/// controlled exception test adds three software vectors.
+pub static mut IDT: [IdtEntry; IDT_ENTRY_COUNT] = [IdtGate::ABSENT; IDT_ENTRY_COUNT];
 
 /// Permanent IDTR descriptor.
 static mut IDTR: IdtPointer = IdtPointer::empty();
 
 /// Temporary IDT used while transitioning away from Limine's GDT.
-static mut TRANSITION_IDT: [IdtEntry; IDT_ENTRY_COUNT] = [IdtEntry::missing(); IDT_ENTRY_COUNT];
+static mut TRANSITION_IDT: [IdtEntry; IDT_ENTRY_COUNT] = [IdtGate::ABSENT; IDT_ENTRY_COUNT];
 
 /// IDTR descriptor for the temporary transition IDT.
 static mut TRANSITION_IDTR: IdtPointer = IdtPointer::empty();
 
-const _: () = assert!(size_of::<IdtEntry>() == 16);
+const _: () = assert!(size_of::<IdtGate>() == 16);
 const _: () = assert!(size_of::<IdtPointer>() == 10);
+
+/// Returns the IDT gate for a vector.
+///
+/// The gate is read from the live IDT memory, not rebuilt from constants.
+pub fn gate(vector: usize) -> IdtGate {
+    // Safety: the vector is below the IDT entry count and the gate is copied
+    // out of packed memory with an unaligned read.
+    unsafe { core::ptr::read_unaligned(core::ptr::addr_of!(IDT[vector])) }
+}
 
 // ============================================================
 // TRANSITION EXCEPTION HANDLER
@@ -348,7 +323,54 @@ core::arch::global_asm!(
 );
 
 // ============================================================
-// EXCEPTION HANDLER SYMBOLS
+// IST PROBE ASSEMBLY (controlled test build only)
+// ============================================================
+
+#[cfg(feature = "exception-test")]
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_ist_probe_1
+    nova_ist_probe_1:
+        mov rdi, 1
+        jmp nova_ist_probe_entry
+
+    .global nova_ist_probe_2
+    nova_ist_probe_2:
+        mov rdi, 2
+        jmp nova_ist_probe_entry
+
+    .global nova_ist_probe_3
+    nova_ist_probe_3:
+        mov rdi, 3
+        jmp nova_ist_probe_entry
+
+    // Entry state: the processor switched to the stack selected by the gate
+    // IST index. Five pushes keep the System V call alignment (16 bytes).
+    nova_ist_probe_entry:
+        cld
+        push rax
+        push rcx
+        push rdx
+        push rsi
+        push rdi
+
+        lea rsi, [rsp + 40]
+
+        call nova_ist_probe_handler
+
+        pop rdi
+        pop rsi
+        pop rdx
+        pop rcx
+        pop rax
+        iretq
+"#
+);
+
+// ============================================================
+// HANDLER SYMBOLS
 // ============================================================
 
 unsafe extern "C" {
@@ -386,6 +408,13 @@ unsafe extern "C" {
     fn nova_exception_29();
     fn nova_exception_30();
     fn nova_exception_31();
+
+    #[cfg(feature = "exception-test")]
+    fn nova_ist_probe_1();
+    #[cfg(feature = "exception-test")]
+    fn nova_ist_probe_2();
+    #[cfg(feature = "exception-test")]
+    fn nova_ist_probe_3();
 }
 
 /// Returns the assembly entry address for an exception vector.
@@ -433,6 +462,16 @@ fn exception_handler_address(vector: usize) -> u64 {
 // IDT INITIALIZATION
 // ============================================================
 
+/// Returns the IST index that an exception vector must use.
+pub fn exception_ist_index(vector: u64) -> u8 {
+    match vector {
+        2 => NMI_IST_INDEX,
+        8 => DOUBLE_FAULT_IST_INDEX,
+        18 => MACHINE_CHECK_IST_INDEX,
+        _ => 0,
+    }
+}
+
 /// Prepares the NOVA IDT and IDTR in permanent kernel memory.
 ///
 /// This function does not execute LIDT and does not enable interrupts.
@@ -448,15 +487,29 @@ pub unsafe fn initialize() {
 
         for vector in 0..EXCEPTION_COUNT {
             let handler = exception_handler_address(vector);
+            let ist_index = exception_ist_index(vector as u64);
 
-            let ist_index = match vector {
-                2 => NMI_IST_INDEX,
-                8 => DOUBLE_FAULT_IST_INDEX,
-                18 => MACHINE_CHECK_IST_INDEX,
-                _ => 0,
-            };
+            entries
+                .add(vector)
+                .write(IdtGate::new(handler, KERNEL_CODE_SELECTOR, ist_index));
+        }
 
-            entries.add(vector).write(IdtEntry::new(handler, ist_index));
+        #[cfg(feature = "exception-test")]
+        {
+            let probes: [(u64, u8); 3] = [
+                (nova_ist_probe_1 as *const () as u64, NMI_IST_INDEX),
+                (nova_ist_probe_2 as *const () as u64, DOUBLE_FAULT_IST_INDEX),
+                (
+                    nova_ist_probe_3 as *const () as u64,
+                    MACHINE_CHECK_IST_INDEX,
+                ),
+            ];
+
+            for (offset, (handler, ist_index)) in probes.into_iter().enumerate() {
+                entries
+                    .add(IST_PROBE_FIRST_VECTOR as usize + offset)
+                    .write(IdtGate::new(handler, KERNEL_CODE_SELECTOR, ist_index));
+            }
         }
 
         addr_of_mut!(IDTR).write(IdtPointer {
@@ -490,11 +543,9 @@ pub unsafe fn activate_transition() {
         let entries = idt_ptr.cast::<IdtEntry>();
 
         for vector in 0..IDT_ENTRY_COUNT {
-            entries.add(vector).write(IdtEntry::new_with_selector(
-                handler,
-                LIMINE_CODE_SELECTOR,
-                0,
-            ));
+            entries
+                .add(vector)
+                .write(IdtGate::new(handler, LIMINE_CODE_SELECTOR, 0));
         }
 
         addr_of_mut!(TRANSITION_IDTR).write(IdtPointer {
@@ -541,6 +592,79 @@ pub unsafe fn activate() {
 }
 
 // ============================================================
+// CONTROLLED IST PROBES
+// ============================================================
+
+/// Runs three software interrupts through dedicated test gates.
+///
+/// Each gate selects one IST index. The handler records the stack pointer
+/// that the processor used and checks it against the configured stack range.
+/// This proves the stack-selection mechanism. It does not prove real NMI,
+/// double-fault or machine-check delivery.
+#[cfg(feature = "exception-test")]
+pub fn run_ist_probes() {
+    unsafe {
+        asm!("int 0x40");
+        asm!("int 0x41");
+        asm!("int 0x42");
+    }
+}
+
+/// Receives the processor stack pointer observed inside an IST probe gate.
+#[cfg(feature = "exception-test")]
+#[unsafe(no_mangle)]
+pub extern "C" fn nova_ist_probe_handler(index: u64, stack_pointer: u64) {
+    use nova_cpu::stack::{contains, is_aligned};
+    use tss::{KERNEL_STACK_SIZE, StackId, stack_bounds};
+
+    let id = match index {
+        1 => StackId::Nmi,
+        2 => StackId::DoubleFault,
+        3 => StackId::MachineCheck,
+        _ => {
+            unsafe {
+                crate::serial::write_line("[TEST] IST probe: unknown index.");
+            }
+            crate::halt();
+        }
+    };
+
+    let (base, top) = stack_bounds(id);
+    let inside = contains(base, KERNEL_STACK_SIZE, stack_pointer) && stack_pointer <= top;
+
+    unsafe {
+        crate::serial::write_string("[TEST] IST ");
+        crate::write_number(index);
+        crate::serial::write_string(" (");
+        crate::serial::write_string(id.name());
+        crate::serial::write_string(") stack pointer: ");
+        crate::write_hex_u64(stack_pointer);
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[TEST] IST ");
+        crate::write_number(index);
+        crate::serial::write_string(" stack range: ");
+        crate::write_hex_u64(base);
+        crate::serial::write_string(" - ");
+        crate::write_hex_u64(top);
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[TEST] IST ");
+        crate::write_number(index);
+
+        if inside && is_aligned(top, 16) {
+            crate::serial::write_line(" stack check: PASS");
+        } else {
+            crate::serial::write_line(" stack check: FAIL");
+        }
+    }
+
+    if !inside {
+        crate::halt();
+    }
+}
+
+// ============================================================
 // RUST EXCEPTION HANDLER
 // ============================================================
 
@@ -576,6 +700,18 @@ fn exception_name(vector: u64) -> &'static str {
         31 => "RESERVED",
         _ => "UNKNOWN EXCEPTION",
     }
+}
+
+/// Reads the current stack pointer.
+fn current_stack_pointer() -> u64 {
+    let value: u64;
+
+    // Safety: reading RSP has no side effect and does not touch memory.
+    unsafe {
+        asm!("mov {}, rsp", out(reg) value, options(nomem, nostack, preserves_flags));
+    }
+
+    value
 }
 
 /// Receives normalized CPU exception information from assembly.
@@ -647,6 +783,48 @@ pub extern "C" fn nova_exception_handler(
         crate::write_hex_u64(fault_address);
     }
 
+    let ist_index = exception_ist_index(vector);
+
+    if ist_index != 0 {
+        let id = match ist_index {
+            NMI_IST_INDEX => tss::StackId::Nmi,
+            DOUBLE_FAULT_IST_INDEX => tss::StackId::DoubleFault,
+            _ => tss::StackId::MachineCheck,
+        };
+
+        let (base, top) = tss::stack_bounds(id);
+        let stack_pointer = current_stack_pointer();
+        let inside = nova_cpu::stack::contains(base, tss::KERNEL_STACK_SIZE, stack_pointer)
+            && stack_pointer <= top;
+
+        unsafe {
+            crate::serial::write_line("");
+            crate::serial::write_string("[EXCEPTION] Stack pointer: ");
+        }
+
+        crate::write_hex_u64(stack_pointer);
+
+        unsafe {
+            crate::serial::write_line("");
+            crate::serial::write_string("[EXCEPTION] IST ");
+            crate::write_number(ist_index as u64);
+            crate::serial::write_string(" (");
+            crate::serial::write_string(id.name());
+            crate::serial::write_string(") stack check: ");
+
+            if inside {
+                crate::serial::write_line("PASS");
+            } else {
+                crate::serial::write_line("FAIL");
+            }
+        }
+    } else {
+        unsafe {
+            crate::serial::write_line("");
+            crate::serial::write_line("[EXCEPTION] IST: none (kernel stack)");
+        }
+    }
+
     unsafe {
         crate::serial::write_line("");
         crate::serial::write_line("[EXCEPTION] System halted.");
@@ -655,3 +833,5 @@ pub extern "C" fn nova_exception_handler(
 
     crate::halt();
 }
+
+use super::tss;

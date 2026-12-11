@@ -27,6 +27,33 @@ def _timestamp():
     return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
+class _Output:
+    """Output locations for one build mode."""
+
+    def __init__(self, mode):
+        if mode == "exception":
+            self.label = "controlled exception test"
+            self.root = p.EXCEPTION_DIR
+            self.iso_root = p.EXCEPTION_ISO_ROOT
+            self.iso = p.EXCEPTION_ISO
+            self.previous = p.EXCEPTION_PREVIOUS_ISO
+            self.building = p.EXCEPTION_BUILDING_ISO
+            self.checksum = p.EXCEPTION_CHECKSUM_FILE
+            self.features = ["--features", "exception-test"]
+        else:
+            self.label = "normal"
+            self.root = p.CANDIDATE
+            self.iso_root = p.ISO_ROOT
+            self.iso = p.CANDIDATE_ISO
+            self.previous = p.PREVIOUS_ISO
+            self.building = p.BUILDING_ISO
+            self.checksum = p.CHECKSUM_FILE
+            self.features = []
+
+    def as_arguments(self):
+        return [p.relative_posix(item) for item in (self.building, self.iso_root)]
+
+
 def _tools():
     cargo = p.find_tool("cargo")
     rustup = p.find_tool("rustup")
@@ -68,27 +95,27 @@ def _kernel_binary():
     return kernel
 
 
-def _stage_iso(kernel):
-    if p.ISO_ROOT.exists():
-        shutil.rmtree(p.ISO_ROOT)
+def _stage_iso(kernel, iso_root):
+    if iso_root.exists():
+        shutil.rmtree(iso_root)
 
-    (p.ISO_ROOT / "EFI" / "BOOT").mkdir(parents=True, exist_ok=True)
-    (p.ISO_ROOT / "boot" / "limine").mkdir(parents=True, exist_ok=True)
+    (iso_root / "EFI" / "BOOT").mkdir(parents=True, exist_ok=True)
+    (iso_root / "boot" / "limine").mkdir(parents=True, exist_ok=True)
 
-    shutil.copy2(p.LIMINE_BOOT, p.ISO_ROOT / "EFI" / "BOOT" / "BOOTX64.EFI")
-    shutil.copy2(p.LIMINE_CD, p.ISO_ROOT / "boot" / "limine-uefi-cd.bin")
+    shutil.copy2(p.LIMINE_BOOT, iso_root / "EFI" / "BOOT" / "BOOTX64.EFI")
+    shutil.copy2(p.LIMINE_CD, iso_root / "boot" / "limine-uefi-cd.bin")
     shutil.copy2(
         p.LIMINE_CONF,
-        p.ISO_ROOT / "boot" / "limine" / "limine.conf",
+        iso_root / "boot" / "limine" / "limine.conf",
     )
-    shutil.copy2(kernel, p.ISO_ROOT / "boot" / "limine" / "nova-kernel")
+    shutil.copy2(kernel, iso_root / "boot" / "limine" / "nova-kernel")
 
     p.ok("ISO staging files prepared")
 
 
-def _generate_iso(xorriso):
-    if p.BUILDING_ISO.exists():
-        p.BUILDING_ISO.unlink()
+def _generate_iso(xorriso, output):
+    if output.building.exists():
+        output.building.unlink()
 
     arguments = [
         xorriso,
@@ -103,20 +130,20 @@ def _generate_iso(xorriso):
         "boot/limine-uefi-cd.bin",
         "-no-emul-boot",
         "-o",
-        p.relative_posix(p.BUILDING_ISO),
-        p.relative_posix(p.ISO_ROOT),
+        p.relative_posix(output.building),
+        p.relative_posix(output.iso_root),
     ]
 
     p.run(arguments)
 
-    if not p.BUILDING_ISO.is_file():
+    if not output.building.is_file():
         raise p.ToolError(
             "xorriso reported success, but the temporary ISO was not created."
         )
 
 
-def _validate_iso(xorriso):
-    iso = p.BUILDING_ISO
+def _validate_iso(xorriso, output):
+    iso = output.building
 
     if iso.stat().st_size < MINIMUM_ISO_SIZE:
         raise p.ToolError("Generated ISO is unexpectedly small.")
@@ -159,12 +186,12 @@ def _validate_iso(xorriso):
     if el_torito.returncode != 0:
         raise p.ToolError("Unable to read the El Torito record.")
 
-    output = el_torito.stdout or ""
+    output_text = el_torito.stdout or ""
 
-    if "El Torito boot img" not in output:
+    if "El Torito boot img" not in output_text:
         raise p.ToolError("The generated ISO has no El Torito boot image.")
 
-    if "UEFI" not in output:
+    if "UEFI" not in output_text:
         raise p.ToolError("The El Torito boot image is not marked as UEFI.")
 
     p.ok("El Torito UEFI boot record present")
@@ -189,13 +216,23 @@ def main(argv=None):
             "ISO, validate it and promote it to the candidate location."
         ),
     )
-    parser.parse_args(argv)
+    parser.add_argument(
+        "--exception-test",
+        action="store_true",
+        help=(
+            "build the controlled CPU exception test ISO. It is written to "
+            "build/exception-test/ and never replaces the normal candidate"
+        ),
+    )
+    args = parser.parse_args(argv)
 
     stamp = _timestamp()
+    output = _Output("exception" if args.exception_test else "normal")
     p.clear_log()
 
     try:
         p.info("NOVA OS build")
+        p.info("Mode: " + output.label)
         p.info("Host: " + p.host_description())
         p.info("Project: " + str(p.ROOT))
 
@@ -233,45 +270,48 @@ def main(argv=None):
         p.ok("Rust formatting")
 
         p.section("Kernel compilation")
-        p.run([cargo, "build", "-p", "nova-kernel", "--target", p.KERNEL_TARGET])
+        p.run(
+            [cargo, "build", "-p", "nova-kernel", "--target", p.KERNEL_TARGET]
+            + output.features
+        )
         kernel = _kernel_binary()
         p.ok("Kernel compilation")
         p.info("Kernel: " + str(kernel))
         p.info("Kernel size: " + str(kernel.stat().st_size) + " bytes")
 
         p.section("ISO staging")
-        p.CANDIDATE.mkdir(parents=True, exist_ok=True)
-        _stage_iso(kernel)
+        output.root.mkdir(parents=True, exist_ok=True)
+        _stage_iso(kernel, output.iso_root)
 
         p.section("ISO generation")
-        _generate_iso(xorriso)
+        _generate_iso(xorriso, output)
 
         p.section("ISO validation")
-        _validate_iso(xorriso)
+        _validate_iso(xorriso, output)
 
-        digest = p.sha256_file(p.BUILDING_ISO)
+        digest = p.sha256_file(output.building)
 
         p.section("Promote validated ISO")
-        if p.CANDIDATE_ISO.is_file():
-            shutil.copy2(p.CANDIDATE_ISO, p.PREVIOUS_ISO)
-            p.info("[KEPT] Previous candidate: " + str(p.PREVIOUS_ISO))
+        if output.iso.is_file():
+            shutil.copy2(output.iso, output.previous)
+            p.info("[KEPT] Previous candidate: " + str(output.previous))
 
-        os.replace(p.BUILDING_ISO, p.CANDIDATE_ISO)
+        os.replace(output.building, output.iso)
 
-        if not p.CANDIDATE_ISO.is_file():
+        if not output.iso.is_file():
             raise p.ToolError(
                 "The validated ISO could not be promoted to the candidate "
                 "location."
             )
 
-        checksum = digest + "  nova-os-uefi-candidate.iso\n"
-        p.write_text(p.CHECKSUM_FILE, checksum)
+        checksum = digest + "  " + output.iso.name + "\n"
+        p.write_text(output.checksum, checksum)
 
         p.ok("Candidate ISO created")
-        p.info("Candidate ISO: " + str(p.CANDIDATE_ISO))
-        p.info("Size: " + str(p.CANDIDATE_ISO.stat().st_size) + " bytes")
+        p.info("Candidate ISO: " + str(output.iso))
+        p.info("Size: " + str(output.iso.stat().st_size) + " bytes")
         p.info("SHA-256: " + digest)
-        p.info("Checksum file: " + str(p.CHECKSUM_FILE))
+        p.info("Checksum file: " + str(output.checksum))
         p.info("")
         p.info("BUILD COMPLETED")
         return 0
@@ -284,9 +324,9 @@ def main(argv=None):
         return 1
 
     finally:
-        if p.BUILDING_ISO.exists():
+        if output.building.exists():
             try:
-                p.BUILDING_ISO.unlink()
+                output.building.unlink()
             except OSError:
                 pass
         _write_report(stamp)

@@ -1,4 +1,4 @@
-"""Boot the candidate ISO under OVMF and check the kernel serial markers."""
+"""Boot a NOVA ISO under OVMF and check the kernel serial markers."""
 
 from __future__ import annotations
 
@@ -17,6 +17,9 @@ import project as p
 REQUIRED_MARKERS = [
     ("NOVA OS", "kernel banner"),
     ("Kernel entry point reached.", "kernel entry point"),
+    ("[CPU] Vendor: ", "CPUID vendor detection"),
+    ("[CPU] Features detected: ", "CPUID feature detection"),
+    ("[CPU] Runtime descriptor validation passed.", "descriptor validation"),
     ("[MEMORY] Limine memory map discovered.", "memory map discovery"),
     ("[MEMORY] Memory map validation successful.", "memory map validation"),
     (
@@ -35,23 +38,35 @@ REQUIRED_MARKERS = [
 ]
 
 EXCEPTION_MARKERS = [
+    ("[TEST] Controlled CPU exception test build.", "test build identified"),
+    ("[TEST] IST 1 stack check: PASS", "IST 1 stack switch verified"),
+    ("[TEST] IST 2 stack check: PASS", "IST 2 stack switch verified"),
+    ("[TEST] IST 3 stack check: PASS", "IST 3 stack switch verified"),
+    ("[TEST] Triggering invalid opcode (UD2).", "controlled UD2 issued"),
     ("[EXCEPTION] NOVA CPU EXCEPTION", "CPU exception handler entered"),
     ("[EXCEPTION] Type: INVALID OPCODE", "invalid-opcode exception identified"),
     ("[EXCEPTION] Vector: 0x6", "exception vector 6"),
+    ("[EXCEPTION] Error code: 0x0", "zero error code for invalid opcode"),
+    ("[EXCEPTION] Code segment: 0x8", "kernel code segment in the frame"),
+    ("[EXCEPTION] IST: none (kernel stack)", "invalid opcode used no IST stack"),
     ("[EXCEPTION] System halted.", "exception handler halted safely"),
 ]
 
 PCI_DISCOVERED = re.compile(r"\[PCI\] Devices discovered:\s*(\d+)")
 PCI_STORED = re.compile(r"\[PCI\] Devices stored:\s*(\d+)")
+INSTRUCTION_POINTER = re.compile(r"\[EXCEPTION\] Instruction pointer: 0x([0-9a-f]+)")
+PROCESSOR_FLAGS = re.compile(r"\[EXCEPTION\] Processor flags: 0x([0-9a-f]+)")
 
 
 def _timestamp():
     return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
-def _select_iso(argument):
+def _select_iso(argument, exception_test):
     if argument:
         iso = Path(argument)
+    elif exception_test and p.EXCEPTION_ISO.is_file():
+        iso = p.EXCEPTION_ISO
     elif p.CANDIDATE_ISO.is_file():
         iso = p.CANDIDATE_ISO
     else:
@@ -59,7 +74,11 @@ def _select_iso(argument):
 
     if not iso.is_file():
         raise p.ToolError(
-            "No ISO image found at " + str(iso) + ". Run 'nova build' first."
+            "No ISO image found at "
+            + str(iso)
+            + ". Run 'nova build"
+            + (" --exception-test" if exception_test else "")
+            + "' first."
         )
 
     return iso.resolve()
@@ -81,8 +100,6 @@ def _command(qemu, iso, serial_path, variables, display):
         "q35",
         "-serial",
         "file:" + serial_path.as_posix(),
-        "-monitor",
-        "none",
         "-nic",
         "none",
         "-no-reboot",
@@ -96,6 +113,8 @@ def _command(qemu, iso, serial_path, variables, display):
         "-cdrom",
         iso.as_posix(),
     ]
+
+    command.extend(["-monitor", "none"])
 
     if display:
         command.extend(["-display", display])
@@ -124,12 +143,29 @@ def _check_pci(text, missing):
     missing.append("valid PCI device inventory")
 
 
+def _check_exception_details(text, missing):
+    pointer = INSTRUCTION_POINTER.search(text)
+    flags = PROCESSOR_FLAGS.search(text)
+
+    if not pointer or int(pointer.group(1), 16) == 0:
+        p.failed("The exception frame has no usable instruction pointer.")
+        missing.append("instruction pointer value")
+    else:
+        p.ok("Exception instruction pointer: 0x" + pointer.group(1))
+
+    if not flags or int(flags.group(1), 16) == 0:
+        p.failed("The exception frame has no usable processor flags.")
+        missing.append("processor flags value")
+    else:
+        p.ok("Exception processor flags: 0x" + flags.group(1))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova boot-test",
         description=(
-            "Boot the candidate ISO under OVMF in QEMU, capture the serial "
-            "log and check the required kernel markers."
+            "Boot a NOVA ISO under OVMF in QEMU, capture the serial log and "
+            "check the required kernel markers."
         ),
     )
     parser.add_argument("--iso", help="ISO to boot (default: candidate ISO)")
@@ -142,11 +178,14 @@ def main(argv=None):
     parser.add_argument(
         "--exception-test",
         action="store_true",
-        help="also require the controlled CPU exception markers",
+        help=(
+            "boot the controlled exception test ISO and require the exception, "
+            "IST stack and descriptor markers"
+        ),
     )
     args = parser.parse_args(argv)
 
-    iso = _select_iso(args.iso)
+    iso = _select_iso(args.iso, args.exception_test)
 
     qemu = p.find_qemu()
     if not qemu:
@@ -179,7 +218,7 @@ def main(argv=None):
     p.info("Timeout: " + str(args.timeout) + " seconds")
 
     if args.exception_test:
-        p.info("Test mode: CPU exception (#UD, vector 6)")
+        p.info("Test mode: controlled CPU exception (#UD, vector 6) and IST stacks")
 
     try:
         command = _command(qemu, iso, serial_path, variables, "none")
@@ -201,6 +240,7 @@ def main(argv=None):
                     current = serial_path.read_text(
                         encoding="utf-8", errors="replace"
                     )
+
                     if all(text in current for text, _label in markers):
                         break
 
@@ -233,10 +273,10 @@ def main(argv=None):
         if exited_early and process is not None:
             p.info("QEMU exit code: " + str(process.returncode))
 
-        for label, path in (("QEMU standard error", stderr_path), (
-            "QEMU standard output",
-            stdout_path,
-        )):
+        for label, path in (
+            ("QEMU standard error", stderr_path),
+            ("QEMU standard output", stdout_path),
+        ):
             if path.is_file():
                 text = path.read_text(encoding="utf-8", errors="replace").strip()
                 if text:
@@ -253,6 +293,9 @@ def main(argv=None):
             missing.append(text)
 
     _check_pci(serial, missing)
+
+    if args.exception_test:
+        _check_exception_details(serial, missing)
 
     p.info("")
     p.info("Serial output:")

@@ -23,6 +23,18 @@ CANDIDATE_ISO = CANDIDATE / "nova-os-uefi-candidate.iso"
 PREVIOUS_ISO = CANDIDATE / "nova-os-uefi-previous.iso"
 BUILDING_ISO = CANDIDATE / "nova-os-uefi-building.iso"
 CHECKSUM_FILE = CANDIDATE / "nova-os-uefi-candidate.iso.sha256"
+
+# Controlled exception test build. It is kept apart from the normal candidate
+# and from the known-good ISO.
+EXCEPTION_DIR = BUILD / "exception-test"
+EXCEPTION_ISO_ROOT = EXCEPTION_DIR / "iso-root"
+EXCEPTION_ISO = EXCEPTION_DIR / "nova-os-uefi-exception-candidate.iso"
+EXCEPTION_PREVIOUS_ISO = EXCEPTION_DIR / "nova-os-uefi-exception-previous.iso"
+EXCEPTION_BUILDING_ISO = EXCEPTION_DIR / "nova-os-uefi-exception-building.iso"
+EXCEPTION_CHECKSUM_FILE = (
+    EXCEPTION_DIR / "nova-os-uefi-exception-candidate.iso.sha256"
+)
+
 LEGACY_ISO = BUILD / "nova-os-uefi.iso"
 KNOWN_GOOD_ISO = BUILD / "known-good" / "nova-os-uefi-working.iso"
 

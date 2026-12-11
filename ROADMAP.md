@@ -55,9 +55,22 @@ Not yet established:
 
 ## 2. CPU foundations and exceptions (K2)
 
-**Status:** Implemented; descriptor activation is QEMU-verified. Controlled exception validation is outstanding.
+**Status:** Complete; CPU identification, descriptor validation and controlled exception testing are QEMU-verified.
 
-NOVA builds its own GDT, TSS and IDT, loads them during boot and reports the activation in the QEMU serial log. Exception entry stubs and diagnostics exist. A controlled CPU exception test has not been made to pass, so exception delivery, handler output and IST behavior are not verified.
+NOVA identifies the CPU with CPUID and reports the vendor, family, model,
+stepping and 18 feature bits without enabling anything it detects. It builds its
+own GDT, TSS and IDT, loads them, and reads the live GDTR, IDTR, segment
+selectors, task register, TSS descriptor, gates and stack pointers back from the
+processor before boot continues. A dedicated `exception-test` build executes
+`UD2` and reports a real invalid-opcode exception (vector 6, error code 0,
+kernel code segment, instruction pointer and RFLAGS). Three controlled test
+gates prove that IST 1, IST 2 and IST 3 select the NMI, double-fault and
+machine-check stacks.
+
+Real NMI, double-fault and machine-check delivery is not verified. The QEMU
+monitor accepted an NMI injection but the guest did not receive it, so NMI
+delivery must not be claimed. Interrupt controllers, external IRQ routing,
+timers and scheduling remain separate work.
 
 Required sequence:
 
@@ -75,8 +88,9 @@ Exit criteria:
 - GDT, TSS and IDT are activated by NOVA.
 - Exception handlers report the expected vector and machine state.
 - Dedicated stacks are used for the designated critical exceptions.
-- Controlled exception tests pass in QEMU.
-- No unhandled interrupt path is enabled.
+- Controlled exception tests pass in QEMU. (Satisfied: `UD2` reaches vector 6.)
+- No unhandled interrupt path is enabled. (Satisfied: only vector 0-31 and three
+test gates are present, all other entries absent.)
 - Formatting, freestanding checks, ISO build and QEMU boot test pass.
 
 Do not claim that exceptions or interrupts are fully operational merely because descriptor structures compile.

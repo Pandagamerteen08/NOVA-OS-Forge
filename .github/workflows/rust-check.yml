@@ -167,6 +167,76 @@ jobs:
         run: python3 scripts/core/cli.py boot-test
 
   # ----------------------------------------------------------------
+  # Controlled exception validation. It builds a separate ISO with the
+  # `exception-test` kernel feature and boots it. The ISO is written to
+  # build/exception-test/, so the normal candidate and known-good ISO
+  # are never touched. The test fails if the deliberate #UD never fires.
+  # ----------------------------------------------------------------
+  exception-test-windows:
+    name: Controlled exception validation (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-none
+
+      - name: Install xorriso
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          update: false
+          install: xorriso
+
+      - name: Put xorriso on PATH
+        shell: pwsh
+        run: |
+          $MsysBin = Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'usr\bin'
+          $Xorriso = Join-Path $MsysBin 'xorriso.exe'
+          if (-not (Test-Path -LiteralPath $Xorriso -PathType Leaf)) {
+              throw "xorriso.exe was not found at $Xorriso"
+          }
+
+          $MsysBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install QEMU
+        run: choco install qemu --version=2026.8.11 --yes --no-progress
+
+      - name: Build controlled exception ISO
+        shell: pwsh
+        run: ./scripts/Build-NOVA.ps1 -ExceptionTest
+
+      - name: Run controlled exception test
+        shell: pwsh
+        run: ./scripts/Test-NOVA.ps1 -ExceptionTest
+
+  exception-test-linux:
+    name: Controlled exception validation (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install xorriso and QEMU
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xorriso qemu-system-x86
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-none
+
+      - name: Build controlled exception ISO
+        run: python3 scripts/core/cli.py build --exception-test
+
+      - name: Run controlled exception test
+        run: python3 scripts/core/cli.py boot-test --exception-test
+
+  # ----------------------------------------------------------------
   # FreeBSD has no native GitHub runner. This job runs the repository
   # verification and the Python tooling checks inside a FreeBSD VM. It
   # is advisory: it does not prove a Rust build or a QEMU boot on

@@ -49,7 +49,30 @@ are not in it.
 
 ## 3. CPU-state ownership work
 
-K2 is the CPU foundation milestone. GDT, TSS and IDT are implemented, and QEMU shows their activation in the serial log. The milestone stays open until a controlled exception test verifies delivery, handler output and IST behaviour.
+K2 is the CPU foundation milestone. GDT, TSS and IDT are implemented, and QEMU shows their activation in the serial log. The milestone is complete: a controlled exception test verifies delivery, handler output and IST selection, and the kernel reads the live descriptor state back before boot continues.
+
+### Controlled exception test build
+
+A normal build never raises an exception. The dedicated test build adds the
+`exception-test` Cargo feature and runs three steps after the liveness marker:
+
+1. Three software interrupts use test gates at vectors `0x40`, `0x41` and
+   `0x42`, each wired to IST 1, IST 2 and IST 3. The handler records the stack
+   pointer and checks that it lies inside the expected stack.
+2. The kernel executes `UD2`. The processor raises a real invalid-opcode
+   exception, and the handler reports vector 6, error code 0, the code segment,
+   the instruction pointer and the flags, then halts.
+3. The build harness requires every one of those markers and fails when any is
+   missing.
+
+Build and run it with `nova build --exception-test` and
+`nova boot-test --exception-test` on every host, or with
+`Build-NOVA.ps1 -ExceptionTest` and `Test-NOVA.ps1 -ExceptionTest` on Windows.
+The ISO is written to `build/exception-test/` and never replaces the normal
+candidate or the known-good image.
+
+These tests prove the IST stack-selection mechanism. They do not prove real
+NMI, double-fault or machine-check delivery.
 
 Required sequence:
 1. Disable maskable interrupts before descriptor-table changes.
@@ -75,8 +98,8 @@ NMI is not blocked by `CLI`. The GDT transition and NMI path must be considered 
 | B3 | Confirm kernel entry and serial output | Verified baseline |
 | B4 | Request and validate firmware/bootloader state | Verified baseline |
 | B5 | Validate memory map and HHDM (K1) | Verified baseline |
-| B6 | Prepare NOVA GDT, TSS, IDT and exception entry (K2) | Implemented; activation QEMU-verified |
-| B7 | Validate controlled exceptions | Not yet verified |
+| B6 | Prepare NOVA GDT, TSS, IDT and exception entry (K2) | Implemented; activation and read-back validation QEMU-verified |
+| B7 | Validate controlled exceptions | Verified in QEMU: real #UD (vector 6) and IST stack probes |
 | B8 | Add CPU feature detection | Planned |
 | B9 | Add ACPI, interrupt-controller and timer foundations | Planned |
 | B10 | Add virtual memory and page tables | Physical frame allocator done; paging planned |

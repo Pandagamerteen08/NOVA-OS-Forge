@@ -11,6 +11,10 @@ name = "nova-boot-protocol"
 version = "0.0.1"
 
 [[package]]
+name = "nova-cpu"
+version = "0.0.1"
+
+[[package]]
 name = "nova-device-manager"
 version = "0.0.1"
 
@@ -42,6 +46,7 @@ name = "nova-kernel"
 version = "0.0.1"
 dependencies = [
  "nova-boot-protocol",
+ "nova-cpu",
  "nova-graphics",
  "nova-memory",
 ]

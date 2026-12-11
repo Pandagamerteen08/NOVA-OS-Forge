@@ -33,18 +33,23 @@ const KERNEL_DATA_DESCRIPTOR: u64 = 0x00CF_9200_0000_FFFF;
 
 /// Constructs a 64-bit available TSS descriptor.
 ///
-/// The descriptor occupies two consecutive GDT entries.
+/// The encoding lives in `nova-cpu`, where it is unit-tested together with
+/// the matching decoder.
 pub const fn build_tss_descriptor(base: u64, limit: u32) -> [u64; 2] {
-    let low = (limit as u64 & 0xFFFF)
-        | ((base & 0xFFFF) << 16)
-        | (((base >> 16) & 0xFF) << 32)
-        | (0x89u64 << 40)
-        | (((limit as u64 >> 16) & 0x0F) << 48)
-        | (((base >> 24) & 0xFF) << 56);
+    nova_cpu::descriptor::build_tss_descriptor(base, limit)
+}
 
-    let high = base >> 32;
-
-    [low, high]
+/// Returns the two live GDT entries for the task-state segment.
+pub fn tss_descriptor() -> [u64; 2] {
+    // Safety: entries 3 and 4 hold the TSS descriptor and are copied out of
+    // the GDT with unaligned reads.
+    unsafe {
+        let entries = core::ptr::addr_of!(KERNEL_GDT).cast::<u64>();
+        [
+            core::ptr::read_unaligned(entries.add(3)),
+            core::ptr::read_unaligned(entries.add(4)),
+        ]
+    }
 }
 
 /// Constructs the NOVA x86-64 Global Descriptor Table.

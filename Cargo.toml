@@ -4,6 +4,7 @@ resolver = "2"
 members = [
     "kernel",
     "crates/boot-protocol",
+    "crates/cpu",
     "crates/hal",
     "crates/memory",
     "crates/graphics",

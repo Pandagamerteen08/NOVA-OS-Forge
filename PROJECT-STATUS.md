@@ -14,7 +14,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | Serial diagnostics | Verified baseline | Kernel initializes COM1 and emits boot diagnostics. |
 | Framebuffer boot display | Verified baseline | Kernel renders through the Limine-provided framebuffer and `nova-graphics`. |
 | Memory discovery (K1) | Verified baseline | Limine memory-map and HHDM responses are validated and reported. This is discovery, not memory management. |
-| GDT/TSS/IDT and exception foundation (K2) | Implemented; activation QEMU-verified; controlled exception test outstanding | NOVA loads its own GDT, TSS and IDT and reports the activation in the QEMU serial log. Exception delivery, handler output and IST behavior are not verified by a controlled exception test. |
+| CPUID, GDT/TSS/IDT and exception foundation (K2) | Implemented, unit-tested (decoding), QEMU-verified | CPUID reports the vendor, family, model, stepping and 18 feature bits. The kernel loads its own GDT, TSS and IDT and reads the live GDTR, IDTR, CS, DS, ES, SS, TR and TSS descriptor back before boot continues. A controlled test build executes `UD2` and reports a real invalid-opcode exception (vector 6, error code 0, CS 0x8, RIP and RFLAGS). IST selection is proven with three test gates that report a stack pointer inside the correct stack. Real NMI, double-fault and machine-check delivery is not verified. |
 | Physical memory allocator | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests; QEMU allocation and release markers pass. |
 | Virtual memory and page-table manager | Not implemented | Limine-provided mappings are still relied upon. |
 | Kernel heap | Not implemented | No general kernel allocator. |
@@ -41,7 +41,12 @@ The physical-memory milestone review recorded:
 - 159 unit tests passed: 106 graphics and 53 memory.
 - The UEFI ISO build passed.
 - The QEMU/OVMF boot test passed, including memory-map validation, frame allocator initialization, allocation, release, verification and PCI discovery.
-- The controlled CPU exception test was not run.
+- The controlled exception test ran in QEMU: `UD2` produced vector 6 with
+error code 0 and the kernel code segment, and the handler halted safely.
+- IST stack probes reported stack pointers inside the NMI, double-fault and
+machine-check stacks.
+- A real NMI, double fault and machine check were not generated; only the
+stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
 
 ## Build and verification workflow
@@ -61,10 +66,9 @@ Preserve `build/` outputs between builds. Do not remove known-good images or fir
 
 ## Immediate engineering priorities
 
-1. Complete controlled CPU exception tests and verify handler diagnostics and IST behavior.
-2. Implement page-table ownership and virtual memory.
-3. Add ACPI discovery and extend PCI discovery with ECAM and BAR validation.
-4. Establish a native driver/resource framework before attempting GPU initialization.
+1. Prepare x86-64 virtual memory and page-table management (K3).
+2. Add ACPI discovery and extend PCI discovery with ECAM and BAR validation.
+3. Establish a native driver/resource framework before attempting GPU initialization.
 5. Add a kernel heap only after paging is stable.
 
 ## Language policy summary

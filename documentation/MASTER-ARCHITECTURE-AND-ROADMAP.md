@@ -24,7 +24,11 @@ The repository baseline contains a Rust `no_std` kernel that boots through Limin
 
 K1 memory discovery is not memory management. NOVA now owns a 4 KiB physical frame allocator, which is implemented, unit-tested and QEMU-verified. NOVA does not yet own a page-table manager, kernel heap, operational interrupt/timer subsystem, driver framework, scheduler, filesystem, user space or desktop.
 
-GDT, TSS and IDT are implemented and activated. The QEMU serial log shows the activation. Controlled exception delivery, handler output and IST behaviour are not yet verified, so CPU foundation work is not complete.
+GDT, TSS and IDT are implemented, activated, and validated by reading the live
+processor state back. A controlled `UD2` test produces a real invalid-opcode
+exception, and three test gates prove IST stack selection. Real NMI,
+double-fault and machine-check delivery is not verified. Interrupt controllers,
+timers and scheduling remain separate work.
 
 PCI discovery through the legacy configuration mechanism is implemented and QEMU-verified. ACPI, ECAM and BAR management are not implemented.
 

@@ -106,7 +106,7 @@ static mut FRAME_ALLOCATOR: MaybeUninit<FrameAllocator<'static>> = MaybeUninit::
 // ============================================================
 
 /// Halts the processor permanently.
-fn halt() -> ! {
+pub(crate) fn halt() -> ! {
     loop {
         unsafe {
             asm!("cli", "hlt", options(nomem, nostack));
@@ -122,7 +122,7 @@ fn halt() -> ! {
 ///
 /// This small helper keeps the early serial diagnostics free of a formatting
 /// dependency. The kernel does not use the graphics crate for serial output.
-fn write_number(mut value: u64) {
+pub(crate) fn write_number(mut value: u64) {
     let mut buffer = [0u8; 20];
     let mut index = buffer.len();
 
@@ -145,7 +145,7 @@ fn write_number(mut value: u64) {
 }
 
 /// Writes a 64-bit value as lowercase hexadecimal with a `0x` prefix.
-fn write_hex_u64(value: u64) {
+pub(crate) fn write_hex_u64(value: u64) {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
 
     unsafe {
@@ -450,6 +450,7 @@ fn render_boot_screen(display: &mut Display) {
 
 /// Initial NOVA kernel entry point.
 #[unsafe(no_mangle)]
+#[allow(unreachable_code)]
 pub extern "C" fn _start() -> ! {
     unsafe {
         serial::initialize();
@@ -463,6 +464,19 @@ pub extern "C" fn _start() -> ! {
         serial::write_line("[BOOT] Bootloader: Limine");
         serial::write_line("[BOOT] Serial interface: COM1");
         serial::write_line("[BOOT] Kernel initialization started.");
+
+        #[cfg(feature = "exception-test")]
+        serial::write_line("[TEST] Controlled CPU exception test build.");
+
+        // Identify the processor and report its capabilities.
+        let cpu = arch::x86_64::cpuid::report();
+
+        if !cpu.features.contains(nova_cpu::cpuid::Feature::LongMode) {
+            serial::write_line("[CPU] Long mode is required but was not reported.");
+            serial::write_line("[BOOT] Kernel initialization halted.");
+
+            halt();
+        }
 
         // Prepare the NOVA GDT and TSS structures.
         arch::x86_64::gdt::initialize();
@@ -496,6 +510,14 @@ pub extern "C" fn _start() -> ! {
         serial::write_line("[CPU] Permanent NOVA IDT loaded.");
         serial::write_line("[CPU] 32 CPU exception gates active.");
         serial::write_line("[CPU] Descriptor table activation successful.");
+
+        // Read the live processor state back and validate it.
+        if !arch::x86_64::validation::validate_descriptors() {
+            serial::write_line("[BOOT] Descriptor validation failed.");
+            serial::write_line("[BOOT] Kernel initialization halted.");
+
+            halt();
+        }
 
         // Interrupts deliberately remain disabled.
         // PIC/APIC initialization and interrupt routing are future work.
@@ -577,6 +599,25 @@ pub extern "C" fn _start() -> ! {
 
     unsafe {
         serial::write_line("[BOOT] NOVA kernel is alive.");
+    }
+
+    // The controlled exception test runs only in the dedicated build and only
+    // after ordinary initialization and the liveness marker have completed.
+    #[cfg(feature = "exception-test")]
+    #[allow(unreachable_code)]
+    unsafe {
+        serial::write_line("[TEST] IST stack probe sequence starting.");
+        arch::x86_64::idt::run_ist_probes();
+        serial::write_line("[TEST] IST stack probe sequence complete.");
+
+        serial::write_line("[TEST] Triggering invalid opcode (UD2).");
+        asm!("ud2");
+
+        serial::write_line("[TEST] ERROR: UD2 did not raise an exception.");
+        halt();
+    }
+
+    unsafe {
         serial::write_line("[BOOT] CPU entering halt state.");
         serial::write_line("========================================");
     }

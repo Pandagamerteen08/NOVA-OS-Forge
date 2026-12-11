@@ -23,8 +23,12 @@ $ReportsRoot = Join-Path $BuildRoot 'reports\qemu'
 if (-not $IsoPath) {
     $CandidateIso = Join-Path $BuildRoot 'candidate\nova-os-uefi-candidate.iso'
     $WorkingIso = Join-Path $BuildRoot 'nova-os-uefi.iso'
+    $ExceptionIso = Join-Path $BuildRoot 'exception-test\nova-os-uefi-exception-candidate.iso'
 
-    if (Test-Path -LiteralPath $CandidateIso -PathType Leaf) {
+    if ($ExceptionTest -and (Test-Path -LiteralPath $ExceptionIso -PathType Leaf)) {
+        $IsoPath = $ExceptionIso
+    }
+    elseif (Test-Path -LiteralPath $CandidateIso -PathType Leaf) {
         $IsoPath = $CandidateIso
     }
     elseif (Test-Path -LiteralPath $WorkingIso -PathType Leaf) {
@@ -145,6 +149,9 @@ try {
 
     $Markers = @(
         'Kernel entry point reached.',
+        '[CPU] Vendor: ',
+        '[CPU] Features detected: ',
+        '[CPU] Runtime descriptor validation passed.',
         '[PCI] PCI configuration access initialized.',
         '[PCI] Enumeration complete.',
         'NOVA kernel is alive.'
@@ -153,8 +160,16 @@ try {
 
     if ($ExceptionTest) {
         $Markers += @(
+            '[TEST] Controlled CPU exception test build.',
+            '[TEST] IST 1 stack check: PASS',
+            '[TEST] IST 2 stack check: PASS',
+            '[TEST] IST 3 stack check: PASS',
+            '[TEST] Triggering invalid opcode (UD2).',
             '[EXCEPTION] Type: INVALID OPCODE',
             '[EXCEPTION] Vector: 0x6',
+            '[EXCEPTION] Error code: 0x0',
+            '[EXCEPTION] Code segment: 0x8',
+            '[EXCEPTION] IST: none (kernel stack)',
             '[EXCEPTION] System halted.'
         )
     }

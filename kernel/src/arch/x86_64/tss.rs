@@ -1,6 +1,7 @@
 // NOVA OS x86-64 Task State Segment.
 
 use core::mem::size_of;
+use core::ptr::addr_of;
 
 /// Number of Interrupt Stack Table entries.
 pub const IST_ENTRY_COUNT: usize = 7;
@@ -81,3 +82,88 @@ pub static mut DOUBLE_FAULT_STACK: KernelStack = KernelStack::new();
 
 /// Dedicated Machine Check stack (IST 3).
 pub static mut MACHINE_CHECK_STACK: KernelStack = KernelStack::new();
+
+/// Identifies one of the four kernel stacks that the TSS describes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StackId {
+    /// Ring-0 privilege-transition stack, loaded from `RSP0`.
+    Kernel,
+    /// Non-Maskable Interrupt stack, IST 1.
+    Nmi,
+    /// Double-fault stack, IST 2.
+    DoubleFault,
+    /// Machine-check stack, IST 3.
+    MachineCheck,
+}
+
+impl StackId {
+    /// Returns the report name of the stack.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Kernel => "kernel",
+            Self::Nmi => "NMI",
+            Self::DoubleFault => "double fault",
+            Self::MachineCheck => "machine check",
+        }
+    }
+}
+
+/// Returns the `(base, top)` addresses of a kernel stack.
+///
+/// The top address is one byte past the last byte of the stack.
+pub fn stack_bounds(id: StackId) -> (u64, u64) {
+    // Safety: the expression takes addresses of static storage only. It
+    // dereferences nothing.
+    let base = unsafe {
+        match id {
+            StackId::Kernel => addr_of!(KERNEL_STACK.bytes) as u64,
+            StackId::Nmi => addr_of!(NMI_STACK.bytes) as u64,
+            StackId::DoubleFault => addr_of!(DOUBLE_FAULT_STACK.bytes) as u64,
+            StackId::MachineCheck => addr_of!(MACHINE_CHECK_STACK.bytes) as u64,
+        }
+    };
+
+    (base, base + KERNEL_STACK_SIZE as u64)
+}
+
+/// Returns the expected `RSP0` value.
+pub fn expected_rsp0() -> u64 {
+    stack_bounds(StackId::Kernel).1
+}
+
+/// Returns the expected top address for an IST index.
+pub fn expected_ist(index: u8) -> Option<u64> {
+    let id = match index {
+        NMI_IST_INDEX => StackId::Nmi,
+        DOUBLE_FAULT_IST_INDEX => StackId::DoubleFault,
+        MACHINE_CHECK_IST_INDEX => StackId::MachineCheck,
+        _ => return None,
+    };
+
+    Some(stack_bounds(id).1)
+}
+
+/// Reads the `RSP0` field from the live TSS.
+///
+/// # Safety
+///
+/// The TSS struct is packed, so the field is read unaligned. The caller must
+/// run after TSS initialization.
+pub unsafe fn read_rsp0() -> u64 {
+    unsafe { core::ptr::read_unaligned(addr_of!(KERNEL_TSS.rsp[0])) }
+}
+
+/// Reads one IST field from the live TSS.
+///
+/// `index` is the hardware IST index used by an interrupt gate: 1 selects
+/// `IST1`, which is array element 0. Valid values are 1 through 7.
+///
+/// # Safety
+///
+/// The TSS struct is packed, so the field is read unaligned. The caller must
+/// run after TSS initialization and pass an index in 1..=7.
+pub unsafe fn read_ist(index: u8) -> u64 {
+    debug_assert!((1..=7).contains(&index));
+
+    unsafe { core::ptr::read_unaligned(addr_of!(KERNEL_TSS.ist[(index - 1) as usize])) }
+}

@@ -22,10 +22,15 @@ track, initialization fails with an explicit error and the kernel halts; the
 allocator does not silently ignore memory. This is not a page-table manager,
 virtual memory system or kernel heap.
 
-K2 CPU descriptor work is implemented in the current tree. NOVA loads its own
-GDT, TSS and IDT in QEMU and reports the activation in the serial log.
-Controlled exception tests are not yet verified, so exception handling must not
-be described as complete.
+K2 CPU descriptor work is implemented and QEMU-verified. NOVA identifies the
+processor through CPUID, loads its own GDT, TSS and IDT, reads back the live
+GDTR, IDTR, segment and task registers, validates them, and proves IST stack
+selection with three controlled test gates. A dedicated exception-test build
+executes `UD2` and reports the real invalid-opcode exception: vector 6, error
+code zero, kernel code segment, instruction pointer and processor flags.
+
+Real NMI, double-fault and machine-check delivery is not verified. Interrupt
+controllers, external IRQ routing, timers and scheduling are still missing.
 
 Legacy PCI Configuration Mechanism #1 enumeration is implemented and
 QEMU-verified. ACPI discovery, PCI ECAM, BAR resource management and driver
