@@ -58,6 +58,12 @@ Cargo.lock text eol=lf linguist-language=TOML linguist-detectable=false
 *.json text eol=lf linguist-language=JSON linguist-detectable=false
 *.yml text eol=lf linguist-language=YAML linguist-detectable=false
 *.yaml text eol=lf linguist-language=YAML linguist-detectable=false
+# Citation metadata is YAML in a different file name.
+*.cff text eol=lf linguist-language=YAML linguist-detectable=false
+# Editor settings for this repository.
+.editorconfig text eol=lf linguist-language=INI linguist-detectable=false
+# Empty folder placeholders. They hold no content to count.
+.gitkeep text eol=lf linguist-detectable=false
 # INI-style config is counted.
 *.cfg text eol=lf linguist-language=INI linguist-detectable=true
 *.conf text eol=lf linguist-language=INI linguist-detectable=true
@@ -94,12 +100,10 @@ Cargo.lock text eol=lf linguist-language=TOML linguist-detectable=false
 *.dsl text eol=lf linguist-language=ASL
 
 # ----------------------------------------------------------------- third-party
-# Limine ships C sources and a header with the bootloader. They are upstream
-# files, not NOVA code, so they must not set the language statistics. The rule
-# is limited to Limine: NOVA tooling under tools/ still counts.
-tools/limine/** linguist-vendored
-# The same applies to anything else filed under third-party/.
-third-party/** linguist-vendored
+# Limine ships one C source file with the bootloader. It counts, so C stays
+# visible in the language list. The second Limine file is a generated binary
+# blob written as a C array, so it is data, not source, and is not counted.
+tools/limine/limine-bios-hdd.h linguist-generated linguist-detectable=false
 
 # ---------------------------------------------------------------------- prose
 # Not counted. Documents, notes, licence text and plain text stay in the repo

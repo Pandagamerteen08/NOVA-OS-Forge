@@ -46,9 +46,9 @@ publish versioned releases yet, so entries are grouped by date.
 - `.vscode/tasks.json` chooses the POSIX or the PowerShell entry point by host.
 - `README.md` describes the host table, the command table and the governance
   documents, and opens with the repository description.
-- `.gitattributes` counts `scripts/nova` as Shell and marks `tools/limine/**`
-  and `third-party/**` as vendored, so Limine's C no longer leads the GitHub
-  language bar.
+- `.gitattributes` counts `scripts/nova` as Shell and keeps Limine's C source
+  counted, so C appears in the language list. Limine's generated binary header
+  and the data and prose formats stay out of the count.
 - `MASTER-ARCHITECTURE-AND-ROADMAP.md`, `BOOT-PLAN.md`, `TESTING-STRATEGY.md`
   and `CROSS-PLATFORM-TOOLING.md` now describe the allocator, the descriptor
   tables, PCI discovery and the green CI run as they are.
