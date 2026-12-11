@@ -13,3 +13,4 @@ pub mod entry;
 pub mod flags;
 pub mod levels;
 pub mod reader;
+pub mod walker;

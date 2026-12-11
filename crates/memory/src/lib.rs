@@ -1,5 +1,3 @@
-#![no_std]
-
 //! NOVA OS physical memory discovery.
 //!
 //! K1 scope: validate the Limine memory map and HHDM (higher-half direct map)
@@ -18,6 +16,11 @@
 //! filled in. Validation rejects null pointers, absurd entry counts, unknown
 //! entry types, zero-length regions and arithmetic overflow; it cannot prove
 //! that a non-null pointer is mapped.
+
+#![no_std]
+
+#[cfg(test)]
+extern crate std;
 
 pub mod address;
 pub mod frame;
