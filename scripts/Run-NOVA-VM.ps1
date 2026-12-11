@@ -1,4 +1,3 @@
-
 $ErrorActionPreference = 'Stop'
 
 # ============================================================
@@ -11,8 +10,6 @@ $ReportsRoot = Join-Path $BuildRoot 'reports\qemu'
 
 $IsoPath = Join-Path $BuildRoot 'candidate\nova-os-uefi-candidate.iso'
 
-$QemuPath = 'C:\Program Files\qemu\qemu-system-x86_64.exe'
-
 $CodeFirmware = Join-Path $ProjectRoot 'tools\ovmf\x64\code.fd'
 $VarsTemplate = Join-Path $ProjectRoot 'tools\ovmf\x64\vars.fd'
 
@@ -22,6 +19,27 @@ $SerialLogPath = Join-Path $ReportsRoot "graphical-$Timestamp.log"
 $LatestLogPath = Join-Path $ReportsRoot 'latest-graphical.log'
 
 $TemporaryVars = Join-Path $env:TEMP "nova-ovmf-graphical-$Timestamp.fd"
+
+function Find-QemuPath {
+    $Command = Get-Command 'qemu-system-x86_64' -ErrorAction SilentlyContinue
+
+    if ($Command) {
+        return $Command.Source
+    }
+
+    $Fallbacks = @(
+        'C:\Program Files\qemu\qemu-system-x86_64.exe',
+        'C:\Program Files\qemu\qemu-system-x86_64w.exe'
+    )
+
+    foreach ($Fallback in $Fallbacks) {
+        if (Test-Path -LiteralPath $Fallback -PathType Leaf) {
+            return $Fallback
+        }
+    }
+
+    return $null
+}
 
 function ConvertTo-QemuPath {
     param([string]$Path)
@@ -33,16 +51,29 @@ Write-Host '========================================' -ForegroundColor Cyan
 Write-Host '       NOVA OS GRAPHICAL VIRTUAL MACHINE' -ForegroundColor Cyan
 Write-Host '========================================' -ForegroundColor Cyan
 
-# Verify required files.
+# Verify the ISO before the firmware, so the message names the real problem.
 
-foreach ($RequiredFile in @(
-    $IsoPath,
-    $QemuPath,
-    $CodeFirmware,
-    $VarsTemplate
-)) {
-    if (-not (Test-Path -LiteralPath $RequiredFile -PathType Leaf)) {
-        throw "Required file not found: $RequiredFile"
+if (-not (Test-Path -LiteralPath $IsoPath -PathType Leaf)) {
+    Write-Host ''
+    Write-Host "[FAIL] No candidate ISO found: $IsoPath" -ForegroundColor Red
+    Write-Host 'Run scripts\Build-NOVA.ps1 first.' -ForegroundColor Yellow
+    exit 1
+}
+
+$QemuPath = Find-QemuPath
+
+if (-not $QemuPath) {
+    Write-Host ''
+    Write-Host '[FAIL] qemu-system-x86_64 was not found on PATH or in the default install folder.' -ForegroundColor Red
+    Write-Host 'Install QEMU or add it to PATH.' -ForegroundColor Yellow
+    exit 1
+}
+
+foreach ($FirmwareFile in @($CodeFirmware, $VarsTemplate)) {
+    if (-not (Test-Path -LiteralPath $FirmwareFile -PathType Leaf)) {
+        Write-Host ''
+        Write-Host "[FAIL] OVMF firmware file is missing: $FirmwareFile" -ForegroundColor Red
+        exit 1
     }
 }
 
@@ -50,7 +81,10 @@ New-Item -ItemType Directory -Path $ReportsRoot -Force |
     Out-Null
 
 # Create a disposable UEFI variable store.
+
 Copy-Item -LiteralPath $VarsTemplate -Destination $TemporaryVars -Force
+
+$QemuExitCode = 0
 
 try {
     $QemuArguments = @(
@@ -96,3 +130,5 @@ finally {
 
 Write-Host ''
 Write-Host 'NOVA virtual machine session ended.' -ForegroundColor Cyan
+
+exit $QemuExitCode

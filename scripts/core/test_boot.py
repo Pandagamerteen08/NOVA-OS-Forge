@@ -20,6 +20,12 @@ REQUIRED_MARKERS = [
     ("[CPU] Vendor: ", "CPUID vendor detection"),
     ("[CPU] Features detected: ", "CPUID feature detection"),
     ("[CPU] Runtime descriptor validation passed.", "descriptor validation"),
+    (
+        "[MEMORY] Paging capability detection complete.",
+        "paging capability detection",
+    ),
+    ("[MEMORY] Physical address width: ", "physical address width"),
+    ("[MEMORY] Active paging validation passed.", "active paging validation"),
     ("[MEMORY] Limine memory map discovered.", "memory map discovery"),
     ("[MEMORY] Memory map validation successful.", "memory map validation"),
     (

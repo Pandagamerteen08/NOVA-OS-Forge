@@ -152,6 +152,9 @@ try {
         '[CPU] Vendor: ',
         '[CPU] Features detected: ',
         '[CPU] Runtime descriptor validation passed.',
+        '[MEMORY] Paging capability detection complete.',
+        '[MEMORY] Physical address width: ',
+        '[MEMORY] Active paging validation passed.',
         '[PCI] PCI configuration access initialized.',
         '[PCI] Enumeration complete.',
         'NOVA kernel is alive.'
@@ -261,6 +264,9 @@ if (-not $SerialLog) {
 $RequiredMarkers = @(
     @{ Text = 'NOVA OS'; Description = 'kernel banner' },
     @{ Text = 'Kernel entry point reached.'; Description = 'kernel entry point' },
+    @{ Text = '[MEMORY] Paging capability detection complete.'; Description = 'paging capability detection' },
+    @{ Text = '[MEMORY] Physical address width: '; Description = 'physical address width' },
+    @{ Text = '[MEMORY] Active paging validation passed.'; Description = 'active paging validation' },
     @{ Text = '[MEMORY] Limine memory map discovered.'; Description = 'memory map discovery' },
     @{ Text = '[MEMORY] Memory map validation successful.'; Description = 'memory map validation' },
     @{ Text = '[MEMORY] Physical frame allocator initialized.'; Description = 'physical frame allocator initialization' },

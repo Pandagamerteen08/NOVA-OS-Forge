@@ -478,6 +478,16 @@ pub extern "C" fn _start() -> ! {
             halt();
         }
 
+        // Detect paging capabilities and validate the live paging state.
+        // This is read-only: the page tables that Limine installed stay in
+        // place, and no control register is written.
+        if !arch::x86_64::paging::capabilities::report() {
+            serial::write_line("[BOOT] Paging validation failed.");
+            serial::write_line("[BOOT] Kernel initialization halted.");
+
+            halt();
+        }
+
         // Prepare the NOVA GDT and TSS structures.
         arch::x86_64::gdt::initialize();
 

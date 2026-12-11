@@ -1,4 +1,9 @@
 //! x86-64 page-table flags and access permissions.
+//!
+//! [`PageFlags`] holds raw hardware bits. [`PagePermissions`] is the logical
+//! request that a caller makes. The conversion between them is fallible,
+//! because the no-execute permission cannot be represented on a processor
+//! without NX support.
 
 /// x86-64 page-table entry flags.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -6,15 +11,35 @@
 pub struct PageFlags(u64);
 
 impl PageFlags {
+    /// Present bit.
     pub const PRESENT: Self = Self(1 << 0);
+    /// Writable bit.
     pub const WRITABLE: Self = Self(1 << 1);
+    /// User-accessible bit.
     pub const USER: Self = Self(1 << 2);
+    /// Write-through caching bit.
     pub const WRITE_THROUGH: Self = Self(1 << 3);
+    /// Cache-disable bit.
     pub const CACHE_DISABLE: Self = Self(1 << 4);
+    /// Accessed bit.
     pub const ACCESSED: Self = Self(1 << 5);
+    /// Dirty bit.
     pub const DIRTY: Self = Self(1 << 6);
-    pub const HUGE_PAGE: Self = Self(1 << 7);
+    /// Page-size bit in a 2 MiB or 1 GiB leaf entry.
+    ///
+    /// The same bit is the PAT bit in a 4 KiB leaf entry. It is not a generic
+    /// "huge page" flag and must be interpreted together with the page size.
+    pub const PAGE_SIZE: Self = Self(1 << 7);
+    /// Global translation bit.
     pub const GLOBAL: Self = Self(1 << 8);
+    /// Page-attribute table request.
+    ///
+    /// On a 2 MiB or 1 GiB leaf the hardware PAT bit is bit 12. On a 4 KiB
+    /// leaf the hardware PAT bit is bit 7, which is why this constant is a
+    /// request that [`crate::paging::entry::PageTableEntry::new_leaf`]
+    /// encodes at the correct position.
+    pub const PAT: Self = Self(1 << 12);
+    /// No-execute bit.
     pub const NO_EXECUTE: Self = Self(1 << 63);
 
     /// Returns an empty flag set.
@@ -97,14 +122,35 @@ impl core::ops::BitAnd for PageFlags {
     }
 }
 
+/// A permission request that cannot be represented by the hardware.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PageFlagError {
+    /// Non-executable memory was requested, but the CPU has no NX support.
+    NoExecuteUnsupported,
+}
+
+impl PageFlagError {
+    /// Returns a short diagnostic suitable for serial output.
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::NoExecuteUnsupported => {
+                "no-execute permission requires NX support, which the CPU does not report"
+            }
+        }
+    }
+}
+
 /// Logical access permissions for a page mapping.
 ///
-/// Read access is implicit for present mappings on x86-64.
-/// Execute permission is represented by the inverse of the NX bit.
+/// Read access is implicit for present mappings on x86-64. Execute permission
+/// is represented by the inverse of the NX bit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PagePermissions {
+    /// The mapping is writable.
     pub writable: bool,
+    /// The mapping is accessible from user mode.
     pub user_accessible: bool,
+    /// The mapping is executable.
     pub executable: bool,
 }
 
@@ -132,9 +178,14 @@ impl PagePermissions {
 
     /// Converts logical permissions into hardware flags.
     ///
-    /// The caller must separately verify NX support before using a
-    /// non-executable mapping on a CPU without NX support.
-    pub const fn to_flags(self) -> PageFlags {
+    /// Returns [`PageFlagError::NoExecuteUnsupported`] when a non-executable
+    /// mapping is requested on a processor without NX support. The NX bit is
+    /// never set silently in that case.
+    pub const fn to_flags(self, nx_supported: bool) -> Result<PageFlags, PageFlagError> {
+        if !self.executable && !nx_supported {
+            return Err(PageFlagError::NoExecuteUnsupported);
+        }
+
         let mut flags = PageFlags::PRESENT;
 
         if self.writable {
@@ -149,7 +200,7 @@ impl PagePermissions {
             flags = flags.union(PageFlags::NO_EXECUTE);
         }
 
-        flags
+        Ok(flags)
     }
 }
 
@@ -164,6 +215,7 @@ mod tests {
         assert!(flags.is_present());
         assert!(flags.is_writable());
         assert!(flags.is_user_accessible());
+        assert!(!flags.is_no_execute());
     }
 
     #[test]
@@ -175,8 +227,18 @@ mod tests {
     }
 
     #[test]
+    fn raw_bits_are_preserved() {
+        let raw = PageFlags::from_bits_retain(0x8000_0000_0000_0023);
+
+        assert_eq!(raw.bits(), 0x8000_0000_0000_0023);
+        assert!(raw.is_no_execute());
+    }
+
+    #[test]
     fn permissions_translate_to_hardware_flags() {
-        let flags = PagePermissions::KERNEL_READ_ONLY.to_flags();
+        let flags = PagePermissions::KERNEL_READ_ONLY
+            .to_flags(true)
+            .expect("NX is supported");
 
         assert!(flags.is_present());
         assert!(!flags.is_writable());
@@ -185,8 +247,36 @@ mod tests {
 
     #[test]
     fn executable_permissions_do_not_set_nx() {
-        let flags = PagePermissions::KERNEL_READ_EXECUTE.to_flags();
+        let flags = PagePermissions::KERNEL_READ_EXECUTE
+            .to_flags(true)
+            .expect("NX is supported");
 
         assert!(!flags.is_no_execute());
+    }
+
+    #[test]
+    fn executable_permissions_work_without_nx() {
+        let flags = PagePermissions::KERNEL_READ_EXECUTE
+            .to_flags(false)
+            .expect("an executable mapping does not need NX");
+
+        assert!(!flags.is_no_execute());
+    }
+
+    #[test]
+    fn non_executable_permissions_fail_without_nx() {
+        assert_eq!(
+            PagePermissions::KERNEL_READ_ONLY.to_flags(false),
+            Err(PageFlagError::NoExecuteUnsupported)
+        );
+        assert_eq!(
+            PagePermissions::KERNEL_READ_WRITE.to_flags(false),
+            Err(PageFlagError::NoExecuteUnsupported)
+        );
+    }
+
+    #[test]
+    fn flag_error_has_a_description() {
+        assert!(!PageFlagError::NoExecuteUnsupported.description().is_empty());
     }
 }

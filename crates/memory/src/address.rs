@@ -219,4 +219,25 @@ mod tests {
         let address = PhysicalAddress::new((1u64 << 63) - 11, 63).unwrap();
         assert!(address.checked_add(20).is_none());
     }
+
+    #[test]
+    fn virtual_address_arithmetic_rejects_non_canonical_results() {
+        let four_level =
+            VirtualAddress::new(0x0000_7fff_ffff_f000, VirtualAddressWidth::FourLevel).unwrap();
+
+        assert!(
+            four_level
+                .checked_add(0x2000, VirtualAddressWidth::FourLevel)
+                .is_none()
+        );
+
+        let five_level =
+            VirtualAddress::new(0x00ff_ffff_ffff_f000, VirtualAddressWidth::FiveLevel).unwrap();
+
+        assert!(
+            five_level
+                .checked_add(0x2000, VirtualAddressWidth::FiveLevel)
+                .is_none()
+        );
+    }
 }

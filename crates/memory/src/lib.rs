@@ -22,6 +22,7 @@
 pub mod address;
 pub mod frame;
 pub mod page;
+pub mod paging;
 
 use nova_boot_protocol::{
     HhdmResponse, MEMMAP_ACPI_NVS, MEMMAP_ACPI_RECLAIMABLE, MEMMAP_BAD_MEMORY,

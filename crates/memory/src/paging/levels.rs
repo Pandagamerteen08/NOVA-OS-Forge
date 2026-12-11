@@ -1,6 +1,6 @@
 //! x86-64 page-table hierarchy definitions.
 
-use nova_memory::page::PageSize;
+use crate::page::PageSize;
 
 /// Page-table level, from the root toward the mapped page.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,13 +24,18 @@ impl PageTableLevel {
     }
 
     /// Returns whether this level can contain a leaf mapping of this size.
+    ///
+    /// x86-64 permits a leaf only in the last level of the walk or as a
+    /// large-page leaf in the two levels above it. A 4 KiB page therefore
+    /// belongs to the page table, a 2 MiB page to the page directory and a
+    /// 1 GiB page to the page-directory pointer table.
     pub const fn supports_page_size(self, size: PageSize) -> bool {
-        match (self, size) {
-            (Self::Pdpt, PageSize::Size1GiB) => true,
-            (Self::Pd, PageSize::Size2MiB) => true,
-            (Self::Pt, PageSize::Size4KiB) => true,
-            _ => false,
-        }
+        matches!(
+            (self, size),
+            (Self::Pdpt, PageSize::Size1GiB)
+                | (Self::Pd, PageSize::Size2MiB)
+                | (Self::Pt, PageSize::Size4KiB)
+        )
     }
 
     /// Returns the virtual-address index shift for this level.
@@ -48,7 +53,9 @@ impl PageTableLevel {
 /// Active x86-64 paging hierarchy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PagingLevels {
+    /// Four-level paging.
     Four,
+    /// Five-level paging.
     Five,
 }
 
@@ -88,13 +95,43 @@ mod tests {
         assert!(PageTableLevel::Pd.supports_page_size(PageSize::Size2MiB));
         assert!(PageTableLevel::Pdpt.supports_page_size(PageSize::Size1GiB));
 
+        assert!(!PageTableLevel::Pml5.supports_page_size(PageSize::Size4KiB));
         assert!(!PageTableLevel::Pml4.supports_page_size(PageSize::Size4KiB));
         assert!(!PageTableLevel::Pd.supports_page_size(PageSize::Size1GiB));
+        assert!(!PageTableLevel::Pt.supports_page_size(PageSize::Size2MiB));
+        assert!(!PageTableLevel::Pdpt.supports_page_size(PageSize::Size4KiB));
     }
 
     #[test]
-    fn paging_modes_have_correct_widths() {
+    fn index_shifts_follow_the_architectural_layout() {
+        assert_eq!(PageTableLevel::Pml5.index_shift(), 48);
+        assert_eq!(PageTableLevel::Pml4.index_shift(), 39);
+        assert_eq!(PageTableLevel::Pdpt.index_shift(), 30);
+        assert_eq!(PageTableLevel::Pd.index_shift(), 21);
+        assert_eq!(PageTableLevel::Pt.index_shift(), 12);
+    }
+
+    #[test]
+    fn every_level_indexes_512_entries() {
+        for level in [
+            PageTableLevel::Pml5,
+            PageTableLevel::Pml4,
+            PageTableLevel::Pdpt,
+            PageTableLevel::Pd,
+            PageTableLevel::Pt,
+        ] {
+            assert_eq!(level.entry_count(), 512);
+        }
+    }
+
+    #[test]
+    fn paging_modes_have_correct_roots_and_widths() {
+        assert_eq!(PagingLevels::Four.count(), 4);
+        assert_eq!(PagingLevels::Four.root(), PageTableLevel::Pml4);
         assert_eq!(PagingLevels::Four.virtual_address_bits(), 48);
+
+        assert_eq!(PagingLevels::Five.count(), 5);
+        assert_eq!(PagingLevels::Five.root(), PageTableLevel::Pml5);
         assert_eq!(PagingLevels::Five.virtual_address_bits(), 57);
     }
 }
