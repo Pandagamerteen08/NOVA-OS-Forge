@@ -118,6 +118,16 @@ COPYING text eol=lf linguist-language=Text linguist-detectable=false
 .gitattributes text eol=lf linguist-language=Git-Attributes linguist-detectable=false
 .gitignore text eol=lf linguist-language=Ignore-List linguist-detectable=false
 
+# Media: PNG, JPEG, GIF, WebP and video are binary; SVG is text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.mp4 binary
+*.webm binary
+*.svg text eol=lf
+
 # Tracked binaries: no diff, merge or line-ending conversion.
 *.bin binary
 *.img binary

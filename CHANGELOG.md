@@ -36,6 +36,8 @@ publish versioned releases yet, so entries are grouped by date.
   `documentation/audit/VALIDATION-RESULTS-2026-12-11.md`.
 - `documentation/README.md`, an index of every document.
 - 327 `.gitkeep` placeholders, so the planned folders appear on GitHub.
+- `documentation/images/`, with `screenshots/` and `diagrams/`, for files
+  that a reader can open. The rules sit in `documentation/README.md`.
 - Section 6 of `RELEASE-PROCESS.md`: the checklist to run before the
   repository becomes public.
 
@@ -47,6 +49,10 @@ publish versioned releases yet, so entries are grouped by date.
   removed. The kept names are `filesystems`, `partitioning`, `window-manager`,
   `nova-explorer`, `nova-taskbar`, `nova-task-monitor`, `code-generation`,
   `debugger` and `packaging`.
+- `.gitattributes` marks PNG, JPEG, GIF, WebP, MP4 and WebM as binary, and
+  SVG as text with LF line endings.
+- `audio/drivers/` was removed. Audio driver work belongs in `drivers/audio/`.
+  The rest of `audio/` holds code, not media files.
 - `.vscode/tasks.json` chooses the POSIX or the PowerShell entry point by host.
 - `README.md` describes the host table, the command table and the governance
   documents, and opens with the repository description.
