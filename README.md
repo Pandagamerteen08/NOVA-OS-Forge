@@ -1,89 +1,162 @@
 # NOVA OS
 
-NOVA OS is an independent operating-system research and development project. It is not based on Linux, Unix or Windows.
+NOVA OS is an independent operating-system research and development project.
+It is not based on Linux, Unix or Windows.
 
 ## Project status
 
-The repository contains a bootable x86-64 kernel baseline. It boots through Limine using UEFI, initializes COM1 serial output, requests and validates the Limine memory map and Higher Half Direct Map (HHDM), initializes a 4 KiB physical frame allocator, enumerates PCI devices, renders a boot screen through the firmware-provided framebuffer and halts.
+The repository contains a bootable x86-64 kernel baseline. It boots through
+Limine using UEFI, initializes COM1 serial output, requests and validates the
+Limine memory map and Higher Half Direct Map (HHDM), initializes a 4 KiB
+physical frame allocator, enumerates PCI devices, renders a boot screen through
+the firmware-provided framebuffer and halts.
 
-The memory-discovery milestone (K1) and the physical frame allocator are implemented, unit-tested and QEMU-verified. The allocator manages complete 4 KiB frames from usable memory regions. It supports up to 64 GiB with a 2 MiB static bitmap. If a machine reports more usable memory than the bitmap can track, initialization fails with an explicit error and the kernel halts; the allocator does not silently ignore memory. This is not a page-table manager, virtual memory system or kernel heap.
+The memory-discovery milestone (K1) and the physical frame allocator are
+implemented, unit-tested and QEMU-verified. The allocator manages complete
+4 KiB frames from usable memory regions. It supports up to 64 GiB with a 2 MiB
+static bitmap. If a machine reports more usable memory than the bitmap can
+track, initialization fails with an explicit error and the kernel halts; the
+allocator does not silently ignore memory. This is not a page-table manager,
+virtual memory system or kernel heap.
 
-K2 CPU descriptor work is implemented in the current tree. NOVA loads its own GDT, TSS and IDT in QEMU and reports the activation in the serial log. Controlled exception tests are not yet verified, so exception handling must not be described as complete.
+K2 CPU descriptor work is implemented in the current tree. NOVA loads its own
+GDT, TSS and IDT in QEMU and reports the activation in the serial log.
+Controlled exception tests are not yet verified, so exception handling must not
+be described as complete.
 
-Legacy PCI Configuration Mechanism #1 enumeration is implemented and QEMU-verified. ACPI discovery, PCI ECAM, BAR resource management and driver binding are not implemented.
+Legacy PCI Configuration Mechanism #1 enumeration is implemented and
+QEMU-verified. ACPI discovery, PCI ECAM, BAR resource management and driver
+binding are not implemented.
 
-NOVA OS is not yet a usable general-purpose operating system. It has no page-table manager, virtual memory, kernel heap, DMA support, operational interrupt/timer subsystem, native device-driver framework, storage stack, scheduler, user space or desktop environment.
+NOVA OS is not yet a usable general-purpose operating system. It has no
+page-table manager, virtual memory, kernel heap, DMA support, operational
+interrupt/timer subsystem, native device-driver framework, storage stack,
+scheduler, user space or desktop environment.
 
-## Initial platform
+Capability labels used by this project: **implemented**, **unit-tested**,
+**build-verified**, **QEMU-verified**, **tested on physical hardware**, and
+**planned**. A planned feature is not a working feature.
 
-- CPU architecture: x86-64.
+## Target platform
+
+- CPU architecture: x86-64. This is the only current target.
 - Firmware: UEFI.
 - Bootloader: Limine.
 - Virtual test platform: QEMU with OVMF.
 - Kernel direction: modular monolithic.
 - Kernel implementation: Rust `no_std` where appropriate.
-- Architecture-specific low-level operations: x86-64 assembly, including assembly embedded through Rust where suitable.
+- Architecture-specific operations: x86-64 assembly, including assembly
+  embedded through Rust where suitable.
 - Initial display: Limine-provided framebuffer through `nova-graphics`.
 - Validation order: virtual machines first, physical hardware later.
 
-x86-64 is the only current target. Other CPU architectures are future ports, not current compatibility claims.
+Other CPU architectures, including ARM64, are future ports and not current
+compatibility claims. See
+[`documentation/development/ARM64-PORTABILITY-NOTES.md`](documentation/development/ARM64-PORTABILITY-NOTES.md).
 
-## Language policy
+The development host is not the target. Building on Windows, macOS, Linux or
+FreeBSD always compiles the kernel for `x86_64-unknown-none`. NOVA OS is not a
+Windows, macOS, Linux or FreeBSD application, and it is not a Linux
+distribution.
 
-Language is selected by the needs of each component. The current kernel language set is Rust plus x86-64 assembly. PowerShell is used for the Windows development and verification workflow.
+## Development hosts
 
-| Language | Intended role | Status |
+| Host | Entry point | Status |
 | --- | --- | --- |
-| Rust | Kernel, memory, hardware abstractions, drivers and system services | Current |
-| x86-64 assembly | CPU entry, exception entry, context switching and architecture-specific operations | Current, as needed |
-| PowerShell | Host build, test and repository scripts | Existing host tooling |
-| C | Optional interoperability or reuse of suitable existing low-level code | Conditional future use |
-| C++ | Optional components or vendor integrations with a demonstrated need | Conditional future use |
-| C# | Possible SDK and desktop development tools after the relevant runtime exists | Future |
-| GLSL | Shader source if a GPU graphics backend is implemented | Future |
-| Lua / WebAssembly | Possible sandboxed scripting or application runtime | Long-term |
-| Python | Optional host-side automation and research | Not a kernel dependency |
+| Windows 10 and 11 | `scripts/nova.ps1` and the original `.ps1` scripts | Primary host. |
+| macOS (Apple silicon and Intel) | `scripts/nova` | Shared tooling and CI host checks. |
+| Linux (Ubuntu, Debian, Fedora, Arch and others) | `scripts/nova` | Shared tooling and CI host checks. |
+| FreeBSD | `scripts/nova` | Tooling provided. Not yet confirmed on a native FreeBSD host. |
 
-C and C++ are not required to build the current kernel. No additional compiler or runtime should be introduced merely to increase the language count. The kernel must not depend on a managed runtime.
+FreeBSD is a separate operating system, not a Linux distribution. CI provides
+only an advisory FreeBSD check because GitHub has no native FreeBSD runner. Do
+not read that job as proof of a FreeBSD Rust build or QEMU boot.
 
-Configuration and data formats such as TOML, JSON and YAML are not programming languages.
-
-See `documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md` for the detailed policy.
-
-## Project documents
-
-- `PROJECT-STATUS.md`: current implementation snapshot.
-- `ROADMAP.md`: detailed subsystem milestones, dependencies and tests.
-- `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`: canonical architecture and long-term direction.
-- `documentation/boot/BOOT-PLAN.md`: boot workflow and boot milestones.
-- `documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`: language roles and toolchain policy.
-- `documentation/development/NOVA-OS-PROJECT-DECISIONS.md`: settled decisions and open questions.
-- `documentation/hardware/NOVA-OS-Hardware-and-Driver-Research.md`: hardware and driver feasibility research.
-- `third-party/INVENTORY.md`: third-party components and licensing notices.
-
-## Graphics direction
-
-The only implemented display path is the firmware-provided framebuffer. There is no native GPU driver or hardware acceleration. The long-term GPU architecture is vendor-neutral, with NVIDIA as the first research target and AMD and Intel considered through the same abstractions. The framebuffer remains the fallback display path.
-
-## Hardware compatibility
-
-No universal hardware compatibility claim is made. QEMU success does not establish physical-device support. Each device and configuration must be identified and tested independently.
+The shared tooling is Python 3 with the standard library only. No Python
+package is required. The implementation is in `scripts/core/`.
 
 ## Build and verification
 
-The development scripts run on Windows PowerShell:
+Every host runs the same commands. On Windows, use `scripts/nova.ps1` instead
+of `sh scripts/nova`.
 
-```powershell
-.\scripts\Check-Environment.ps1
-.\scripts\Check-Workspace.ps1
-.\scripts\Build-NOVA.ps1
-.\scripts\Test-NOVA.ps1
-```
+| Task | Command |
+| --- | --- |
+| Check the environment | `sh scripts/nova env` |
+| Check the workspace | `sh scripts/nova check` |
+| Check formatting | `sh scripts/nova format` |
+| Build the ISO | `sh scripts/nova build` |
+| Run the QEMU boot test | `sh scripts/nova boot-test` |
+| Run workspace tests | `sh scripts/nova test` |
+| Verify the repository | `sh scripts/nova verify` |
+| Open the graphical VM | `sh scripts/nova vm` |
+| Report installed tools | `sh scripts/nova report` |
+| Clean staging safely | `sh scripts/nova clean` |
 
-Other useful scripts include `Test.ps1`, `Format.ps1`, `Verify-Project.ps1` and `Report-Toolchains.ps1`. Consult each script's help or contents before changing its behaviour.
+A build writes `build/candidate/nova-os-uefi-candidate.iso` and a SHA-256 file.
+A failed build keeps the previous candidate, and the known-good ISO in
+`build/known-good/` is never written by a build. The QEMU test uses a temporary
+OVMF variable store and leaves the tracked firmware files unchanged.
 
-Use QEMU before physical hardware. Do not write experimental boot images, partition tables or filesystems to the host's primary Windows disk.
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for host prerequisites and the review
+workflow, and
+[`documentation/development/CROSS-PLATFORM-TOOLING.md`](documentation/development/CROSS-PLATFORM-TOOLING.md)
+for the tooling design.
+
+## Repository documents
+
+- [`PROJECT-STATUS.md`](PROJECT-STATUS.md): current implementation snapshot.
+- [`ROADMAP.md`](ROADMAP.md): subsystem milestones, dependencies and tests.
+- [`documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`](documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md):
+  canonical architecture and long-term direction.
+- [`documentation/boot/BOOT-PLAN.md`](documentation/boot/BOOT-PLAN.md): boot
+  workflow and boot milestones.
+- [`documentation/development/DEVELOPMENT-WORKFLOW.md`](documentation/development/DEVELOPMENT-WORKFLOW.md):
+  day-to-day commands.
+- [`documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md`](documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md):
+  enforced repository rules.
+- [`documentation/development/NOVA-OS-PROJECT-DECISIONS.md`](documentation/development/NOVA-OS-PROJECT-DECISIONS.md):
+  settled decisions and open questions.
+- [`third-party/INVENTORY.md`](third-party/INVENTORY.md): third-party
+  components and licensing notices.
+
+## Graphics direction
+
+The only implemented display path is the firmware-provided framebuffer. There
+is no native GPU driver or hardware acceleration. The long-term GPU
+architecture is vendor-neutral, with NVIDIA as the first research target and
+AMD and Intel considered through the same abstractions. The framebuffer remains
+the fallback display path.
+
+## Hardware compatibility
+
+No universal hardware compatibility claim is made. QEMU success does not
+establish physical-device support. Each device and configuration must be
+identified and tested independently. Do not write experimental boot images,
+partition tables or filesystems to the disk that hosts your development
+environment.
+
+## Project governance
+
+- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md): expected behaviour and reporting.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): how to prepare a host, build, test and
+  contribute.
+- [`SECURITY.md`](SECURITY.md): how to report a vulnerability privately.
+- [`TERMS_OF_SERVICE.md`](TERMS_OF_SERVICE.md): draft terms, not in force.
+- [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md): draft policy, not in force.
 
 ## Licensing
 
-NOVA-authored software is licensed under GPL-3.0-or-later, and NOVA-authored documentation under CC BY 4.0, subject to the notices in the repository. Third-party code, firmware, assets and other materials retain their own terms. Do not change licence files or legal notices without explicit approval.
+NOVA-authored software is licensed under GPL-3.0-or-later, and NOVA-authored
+documentation under CC BY 4.0, subject to the notices in the repository.
+Third-party code, firmware, assets and other materials retain their own terms.
+See [`LICENSES.md`](LICENSES.md) for the component map and
+[`third-party/INVENTORY.md`](third-party/INVENTORY.md) for third-party
+components. Do not change licence files or legal notices without explicit
+approval.
+
+## Security
+
+Do not report a security problem in a public issue. Follow
+[`SECURITY.md`](SECURITY.md). The kernel is experimental; use QEMU before
+physical hardware.
