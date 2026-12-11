@@ -1,0 +1,216 @@
+"""Portable helpers shared by the NOVA OS development commands.
+
+Standard library only. This module provides paths, host detection, tool
+discovery, subprocess execution and logging. It does not build, test or
+modify project files by itself.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+BUILD = ROOT / "build"
+CANDIDATE = BUILD / "candidate"
+ISO_ROOT = CANDIDATE / "iso-root"
+CANDIDATE_ISO = CANDIDATE / "nova-os-uefi-candidate.iso"
+PREVIOUS_ISO = CANDIDATE / "nova-os-uefi-previous.iso"
+BUILDING_ISO = CANDIDATE / "nova-os-uefi-building.iso"
+CHECKSUM_FILE = CANDIDATE / "nova-os-uefi-candidate.iso.sha256"
+LEGACY_ISO = BUILD / "nova-os-uefi.iso"
+KNOWN_GOOD_ISO = BUILD / "known-good" / "nova-os-uefi-working.iso"
+
+REPORTS = BUILD / "reports"
+HISTORY = REPORTS / "history"
+LATEST_BUILD_REPORT = REPORTS / "latest-build.txt"
+QEMU_REPORTS = REPORTS / "qemu"
+
+OVMF_DIR = ROOT / "tools" / "ovmf" / "x64"
+OVMF_CODE = OVMF_DIR / "code.fd"
+OVMF_VARS = OVMF_DIR / "vars.fd"
+LIMINE_BOOT = ROOT / "tools" / "limine" / "BOOTX64.EFI"
+LIMINE_CD = ROOT / "tools" / "limine" / "limine-uefi-cd.bin"
+LIMINE_CONF = ROOT / "boot" / "limine" / "limine.conf"
+
+KERNEL_TARGET = "x86_64-unknown-none"
+KERNEL_BINARY = ROOT / "target" / KERNEL_TARGET / "debug" / "nova-kernel"
+
+SYSTEM = platform.system()
+IS_WINDOWS = SYSTEM == "Windows"
+IS_MACOS = SYSTEM == "Darwin"
+IS_LINUX = SYSTEM == "Linux"
+IS_FREEBSD = SYSTEM.startswith("FreeBSD")
+
+
+class ToolError(Exception):
+    """A checked operation failed. The message is shown to the developer."""
+
+
+_LOG = []
+
+
+def emit(message=""):
+    print(message)
+    _LOG.append(str(message))
+
+
+def clear_log():
+    del _LOG[:]
+
+
+def log_text():
+    return "\n".join(_LOG) + "\n"
+
+
+def section(title):
+    emit("")
+    emit("== " + title + " ==")
+
+
+def info(message):
+    emit(message)
+
+
+def ok(message):
+    emit("[PASS] " + message)
+
+
+def warn(message):
+    emit("[WARN] " + message)
+
+
+def failed(message):
+    print("[FAIL] " + message, file=sys.stderr)
+
+
+def host_description():
+    """Return a short description of the host operating system."""
+    machine = platform.machine()
+
+    if IS_FREEBSD:
+        return "FreeBSD " + platform.release() + " (" + machine + ")"
+
+    if IS_LINUX:
+        try:
+            release = platform.freedesktop_os_release()
+        except (AttributeError, OSError):
+            release = {}
+        name = release.get("PRETTY_NAME", "Linux " + platform.release())
+        return name + " (" + machine + ")"
+
+    if IS_MACOS:
+        return "macOS " + platform.mac_ver()[0] + " (" + machine + ")"
+
+    if IS_WINDOWS:
+        return "Windows " + platform.release() + " (" + machine + ")"
+
+    return SYSTEM + " " + platform.release() + " (" + machine + ")"
+
+
+def run(args, cwd=ROOT, check=True, capture=False):
+    """Run a command without a shell and keep its exit status."""
+    arguments = [str(item) for item in args]
+    emit("> " + " ".join(arguments))
+
+    if capture:
+        completed = subprocess.run(
+            arguments,
+            cwd=str(cwd),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+        if completed.stdout:
+            emit(completed.stdout.rstrip("\n"))
+    else:
+        completed = subprocess.run(arguments, cwd=str(cwd))
+
+    if check and completed.returncode != 0:
+        raise ToolError(
+            "Command failed with exit code "
+            + str(completed.returncode)
+            + ": "
+            + " ".join(arguments)
+        )
+
+    return completed
+
+
+def find_tool(name, fallbacks=()):
+    """Find an executable on PATH, then in the given fallback paths."""
+    found = shutil.which(name)
+    if found:
+        return Path(found)
+
+    for fallback in fallbacks:
+        path = Path(fallback).expanduser()
+        if path.is_file():
+            return path
+
+    return None
+
+
+def xorriso_fallbacks():
+    if IS_WINDOWS:
+        return [SYS_MSYS_XORRISO]
+    if IS_MACOS:
+        return ["/opt/homebrew/bin/xorriso", "/usr/local/bin/xorriso"]
+    return ["/usr/bin/xorriso", "/usr/local/bin/xorriso"]
+
+
+def qemu_fallbacks():
+    if IS_WINDOWS:
+        return [
+            "C:/Program Files/qemu/qemu-system-x86_64.exe",
+            "C:/Program Files/qemu/qemu-system-x86_64w.exe",
+        ]
+    if IS_MACOS:
+        return [
+            "/opt/homebrew/bin/qemu-system-x86_64",
+            "/usr/local/bin/qemu-system-x86_64",
+            "/Applications/QEMU.app/Contents/MacOS/qemu-system-x86_64",
+        ]
+    if IS_FREEBSD:
+        return ["/usr/local/bin/qemu-system-x86_64", "/usr/local/bin/qemu-system-x86_64"]
+    return ["/usr/bin/qemu-system-x86_64", "/usr/local/bin/qemu-system-x86_64"]
+
+
+def find_xorriso():
+    return find_tool("xorriso", xorriso_fallbacks())
+
+
+def find_qemu():
+    return find_tool("qemu-system-x86_64", qemu_fallbacks())
+
+
+def require_file(path, label=None):
+    if not Path(path).is_file():
+        raise ToolError("Required file is missing: " + (label or str(path)))
+
+
+def write_text(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def relative_posix(path):
+    return Path(path).relative_to(ROOT).as_posix()
+
+
+SYS_MSYS_XORRISO = "C:/msys64/usr/bin/xorriso.exe"
