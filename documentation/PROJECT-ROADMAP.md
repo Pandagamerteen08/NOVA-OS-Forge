@@ -21,9 +21,9 @@ Current corrections:
   directly after first boot, because it was the smallest useful step. The
   master document records the real order.
 - Application names are working examples, not final names.
-- Paging milestones are now split. K3.1 paging foundations are complete.
-  K3.2 is read-only page-table walking and translation. K3.3 is page-table
-  ownership, allocation, mapping and unmapping. K3.4 is kernel virtual
-  address-space policy, protection boundaries and the heap.
+- Paging milestones are now split. K3.1 paging foundations are complete, and
+  K3.2 read-only page-table walking and translation is implemented. K3.3 is
+  page-table ownership, allocation, mapping and unmapping. K3.4 is kernel
+  virtual address-space policy, protection boundaries and the heap.
 
 Git history keeps the full earlier text.

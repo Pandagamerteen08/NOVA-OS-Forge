@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-11
-**Repository baseline:** `main` at `8e050e5`, plus the uncommitted K3.2-A page-table entry reader.
+**Repository baseline:** `main` at `2babb50`; the K3.2-C and K3.2-D changes are in the K3.2 commit on top of it.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -95,9 +95,9 @@ Exit criteria:
 
 Do not claim that exceptions or interrupts are fully operational merely because descriptor structures compile.
 
-## 3. Memory management (K1, K3.1 and K3.2-A complete; K3.2-B next)
+## 3. Memory management (K1, K3.1 and K3.2 complete; K3.3 next)
 
-**Status:** Partial. Physical frame allocation, the K3.1 paging foundations and the K3.2-A entry reader are implemented and unit-tested. The read-only page-table walker and translation are K3.2-B and are not implemented. NOVA does not yet own or change page tables.
+**Status:** Partial. Physical frame allocation and K3.1 are complete. K3.2 read-only page-table walking and translation is complete, committed and QEMU-verified. NOVA does not yet own or change page tables. K3.3 is next.
 
 Verified baseline:
 
@@ -172,44 +172,64 @@ At the K3.1 review, 242 workspace tests passed, including 55 paging tests (18
 capabilities, 25 entry, 8 flags and 4 levels). QEMU showed the paging report
 and the validation message. GitHub Actions run 48843107728 passed.
 
-### K3.2 read-only page-table walking and translation (K3.2-A implemented; K3.2-B next)
+### K3.2 read-only page-table walking and translation (complete and QEMU-verified)
 
-K3.2-A is implemented in the working tree. It validates non-leaf PML5E,
-PML4E, PDPTE and PDE entries and provides a host-testable reader for one entry
-in a 512-entry page-table page. It does not read a live table, walk the
-hierarchy or translate an address.
+K3.2-A is committed at `07af373`. It validates non-leaf PML5E, PML4E, PDPTE
+and PDE entries and provides a host-testable reader for one entry in a
+512-entry page-table page.
 
-K3.2-B is not implemented. It will read the page tables that are active on the
-processor and translate a virtual address to a physical address. It will not
-own, create, change or free a page table. Limine's tables stay in place.
+K3.2-B is committed at `d920f0a`. It adds the read-only walker in
+`crates/memory/src/paging/walker.rs`. The walker follows four-level and
+five-level paging from a validated root address, decodes 4 KiB, 2 MiB and
+1 GiB leaves, combines effective permissions, rejects NX when EFER.NXE is
+disabled and validates every entry with the K3.1 and K3.2-A rules. It reads
+only through `PageTableReader` and changes no table.
 
-1. Start from the live CR3 value and follow the active hierarchy. Support four
-   levels, and five levels only when the CPU reports and enables them.
-2. Decode each entry with the K3.1 leaf rules and the K3.2-A intermediate
-   rules. Reject a not-present entry, a reserved bit, a malformed large leaf,
-   an unsupported NX bit and a page size that does not belong to the level.
-3. Limit the walk to the architectural depth and report a cycle or an
-   unexpected table instead of looping.
-4. Translate a virtual address for 4 KiB, 2 MiB and 1 GiB mappings and return
-   the physical base, offset and effective permissions.
-5. Report a read-only mapping summary at boot, including the framebuffer range
-   and the HHDM range that the bootloader supplied.
-6. Test the walker on the host with synthetic tables, including invalid and
-   malformed cases. In QEMU, compare selected translations with the Limine
-   responses and the framebuffer.
+K3.2-C is implemented on top of `2babb50`:
 
-K3.2-A checks (met):
+- `kernel/src/arch/x86_64/paging/reader.rs` implements `PageTableReader` over
+  the Limine HHDM. Before each read it checks 4 KiB table alignment, the CPU
+  physical width, full-page containment in one `MEMMAP_BOOTLOADER_RECLAIMABLE`
+  region, HHDM addition overflow, canonical form and 8-byte entry alignment.
+  It reads one `u64` with `core::ptr::read_volatile` and creates no reference
+  to page-table memory.
+- `ActivePagingState::root_table_address` derives the physical root table from
+  CR3. It removes the low 12 PCID or PWT/PCD bits and validates the result
+  against the CPU-reported physical width. A null or out-of-range root is
+  rejected.
+- `kernel/src/arch/x86_64/paging/translate.rs` reuses the existing walker. It
+  reports the CR3 root physical address, the HHDM offset, the kernel entry
+  virtual and physical address, the HHDM CR3 root virtual and physical
+  address, the leaf level, the page size, effective permissions and the number
+  of levels walked over COM1.
+- The diagnostic runs after memory-map and HHDM validation and before frame
+  allocator initialization, while Limine still owns its bootloader-reclaimable
+  memory. A translation failure is reported and boot continues.
+- No page table, control register or TLB entry is changed.
 
-- Host tests cover valid PML5E, PML4E, PDPTE and PDE encodings, every rejection
-  path, and reader index and address errors.
-- No code reads a live page table or changes page-table memory.
+K3.2-D adds live verification:
 
-K3.2-B exit criteria (not met):
+- The diagnostic translates the virtual address of the Limine framebuffer and
+  reports its physical address, page size, leaf level and permissions.
+- `scripts/core/test_boot.py` now requires the live walk markers, so CI fails
+  if live translation regresses.
+- QEMU confirms the kernel entry translation, the HHDM root translation and
+  the framebuffer translation in the same boot. The framebuffer still renders
+  after the walk.
 
-- Host tests cover every level, every supported page size and every rejection path.
-- A QEMU boot reports a consistent translation for the kernel, framebuffer and HHDM.
+K3.2 checks (met):
+
+- Host tests cover every level, every supported page size and every rejection
+  path of the walker, plus CR3 decoding, the memory-map page rule and error
+  descriptions.
+- QEMU reports a consistent translation for the kernel entry point, the HHDM
+  root and the framebuffer. The HHDM self-translation result equals the CR3
+  root physical address.
 - The walk performs no write to CR0, CR3, CR4, EFER or any page-table memory.
 - The framebuffer keeps rendering after the walk.
+
+K3.2 is complete and read-only. Page-table ownership, mapping, unmapping and
+page-fault handling are K3.3.
 
 ### K3.3 page-table ownership, allocation, mapping and unmapping (future)
 

@@ -32,13 +32,15 @@ code zero, kernel code segment, instruction pointer and processor flags.
 Real NMI, double-fault and machine-check delivery is not verified. Interrupt
 controllers, external IRQ routing, timers and scheduling are still missing.
 
-K3.1 paging foundations are implemented, unit-tested and QEMU-verified. NOVA
-decodes x86-64 paging capabilities, validates page-table entries, flags and
-permissions, and reports the active paging state at boot. K3.2-A adds
-read-only validation for intermediate table entries and a host-testable entry
-reader. The report and reader are read-only: the kernel writes no control
-register and does not change Limine's page tables. NOVA does not yet read the
-active page tables, walk them, translate addresses, own a page-table manager,
+K3.1 paging foundations and K3.2 read-only page-table walking are implemented,
+unit-tested and QEMU-verified. NOVA decodes x86-64 paging capabilities,
+validates page-table entries, flags and permissions, and reports the active
+paging state at boot. The live diagnostic reads Limine's page tables through
+the HHDM, derives the root from CR3, translates the kernel entry point, the
+CR3 root address and the framebuffer, and reports the results. Every
+page-table page is checked against the memory map first. The walk is read-only: the kernel writes no
+control register, changes no page-table entry, flushes no TLB entry and does
+not change Limine's page tables. NOVA does not yet own a page-table manager,
 map pages or provide a kernel heap.
 
 Legacy PCI Configuration Mechanism #1 enumeration is implemented and
@@ -46,10 +48,9 @@ QEMU-verified. ACPI discovery, PCI ECAM, BAR resource management and driver
 binding are not implemented.
 
 NOVA OS is not yet a usable general-purpose operating system. It has no
-NOVA-owned page table, page-table walker, virtual-to-physical translation,
-mapping API, kernel heap, DMA support, operational interrupt/timer subsystem,
-native device-driver framework, storage stack, scheduler, user space or desktop
-environment.
+NOVA-owned page table, mapping API, kernel heap, DMA support, operational
+interrupt/timer subsystem, native device-driver framework, storage stack,
+scheduler, user space or desktop environment.
 
 Capability labels used by this project: **implemented**, **unit-tested**,
 **build-verified**, **QEMU-verified**, **tested on physical hardware**, and

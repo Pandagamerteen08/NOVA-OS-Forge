@@ -255,7 +255,7 @@ GitHub's language statistics.
 | L0 | Maintain a read-only toolchain inventory | Existing |
 | L1 | Complete K2 CPU and exception foundation using Rust and assembly | Complete and QEMU-verified |
 | L2 | Implement K1 physical memory and K3.1 paging foundations in Rust | Complete; K1 and K3.1 validated |
-| L2.1 | Implement K3.2 read-only page-table walking and translation in Rust | Next |
+| L2.1 | Implement K3.2 read-only page-table walking and translation in Rust | Implemented read-only; live diagnostic QEMU-verified |
 | L2.2 | Implement K3.3 page-table ownership, allocation, mapping and unmapping in Rust | Future |
 | L2.3 | Implement K3.4 kernel virtual address space, protection boundaries and heap in Rust | Future |
 | L3 | ACPI and PCI discovery in Rust, including AML table consumption | Planned |

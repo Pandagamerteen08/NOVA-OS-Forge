@@ -26,6 +26,14 @@ REQUIRED_MARKERS = [
     ),
     ("[MEMORY] Physical address width: ", "physical address width"),
     ("[MEMORY] Active paging validation passed.", "active paging validation"),
+    ("[MEMORY] Live page-table walking started.", "live page-table walk started"),
+    ("[MEMORY] Kernel entry physical address: ", "kernel entry translation"),
+    (
+        "[MEMORY] HHDM self-translation verified.",
+        "HHDM self-translation verified",
+    ),
+    ("[MEMORY] Framebuffer physical address: ", "framebuffer translation"),
+    ("[MEMORY] Live page-table walking complete.", "live page-table walk completed"),
     ("[MEMORY] Limine memory map discovered.", "memory map discovery"),
     ("[MEMORY] Memory map validation successful.", "memory map validation"),
     (

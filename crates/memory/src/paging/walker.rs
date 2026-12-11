@@ -120,6 +120,33 @@ pub enum PageTableWalkError<E> {
     PhysicalAddressOverflow,
 }
 
+impl<E> PageTableWalkError<E> {
+    /// Returns a short diagnostic suitable for serial output.
+    ///
+    /// The reader's own error type is not interpreted here. A caller that owns
+    /// the reader can describe `Read(PageTableReadError::Reader(_))` in more
+    /// detail.
+    pub const fn description(&self) -> &'static str {
+        match self {
+            Self::InvalidPagingState(_) => "the active paging state is invalid",
+            Self::InvalidRootAddress(_) => "the root table address is invalid",
+            Self::UnalignedRootAddress { .. } => "the root table address is not 4 KiB aligned",
+            Self::RootAddressWidthMismatch { .. } => {
+                "the root table address width does not match the CPU"
+            }
+            Self::InvalidVirtualAddress(_) => "the virtual address is not canonical",
+            Self::PageNotPresent { .. } => "a page-table entry is not present",
+            Self::InvalidEntry { .. } => "a page-table entry is invalid",
+            Self::NoExecuteDisabled { .. } => "an entry sets NX while EFER.NXE is disabled",
+            Self::Read(_) => "reading a page-table entry failed",
+            Self::PhysicalAddressOutOfRange => {
+                "the translated physical address exceeds the supported width"
+            }
+            Self::PhysicalAddressOverflow => "the page offset overflows the physical address",
+        }
+    }
+}
+
 /// Translates a virtual address using a caller-supplied page-table reader.
 ///
 /// `root` must be the physical base address of the active root page table,
@@ -850,5 +877,27 @@ mod tests {
     #[test]
     fn page_table_entry_count_remains_512() {
         assert_eq!(PAGE_TABLE_ENTRY_COUNT, 512);
+    }
+
+    #[test]
+    fn every_walk_error_has_a_description() {
+        let errors: [PageTableWalkError<()>; 7] = [
+            PageTableWalkError::PageNotPresent {
+                level: PageTableLevel::Pml4,
+                index: 0,
+            },
+            PageTableWalkError::UnalignedRootAddress { address: 0x1001 },
+            PageTableWalkError::NoExecuteDisabled {
+                level: PageTableLevel::Pt,
+            },
+            PageTableWalkError::Read(PageTableReadError::Reader(())),
+            PageTableWalkError::PhysicalAddressOutOfRange,
+            PageTableWalkError::PhysicalAddressOverflow,
+            PageTableWalkError::InvalidRootAddress(AddressError::AddressOutOfRange),
+        ];
+
+        for error in errors {
+            assert!(!error.description().is_empty());
+        }
     }
 }

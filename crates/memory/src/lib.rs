@@ -258,6 +258,30 @@ pub fn validate_entries(entries: &[MemoryMapEntry]) -> Result<MemoryMapSummary, 
     builder.finish()
 }
 
+/// Returns whether a page lies completely inside one memory-map region.
+///
+/// The region must be non-empty, the page address must be 4 KiB aligned, and
+/// the checked region end must reach at least the page end. A wrapping region
+/// or page range is rejected. This check does not inspect the region type; the
+/// caller must check `entry_type` separately.
+pub const fn region_contains_page(region_base: u64, region_length: u64, page_address: u64) -> bool {
+    if region_length == 0 || !page_address.is_multiple_of(PAGE_SIZE) {
+        return false;
+    }
+
+    let region_end = match region_base.checked_add(region_length) {
+        Some(end) => end,
+        None => return false,
+    };
+
+    let page_end = match page_address.checked_add(PAGE_SIZE) {
+        Some(end) => end,
+        None => return false,
+    };
+
+    region_base <= page_address && page_end <= region_end
+}
+
 /// Validates the Limine memory map response.
 ///
 /// # Safety

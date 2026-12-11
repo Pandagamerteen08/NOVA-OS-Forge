@@ -5,7 +5,41 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
-## Unreleased - K3.2-A page-table entry reader
+## Unreleased - K3.2 complete: live read-only page-table translation
+
+### Added in K3.2-C
+
+- HHDM-backed `PageTableReader` for the kernel. Each read checks 4 KiB table
+  alignment, the CPU physical width, full-page containment in one
+  `MEMMAP_BOOTLOADER_RECLAIMABLE` memory-map entry, HHDM overflow, canonical
+  form and 8-byte entry alignment before one volatile 64-bit read.
+- `ActivePagingState::root_table_address`: derives the physical root table
+  from CR3 by removing the low 12 PCID or PWT/PCD bits and validates the
+  address against the CPU-reported physical width.
+- Live boot diagnostic that reuses the K3.2-B walker and reports the kernel
+  entry point, HHDM CR3 root and framebuffer translations, leaf level, page
+  size, effective permissions and levels walked over COM1.
+- QEMU boot markers for the live walk, so CI fails if live translation
+  regresses. K3.2 is complete and remains read-only.
+- `region_contains_page` memory-map rule, plus error descriptions for the
+  walker, entries and CR3 decoding. 11 new host tests.
+
+### Earlier K3.2 work
+
+- K3.2-A entry reader is committed at `07af373`.
+- K3.2-B read-only walker is committed at `d920f0a`.
+
+### Validation results
+
+- `cargo fmt --all -- --check`: pass.
+- `cargo test --workspace`: 296 passed, 0 failed.
+- Host and freestanding Clippy with `-D warnings`: pass.
+- `python scripts/core/cli.py verify`: pass.
+- ISO build: pass, SHA-256 `ece2258c...`.
+- QEMU boot test: pass, including `HHDM self-translation verified.` and a
+  framebuffer translation to `0x80000000` through a 2 MiB page.
+
+## 2026-12-11 - K3.2-A page-table entry reader
 
 ### Added
 
@@ -22,7 +56,7 @@ date is not used as a cumulative release history.
 - Status documents record K3.2-A as implemented and K3.2-B as not implemented.
   K3.2 as a whole is not complete.
 
-### Validation results
+### K3.2-A validation results
 
 - `cargo fmt --all -- --check`: pass.
 - `cargo test --workspace`: 270 passed, 0 failed.
@@ -89,7 +123,6 @@ date is not used as a cumulative release history.
 
 ### Known limitations
 
-- No read-only page-table walker and no virtual-to-physical translation (K3.2).
 - No NOVA-owned page tables, allocation, mapping or unmapping (K3.3).
 - No kernel virtual address-space policy, protection boundaries or kernel heap
   (K3.4).

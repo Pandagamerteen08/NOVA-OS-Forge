@@ -417,3 +417,39 @@ fn every_error_has_a_description() {
         assert!(!error.description().is_empty());
     }
 }
+
+#[test]
+fn region_contains_a_complete_page() {
+    assert!(region_contains_page(0x1000, 0x2000, 0x1000));
+    assert!(region_contains_page(0x1000, 0x2000, 0x2000));
+    assert!(region_contains_page(0x0, 0x4000, 0x1000));
+}
+
+#[test]
+fn region_rejects_a_partial_or_outside_page() {
+    // A region smaller than one page cannot hold a page.
+    assert!(!region_contains_page(0x1000, 0x800, 0x1000));
+
+    // The page starts outside the region.
+    assert!(!region_contains_page(0x1000, 0x2000, 0x0));
+    assert!(!region_contains_page(0x1000, 0x2000, 0x3000));
+
+    // The page ends exactly at the region end, which is inside.
+    assert!(region_contains_page(0x1000, 0x2000, 0x2000));
+
+    // A page that starts inside a short region ends past the region.
+    assert!(!region_contains_page(0x0, 0x1800, 0x1000));
+}
+
+#[test]
+fn region_rejects_invalid_pages_and_wrapping_ranges() {
+    assert!(!region_contains_page(0x1000, 0x1000, 0x1001));
+    assert!(!region_contains_page(0x1000, 0, 0x1000));
+
+    assert!(!region_contains_page(
+        0xffff_ffff_ffff_f000,
+        0x2000,
+        0xffff_ffff_ffff_f000
+    ));
+    assert!(!region_contains_page(0, 0x2000, 0xffff_ffff_ffff_f000));
+}

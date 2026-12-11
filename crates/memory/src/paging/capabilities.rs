@@ -4,6 +4,8 @@
 //! control-register values, then calls these functions. This keeps every rule
 //! testable without executing privileged instructions.
 
+use crate::address::PhysicalAddress;
+
 use super::levels::PagingLevels;
 
 /// Smallest physical address width that NOVA accepts.
@@ -154,6 +156,48 @@ impl PagingStateError {
     }
 }
 
+/// Mask for the page-table address in CR3.
+///
+/// Bits 0-11 hold the PCID when PCIDE is enabled. When PCIDE is disabled,
+/// bits 3 and 4 are the PWT and PCD control bits. Both cases are handled by
+/// removing the low 12 bits instead of interpreting them as an address.
+pub const CR3_ADDRESS_MASK: u64 = !0x0fff;
+
+/// A CR3 value that does not describe a usable root page table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RootTableAddressError {
+    /// The CPU does not report a usable physical address width.
+    InvalidPhysicalAddressWidth,
+    /// The page-table address is zero.
+    NullRootAddress,
+    /// The page-table address does not fit the reported physical width.
+    RootOutsidePhysicalWidth {
+        /// The rejected page-table address.
+        address: u64,
+    },
+    /// The page-table address is not 4 KiB aligned.
+    UnalignedRootAddress {
+        /// The rejected page-table address.
+        address: u64,
+    },
+}
+
+impl RootTableAddressError {
+    /// Returns a short diagnostic suitable for serial output.
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::InvalidPhysicalAddressWidth => {
+                "the CPU reports an unusable physical address width"
+            }
+            Self::NullRootAddress => "the CR3 page-table address is zero",
+            Self::RootOutsidePhysicalWidth { .. } => {
+                "the CR3 page-table address exceeds the supported physical width"
+            }
+            Self::UnalignedRootAddress { .. } => "the CR3 page-table address is not 4 KiB aligned",
+        }
+    }
+}
+
 impl ActivePagingState {
     /// Decodes the active state from control-register values.
     pub const fn from_registers(cr0: u64, cr3: u64, cr4: u64, efer: u64) -> Self {
@@ -178,6 +222,40 @@ impl ActivePagingState {
         } else {
             PagingLevels::Four
         }
+    }
+
+    /// Derives the physical root table address from CR3.
+    ///
+    /// CR3 is not a physical address. The low 12 bits are the PCID or the
+    /// PWT/PCD control bits, so they are removed. The remaining value must fit
+    /// the CPU-reported physical width, must not be zero and must be 4 KiB
+    /// aligned. No control register is read or written here.
+    pub const fn root_table_address(
+        self,
+        capabilities: PagingCapabilities,
+    ) -> Result<PhysicalAddress, RootTableAddressError> {
+        if !capabilities.has_valid_physical_address_width() {
+            return Err(RootTableAddressError::InvalidPhysicalAddressWidth);
+        }
+
+        let address = self.cr3 & CR3_ADDRESS_MASK;
+
+        if address == 0 {
+            return Err(RootTableAddressError::NullRootAddress);
+        }
+
+        let physical = match PhysicalAddress::new(address, capabilities.physical_address_bits) {
+            Ok(physical) => physical,
+            Err(_) => {
+                return Err(RootTableAddressError::RootOutsidePhysicalWidth { address });
+            }
+        };
+
+        if !physical.is_aligned(4096) {
+            return Err(RootTableAddressError::UnalignedRootAddress { address });
+        }
+
+        Ok(physical)
     }
 
     /// Validates the active state against the processor capabilities.
@@ -504,6 +582,83 @@ mod tests {
             PagingStateError::FiveLevelUnsupported,
             PagingStateError::NoExecuteUnsupported,
             PagingStateError::PcidUnsupported,
+        ];
+
+        for error in errors {
+            assert!(!error.description().is_empty());
+        }
+    }
+
+    #[test]
+    fn cr3_root_drops_control_bits_when_pcide_is_disabled() {
+        // CR3 bits 3 and 4 are PWT and PCD when PCIDE is disabled.
+        let state =
+            ActivePagingState::from_registers(1 << 31, 0x10_2018, 1 << 5, (1 << 10) | (1 << 11));
+
+        let root = state
+            .root_table_address(capabilities())
+            .expect("the root address is valid");
+
+        assert_eq!(root.get(), 0x10_2000);
+        assert_eq!(root.address_bits(), 40);
+    }
+
+    #[test]
+    fn cr3_root_drops_the_pcid() {
+        let state = ActivePagingState::from_registers(
+            1 << 31,
+            0x20_0000 | 0x0abc,
+            (1 << 5) | (1 << 17),
+            (1 << 10) | (1 << 11),
+        );
+
+        let root = state
+            .root_table_address(capabilities())
+            .expect("the root address is valid");
+
+        assert_eq!(root.get(), 0x20_0000);
+    }
+
+    #[test]
+    fn cr3_root_rejects_a_null_address() {
+        let state = ActivePagingState::from_registers(1 << 31, 0x7, 1 << 5, 1 << 10);
+
+        assert_eq!(
+            state.root_table_address(capabilities()),
+            Err(RootTableAddressError::NullRootAddress)
+        );
+    }
+
+    #[test]
+    fn cr3_root_rejects_an_address_above_the_physical_width() {
+        let state = ActivePagingState::from_registers(1 << 31, 1 << 40, 1 << 5, 1 << 10);
+
+        assert_eq!(
+            state.root_table_address(capabilities()),
+            Err(RootTableAddressError::RootOutsidePhysicalWidth { address: 1 << 40 })
+        );
+    }
+
+    #[test]
+    fn cr3_root_requires_a_valid_physical_width() {
+        let capabilities = PagingCapabilities {
+            physical_address_bits: 0,
+            ..capabilities()
+        };
+
+        assert_eq!(
+            valid_state().root_table_address(capabilities),
+            Err(RootTableAddressError::InvalidPhysicalAddressWidth)
+        );
+    }
+
+    #[test]
+    fn every_root_table_error_has_a_description() {
+        let errors = [
+            RootTableAddressError::InvalidPhysicalAddressWidth,
+            RootTableAddressError::NullRootAddress,
+            RootTableAddressError::RootOutsidePhysicalWidth { address: 0 },
+            RootTableAddressError::UnalignedRootAddress { address: 1 },
         ];
 
         for error in errors {

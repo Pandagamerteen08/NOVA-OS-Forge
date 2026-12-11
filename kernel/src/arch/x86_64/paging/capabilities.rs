@@ -5,6 +5,18 @@ use core::arch::x86_64::{__cpuid, __cpuid_count};
 
 use nova_memory::paging::capabilities::{ActivePagingState, CpuidPagingLeaves, PagingCapabilities};
 
+/// A validated snapshot of the paging capabilities and the live state.
+///
+/// The snapshot lets later boot code reuse the CPUID result and the
+/// control-register values without a second privileged read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PagingSnapshot {
+    /// CPU-supported paging features.
+    pub capabilities: PagingCapabilities,
+    /// Live paging control-register state.
+    pub state: ActivePagingState,
+}
+
 /// Collects the CPUID values that describe paging capabilities.
 fn detect_capabilities() -> PagingCapabilities {
     let basic = __cpuid(0);
@@ -102,8 +114,9 @@ const fn supported(value: bool) -> &'static str {
 ///
 /// The report is read-only. It never changes CR0, CR3, CR4, EFER or any page
 /// table, so every bootloader-provided mapping stays exactly as Limine left
-/// it. Returns `false` when the active state is inconsistent with the CPU.
-pub fn report() -> bool {
+/// it. Returns the validated snapshot, or `None` when the active state is
+/// inconsistent with the CPU.
+pub fn report() -> Option<PagingSnapshot> {
     let capabilities = detect_capabilities();
 
     unsafe {
@@ -189,7 +202,10 @@ pub fn report() -> bool {
                 crate::serial::write_line("[MEMORY] Active paging validation passed.");
             }
 
-            true
+            Some(PagingSnapshot {
+                capabilities,
+                state,
+            })
         }
 
         Err(error) => {
@@ -198,7 +214,7 @@ pub fn report() -> bool {
                 crate::serial::write_line(error.description());
             }
 
-            false
+            None
         }
     }
 }

@@ -72,6 +72,38 @@ pub enum PageTableEntryError {
     UnsupportedPageTableLevel,
 }
 
+impl PageTableEntryError {
+    /// Returns a short diagnostic suitable for serial output.
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::InvalidPhysicalAddressWidth => {
+                "the CPU reports an unusable physical address width"
+            }
+            Self::PhysicalAddressOutOfRange => {
+                "the physical address exceeds the CPU-supported width"
+            }
+            Self::PhysicalAddressUnaligned => {
+                "the physical address is not aligned to the page size"
+            }
+            Self::UnsupportedPageSize => "the CPU does not support this page size",
+            Self::InvalidPageTableLevel => "the page size cannot be a leaf at this level",
+            Self::MissingPresentFlag => "the present bit is not set",
+            Self::UnsupportedNoExecute => "NX is set but the CPU does not support it",
+            Self::ReservedBitsSet => "reserved bits are set",
+            Self::InvalidHugePageEncoding => "the page-size bit is missing from a large-page leaf",
+            Self::PageSizeBitOnIntermediate => "the page-size bit is set on a table entry",
+            Self::ReservedPageSizeBit => "the page-size bit is reserved at this level",
+            Self::HugePageLeafWhereIntermediateExpected => {
+                "a huge-page leaf is where a table pointer is required"
+            }
+            Self::IntermediateEntryAtLeafLevel => "a table pointer is where a leaf is required",
+            Self::PageTableAddressUnaligned => "the table address is not 4 KiB aligned",
+            Self::PatNotApplicableToIntermediate => "PAT does not apply to a table entry",
+            Self::UnsupportedPageTableLevel => "five-level paging is unsupported",
+        }
+    }
+}
+
 /// A raw 64-bit x86-64 page-table entry.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(transparent)]
@@ -1279,5 +1311,31 @@ mod intermediate_tests {
             two_mib.validate_leaf(PageSize::Size2MiB, PageTableLevel::Pd, supported()),
             Ok(())
         );
+    }
+
+    #[test]
+    fn every_entry_error_has_a_description() {
+        let errors = [
+            PageTableEntryError::InvalidPhysicalAddressWidth,
+            PageTableEntryError::PhysicalAddressOutOfRange,
+            PageTableEntryError::PhysicalAddressUnaligned,
+            PageTableEntryError::UnsupportedPageSize,
+            PageTableEntryError::InvalidPageTableLevel,
+            PageTableEntryError::MissingPresentFlag,
+            PageTableEntryError::UnsupportedNoExecute,
+            PageTableEntryError::ReservedBitsSet,
+            PageTableEntryError::InvalidHugePageEncoding,
+            PageTableEntryError::PageSizeBitOnIntermediate,
+            PageTableEntryError::ReservedPageSizeBit,
+            PageTableEntryError::HugePageLeafWhereIntermediateExpected,
+            PageTableEntryError::IntermediateEntryAtLeafLevel,
+            PageTableEntryError::PageTableAddressUnaligned,
+            PageTableEntryError::PatNotApplicableToIntermediate,
+            PageTableEntryError::UnsupportedPageTableLevel,
+        ];
+
+        for error in errors {
+            assert!(!error.description().is_empty());
+        }
     }
 }

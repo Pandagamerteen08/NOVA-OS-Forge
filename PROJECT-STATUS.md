@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-11
-**Repository baseline:** `main` at `8e050e5`, plus the uncommitted K3.2-A page-table entry reader.
+**Repository baseline:** `main` at `2babb50`; the K3.2-C and K3.2-D changes are in the K3.2 commit on top of it.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -17,7 +17,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | CPUID, GDT/TSS/IDT and exception foundation (K2) | Implemented, unit-tested (decoding), QEMU-verified | CPUID reports the vendor, family, model, stepping and 18 feature bits. The kernel loads its own GDT, TSS and IDT and reads the live GDTR, IDTR, CS, DS, ES, SS, TR and TSS descriptor back before boot continues. A controlled test build executes `UD2` and reports a real invalid-opcode exception (vector 6, error code 0, CS 0x8, RIP and RFLAGS). IST selection is proven with three test gates that report a stack pointer inside the correct stack. Real NMI, double-fault and machine-check delivery is not verified. |
 | Physical memory allocator (K1) | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests at the K1 review; QEMU allocation and release markers pass. |
 | Virtual memory foundations (K3.1) | Implemented, unit-tested, QEMU-verified; no page-table manager | Architecture-independent address and page-size types, x86-64 capability decoding, entry rules and NX-aware permission validation live in `crates/memory/src/paging/` and had 55 paging tests at the K3.1 review. The kernel reads CR0, CR3, CR4 and EFER and reports the live state without writes. Limine's page tables are untouched. |
-| Page-table entry reader and walk (K3.2) | Partial: K3.2-A implemented; K3.2-B not implemented | K3.2-A validates non-leaf PML5E, PML4E, PDPTE and PDE entries and provides a host-testable 512-entry reader abstraction. No live page-table walker and no virtual-to-physical translation. Nothing reads the active page tables yet. |
+| Page-table reader, walk and live translation (K3.2) | Complete and QEMU-verified; read-only | K3.2-A validates PML5E, PML4E, PDPTE and PDE entries. K3.2-B adds the read-only walker for four- and five-level paging and 4 KiB, 2 MiB and 1 GiB leaves. K3.2-C reads Limine's live page tables through the checked HHDM reader. K3.2-D translates the kernel entry point, the HHDM root and the framebuffer in QEMU. No table, control register or TLB entry is changed. |
 | Page-table ownership, allocation and mapping API (K3.3) | Not implemented | No map or unmap operation, no owned page tables and no page-fault handler for a NOVA-owned mapping. Limine-provided page tables are still relied upon. |
 | Kernel virtual address space, protection and heap (K3.4) | Not implemented | No kernel virtual layout policy, no protection boundaries and no kernel heap. |
 | Kernel heap | Not implemented | No general kernel allocator. |
@@ -84,9 +84,8 @@ GitHub Actions evidence:
 
 K3.1 limitations that remain current:
 
-- NOVA does not walk the page tables and does not translate a virtual address
-  to a physical address. That is K3.2-B. K3.2-A only decodes entries supplied
-  by a reader.
+- K3.2 performs a read-only walk and translation. It does not own, change or
+  free a page table, and it does not translate the framebuffer range yet.
 - NOVA does not write CR0, CR3, CR4 or EFER.
 - NOVA creates, changes or frees no page table and keeps Limine's tables as
   they are.
@@ -95,9 +94,9 @@ K3.1 limitations that remain current:
 - No page-fault handler exists for a NOVA-owned mapping.
 - Physical hardware was not validated.
 
-## K3.2-A page-table entry reader
+## K3.2 read-only page-table walking and translation
 
-K3.2-A is implemented in the uncommitted working tree on top of `8e050e5`.
+K3.2-A is committed at `07af373` on top of `8e050e5`.
 
 - Intermediate-entry validation covers PML5E, PML4E, PDPTE and PDE encodings.
   It checks Present, physical width, 4 KiB alignment, reserved bits, NX
@@ -124,6 +123,59 @@ K3.2-A local validation on 2026-12-11:
 - No ISO build, QEMU boot, live page-table read or control-register write was
   performed for K3.2-A.
 
+## K3.2-B read-only walker
+
+K3.2-B is committed at `d920f0a` (`feat(memory): implement read-only x86-64 page-table walker`).
+
+- `nova_memory::paging::walker::translate` walks four or five levels from a
+  validated root address and decodes 4 KiB, 2 MiB and 1 GiB leaves.
+- It combines writable and user permissions across the path and rejects NX
+  when EFER.NXE is disabled.
+- It validates every entry with the K3.1 leaf rules and the K3.2-A intermediate
+  rules, and returns the physical address, page size, leaf level, permissions
+  and the number of levels walked.
+- It reads only through `PageTableReader` and changes no memory.
+
+## K3.2-C and K3.2-D live read-only translation
+
+K3.2-C is implemented on top of `2babb50`. K3.2-D adds the framebuffer
+translation and makes the live markers part of the QEMU boot test.
+
+- `kernel/src/arch/x86_64/paging/reader.rs` implements `PageTableReader` over
+  the Limine HHDM. Each read checks 4 KiB table alignment, the CPU physical
+  width, full-page containment in one `MEMMAP_BOOTLOADER_RECLAIMABLE` region,
+  HHDM overflow, canonical form and 8-byte entry alignment before one volatile
+  `u64` read.
+- `ActivePagingState::root_table_address` removes the low 12 CR3 PCID or
+  PWT/PCD bits and validates the root against the reported physical width.
+- `kernel/src/arch/x86_64/paging/translate.rs` reuses the K3.2-B walker. It
+  reports the CR3 root physical address, the HHDM offset, the kernel entry
+  virtual and physical address, the HHDM CR3 root virtual and physical
+  address, the leaf level, the page size, effective permissions and the number
+  of levels walked.
+- The diagnostic runs after memory-map and HHDM validation and before frame
+  allocator initialization. Boot continues after a failure.
+- No page table, control register or TLB entry is changed.
+
+K3.2-C local validation on 2026-12-11:
+
+- `cargo fmt --all -- --check`: pass.
+- `cargo test --workspace`: 296 passed, 0 failed (20 CPU, 106 graphics, 170
+  memory). 11 of the memory tests are new.
+- Host and freestanding Clippy with `-D warnings`: pass.
+- `python scripts/core/cli.py verify`: pass.
+- `git diff --check`: pass.
+- `python scripts/core/cli.py build`: pass. Candidate ISO 5,337,088 bytes.
+- `python scripts/core/cli.py boot-test`: pass in QEMU. CR3 root physical
+  `0x1fe07000`, HHDM offset `0xffff800000000000`. Kernel entry
+  `0xffffffff8000b190` translated to `0x19bdd190` (4 KiB PTE, 4 levels,
+  writable no, user no, executable yes). HHDM CR3 root
+  `0xffff80001fe07000` translated to `0x1fe07000` (2 MiB PDE, 3 levels) and
+  `HHDM self-translation verified.` The framebuffer translated to
+  `0x80000000` (2 MiB PDE, 3 levels, writable yes, user no, executable yes).
+  The framebuffer still rendered and the kernel reached its liveness marker.
+- The QEMU boot test now requires the live walk markers. K3.2 is complete.
+
 ## Build and verification workflow
 
 | Script | Purpose |
@@ -141,8 +193,7 @@ Preserve `build/` outputs between builds. Do not remove known-good images or fir
 
 ## Immediate engineering priorities
 
-1. Implement K3.2-B: a read-only page-table walker and virtual-to-physical translation that uses the K3.1 leaf rules and the K3.2-A entry reader.
-2. Implement K3.3: NOVA-owned page tables, allocation, map and unmap operations, explicit permissions and page-fault reporting.
+1. Implement K3.3: NOVA-owned page tables, allocation, map and unmap operations, explicit permissions and page-fault reporting.
 3. Add ACPI discovery and extend PCI discovery with ECAM and BAR validation.
 4. Establish a native driver/resource framework before attempting GPU initialization.
 5. Implement K3.4: kernel virtual address-space policy, protection boundaries and a kernel heap after mapping is stable.

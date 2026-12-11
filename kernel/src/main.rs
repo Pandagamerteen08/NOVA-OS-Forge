@@ -13,13 +13,13 @@ use core::panic::PanicInfo;
 
 use nova_boot_protocol::{
     BaseRevisionTag, BootloaderInfoRequest, FramebufferRequest, HhdmRequest, LIMINE_BASE_REVISION,
-    MemoryMapRequest, REQUESTS_END_MARKER, REQUESTS_START_MARKER,
+    MemoryMapRequest, MemoryMapResponse, REQUESTS_END_MARKER, REQUESTS_START_MARKER,
 };
 
 use nova_graphics::{CHARACTER_ADVANCE, Color, Display, GLYPH_HEIGHT, GraphicsError};
 use nova_kernel::{KERNEL_ARCHITECTURE, KERNEL_NAME, KERNEL_STAGE, KERNEL_VERSION};
 use nova_memory::{
-    PAGE_SIZE,
+    HhdmSummary, PAGE_SIZE,
     frame::{FrameAllocator, FrameRegion},
     inspect_limine_hhdm, inspect_limine_memory_map,
 };
@@ -180,7 +180,11 @@ pub(crate) fn write_hex_u64(value: u64) {
 ///
 /// HHDM validation is reported separately because the frame allocator
 /// manages physical addresses and does not directly dereference them.
-fn report_memory_discovery() {
+///
+/// Returns the validated memory-map response pointer and HHDM summary so the
+/// live translation diagnostic can reuse them, or `None` when a response is
+/// missing or invalid.
+fn report_memory_discovery() -> Option<(*mut MemoryMapResponse, HhdmSummary)> {
     let map_response =
         unsafe { core::ptr::read_volatile(core::ptr::addr_of!(MEMORY_MAP_REQUEST.response)) };
 
@@ -193,7 +197,7 @@ fn report_memory_discovery() {
                 serial::write_line(error.description());
             }
 
-            return;
+            return None;
         }
     };
 
@@ -219,18 +223,26 @@ fn report_memory_discovery() {
         unsafe { core::ptr::read_volatile(core::ptr::addr_of!(HHDM_REQUEST.response)) };
 
     match unsafe { inspect_limine_hhdm(hhdm_response, summary.highest_address) } {
-        Ok(hhdm) => unsafe {
-            serial::write_string("[MEMORY] HHDM base: ");
-            write_hex_u64(hhdm.offset);
-            serial::write_line("");
+        Ok(hhdm) => {
+            unsafe {
+                serial::write_string("[MEMORY] HHDM base: ");
+                write_hex_u64(hhdm.offset);
+                serial::write_line("");
 
-            serial::write_line("[MEMORY] Memory map validation successful.");
-        },
+                serial::write_line("[MEMORY] Memory map validation successful.");
+            }
 
-        Err(error) => unsafe {
-            serial::write_string("[MEMORY] HHDM validation failed: ");
-            serial::write_line(error.description());
-        },
+            Some((map_response, hhdm))
+        }
+
+        Err(error) => {
+            unsafe {
+                serial::write_string("[MEMORY] HHDM validation failed: ");
+                serial::write_line(error.description());
+            }
+
+            None
+        }
     }
 }
 
@@ -477,17 +489,22 @@ pub extern "C" fn _start() -> ! {
 
             halt();
         }
+    }
 
-        // Detect paging capabilities and validate the live paging state.
-        // This is read-only: the page tables that Limine installed stay in
-        // place, and no control register is written.
-        if !arch::x86_64::paging::capabilities::report() {
+    // Detect paging capabilities and validate the live paging state.
+    // This is read-only: the page tables that Limine installed stay in place,
+    // and no control register is written. The snapshot is reused later by the
+    // live translation diagnostic.
+    let Some(paging) = arch::x86_64::paging::capabilities::report() else {
+        unsafe {
             serial::write_line("[BOOT] Paging validation failed.");
             serial::write_line("[BOOT] Kernel initialization halted.");
-
-            halt();
         }
 
+        halt();
+    };
+
+    unsafe {
         // Prepare the NOVA GDT and TSS structures.
         arch::x86_64::gdt::initialize();
 
@@ -537,7 +554,26 @@ pub extern "C" fn _start() -> ! {
     }
 
     // Discover and validate the bootloader memory map and HHDM.
-    report_memory_discovery();
+    let discovery = report_memory_discovery();
+
+    // Translate live addresses before the frame allocator can reclaim
+    // bootloader memory. Limine keeps its page tables in
+    // bootloader-reclaimable memory, so the tables must still belong to the
+    // bootloader. This is a diagnostic: a failure is reported and boot goes
+    // on so unrelated initialization is not affected.
+    match discovery {
+        Some((memory_map, hhdm)) => {
+            let framebuffer_response = unsafe {
+                core::ptr::read_volatile(core::ptr::addr_of!(FRAMEBUFFER_REQUEST.response))
+            };
+
+            arch::x86_64::paging::translate::report(memory_map, hhdm, paging, framebuffer_response);
+        }
+
+        None => unsafe {
+            serial::write_line("[MEMORY] Live page-table translation skipped.");
+        },
+    }
 
     // Initialize the physical frame allocator.
     if !initialize_frame_allocator() {
