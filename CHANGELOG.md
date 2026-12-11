@@ -43,6 +43,10 @@ publish versioned releases yet, so entries are grouped by date.
 
 - The repository became public on 2026-12-11. Private vulnerability reporting,
   secret scanning and push protection are enabled.
+- Nine placeholder folders that repeated a sibling under a second name were
+  removed. The kept names are `filesystems`, `partitioning`, `window-manager`,
+  `nova-explorer`, `nova-taskbar`, `nova-task-monitor`, `code-generation`,
+  `debugger` and `packaging`.
 - `.vscode/tasks.json` chooses the POSIX or the PowerShell entry point by host.
 - `README.md` describes the host table, the command table and the governance
   documents, and opens with the repository description.
