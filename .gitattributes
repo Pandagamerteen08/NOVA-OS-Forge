@@ -88,8 +88,8 @@ makefile text eol=lf linguist-language=Makefile
 GNUmakefile text eol=lf linguist-language=Makefile
 *.mk text eol=lf linguist-language=Makefile
 *.mak text eol=lf linguist-language=Makefile
-*.ld text eol=lf linguist-language=Linker-Script linguist-detectable=true
-*.lds text eol=lf linguist-language=Linker-Script linguist-detectable=true
+*.ld text eol=lf linguist-language=Linker Script linguist-detectable=true
+*.lds text eol=lf linguist-language=Linker Script linguist-detectable=true
 
 # ------------------------------------- 7. Project data and configuration
 # TOML, JSON and YAML are data, not code. They are explicitly not counted.

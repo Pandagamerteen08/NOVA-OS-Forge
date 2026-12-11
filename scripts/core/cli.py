@@ -12,6 +12,7 @@ import check
 import clean
 import environment
 import format as format_command
+import languages
 import project
 import report_toolchains
 import test
@@ -26,6 +27,7 @@ COMMANDS = {
     "clean": (clean.main, "remove disposable build staging safely"),
     "env": (environment.main, "check host tools, payloads and source files"),
     "format": (format_command.main, "check or apply Rust formatting"),
+    "languages": (languages.main, "write or check the project language summary"),
     "report": (report_toolchains.main, "report installed host toolchains"),
     "test": (test.main, "run the host-side workspace tests"),
     "verify": (verify.main, "verify repository structure and references"),
@@ -48,6 +50,7 @@ Commands:
   clean       remove disposable build staging safely
   env         check host tools, payloads and source files
   format      check or apply Rust formatting (--fix)
+  languages   write or check the project language summary (--check)
   report      report installed host toolchains
   test        run the host-side workspace tests
   verify      verify repository structure and references

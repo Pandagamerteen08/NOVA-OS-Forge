@@ -22,6 +22,7 @@ this folder, so `../` means the repository root.
 | Detailed implementation roadmap | [ROADMAP](../ROADMAP.md) |
 | Current project status | [PROJECT-STATUS](../PROJECT-STATUS.md) |
 | Language and toolchain policy | [LANGUAGE-AND-TOOLCHAIN-PLAN](development/LANGUAGE-AND-TOOLCHAIN-PLAN.md) |
+| Generated language counts | [LANGUAGES](LANGUAGES.md) |
 | Boot process and boot milestones | [BOOT-PLAN](boot/BOOT-PLAN.md) |
 | Development workflow | [DEVELOPMENT-WORKFLOW](development/DEVELOPMENT-WORKFLOW.md) |
 | Testing strategy | [TESTING-STRATEGY](testing/TESTING-STRATEGY.md) |
