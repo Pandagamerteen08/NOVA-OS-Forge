@@ -1,8 +1,8 @@
 # NOVA OS Roadmap
 
 **Status:** Active development roadmap
-**Last reviewed:** 2026-12-10
-**Repository baseline:** `main` at `2ed95d334029399a99fe3444ca0e8d7537908a3e`
+**Last reviewed:** 2026-12-11
+**Repository baseline:** `main` at `5a33def`, updated by the physical-memory milestone review.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -25,7 +25,7 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 0     | Workspace, scripts, tracked boot inputs                       | Verified baseline         |
 | 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline         |
 | 2     | CPU foundations, memory management, exceptions and interrupts | In progress               |
-| 3     | ACPI, PCI, device resources and drivers                       | Planned                   |
+| 3     | ACPI, PCI, device resources and drivers                      | Partial: PCI enumeration  |
 | 4     | Storage, filesystems and core services                        | Planned                   |
 | 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only |
 | 6     | Desktop environment                                           | Planned                   |
@@ -55,9 +55,9 @@ Not yet established:
 
 ## 2. CPU foundations and exceptions (K2)
 
-**Status:** In progress locally; not verified on the GitHub baseline.
+**Status:** Implemented; descriptor activation is QEMU-verified. Controlled exception validation is outstanding.
 
-Local development has covered GDT, TSS, IDT and exception-entry structures. The local changes must be reviewed and compiled before any implementation status is upgraded. Descriptor-table activation and controlled exception tests are not confirmed complete.
+NOVA builds its own GDT, TSS and IDT, loads them during boot and reports the activation in the QEMU serial log. Exception entry stubs and diagnostics exist. A controlled CPU exception test has not been made to pass, so exception delivery, handler output and IST behavior are not verified.
 
 Required sequence:
 
@@ -81,29 +81,33 @@ Exit criteria:
 
 Do not claim that exceptions or interrupts are fully operational merely because descriptor structures compile.
 
-## 3. Memory management (K1 complete; allocator and paging planned)
+## 3. Memory management (K1 and frame allocator complete; paging planned)
 
-**Status:** Partial.
+**Status:** Partial. Physical frame allocation is implemented, unit-tested and QEMU-verified. Virtual memory is not implemented.
 
 Verified baseline:
 
 - Limine memory map and HHDM responses are requested and validated.
 - Memory regions and usable capacity are reported.
 - The HHDM is treated as a mapping supplied by Limine, not as proof that every physical address is mapped.
+- The physical frame allocator manages complete 4 KiB frames from usable regions only.
+- Allocation and release reject unaligned, unmanaged and double-freed addresses.
+- Overlapping usable regions and arithmetic overflow are rejected.
+- The kernel bitmap covers up to 64 GiB. A larger usable-memory map fails explicitly with `BitmapCapacityExceeded`; usable memory is never silently omitted.
+- Memory-crate tests cover the allocator, Limine response handling and capacity behavior. QEMU verifies allocation and release.
 
 Next work:
 
-1. Define physical frame ownership and reservation rules.
-2. Implement a physical frame allocator with overflow and double-free protection.
-3. Define page-table abstractions behind the x86-64 architecture boundary.
-4. Add explicit mapping and unmapping APIs.
-5. Establish safe MMIO mapping rules.
-6. Add a kernel heap only after physical and virtual memory foundations are stable.
-7. Add guard pages and mapping validation when the required page-table controls exist.
+1. Define page-table abstractions behind the x86-64 architecture boundary.
+2. Add explicit mapping and unmapping APIs.
+3. Establish safe MMIO mapping rules.
+4. Reserve kernel, bootloader and firmware-owned frames explicitly before general allocation.
+5. Add a kernel heap only after physical and virtual memory foundations are stable.
+6. Add guard pages and mapping validation when the required page-table controls exist.
 
 Exit criteria:
 
-- Allocator tests cover exhaustion, invalid frees, overlap and alignment.
+- Allocator tests cover exhaustion, invalid frees, overlap, alignment and capacity limits.
 - Page-table tests cover mapping, unmapping, permissions and conflicts.
 - QEMU tests demonstrate expected page-fault handling.
 - Existing framebuffer mapping remains valid across any mapping changes.
@@ -132,15 +136,29 @@ Keep IF disabled until all required interrupt gates and controller paths are ins
 
 ## 5. ACPI and PCI device discovery
 
-**Status:** Planned.
+**Status:** Partial. Legacy PCI enumeration is implemented and QEMU-verified; ACPI and PCI ECAM are planned.
 
-Sequence:
+Verified:
+
+- PCI Configuration Mechanism #1 reads configuration space through ports 0xCF8 and 0xCFC.
+- Buses 0 through 255, devices 0 through 31 and multifunction functions 0 through 7 are enumerated.
+- Vendor, device, revision, class, subclass and programming interface are reported.
+- QEMU reports 5 PCI devices in the boot test.
+
+Not implemented:
+
+- ACPI RSDP and table discovery.
+- PCI ECAM access.
+- BAR validation and resource assignment.
+- Driver binding and device initialization.
+
+Next work:
 
 1. Locate and validate ACPI RSDP and root tables.
 2. Parse the tables needed for platform and PCI discovery.
-3. Support PCI configuration access, including ECAM where available.
-4. Enumerate PCI functions and report vendor, device, class, revision and BARs.
-5. Validate resource ranges before mapping or touching devices.
+3. Add PCI ECAM where available.
+4. Validate BAR ranges and expose device resources.
+5. Bind devices through the driver framework.
 
 Exit criteria:
 

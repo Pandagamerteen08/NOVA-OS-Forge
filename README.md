@@ -4,13 +4,15 @@ NOVA OS is an independent operating-system research and development project. It 
 
 ## Project status
 
-The repository contains a first bootable x86-64 kernel baseline. It boots through Limine using UEFI, initializes COM1 serial output, requests and validates the Limine memory map and Higher Half Direct Map (HHDM), renders a boot screen through the firmware-provided framebuffer and halts.
+The repository contains a bootable x86-64 kernel baseline. It boots through Limine using UEFI, initializes COM1 serial output, requests and validates the Limine memory map and Higher Half Direct Map (HHDM), initializes a 4 KiB physical frame allocator, enumerates PCI devices, renders a boot screen through the firmware-provided framebuffer and halts.
 
-The memory-discovery milestone (K1) is implemented in the recorded baseline. Memory discovery is not a physical allocator, page-table manager or kernel heap.
+The memory-discovery milestone (K1) and the physical frame allocator are implemented, unit-tested and QEMU-verified. The allocator manages complete 4 KiB frames from usable memory regions. It supports up to 64 GiB with a 2 MiB static bitmap. If a machine reports more usable memory than the bitmap can track, initialization fails with an explicit error and the kernel halts; the allocator does not silently ignore memory. This is not a page-table manager, virtual memory system or kernel heap.
 
-The next kernel milestone is K2: NOVA-owned CPU descriptor and exception infrastructure. GDT, TSS, IDT and exception-entry work has been developed locally, but activation and QEMU exception validation must be confirmed before it is described as complete. Local uncommitted work is not part of the GitHub baseline.
+K2 CPU descriptor work is implemented in the current tree. NOVA loads its own GDT, TSS and IDT in QEMU and reports the activation in the serial log. Controlled exception tests are not yet verified, so exception handling must not be described as complete.
 
-NOVA OS is not yet a usable general-purpose operating system. It has no complete memory manager, operational interrupt/timer subsystem, native device-driver framework, storage stack, scheduler, user space or desktop environment.
+Legacy PCI Configuration Mechanism #1 enumeration is implemented and QEMU-verified. ACPI discovery, PCI ECAM, BAR resource management and driver binding are not implemented.
+
+NOVA OS is not yet a usable general-purpose operating system. It has no page-table manager, virtual memory, kernel heap, DMA support, operational interrupt/timer subsystem, native device-driver framework, storage stack, scheduler, user space or desktop environment.
 
 ## Initial platform
 

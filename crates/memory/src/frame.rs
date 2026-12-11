@@ -72,6 +72,11 @@ impl FrameAllocatorError {
 ///
 /// The caller supplies all metadata storage. The allocator never allocates
 /// memory dynamically and therefore does not depend on a kernel heap.
+///
+/// Bitmap capacity is an explicit limit. If the supplied bitmap cannot track
+/// every usable frame, initialization fails with
+/// [`FrameAllocatorError::BitmapCapacityExceeded`]. The allocator never
+/// silently omits usable memory.
 pub struct FrameAllocator<'a> {
     regions: &'a [FrameRegion],
     bitmap: &'a mut [u64],
@@ -86,7 +91,10 @@ impl<'a> FrameAllocator<'a> {
     /// Only complete, page-aligned frames inside usable regions are included.
     /// All other memory types remain outside the allocator.
     ///
-    /// `regions` and `bitmap` are caller-owned metadata buffers.
+    /// `regions` and `bitmap` are caller-owned metadata buffers. The bitmap
+    /// must be large enough for every usable frame. If it is too small, this
+    /// function returns [`FrameAllocatorError::BitmapCapacityExceeded`] and
+    /// does not create a partial allocator.
     pub fn initialize(
         entries: &[MemoryMapEntry],
         regions: &'a mut [FrameRegion],
@@ -557,6 +565,199 @@ mod tests {
         assert_eq!(
             FrameAllocator::initialize(&entries, &mut regions, &mut bitmap).err(),
             Some(FrameAllocatorError::NoUsableFrames)
+        );
+    }
+
+    #[test]
+    fn accepts_a_map_that_exactly_fills_the_bitmap() {
+        // One 64-bit word covers exactly 64 frames.
+        let entries = [entry(0, 64 * PAGE_SIZE, MEMMAP_USABLE)];
+
+        let mut regions = [FrameRegion::EMPTY; 1];
+        let mut bitmap = [0u64; 1];
+
+        let mut allocator = create_allocator(&entries, &mut regions, &mut bitmap);
+
+        assert_eq!(allocator.total_frames(), 64);
+        assert_eq!(allocator.allocate_frame(), Ok(0));
+        assert_eq!(allocator.available_frames(), 63);
+    }
+
+    #[test]
+    fn rejects_a_map_one_frame_over_bitmap_capacity() {
+        let entries = [entry(0, 65 * PAGE_SIZE, MEMMAP_USABLE)];
+
+        let mut regions = [FrameRegion::EMPTY; 1];
+        let mut bitmap = [0u64; 1];
+
+        assert_eq!(
+            FrameAllocator::initialize(&entries, &mut regions, &mut bitmap).err(),
+            Some(FrameAllocatorError::BitmapCapacityExceeded)
+        );
+    }
+
+    #[test]
+    fn supports_more_than_four_gibibytes_of_usable_memory() {
+        const FIVE_GIBIBYTES: u64 = 5 * 1024 * 1024 * 1024;
+        const FRAMES: usize = (FIVE_GIBIBYTES / PAGE_SIZE) as usize;
+        const WORDS: usize = (FRAMES + BITS_PER_WORD - 1) / BITS_PER_WORD;
+
+        let entries = [entry(0, FIVE_GIBIBYTES, MEMMAP_USABLE)];
+
+        let mut regions = [FrameRegion::EMPTY; 1];
+        let mut bitmap = [0u64; WORDS];
+
+        let mut allocator = create_allocator(&entries, &mut regions, &mut bitmap);
+
+        assert_eq!(allocator.total_frames(), FRAMES);
+        assert_eq!(allocator.allocate_frame(), Ok(0));
+        assert_eq!(allocator.allocate_frame(), Ok(PAGE_SIZE));
+        assert_eq!(allocator.free_frame(0), Ok(()));
+        assert_eq!(allocator.available_frames(), FRAMES - 1);
+    }
+
+    #[test]
+    fn initializes_from_a_valid_limine_response() {
+        let mut entries = [
+            entry(0x1000, 0x4000, MEMMAP_USABLE),
+            entry(0x5000, 0x1000, MEMMAP_RESERVED),
+        ];
+
+        let mut pointers = [entries.as_mut_ptr(), unsafe { entries.as_mut_ptr().add(1) }];
+
+        let mut response = MemoryMapResponse {
+            revision: 0,
+            entry_count: 2,
+            entries: pointers.as_mut_ptr(),
+        };
+
+        let mut regions = [FrameRegion::EMPTY; 2];
+        let mut bitmap = [0u64; 1];
+
+        let mut allocator =
+            unsafe { FrameAllocator::initialize_limine(&mut response, &mut regions, &mut bitmap) }
+                .expect("a valid Limine response");
+
+        assert_eq!(allocator.region_count(), 1);
+        assert_eq!(allocator.total_frames(), 4);
+
+        let frame = allocator.allocate_frame().expect("a frame is available");
+
+        assert_eq!(frame, 0x1000);
+        assert_eq!(allocator.allocated_frames(), 1);
+        assert_eq!(allocator.free_frame(frame), Ok(()));
+        assert_eq!(allocator.available_frames(), 4);
+    }
+
+    #[test]
+    fn rejects_a_null_limine_response() {
+        let mut regions = [FrameRegion::EMPTY; 1];
+        let mut bitmap = [0u64; 1];
+
+        let result = unsafe {
+            FrameAllocator::initialize_limine(core::ptr::null_mut(), &mut regions, &mut bitmap)
+        };
+
+        assert_eq!(
+            result.err(),
+            Some(FrameAllocatorError::MemoryMap(MemoryError::NullResponse))
+        );
+    }
+
+    #[test]
+    fn rejects_a_null_entry_array_in_a_limine_response() {
+        let mut response = MemoryMapResponse {
+            revision: 0,
+            entry_count: 1,
+            entries: core::ptr::null_mut(),
+        };
+
+        let mut regions = [FrameRegion::EMPTY; 1];
+        let mut bitmap = [0u64; 1];
+
+        let result =
+            unsafe { FrameAllocator::initialize_limine(&mut response, &mut regions, &mut bitmap) };
+
+        assert_eq!(
+            result.err(),
+            Some(FrameAllocatorError::MemoryMap(MemoryError::NullEntryArray))
+        );
+    }
+
+    #[test]
+    fn rejects_a_null_entry_pointer_in_a_limine_response() {
+        let mut pointers = [core::ptr::null_mut::<MemoryMapEntry>()];
+
+        let mut response = MemoryMapResponse {
+            revision: 0,
+            entry_count: 1,
+            entries: pointers.as_mut_ptr(),
+        };
+
+        let mut regions = [FrameRegion::EMPTY; 1];
+        let mut bitmap = [0u64; 1];
+
+        let result =
+            unsafe { FrameAllocator::initialize_limine(&mut response, &mut regions, &mut bitmap) };
+
+        assert_eq!(
+            result.err(),
+            Some(FrameAllocatorError::MemoryMap(MemoryError::NullEntry {
+                index: 0,
+            }))
+        );
+    }
+
+    #[test]
+    fn rejects_an_invalid_entry_in_a_limine_response() {
+        let mut entries = [entry(0x1000, 0x1000, 99)];
+        let mut pointers = [entries.as_mut_ptr()];
+
+        let mut response = MemoryMapResponse {
+            revision: 0,
+            entry_count: 1,
+            entries: pointers.as_mut_ptr(),
+        };
+
+        let mut regions = [FrameRegion::EMPTY; 1];
+        let mut bitmap = [0u64; 1];
+
+        let result =
+            unsafe { FrameAllocator::initialize_limine(&mut response, &mut regions, &mut bitmap) };
+
+        assert_eq!(
+            result.err(),
+            Some(FrameAllocatorError::MemoryMap(
+                MemoryError::UnknownEntryType {
+                    index: 0,
+                    entry_type: 99,
+                }
+            ))
+        );
+    }
+
+    #[test]
+    fn rejects_a_zero_length_entry_in_a_limine_response() {
+        let mut entries = [entry(0x1000, 0, MEMMAP_USABLE)];
+        let mut pointers = [entries.as_mut_ptr()];
+
+        let mut response = MemoryMapResponse {
+            revision: 0,
+            entry_count: 1,
+            entries: pointers.as_mut_ptr(),
+        };
+
+        let mut regions = [FrameRegion::EMPTY; 1];
+        let mut bitmap = [0u64; 1];
+
+        let result =
+            unsafe { FrameAllocator::initialize_limine(&mut response, &mut regions, &mut bitmap) };
+
+        assert_eq!(
+            result.err(),
+            Some(FrameAllocatorError::MemoryMap(
+                MemoryError::ZeroLengthEntry { index: 0 }
+            ))
         );
     }
 }

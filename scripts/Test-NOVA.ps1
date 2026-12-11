@@ -248,6 +248,10 @@ $RequiredMarkers = @(
     @{ Text = 'Kernel entry point reached.'; Description = 'kernel entry point' },
     @{ Text = '[MEMORY] Limine memory map discovered.'; Description = 'memory map discovery' },
     @{ Text = '[MEMORY] Memory map validation successful.'; Description = 'memory map validation' },
+    @{ Text = '[MEMORY] Physical frame allocator initialized.'; Description = 'physical frame allocator initialization' },
+    @{ Text = '[MEMORY] Test frame allocated at:'; Description = 'physical frame allocation' },
+    @{ Text = '[MEMORY] Test frame released successfully.'; Description = 'physical frame release' },
+    @{ Text = '[MEMORY] Frame allocation verification passed.'; Description = 'frame allocation verification' },
     @{ Text = '[PCI] PCI configuration access initialized.'; Description = 'PCI configuration access' },
     @{ Text = '[PCI] Enumeration complete.'; Description = 'PCI enumeration completed' },
     @{ Text = 'NOVA kernel is alive.'; Description = 'kernel liveness' }

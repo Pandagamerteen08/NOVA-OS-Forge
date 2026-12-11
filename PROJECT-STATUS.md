@@ -1,8 +1,8 @@
 # NOVA OS Project Status
 
-**Status date:** 2026-12-10
-**Repository baseline reviewed:** `main` at `2ed95d334029399a99fe3444ca0e8d7537908a3e`
-**Important:** This status describes the GitHub baseline plus the separately identified local K2 work. Local, uncommitted work is not represented as merged or verified.
+**Status date:** 2026-12-11
+**Repository baseline:** `main` at `5a33def`, updated by the physical-memory milestone review.
+**Important:** The claims below are based on the source, unit tests, ISO build and QEMU run recorded for this review.
 
 ## Current project state
 
@@ -14,12 +14,12 @@ NOVA OS is an independent operating-system research and development project. It 
 | Serial diagnostics | Verified baseline | Kernel initializes COM1 and emits boot diagnostics. |
 | Framebuffer boot display | Verified baseline | Kernel renders through the Limine-provided framebuffer and `nova-graphics`. |
 | Memory discovery (K1) | Verified baseline | Limine memory-map and HHDM responses are validated and reported. This is discovery, not memory management. |
-| GDT/TSS/IDT and exception foundation (K2) | In progress locally; not verified on `main` | GDT, TSS, IDT and exception-entry work has been developed in the local working tree. Activation, exception tests, full validation and merge are not confirmed here. |
-| Physical memory allocator | Not implemented | No frame allocator. |
+| GDT/TSS/IDT and exception foundation (K2) | Implemented; activation QEMU-verified; controlled exception test outstanding | NOVA loads its own GDT, TSS and IDT and reports the activation in the QEMU serial log. Exception delivery, handler output and IST behavior are not verified by a controlled exception test. |
+| Physical memory allocator | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests; QEMU allocation and release markers pass. |
 | Virtual memory and page-table manager | Not implemented | Limine-provided mappings are still relied upon. |
 | Kernel heap | Not implemented | No general kernel allocator. |
 | IRQ controllers and timer | Not implemented | No operational interrupt-controller or timer subsystem. |
-| PCI/ACPI discovery | Not implemented | No native device inventory yet. |
+| PCI/ACPI discovery | Partial: PCI implemented and QEMU-verified; ACPI not implemented | Legacy PCI Configuration Mechanism #1 enumeration reports 5 devices in QEMU. No ECAM, BAR management or ACPI table discovery. |
 | Driver framework | Scaffold | Workspace crates exist, but this is not a functioning driver model. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
 | Storage/filesystems | Scaffold / planned | No working native storage stack or filesystem. |
@@ -35,16 +35,14 @@ A workspace member or directory is not evidence that a subsystem is implemented.
 
 ## Current verified baseline
 
-The repository's recorded baseline reports:
+The physical-memory milestone review recorded:
 
-- Rust formatting and host/freestanding checks passed.
-- Host and freestanding Clippy checks passed at the recorded baseline.
-- 137 unit tests passed: 106 graphics and 31 memory.
+- Rust formatting and the freestanding kernel check passed.
+- 159 unit tests passed: 106 graphics and 53 memory.
 - The UEFI ISO build passed.
-- The QEMU/OVMF boot test passed.
+- The QEMU/OVMF boot test passed, including memory-map validation, frame allocator initialization, allocation, release, verification and PCI discovery.
+- The controlled CPU exception test was not run.
 - Physical hardware was not tested by NOVA.
-
-These are historical results recorded in the repository. They must not be presented as fresh verification of later local K2 changes. Run the current verification scripts again after K2 is complete.
 
 ## Build and verification workflow
 
@@ -63,12 +61,11 @@ Preserve `build/` outputs between builds. Do not remove known-good images or fir
 
 ## Immediate engineering priorities
 
-1. Finish K2 CPU descriptor and exception infrastructure in the local working tree.
-2. Validate the GDT/TSS/IDT transition and exception handling in QEMU.
-3. Update the status and roadmap only after the actual test results are known.
-4. Implement physical memory management and page-table ownership.
-5. Add ACPI and PCI discovery.
-6. Establish a native driver/resource framework before attempting GPU initialization.
+1. Complete controlled CPU exception tests and verify handler diagnostics and IST behavior.
+2. Implement page-table ownership and virtual memory.
+3. Add ACPI discovery and extend PCI discovery with ECAM and BAR validation.
+4. Establish a native driver/resource framework before attempting GPU initialization.
+5. Add a kernel heap only after paging is stable.
 
 ## Language policy summary
 

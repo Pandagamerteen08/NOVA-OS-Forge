@@ -79,9 +79,14 @@ const MAX_FRAME_REGIONS: usize = 64;
 
 /// Maximum number of 64-bit bitmap words.
 ///
-/// Each bit represents one 4 KiB physical frame.
-/// 16,384 words provide tracking for 1,048,576 frames, or 4 GiB.
-const MAX_FRAME_BITMAP_WORDS: usize = 16_384;
+/// Each bit represents one 4 KiB physical frame. 262,144 words provide
+/// tracking for 16,777,216 frames, or 64 GiB, and use 2 MiB of static BSS.
+///
+/// This is an explicit capacity limit. If a machine reports more usable
+/// memory than the bitmap can track, initialization fails with
+/// `BitmapCapacityExceeded` and the kernel halts. The allocator never
+/// silently ignores usable memory.
+const MAX_FRAME_BITMAP_WORDS: usize = 262_144;
 
 /// Static storage for physical memory region metadata.
 static mut FRAME_REGIONS: [FrameRegion; MAX_FRAME_REGIONS] =
