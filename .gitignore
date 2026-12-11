@@ -32,7 +32,7 @@ __pycache__/
 # Operating system metadata
 Thumbs.db
 Thumbs.db:encryptable
-.ehthumbs.db
+ehthumbs.db
 .DS_Store
 .AppleDouble
 .LSOverride
