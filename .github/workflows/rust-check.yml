@@ -1,4 +1,4 @@
-name: NOVA OS Rust Workspace Check
+name: NOVA OS Validation
 
 on:
   push:
@@ -11,8 +11,24 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    runs-on: windows-latest
+  # ----------------------------------------------------------------
+  # Host validation on every developer-host operating system that has
+  # a native GitHub runner. The freestanding target is checked on each
+  # host: the host operating system is not the target architecture.
+  # ----------------------------------------------------------------
+  host-checks:
+    name: Host checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python: python
+          - os: ubuntu-latest
+            python: python3
+          - os: macos-latest
+            python: python3
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -23,9 +39,29 @@ jobs:
           components: rustfmt, clippy
           targets: x86_64-unknown-none
 
+      # The macOS runner image ships a Homebrew Rust ahead of the rustup
+      # shims, so the rustup toolchain goes first on PATH. A Clippy that
+      # resolves to the Homebrew toolchain fails with exit code 101 and
+      # no lint output.
+      - name: Put the rustup toolchain first on PATH
+        if: runner.os != 'Windows'
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Ensure Clippy and rustfmt components
+        run: rustup component add clippy rustfmt
+
+      - name: Show Clippy version
+        run: cargo clippy --version
+
+      - name: Check shared tooling syntax
+        run: ${{ matrix.python }} -m compileall -q scripts/core
+
+      - name: Show shared tooling help
+        run: ${{ matrix.python }} scripts/core/cli.py --help
+
       # The kernel is no_std and freestanding, so the host check
       # excludes nova-kernel. The freestanding check covers it.
-      - name: Check Windows host workspace
+      - name: Check host workspace
         run: cargo check --workspace --exclude nova-kernel
 
       - name: Check freestanding x86-64 workspace
@@ -34,25 +70,30 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      # Tests and structure verification run before Clippy so their
+      # result is reported even when a lint fails the job.
+      - name: Run workspace tests
+        run: cargo test --workspace --exclude nova-kernel
+
+      - name: Verify project structure
+        run: ${{ matrix.python }} scripts/core/cli.py verify
+
       # Clippy is separate from the build check so a lint failure is
       # visible and cannot be mistaken for a compile failure.
-      - name: Run Clippy on Windows host workspace
+      - name: Run Clippy on host workspace
         run: cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings
 
       - name: Run Clippy on freestanding target
         run: cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
 
-      - name: Run workspace tests
-        run: cargo test --workspace --exclude nova-kernel
-
-      - name: Verify project structure
-        shell: pwsh
-        run: ./scripts/Verify-Project.ps1
-
-  # The boot path needs xorriso and QEMU, which the runner image does not
-  # ship. This job installs both, builds the ISO and boots it with OVMF.
-  # It is a separate job so a boot regression is distinct from a lint one.
-  boot:
+  # ----------------------------------------------------------------
+  # QEMU boot validation. xorriso and QEMU are not part of the runner
+  # image, so this job installs both, builds the ISO and boots it with
+  # OVMF. It is separate so a boot regression is distinct from a lint
+  # failure.
+  # ----------------------------------------------------------------
+  boot-windows:
+    name: QEMU boot validation (Windows)
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -79,7 +120,6 @@ jobs:
         run: |
           $MsysBin = Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'usr\bin'
           $Xorriso = Join-Path $MsysBin 'xorriso.exe'
-
           if (-not (Test-Path -LiteralPath $Xorriso -PathType Leaf)) {
               throw "xorriso.exe was not found at $Xorriso"
           }
@@ -99,3 +139,54 @@ jobs:
       - name: Boot NOVA in QEMU
         shell: pwsh
         run: ./scripts/Test-NOVA.ps1
+
+  # ----------------------------------------------------------------
+  # Linux boot validation. It uses the OVMF payloads that the repository
+  # tracks, so the firmware matches the one the Windows job uses.
+  # ----------------------------------------------------------------
+  boot-linux:
+    name: QEMU boot validation (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install xorriso and QEMU
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xorriso qemu-system-x86
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-none
+
+      - name: Build NOVA ISO
+        run: python3 scripts/core/cli.py build
+
+      - name: Boot NOVA in QEMU
+        run: python3 scripts/core/cli.py boot-test
+
+  # ----------------------------------------------------------------
+  # FreeBSD has no native GitHub runner. This job runs the repository
+  # verification and the Python tooling checks inside a FreeBSD VM. It
+  # is advisory: it does not prove a Rust build or a QEMU boot on
+  # FreeBSD. A native FreeBSD host must confirm those separately.
+  # ----------------------------------------------------------------
+  freebsd-advisory:
+    name: FreeBSD tooling check (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Run tooling checks inside FreeBSD
+        uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          prepare: pkg install -y python3
+          run: |
+            python3 -m compileall -q scripts/core
+            python3 scripts/core/cli.py --help
+            python3 scripts/core/cli.py verify

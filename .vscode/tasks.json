@@ -4,68 +4,108 @@
         {
             "label": "NOVA: Check Environment",
             "type": "shell",
-            "command": "powershell.exe",
+            "command": "sh",
             "args": [
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "${workspaceFolder}/scripts/Check-Environment.ps1"
+                "${workspaceFolder}/scripts/nova",
+                "env"
             ],
+            "windows": {
+                "command": "powershell.exe",
+                "args": [
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "env"
+                ]
+            },
             "problemMatcher": []
         },
         {
             "label": "NOVA: Check Workspace",
             "type": "shell",
-            "command": "powershell.exe",
+            "command": "sh",
             "args": [
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "${workspaceFolder}/scripts/Check-Workspace.ps1"
+                "${workspaceFolder}/scripts/nova",
+                "check"
             ],
+            "windows": {
+                "command": "powershell.exe",
+                "args": [
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "check"
+                ]
+            },
             "group": "build",
             "problemMatcher": ["$rustc"]
         },
         {
             "label": "NOVA: Test Workspace",
             "type": "shell",
-            "command": "powershell.exe",
+            "command": "sh",
             "args": [
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "${workspaceFolder}/scripts/Test.ps1"
+                "${workspaceFolder}/scripts/nova",
+                "test"
             ],
+            "windows": {
+                "command": "powershell.exe",
+                "args": [
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "test"
+                ]
+            },
             "group": "test",
             "problemMatcher": ["$rustc"]
         },
         {
             "label": "NOVA: Format Check",
             "type": "shell",
-            "command": "powershell.exe",
+            "command": "sh",
             "args": [
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "${workspaceFolder}/scripts/Format.ps1"
+                "${workspaceFolder}/scripts/nova",
+                "format"
             ],
+            "windows": {
+                "command": "powershell.exe",
+                "args": [
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "format"
+                ]
+            },
             "problemMatcher": []
         },
         {
             "label": "NOVA: Build ISO Candidate",
             "type": "shell",
-            "command": "powershell.exe",
+            "command": "sh",
             "args": [
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "${workspaceFolder}/scripts/Build-NOVA.ps1"
+                "${workspaceFolder}/scripts/nova",
+                "build"
             ],
+            "windows": {
+                "command": "powershell.exe",
+                "args": [
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "build"
+                ]
+            },
             "group": {
                 "kind": "build",
                 "isDefault": true
@@ -75,40 +115,106 @@
         {
             "label": "NOVA: QEMU Boot Test",
             "type": "shell",
-            "command": "powershell.exe",
+            "command": "sh",
             "args": [
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "${workspaceFolder}/scripts/Test-NOVA.ps1"
+                "${workspaceFolder}/scripts/nova",
+                "boot-test"
             ],
+            "windows": {
+                "command": "powershell.exe",
+                "args": [
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "boot-test"
+                ]
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "NOVA: Run Graphical VM",
+            "type": "shell",
+            "command": "sh",
+            "args": [
+                "${workspaceFolder}/scripts/nova",
+                "vm"
+            ],
+            "windows": {
+                "command": "powershell.exe",
+                "args": [
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "vm"
+                ]
+            },
             "problemMatcher": []
         },
         {
             "label": "NOVA: Verify Project Structure",
             "type": "shell",
-            "command": "powershell.exe",
+            "command": "sh",
             "args": [
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "${workspaceFolder}/scripts/Verify-Project.ps1"
+                "${workspaceFolder}/scripts/nova",
+                "verify"
             ],
+            "windows": {
+                "command": "powershell.exe",
+                "args": [
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "verify"
+                ]
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "NOVA: Report Toolchains",
+            "type": "shell",
+            "command": "sh",
+            "args": [
+                "${workspaceFolder}/scripts/nova",
+                "report"
+            ],
+            "windows": {
+                "command": "powershell.exe",
+                "args": [
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "report"
+                ]
+            },
             "problemMatcher": []
         },
         {
             "label": "NOVA: Clean Build Output",
             "type": "shell",
-            "command": "powershell.exe",
+            "command": "sh",
             "args": [
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "${workspaceFolder}/scripts/Clean.ps1"
+                "${workspaceFolder}/scripts/nova",
+                "clean"
             ],
+            "windows": {
+                "command": "powershell.exe",
+                "args": [
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "clean"
+                ]
+            },
             "problemMatcher": []
         }
     ]

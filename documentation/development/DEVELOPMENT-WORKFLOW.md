@@ -2,22 +2,54 @@
 
 ## Host environment
 
-The initial development host is Windows 11 with Visual Studio Code. The Rust
-stable toolchain must include `rustfmt`, `clippy`, and the
-`x86_64-unknown-none` target. Install Git and QEMU for Windows. NASM, LLVM,
-CMake, Python, .NET, MSYS2, and xorriso are optional until a subsystem or build
-step requires them. See [`../../tools/README.md`](../../tools/README.md) for
-the expected local tool layout and firmware sources.
+NOVA OS development is supported on Windows, macOS, Linux and FreeBSD. The
+shared tooling is Python 3 with the standard library only. Every host builds
+the kernel for `x86_64-unknown-none`.
+
+Required on every host:
+
+- Python 3.
+- `rustup` with the stable toolchain. [`rust-toolchain.toml`](../../rust-toolchain.toml)
+  adds `rustfmt`, `clippy` and the x86-64 bare-metal target.
+- `xorriso`.
+- QEMU with `qemu-system-x86_64`.
+
+See [`../../CONTRIBUTING.md`](../../CONTRIBUTING.md) for per-host install
+examples and [`../../tools/README.md`](../../tools/README.md) for the expected
+local tool layout and firmware sources.
+
+## Commands
+
+Use `sh scripts/nova <command>` on macOS, Linux and FreeBSD. On Windows use
+`scripts/nova.ps1 <command>`. The commands are:
+
+```text
+env         check host tools, payloads and source files
+check       check the host and freestanding workspaces
+test        run the host-side workspace tests
+format      check formatting; --fix applies it
+build       build the kernel and a validated ISO candidate
+boot-test   boot the ISO in QEMU and check the serial markers
+vm          open the graphical virtual machine
+verify      check repository structure and references
+report      report installed host toolchains
+clean       remove disposable staging; --preview shows the plan
+```
+
+The ten original PowerShell scripts in `scripts/` still work on Windows. The
+shared implementation is in `scripts/core/`.
 
 ## Suggested workflow
 
-1. Make a focused change.
-2. Check formatting with `cargo fmt --all -- --check`.
-3. Check the workspace for the Windows host and `x86_64-unknown-none` target.
-4. Run tests that cover the change once tests exist.
-5. Inspect generated artifacts before committing.
-6. Record architectural changes in documentation.
-7. Test boot changes in QEMU before physical hardware.
+1. Check the environment: `sh scripts/nova env`.
+2. Make a focused change.
+3. Check formatting: `sh scripts/nova format`.
+4. Check both workspaces: `sh scripts/nova check`.
+5. Run the tests: `sh scripts/nova test`.
+6. Build and boot: `sh scripts/nova build`, then `sh scripts/nova boot-test`.
+7. Inspect generated artifacts before committing.
+8. Record architectural changes in documentation.
+9. Test boot changes in QEMU before physical hardware.
 
 The exact command set, commit rules and definition of done are in
 [`REPOSITORY-AND-ENGINEERING-STANDARDS.md`](REPOSITORY-AND-ENGINEERING-STANDARDS.md).
@@ -25,16 +57,18 @@ The exact command set, commit rules and definition of done are in
 ## Build scripts
 
 Scripts in `scripts/` are host-side convenience tools. They must explain what
-they do and must not silently modify physical disks.
+they do and must not silently modify physical disks. The shared tooling keeps
+the safety rules of the original scripts: a failed build keeps the previous
+ISO, and a boot test never modifies the tracked OVMF variable store.
 
 ## Git
 
-This checkout is already a Git repository connected to GitHub. In any new
-checkout, verify the active branch and remote with `git status --short --branch`
-and `git remote -v`. Review `.gitignore` and inspect staged files before
+Verify the active branch and remote with `git status --short --branch` and
+`git remote -v`. Review `.gitignore` and inspect staged files before
 committing.
 
 ## Third-party code
 
 Do not copy source code, binaries, assets, or documentation into the project
-without recording origin, license, and required notices.
+without recording origin, license, and required notices in
+[`../../third-party/INVENTORY.md`](../../third-party/INVENTORY.md).
