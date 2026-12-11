@@ -1,0 +1,10 @@
+# Reviewers for every path. The owner reviews all pull requests.
+* @Pandagamerteen08
+
+# Protected inputs need the owner, even if a bot opens the pull request.
+/tools/ @Pandagamerteen08
+/boot/ @Pandagamerteen08
+/LICENSE @Pandagamerteen08
+/licenses/ @Pandagamerteen08
+/SECURITY.md @Pandagamerteen08
+/PRIVACY_POLICY.md @Pandagamerteen08
