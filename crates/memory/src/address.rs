@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn checked_address_arithmetic_detects_overflow() {
-        let address = PhysicalAddress::new(u64::MAX - 10, 63).unwrap();
+        let address = PhysicalAddress::new((1u64 << 63) - 11, 63).unwrap();
         assert!(address.checked_add(20).is_none());
     }
 }
