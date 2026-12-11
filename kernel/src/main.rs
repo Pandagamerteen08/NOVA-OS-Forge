@@ -8,6 +8,7 @@
 //! Firmware: UEFI
 
 use core::arch::asm;
+use core::mem::MaybeUninit;
 use core::panic::PanicInfo;
 
 use nova_boot_protocol::{
@@ -17,9 +18,14 @@ use nova_boot_protocol::{
 
 use nova_graphics::{CHARACTER_ADVANCE, Color, Display, GLYPH_HEIGHT, GraphicsError};
 use nova_kernel::{KERNEL_ARCHITECTURE, KERNEL_NAME, KERNEL_STAGE, KERNEL_VERSION};
-use nova_memory::{inspect_limine_hhdm, inspect_limine_memory_map};
+use nova_memory::{
+    PAGE_SIZE,
+    frame::{FrameAllocator, FrameRegion},
+    inspect_limine_hhdm, inspect_limine_memory_map,
+};
 
 mod arch;
+mod drivers;
 mod serial;
 
 // ============================================================
@@ -60,6 +66,35 @@ static mut HHDM_REQUEST: HhdmRequest = HhdmRequest::new();
 #[used]
 #[unsafe(link_section = ".limine_requests_end")]
 static REQUESTS_END: [u64; 2] = REQUESTS_END_MARKER;
+
+// ============================================================
+// PHYSICAL MEMORY ALLOCATOR STORAGE
+// ============================================================
+
+/// Maximum number of discontiguous usable physical memory regions.
+///
+/// This is metadata capacity, not a limit on physical memory discovered
+/// by the bootloader.
+const MAX_FRAME_REGIONS: usize = 64;
+
+/// Maximum number of 64-bit bitmap words.
+///
+/// Each bit represents one 4 KiB physical frame.
+/// 16,384 words provide tracking for 1,048,576 frames, or 4 GiB.
+const MAX_FRAME_BITMAP_WORDS: usize = 16_384;
+
+/// Static storage for physical memory region metadata.
+static mut FRAME_REGIONS: [FrameRegion; MAX_FRAME_REGIONS] =
+    [FrameRegion::EMPTY; MAX_FRAME_REGIONS];
+
+/// Static allocation bitmap for physical memory frames.
+static mut FRAME_BITMAP: [u64; MAX_FRAME_BITMAP_WORDS] = [0; MAX_FRAME_BITMAP_WORDS];
+
+/// Persistent physical frame allocator instance.
+///
+/// The allocator is initialized once during early boot. The kernel is
+/// currently single-core at this stage, with external interrupts disabled.
+static mut FRAME_ALLOCATOR: MaybeUninit<FrameAllocator<'static>> = MaybeUninit::uninit();
 
 // ============================================================
 // CPU CONTROL
@@ -129,14 +164,17 @@ fn write_hex_u64(value: u64) {
 }
 
 // ============================================================
-// MEMORY DISCOVERY (K1)
+// MEMORY DISCOVERY
 // ============================================================
 
 /// Reports the bootloader memory map and HHDM discovery on COM1.
 ///
-/// K1 only validates and reports the responses. It does not allocate memory,
-/// install page tables or switch CR3. A rejected response is reported and the
-/// boot continues with the firmware framebuffer.
+/// The memory map is validated independently of allocator initialization.
+/// The physical frame allocator performs its own validation before it is
+/// allowed to manage usable physical memory.
+///
+/// HHDM validation is reported separately because the frame allocator
+/// manages physical addresses and does not directly dereference them.
 fn report_memory_discovery() {
     let map_response =
         unsafe { core::ptr::read_volatile(core::ptr::addr_of!(MEMORY_MAP_REQUEST.response)) };
@@ -190,6 +228,139 @@ fn report_memory_discovery() {
         },
     }
 }
+
+// ============================================================
+// PHYSICAL FRAME ALLOCATOR INITIALIZATION
+// ============================================================
+
+/// Initializes the physical frame allocator using Limine's memory map.
+///
+/// The allocator manages usable physical memory in 4 KiB frames. Its region
+/// metadata and bitmap are stored in static kernel memory.
+///
+/// Before returning success, this function allocates one physical frame,
+/// releases it, and verifies that the available-frame count is restored.
+///
+/// Returns `false` if initialization or the allocation verification fails.
+fn initialize_frame_allocator() -> bool {
+    let map_response =
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(MEMORY_MAP_REQUEST.response)) };
+
+    // Obtain the allocator's persistent metadata storage.
+    //
+    // Safety: these static buffers are exclusively used during this
+    // one-time early boot initialization.
+    let regions: &'static mut [FrameRegion; MAX_FRAME_REGIONS] =
+        unsafe { &mut *core::ptr::addr_of_mut!(FRAME_REGIONS) };
+
+    let bitmap: &'static mut [u64; MAX_FRAME_BITMAP_WORDS] =
+        unsafe { &mut *core::ptr::addr_of_mut!(FRAME_BITMAP) };
+
+    // Initialize the physical frame allocator from the Limine memory map.
+    //
+    // Safety: Limine's memory-map response, pointer array and entries remain
+    // valid and unchanged during this early boot initialization.
+    let allocator =
+        match unsafe { FrameAllocator::initialize_limine(map_response, regions, bitmap) } {
+            Ok(allocator) => allocator,
+
+            Err(error) => {
+                unsafe {
+                    serial::write_string("[MEMORY] Frame allocator initialization failed: ");
+                    serial::write_line(error.description());
+                }
+
+                return false;
+            }
+        };
+
+    // Persist the allocator in static storage.
+    //
+    // Safety: this is the allocator's first and only initialization.
+    unsafe {
+        core::ptr::addr_of_mut!(FRAME_ALLOCATOR).write(MaybeUninit::new(allocator));
+    }
+
+    // Obtain exclusive access to the initialized allocator.
+    //
+    // Safety: initialization occurs once, before external interrupts,
+    // additional processors or other allocator users are enabled.
+    let allocator = unsafe { (&mut *core::ptr::addr_of_mut!(FRAME_ALLOCATOR)).assume_init_mut() };
+
+    unsafe {
+        serial::write_line("[MEMORY] Physical frame allocator initialized.");
+
+        serial::write_string("[MEMORY] Managed regions: ");
+        write_number(allocator.region_count() as u64);
+        serial::write_line("");
+
+        serial::write_string("[MEMORY] Total managed frames: ");
+        write_number(allocator.total_frames() as u64);
+        serial::write_line("");
+
+        serial::write_string("[MEMORY] Available frames: ");
+        write_number(allocator.available_frames() as u64);
+        serial::write_line("");
+
+        serial::write_string("[MEMORY] Managed physical memory: ");
+        write_number(allocator.total_frames() as u64 * PAGE_SIZE);
+        serial::write_string(" bytes (");
+        write_number(allocator.total_frames() as u64 * PAGE_SIZE / 1024 / 1024);
+        serial::write_line(" MiB)");
+    }
+
+    // Verify that a physical frame can be allocated.
+    let available_before = allocator.available_frames();
+
+    let frame = match allocator.allocate_frame() {
+        Ok(address) => address,
+
+        Err(error) => {
+            unsafe {
+                serial::write_string("[MEMORY] Physical frame allocation failed: ");
+                serial::write_line(error.description());
+            }
+
+            return false;
+        }
+    };
+
+    unsafe {
+        serial::write_string("[MEMORY] Test frame allocated at: ");
+        write_hex_u64(frame);
+        serial::write_line("");
+    }
+
+    // Release the test frame.
+    if let Err(error) = allocator.free_frame(frame) {
+        unsafe {
+            serial::write_string("[MEMORY] Physical frame release failed: ");
+            serial::write_line(error.description());
+        }
+
+        return false;
+    }
+
+    // Verify allocator accounting was restored.
+    if allocator.available_frames() != available_before {
+        unsafe {
+            serial::write_line("[MEMORY] ERROR: Frame allocator accounting mismatch.");
+        }
+
+        return false;
+    }
+
+    unsafe {
+        serial::write_line("[MEMORY] Test frame released successfully.");
+        serial::write_line("[MEMORY] Frame allocation verification passed.");
+    }
+
+    true
+}
+
+// ============================================================
+// GRAPHICAL BOOT SCREEN
+// ============================================================
 
 /// Renders the initial NOVA graphical screen.
 ///
@@ -328,7 +499,21 @@ pub extern "C" fn _start() -> ! {
         serial::write_line("[GRAPHICS] Requesting framebuffer.");
     }
 
+    // Discover and validate the bootloader memory map and HHDM.
     report_memory_discovery();
+
+    // Initialize the physical frame allocator.
+    if !initialize_frame_allocator() {
+        unsafe {
+            serial::write_line("[BOOT] Physical memory initialization failed.");
+            serial::write_line("[BOOT] Kernel initialization halted.");
+        }
+
+        halt();
+    }
+
+    // Discover and identify PCI hardware.
+    report_pci_discovery();
 
     let framebuffer_response =
         unsafe { core::ptr::read_volatile(core::ptr::addr_of!(FRAMEBUFFER_REQUEST.response)) };
@@ -392,6 +577,65 @@ pub extern "C" fn _start() -> ! {
     }
 
     halt();
+}
+
+// ============================================================
+// PCI HARDWARE DISCOVERY
+// ============================================================
+
+/// Enumerates PCI devices and reports their identities over COM1.
+fn report_pci_discovery() {
+    let mut inventory = [drivers::pci::PciDevice::EMPTY; drivers::pci::MAX_PCI_DEVICES];
+
+    let summary = drivers::pci::enumerate(&arch::x86_64::pci::LegacyPciConfig, &mut inventory);
+
+    unsafe {
+        serial::write_line("[PCI] PCI configuration access initialized.");
+
+        serial::write_string("[PCI] Devices discovered: ");
+        write_number(summary.total_found as u64);
+        serial::write_line("");
+
+        serial::write_string("[PCI] Devices stored: ");
+        write_number(summary.stored_count as u64);
+        serial::write_line("");
+
+        if summary.truncated {
+            serial::write_line("[PCI] WARNING: Hardware inventory capacity reached.");
+        }
+
+        for device in &inventory[..summary.stored_count] {
+            serial::write_string("[PCI] ");
+
+            write_number(device.address.bus as u64);
+            serial::write_string(":");
+            write_number(device.address.device as u64);
+            serial::write_string(".");
+            write_number(device.address.function as u64);
+
+            serial::write_string(" vendor=");
+            write_hex_u64(device.vendor_id as u64);
+
+            serial::write_string(" device=");
+            write_hex_u64(device.device_id as u64);
+
+            serial::write_string(" revision=");
+            write_hex_u64(device.revision_id as u64);
+
+            serial::write_string(" class=");
+            write_hex_u64(device.class_code as u64);
+
+            serial::write_string(" subclass=");
+            write_hex_u64(device.subclass as u64);
+
+            serial::write_string(" prog_if=");
+            write_hex_u64(device.programming_interface as u64);
+
+            serial::write_line("");
+        }
+
+        serial::write_line("[PCI] Enumeration complete.");
+    }
 }
 
 // ============================================================

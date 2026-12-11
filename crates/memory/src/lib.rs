@@ -19,6 +19,8 @@
 //! entry types, zero-length regions and arithmetic overflow; it cannot prove
 //! that a non-null pointer is mapped.
 
+pub mod frame;
+
 use nova_boot_protocol::{
     HhdmResponse, MEMMAP_ACPI_NVS, MEMMAP_ACPI_RECLAIMABLE, MEMMAP_BAD_MEMORY,
     MEMMAP_BOOTLOADER_RECLAIMABLE, MEMMAP_EXECUTABLE_AND_MODULES, MEMMAP_FRAMEBUFFER,

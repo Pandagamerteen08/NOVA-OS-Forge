@@ -50,12 +50,13 @@ GNUmakefile text eol=lf linguist-language=Makefile
 *.lds text eol=lf linguist-language=Linker-Script linguist-detectable=true
 
 # ------------------------------------------------------- project data formats
-# Config and data are data types, so they need linguist-detectable=true.
-*.toml text eol=lf linguist-language=TOML linguist-detectable=true
-Cargo.lock text eol=lf linguist-language=TOML linguist-detectable=true
-*.json text eol=lf linguist-language=JSON linguist-detectable=true
-*.yml text eol=lf linguist-language=YAML linguist-detectable=true
-*.yaml text eol=lf linguist-language=YAML linguist-detectable=true
+# TOML, JSON and YAML are data, not code. GitHub does not count them.
+*.toml text eol=lf linguist-language=TOML
+Cargo.lock text eol=lf linguist-language=TOML
+*.json text eol=lf linguist-language=JSON
+*.yml text eol=lf linguist-language=YAML
+*.yaml text eol=lf linguist-language=YAML
+# INI-style config is counted.
 *.cfg text eol=lf linguist-language=INI linguist-detectable=true
 *.conf text eol=lf linguist-language=INI linguist-detectable=true
 *.ini text eol=lf linguist-language=INI linguist-detectable=true

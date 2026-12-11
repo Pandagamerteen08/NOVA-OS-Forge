@@ -145,8 +145,11 @@ try {
 
     $Markers = @(
         'Kernel entry point reached.',
+        '[PCI] PCI configuration access initialized.',
+        '[PCI] Enumeration complete.',
         'NOVA kernel is alive.'
     )
+
 
     if ($ExceptionTest) {
         $Markers += @(
@@ -245,6 +248,8 @@ $RequiredMarkers = @(
     @{ Text = 'Kernel entry point reached.'; Description = 'kernel entry point' },
     @{ Text = '[MEMORY] Limine memory map discovered.'; Description = 'memory map discovery' },
     @{ Text = '[MEMORY] Memory map validation successful.'; Description = 'memory map validation' },
+    @{ Text = '[PCI] PCI configuration access initialized.'; Description = 'PCI configuration access' },
+    @{ Text = '[PCI] Enumeration complete.'; Description = 'PCI enumeration completed' },
     @{ Text = 'NOVA kernel is alive.'; Description = 'kernel liveness' }
 )
 
@@ -267,6 +272,34 @@ foreach ($Marker in $RequiredMarkers) {
         Write-Host "[FAIL] Missing serial marker: $($Marker.Description)" -ForegroundColor Red
         $MissingMarkers += $Marker.Text
     }
+}
+
+# Validate that PCI discovery actually found and stored devices.
+
+$PciDiscoveredMatch = [regex]::Match(
+    $SerialLog,
+    '\[PCI\] Devices discovered:\s*(\d+)'
+)
+
+$PciStoredMatch = [regex]::Match(
+    $SerialLog,
+    '\[PCI\] Devices stored:\s*(\d+)'
+)
+
+if (
+    $PciDiscoveredMatch.Success -and
+    $PciStoredMatch.Success -and
+    [int]$PciDiscoveredMatch.Groups[1].Value -gt 0 -and
+    [int]$PciStoredMatch.Groups[1].Value -gt 0 -and
+    [int]$PciStoredMatch.Groups[1].Value -le
+        [int]$PciDiscoveredMatch.Groups[1].Value
+) {
+    Write-Host "[PASS] PCI devices discovered: $($PciDiscoveredMatch.Groups[1].Value)" -ForegroundColor Green
+    Write-Host "[PASS] PCI devices stored: $($PciStoredMatch.Groups[1].Value)" -ForegroundColor Green
+}
+else {
+    Write-Host '[FAIL] PCI device discovery returned no valid inventory.' -ForegroundColor Red
+    $MissingMarkers += 'Valid PCI device inventory'
 }
 
 Write-Host ''
