@@ -127,13 +127,19 @@ def _suffix_of(path):
 
 
 def _size_of(path, overrides):
+    """Return the size of a file with CRLF line endings counted as LF.
+
+    A Git checkout on Windows can hold CRLF where Linux holds LF, so the raw
+    file size is not the same on every host. Counting normalised bytes keeps
+    this page identical everywhere, which the CI check needs.
+    """
     if path in overrides:
         return overrides[path]
-    absolute = p.ROOT / path
     try:
-        return absolute.stat().st_size
+        data = (p.ROOT / path).read_bytes()
     except OSError:
         return 0
+    return len(data.replace(b"\r\n", b"\n"))
 
 
 def gather(overrides=None):

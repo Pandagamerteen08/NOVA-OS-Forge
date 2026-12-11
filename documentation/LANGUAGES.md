@@ -16,12 +16,12 @@ whatever GitHub decides to count.
 | Group | Files | Bytes | Share of tracked bytes | Main types |
 | --- | ---: | ---: | ---: | --- |
 | Kernel code | 29 | 188,605 | 1.6% | `.rs` |
-| Host tooling | 25 | 121,811 | 1.0% | `.py`, `.ps1`, `no extension` |
-| Build and configuration | 31 | 28,932 | 0.2% | `.toml`, `.json`, `no extension` |
-| Third-party payloads | 16 | 10,855,443 | 92.0% | `.efi`, `.bin`, `.fd` |
-| Documentation | 78 | 606,163 | 5.1% | `.md`, `.txt`, `no extension` |
-| Other | 2 | 1,037 | 0.0% | `.cff`, `no extension` |
-| **All counted files** | 181 | 11,801,991 | 100.0% | |
+| Host tooling | 25 | 121,460 | 1.0% | `.py`, `.ps1`, `no extension` |
+| Build and configuration | 31 | 28,911 | 0.2% | `.toml`, `.json`, `no extension` |
+| Third-party payloads | 16 | 10,855,368 | 92.0% | `.efi`, `.bin`, `.fd` |
+| Documentation | 78 | 606,133 | 5.1% | `.md`, `.txt`, `no extension` |
+| Other | 2 | 1,005 | 0.0% | `.cff`, `no extension` |
+| **All counted files** | 181 | 11,801,482 | 100.0% | |
 
 ## Without binary payloads
 
@@ -32,12 +32,12 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 | Group | Files | Bytes | Share of tracked bytes |
 | --- | ---: | ---: | ---: |
 | Kernel code | 29 | 188,605 | 16.0% |
-| Host tooling | 25 | 121,811 | 10.3% |
-| Build and configuration | 31 | 28,932 | 2.5% |
-| Third-party payloads | 16 | 234,338 | 19.8% |
-| Documentation | 78 | 606,163 | 51.3% |
-| Other | 2 | 1,037 | 0.1% |
-| **All text and source** | 181 | 1,180,886 | 100.0% |
+| Host tooling | 25 | 121,460 | 10.3% |
+| Build and configuration | 31 | 28,911 | 2.4% |
+| Third-party payloads | 16 | 234,338 | 19.9% |
+| Documentation | 78 | 606,133 | 51.3% |
+| Other | 2 | 1,005 | 0.1% |
+| **All text and source** | 181 | 1,180,452 | 100.0% |
 
 ## What each group holds
 
