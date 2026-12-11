@@ -402,7 +402,7 @@ impl PageTableStore for PageTableFrameStore<'_> {
 /// Usable memory is the only memory that the frame allocator manages. The
 /// reservations repeat that decision as a safety net: a table allocation that
 /// points into reserved memory is rejected even if the allocator is wrong.
-fn build_reservations(
+pub fn build_reservations(
     response: *mut MemoryMapResponse,
 ) -> Result<PhysicalRangeSet<MAX_RESERVED_RANGES>, KernelStoreError> {
     if response.is_null() {
@@ -459,7 +459,7 @@ fn build_reservations(
 }
 
 /// Returns a diagnostic for an owned page-table failure.
-fn describe_table_error(error: &PageTableError<KernelStoreError>) -> &'static str {
+pub fn describe_table_error(error: &PageTableError<KernelStoreError>) -> &'static str {
     match error {
         PageTableError::Store(store) => store.description(),
         other => other.description(),

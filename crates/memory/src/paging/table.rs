@@ -48,6 +48,17 @@ const fn next_level(level: PageTableLevel) -> Option<PageTableLevel> {
     }
 }
 
+/// Returns the level above `level`.
+const fn previous_level(level: PageTableLevel) -> Option<PageTableLevel> {
+    match level {
+        PageTableLevel::Pml5 => None,
+        PageTableLevel::Pml4 => Some(PageTableLevel::Pml5),
+        PageTableLevel::Pdpt => Some(PageTableLevel::Pml4),
+        PageTableLevel::Pd => Some(PageTableLevel::Pdpt),
+        PageTableLevel::Pt => Some(PageTableLevel::Pd),
+    }
+}
+
 /// Returns the leaf level that holds a page of this size.
 const fn level_for_page_size(page_size: PageSize) -> Option<PageTableLevel> {
     match page_size {
@@ -254,6 +265,34 @@ struct PathStep {
     child: PhysicalAddress,
 }
 
+/// Number of tables and leaves copied by a subtree clone.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CloneSummary {
+    /// Destination tables allocated for the clone.
+    pub tables: usize,
+    /// Leaf entries copied unchanged.
+    pub leaves: usize,
+}
+
+/// Errors returned by a subtree clone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CloneError<S, R> {
+    /// The destination table rejected the operation.
+    Destination(PageTableError<S>),
+    /// The source reader failed.
+    Source(R),
+}
+
+impl<S, R> CloneError<S, R> {
+    /// Returns a short diagnostic suitable for serial output.
+    pub const fn description(&self) -> &'static str {
+        match self {
+            Self::Destination(error) => error.description(),
+            Self::Source(_) => "the source page-table read failed",
+        }
+    }
+}
+
 impl<S: PageTableStore> OwnedPageTable<S> {
     /// Creates an empty table with a new, zeroed root page.
     pub fn create(
@@ -341,6 +380,74 @@ impl<S: PageTableStore> OwnedPageTable<S> {
         }
 
         result
+    }
+
+    /// Copies one present root entry from a source page table.
+    ///
+    /// The destination must have the same number of levels as the source.
+    /// Leaf entries are copied unchanged, so caching, global, accessed and
+    /// no-execute bits survive. Intermediate tables are new NOVA-owned pages
+    /// with NOVA's standard intermediate flags; PWT and PCD on intermediate
+    /// source entries are not copied.
+    ///
+    /// The source is not modified. On failure, every destination table that
+    /// this call created is detached and released.
+    pub fn clone_root_entry<R: PageTableReader>(
+        &mut self,
+        source_root: PhysicalAddress,
+        root_index: u16,
+        source: &mut R,
+    ) -> Result<CloneSummary, CloneError<S::Error, R::Error>> {
+        let root_level = self.levels.root();
+
+        let Some(index) = PageTableIndex::new(root_index) else {
+            return Err(CloneError::Destination(PageTableError::IndexOutOfRange {
+                index: root_index,
+            }));
+        };
+
+        let raw = source
+            .read_entry(source_root, index)
+            .map_err(CloneError::Source)?;
+        let entry = PageTableEntry::from_raw(raw);
+
+        if !entry.is_present() {
+            return Err(CloneError::Destination(PageTableError::NotMapped {
+                level: root_level,
+            }));
+        }
+
+        entry
+            .validate_intermediate(root_level, self.capabilities)
+            .map_err(|error| CloneError::Destination(PageTableError::Entry(error)))?;
+
+        let source_child = PhysicalAddress::new(
+            entry.table_address(),
+            self.capabilities.physical_address_bits,
+        )
+        .map_err(|error| CloneError::Destination(PageTableError::InvalidTableAddress(error)))?;
+
+        if PageTableEntry::from_raw(
+            self.read(self.root, root_index)
+                .map_err(CloneError::Destination)?,
+        )
+        .is_present()
+        {
+            return Err(CloneError::Destination(PageTableError::AlreadyMapped {
+                level: root_level,
+            }));
+        }
+
+        let child_level = next_level(root_level)
+            .ok_or(CloneError::Destination(PageTableError::TableDepthExceeded))?;
+
+        match self.clone_source_table(source_child, self.root, root_index, child_level, source) {
+            Ok(summary) => Ok(summary),
+            Err(error) => {
+                self.rollback_clone(root_index);
+                Err(error)
+            }
+        }
     }
 
     /// Removes the mapping at a virtual address.
@@ -604,6 +711,165 @@ impl<S: PageTableStore> OwnedPageTable<S> {
         .map_err(PageTableError::Entry)?;
 
         self.write(table, index, leaf.raw())
+    }
+
+    /// Copies every present entry of a source table into a new owned table.
+    ///
+    /// The destination table and its parent entry are created first. Leaves
+    /// are copied raw; intermediate entries are rebuilt and followed.
+    fn clone_source_table<R: PageTableReader>(
+        &mut self,
+        source_table: PhysicalAddress,
+        destination_parent: PhysicalAddress,
+        destination_index: u16,
+        child_level: PageTableLevel,
+        source: &mut R,
+    ) -> Result<CloneSummary, CloneError<S::Error, R::Error>> {
+        let parent_level = previous_level(child_level)
+            .ok_or(CloneError::Destination(PageTableError::TableDepthExceeded))?;
+
+        let destination_table = self
+            .allocate_clone_child(destination_parent, destination_index, parent_level)
+            .map_err(CloneError::Destination)?;
+
+        let mut summary = CloneSummary {
+            tables: 1,
+            leaves: 0,
+        };
+
+        for index in 0..PAGE_TABLE_ENTRY_COUNT {
+            let index = index as u16;
+            let entry_index = PageTableIndex::new(index).ok_or(CloneError::Destination(
+                PageTableError::IndexOutOfRange { index },
+            ))?;
+
+            let raw = source
+                .read_entry(source_table, entry_index)
+                .map_err(CloneError::Source)?;
+            let entry = PageTableEntry::from_raw(raw);
+
+            if !entry.is_present() {
+                continue;
+            }
+
+            let leaf = child_level == PageTableLevel::Pt
+                || (matches!(child_level, PageTableLevel::Pdpt | PageTableLevel::Pd)
+                    && entry.page_size_bit());
+
+            if leaf {
+                self.write(destination_table, index, raw)
+                    .map_err(CloneError::Destination)?;
+                summary.leaves += 1;
+                continue;
+            }
+
+            entry
+                .validate_intermediate(child_level, self.capabilities)
+                .map_err(|error| CloneError::Destination(PageTableError::Entry(error)))?;
+
+            let source_child = PhysicalAddress::new(
+                entry.table_address(),
+                self.capabilities.physical_address_bits,
+            )
+            .map_err(|error| CloneError::Destination(PageTableError::InvalidTableAddress(error)))?;
+
+            let child_level_next = next_level(child_level)
+                .ok_or(CloneError::Destination(PageTableError::TableDepthExceeded))?;
+
+            let child_summary = self.clone_source_table(
+                source_child,
+                destination_table,
+                index,
+                child_level_next,
+                source,
+            )?;
+
+            summary.tables += child_summary.tables;
+            summary.leaves += child_summary.leaves;
+        }
+
+        Ok(summary)
+    }
+
+    /// Allocates one clone table and links it to its parent.
+    ///
+    /// Unlike the map path, the clone does not keep a per-table rollback list.
+    /// A failed clone is removed from its root entry in one step, so the list
+    /// would grow with the subtree for no benefit.
+    fn allocate_clone_child(
+        &mut self,
+        parent: PhysicalAddress,
+        index: u16,
+        level: PageTableLevel,
+    ) -> Result<PhysicalAddress, PageTableError<S::Error>> {
+        let allocated = self.store.allocate_table().map_err(PageTableError::Store)?;
+
+        let child =
+            match PhysicalAddress::new(allocated.get(), self.capabilities.physical_address_bits) {
+                Ok(child) if child.is_aligned(TABLE_BYTES) => child,
+
+                _ => {
+                    let _ = self.store.release_table(allocated);
+                    return Err(PageTableError::MisalignedTableAddress {
+                        address: allocated.get(),
+                    });
+                }
+            };
+
+        let flags = PageFlags::PRESENT | PageFlags::WRITABLE | PageFlags::USER;
+
+        let entry =
+            match PageTableEntry::new_intermediate(child.get(), flags, level, self.capabilities) {
+                Ok(entry) => entry,
+
+                Err(error) => {
+                    let _ = self.store.release_table(child);
+                    return Err(PageTableError::Entry(error));
+                }
+            };
+
+        if let Err(error) = self.write(parent, index, entry.raw()) {
+            let _ = self.store.release_table(child);
+            return Err(error);
+        }
+
+        Ok(child)
+    }
+
+    /// Removes a partially cloned root subtree.
+    ///
+    /// The root entry is cleared first, so the whole subtree becomes
+    /// unreachable even if releasing a table fails. A failure then leaks
+    /// frames; it cannot leave a dangling entry.
+    fn rollback_clone(&mut self, root_index: u16) {
+        let Some(index) = PageTableIndex::new(root_index) else {
+            return;
+        };
+
+        let raw = match self.store.read_entry(self.root, index) {
+            Ok(raw) => raw,
+            Err(_) => return,
+        };
+        let entry = PageTableEntry::from_raw(raw);
+
+        if !entry.is_present() {
+            return;
+        }
+
+        let child = match self.table_address(entry.table_address()) {
+            Ok(child) => child,
+            Err(_) => return,
+        };
+        let child_level = match next_level(self.levels.root()) {
+            Some(level) => level,
+            None => return,
+        };
+
+        if self.write(self.root, root_index, 0).is_ok()
+            && self.release_tree(child, child_level).is_ok()
+        {
+            let _ = self.store.release_table(child);
+        }
     }
 
     /// Allocates one intermediate table and links it to its parent.
@@ -1515,5 +1781,195 @@ mod tests {
                 level: PageTableLevel::Pml4,
             })
         );
+    }
+
+    #[test]
+    fn clones_a_root_entry_into_owned_tables() {
+        let small = virtual_address(0x0000_0000_0010_0000);
+        let large = virtual_address(0x0000_0040_0000_0000);
+
+        let mut source = table();
+        source
+            .map(
+                small,
+                physical(0x20_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_WRITE,
+            )
+            .expect("the small mapping must succeed");
+        source
+            .map(
+                large,
+                physical(0x40_0000, PHYSICAL_BITS),
+                PageSize::Size2MiB,
+                PagePermissions::KERNEL_READ_EXECUTE,
+            )
+            .expect("the large mapping must succeed");
+
+        let mut destination = table();
+        let root_index = index_at(small, PageTableLevel::Pml4);
+        let source_root = source.root();
+
+        let summary = {
+            let mut reader = source.store_mut();
+
+            destination
+                .clone_root_entry(source_root, root_index, &mut reader)
+                .expect("the root entry must clone")
+        };
+
+        assert_eq!(summary.leaves, 2);
+        assert!(summary.tables > 0);
+
+        let destination_root = destination.root();
+
+        for address in [small, large] {
+            let source_translation = {
+                let mut reader = PageTableEntryReader::new(source.store_mut());
+
+                translate(
+                    source_root,
+                    address,
+                    capabilities(),
+                    state(source_root.get()),
+                    &mut reader,
+                )
+                .expect("the source must translate")
+            };
+
+            let destination_translation = {
+                let mut reader = PageTableEntryReader::new(destination.store_mut());
+
+                translate(
+                    destination_root,
+                    address,
+                    capabilities(),
+                    state(destination_root.get()),
+                    &mut reader,
+                )
+                .expect("the clone must translate")
+            };
+
+            assert_eq!(
+                destination_translation.physical_address,
+                source_translation.physical_address
+            );
+            assert_eq!(
+                destination_translation.page_size,
+                source_translation.page_size
+            );
+            assert_eq!(
+                destination_translation.permissions,
+                source_translation.permissions
+            );
+            assert_eq!(destination_translation.pat, source_translation.pat);
+        }
+    }
+
+    #[test]
+    fn clone_rejects_an_absent_root_entry() {
+        let mut source = table();
+        let mut destination = table();
+        let source_root = source.root();
+        let mut reader = source.store_mut();
+
+        let result = destination.clone_root_entry(source_root, 0, &mut reader);
+
+        assert!(matches!(
+            result,
+            Err(CloneError::Destination(PageTableError::NotMapped { .. }))
+        ));
+        assert_eq!(destination.store().live_tables(), 1);
+    }
+
+    #[test]
+    fn clone_rolls_back_when_the_destination_runs_out() {
+        let address = virtual_address(0x0000_0000_0010_0000);
+        let mut source = table();
+
+        source
+            .map(
+                address,
+                physical(0x20_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_WRITE,
+            )
+            .expect("the mapping must succeed");
+
+        let mut destination = table();
+
+        // Only the destination root may be allocated.
+        destination.store_mut().limit = Some(FIRST_TABLE + TABLE_BYTES);
+
+        let source_root = source.root();
+        let root_index = index_at(address, PageTableLevel::Pml4);
+        let mut reader = source.store_mut();
+
+        let result = destination.clone_root_entry(source_root, root_index, &mut reader);
+
+        assert!(matches!(
+            result,
+            Err(CloneError::Destination(PageTableError::Store(
+                StoreError::OutOfFrames
+            )))
+        ));
+        assert_eq!(destination.store().live_tables(), 1);
+    }
+
+    #[test]
+    fn clone_rejects_an_already_mapped_root_entry() {
+        let address = virtual_address(0x0000_0000_0010_0000);
+        let mut source = table();
+
+        source
+            .map(
+                address,
+                physical(0x20_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_WRITE,
+            )
+            .expect("the source mapping must succeed");
+
+        let mut destination = table();
+
+        destination
+            .map(
+                address,
+                physical(0x30_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_WRITE,
+            )
+            .expect("the destination mapping must succeed");
+
+        let source_root = source.root();
+        let root_index = index_at(address, PageTableLevel::Pml4);
+        let mut reader = source.store_mut();
+
+        let result = destination.clone_root_entry(source_root, root_index, &mut reader);
+
+        assert!(matches!(
+            result,
+            Err(CloneError::Destination(
+                PageTableError::AlreadyMapped { .. }
+            ))
+        ));
+    }
+
+    #[test]
+    fn clone_rejects_an_index_above_511() {
+        let mut source = table();
+        let mut destination = table();
+        let source_root = source.root();
+        let mut reader = source.store_mut();
+
+        let result = destination.clone_root_entry(source_root, 512, &mut reader);
+
+        assert!(matches!(
+            result,
+            Err(CloneError::Destination(PageTableError::IndexOutOfRange {
+                index: 512
+            }))
+        ));
+        assert_eq!(destination.store().live_tables(), 1);
     }
 }

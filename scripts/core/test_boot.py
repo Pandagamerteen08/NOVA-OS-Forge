@@ -54,6 +54,8 @@ REQUIRED_MARKERS = [
         "[MEMORY] Page-table store self-test passed.",
         "page-table store self-test",
     ),
+    ("[MEMORY] Mapping clone started.", "mapping clone start"),
+    ("[MEMORY] Mapping clone complete.", "mapping clone complete"),
     ("[PCI] PCI configuration access initialized.", "PCI configuration access"),
     ("[PCI] Enumeration complete.", "PCI enumeration completed"),
     ("NOVA kernel is alive.", "kernel liveness"),

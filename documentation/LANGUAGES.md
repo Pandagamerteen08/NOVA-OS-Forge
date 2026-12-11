@@ -20,10 +20,10 @@ vendored Limine C and Makefile files show zero.
 
 | Language | Files | Bytes |
 | --- | ---: | ---: |
-| Rust | 52 | 477,485 |
+| Rust | 52 | 493,109 |
 | Assembly | 0 | 0 |
 | PowerShell | 11 | 62,667 |
-| Python | 12 | 53,007 |
+| Python | 13 | 69,722 |
 | Shell | 1 | 514 |
 | Makefile | 0 | 0 |
 | Linker Script | 1 | 1,357 |
@@ -34,13 +34,13 @@ vendored Limine C and Makefile files show zero.
 
 | Group | Files | Bytes | Share of tracked bytes | Main types |
 | --- | ---: | ---: | ---: | --- |
-| Kernel code | 52 | 477,485 | 3.9% | `.rs` |
-| Host tooling | 24 | 116,188 | 1.0% | `.py`, `.ps1`, `no extension` |
+| Kernel code | 52 | 493,109 | 4.1% | `.rs` |
+| Host tooling | 25 | 132,903 | 1.1% | `.py`, `.ps1`, `no extension` |
 | Build and configuration | 32 | 35,300 | 0.3% | `.toml`, `.json`, `no extension` |
-| Third-party payloads | 16 | 10,855,368 | 89.5% | `.efi`, `.bin`, `.fd` |
-| Documentation | 78 | 645,812 | 5.3% | `.md`, `.txt`, `no extension` |
+| Third-party payloads | 16 | 10,855,368 | 89.2% | `.efi`, `.bin`, `.fd` |
+| Documentation | 79 | 649,277 | 5.3% | `.md`, `.txt`, `no extension` |
 | Other | 2 | 1,006 | 0.0% | `.cff`, `no extension` |
-| **All counted files** | 204 | 12,131,159 | 100.0% | |
+| **All counted files** | 206 | 12,166,963 | 100.0% | |
 
 ## Without binary payloads
 
@@ -50,13 +50,13 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group | Files | Bytes | Share of tracked bytes |
 | --- | ---: | ---: | ---: |
-| Kernel code | 52 | 477,485 | 31.6% |
-| Host tooling | 24 | 116,188 | 7.7% |
+| Kernel code | 52 | 493,109 | 31.9% |
+| Host tooling | 25 | 132,903 | 8.6% |
 | Build and configuration | 32 | 35,300 | 2.3% |
-| Third-party payloads | 16 | 234,338 | 15.5% |
-| Documentation | 78 | 645,812 | 42.8% |
+| Third-party payloads | 16 | 234,338 | 15.2% |
+| Documentation | 79 | 649,277 | 42.0% |
 | Other | 2 | 1,006 | 0.1% |
-| **All text and source** | 204 | 1,510,129 | 100.0% |
+| **All text and source** | 206 | 1,545,933 | 100.0% |
 
 ## What each group holds
 

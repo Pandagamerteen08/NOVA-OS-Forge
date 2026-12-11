@@ -609,6 +609,15 @@ pub extern "C" fn _start() -> ! {
 
             halt();
         }
+
+        if !arch::x86_64::paging::clone::self_test(allocator, memory_map, hhdm, paging) {
+            unsafe {
+                serial::write_line("[BOOT] Mapping clone verification failed.");
+                serial::write_line("[BOOT] Kernel initialization halted.");
+            }
+
+            halt();
+        }
     } else {
         unsafe {
             serial::write_line("[MEMORY] Page-table store self-test skipped.");

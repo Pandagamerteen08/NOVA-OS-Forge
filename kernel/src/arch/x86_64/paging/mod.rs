@@ -10,6 +10,7 @@
 //! control register is written and no TLB operation is executed yet.
 
 pub mod capabilities;
+pub mod clone;
 pub mod reader;
 pub mod store;
 pub mod translate;
