@@ -600,7 +600,7 @@ mod tests {
     fn supports_more_than_four_gibibytes_of_usable_memory() {
         const FIVE_GIBIBYTES: u64 = 5 * 1024 * 1024 * 1024;
         const FRAMES: usize = (FIVE_GIBIBYTES / PAGE_SIZE) as usize;
-        const WORDS: usize = (FRAMES + BITS_PER_WORD - 1) / BITS_PER_WORD;
+        const WORDS: usize = FRAMES.div_ceil(BITS_PER_WORD);
 
         let entries = [entry(0, FIVE_GIBIBYTES, MEMMAP_USABLE)];
 

@@ -144,6 +144,8 @@ environment.
 - [`SECURITY.md`](SECURITY.md): how to report a vulnerability privately.
 - [`TERMS_OF_SERVICE.md`](TERMS_OF_SERVICE.md): draft terms, not in force.
 - [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md): draft policy, not in force.
+- [Support](SUPPORT.md)
+- [Licensing](LICENSES.md)
 
 ## Licensing
 

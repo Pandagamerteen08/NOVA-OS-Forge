@@ -1,5 +1,7 @@
 # Contributing to NOVA OS
 
+Questions and support: see [SUPPORT.md](SUPPORT.md).
+
 **Status:** Active. This guide describes the repository as it exists now.
 NOVA OS is experimental and has one maintainer.
 

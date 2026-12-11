@@ -100,6 +100,8 @@ redistributed.
 | `tools/ovmf/x64/vars.fd` | `5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e` |
 | `tools/ovmf/x64/shell.efi` | `045c497402920ae83c8f5f501b48debdeefe2c051c0b778c87b8168b9708f083` |
 
+**License text:** [`../licenses/EDK-II-BSD-2-Clause-Patent.txt`](../licenses/EDK-II-BSD-2-Clause-Patent.txt)
+
 **Gap.** The repository has no license text for EDK II and no version
 manifest beyond the URL in two README files. EDK II is distributed under a
 BSD-2-Clause-style license (the "BSD-2-Clause-Patent" form for EDK II source),

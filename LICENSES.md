@@ -5,6 +5,8 @@
   option. The complete license is in [LICENSE](LICENSE).
 - NOVA-authored documentation: Creative Commons Attribution 4.0 International
   (CC BY 4.0). The license text is in [licenses/CC-BY-4.0.txt](licenses/CC-BY-4.0.txt).
+- EDK II / OVMF firmware payloads in `tools/ovmf/`: BSD-2-Clause-Patent.
+  The text is in [licenses/EDK-II-BSD-2-Clause-Patent.txt](licenses/EDK-II-BSD-2-Clause-Patent.txt).
 - Third-party components and contributions with separate notices: their own
   licenses and notices govern. This repository-level statement does not
   relicense them.
