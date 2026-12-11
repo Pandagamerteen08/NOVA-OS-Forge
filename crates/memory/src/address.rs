@@ -10,11 +10,12 @@ pub enum AddressError {
     UnalignedAddress,
     ArithmeticOverflow,
 }
-
-/// A physical memory address.
+/// A physical memory address with its validated address width.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-#[repr(transparent)]
-pub struct PhysicalAddress(u64);
+pub struct PhysicalAddress {
+    value: u64,
+    address_bits: u8,
+}
 
 impl PhysicalAddress {
     /// Creates a physical address after checking the CPU-supported width.
@@ -31,24 +32,35 @@ impl PhysicalAddress {
             return Err(AddressError::AddressOutOfRange);
         }
 
-        Ok(Self(value))
+        Ok(Self {
+            value,
+            address_bits,
+        })
     }
 
     /// Returns the underlying address.
     pub const fn get(self) -> u64 {
-        self.0
+        self.value
+    }
+
+    /// Returns the validated physical address width.
+    pub const fn address_bits(self) -> u8 {
+        self.address_bits
     }
 
     /// Returns whether the address is aligned to the supplied boundary.
     pub const fn is_aligned(self, alignment: u64) -> bool {
-        alignment != 0 && self.0.is_multiple_of(alignment)
+        alignment != 0 && self.value.is_multiple_of(alignment)
     }
 
-    /// Adds an offset without allowing arithmetic overflow.
+    /// Adds an offset without exceeding the validated physical address width.
     pub const fn checked_add(self, offset: u64) -> Option<Self> {
-        match self.0.checked_add(offset) {
-            Some(value) => Some(Self(value)),
-            None => None,
+        match self.value.checked_add(offset) {
+            Some(value) if value < (1u64 << self.address_bits) => Some(Self {
+                value,
+                address_bits: self.address_bits,
+            }),
+            _ => None,
         }
     }
 }
