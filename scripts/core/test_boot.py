@@ -46,6 +46,14 @@ REQUIRED_MARKERS = [
         "[MEMORY] Frame allocation verification passed.",
         "frame allocation verification",
     ),
+    (
+        "[MEMORY] Page-table store self-test started.",
+        "page-table store self-test start",
+    ),
+    (
+        "[MEMORY] Page-table store self-test passed.",
+        "page-table store self-test",
+    ),
     ("[PCI] PCI configuration access initialized.", "PCI configuration access"),
     ("[PCI] Enumeration complete.", "PCI enumeration completed"),
     ("NOVA kernel is alive.", "kernel liveness"),

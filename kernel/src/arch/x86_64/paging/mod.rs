@@ -5,9 +5,11 @@
 //! work: CPUID collection, control-register reads, HHDM-backed page-table
 //! reads and serial reporting.
 //!
-//! Every operation here is read-only. No control register is written, no
-//! page-table entry is changed and no TLB operation is executed.
+//! Live page tables stay unchanged during discovery. The store writes only to
+//! frames that it allocated itself, so it cannot disturb Limine's tables. No
+//! control register is written and no TLB operation is executed yet.
 
 pub mod capabilities;
 pub mod reader;
+pub mod store;
 pub mod translate;

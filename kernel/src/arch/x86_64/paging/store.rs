@@ -1,0 +1,597 @@
+//! NOVA-owned page-table frames and the HHDM-backed page-table store.
+//!
+//! The frame allocator owns physical frames. This module adds three layers on
+//! top of it:
+//!
+//! - a reservation set for memory that must never become a page table;
+//! - an ownership registry for frames that are page tables;
+//! - a [`PageTableStore`] that allocates, zeroes, reads, writes and releases
+//!   those frames through the Limine higher-half direct map.
+//!
+//! Every page-table access is checked before it happens:
+//!
+//! - the table must be 4 KiB aligned and fit the CPU physical width;
+//! - the table must be recorded as owned by this store;
+//! - the table must not be inside a reserved range;
+//! - the HHDM addition must not overflow;
+//! - the virtual address must be canonical for the active paging mode;
+//! - the final entry pointer must be 8-byte aligned.
+//!
+//! The module creates no normal Rust reference to page-table memory. Reads and
+//! writes use volatile raw-pointer operations.
+//!
+//! The store does not free mapped data pages. It releases only the table pages
+//! that it allocated itself.
+
+use core::ptr;
+
+use nova_boot_protocol::MemoryMapResponse;
+use nova_memory::address::{PhysicalAddress, VirtualAddress, VirtualAddressWidth};
+use nova_memory::frame::{FrameAllocator, FrameAllocatorError};
+use nova_memory::page::PageSize;
+use nova_memory::paging::capabilities::{ActivePagingState, PagingCapabilities};
+use nova_memory::paging::levels::PagingLevels;
+use nova_memory::paging::ownership::{PageTableOwnership, PageTableOwnershipError};
+use nova_memory::paging::reader::{PageTableEntryReader, PageTableIndex};
+use nova_memory::paging::table::{OwnedPageTable, PageTableError, PageTableStore};
+use nova_memory::paging::walker::translate;
+use nova_memory::range::{PhysicalRange, PhysicalRangeSet};
+use nova_memory::{HhdmSummary, MAX_MEMORY_MAP_ENTRIES, MemoryType, PAGE_SIZE};
+
+/// Maximum number of page-table frames the store may own at one time.
+///
+/// One frame holds 512 entries. The kernel image and HHDM clone fit well
+/// inside this limit. The limit is explicit: reaching it fails the allocation
+/// instead of silently corrupting table metadata.
+pub const MAX_OWNED_TABLES: usize = 256;
+
+/// Maximum number of reserved physical ranges.
+pub const MAX_RESERVED_RANGES: usize = 128;
+
+/// Number of 64-bit entries in one page-table page.
+const PAGE_TABLE_ENTRY_COUNT: usize = 512;
+
+/// Bytes per page-table entry.
+const ENTRY_BYTES: u64 = 8;
+
+/// Virtual address used by the boot-time store self-test.
+///
+/// The address is canonical in both 4-level and 5-level mode and is not part of
+/// the HHDM.
+const TEST_VIRTUAL_ADDRESS: u64 = 0xffff_ff80_0000_0000;
+
+/// Page-table frame ownership used by the boot-time store self-test.
+///
+/// The kernel is single-core during early boot. The registry is initialized
+/// before first use and is not accessed concurrently.
+static mut OWNERSHIP: PageTableOwnership<MAX_OWNED_TABLES> = PageTableOwnership::empty();
+
+/// Errors returned by the kernel page-table store.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KernelStoreError {
+    /// The memory-map response pointer is null, empty or too large.
+    InvalidMemoryMapResponse,
+    /// The memory-map entry array pointer is null.
+    NullMemoryMapEntries,
+    /// A memory-map entry pointer is null.
+    InvalidMemoryMapEntry {
+        /// Index of the rejected entry.
+        index: u64,
+    },
+    /// A memory-map entry has a type that NOVA does not know.
+    UnknownMemoryType {
+        /// Raw Limine entry type.
+        entry_type: u64,
+    },
+    /// A reserved range has zero length or overflows.
+    InvalidReservationRange,
+    /// The reservation set is at capacity.
+    ReservationsFull,
+    /// The HHDM offset is zero or not page aligned.
+    InvalidHhdmOffset,
+    /// The CPU physical width is unusable.
+    InvalidPhysicalAddressWidth,
+    /// The table address is not page aligned.
+    UnalignedTableAddress {
+        /// Rejected physical address.
+        address: u64,
+    },
+    /// The table address does not fit the CPU physical width.
+    PhysicalAddressOutOfRange {
+        /// Rejected physical address.
+        address: u64,
+    },
+    /// The allocator returned a frame inside a reserved range.
+    ReservedFrame {
+        /// Rejected physical address.
+        address: u64,
+    },
+    /// The frame is not recorded as a page table that this store owns.
+    TableNotOwned {
+        /// Rejected physical address.
+        address: u64,
+    },
+    /// The allocator returned a frame that is already recorded.
+    FrameAlreadyOwned {
+        /// Rejected physical address.
+        address: u64,
+    },
+    /// The ownership registry is at capacity.
+    OwnershipFull,
+    /// The HHDM addition overflows.
+    HhdmAddressOverflow {
+        /// Physical address that could not be converted.
+        address: u64,
+    },
+    /// The HHDM virtual address is not canonical.
+    NonCanonicalVirtualAddress {
+        /// Rejected virtual address.
+        address: u64,
+    },
+    /// The final entry pointer is not valid.
+    InvalidEntryPointer {
+        /// Rejected virtual address.
+        address: u64,
+    },
+    /// The frame allocator has no free frame.
+    OutOfFrames,
+    /// The allocator refused to release a page-table frame.
+    FrameReleaseFailed(FrameAllocatorError),
+}
+
+impl KernelStoreError {
+    /// Returns a diagnostic suitable for kernel serial output.
+    pub const fn description(&self) -> &'static str {
+        match self {
+            Self::InvalidMemoryMapResponse => "the memory-map response is invalid",
+            Self::NullMemoryMapEntries => "the memory-map entry array is null",
+            Self::InvalidMemoryMapEntry { .. } => "a memory-map entry pointer is invalid",
+            Self::UnknownMemoryType { .. } => "a memory-map entry has an unknown type",
+            Self::InvalidReservationRange => "a reserved physical range is invalid",
+            Self::ReservationsFull => "the reserved physical range set is full",
+            Self::InvalidHhdmOffset => "the HHDM offset is invalid",
+            Self::InvalidPhysicalAddressWidth => "the CPU physical address width is invalid",
+            Self::UnalignedTableAddress { .. } => "a page-table frame is not page aligned",
+            Self::PhysicalAddressOutOfRange { .. } => {
+                "a page-table frame does not fit the CPU physical width"
+            }
+            Self::ReservedFrame { .. } => "the allocator returned a reserved frame",
+            Self::TableNotOwned { .. } => "the page-table frame is not owned by this store",
+            Self::FrameAlreadyOwned { .. } => "the page-table frame is already owned",
+            Self::OwnershipFull => "the page-table ownership registry is full",
+            Self::HhdmAddressOverflow { .. } => "the HHDM conversion overflowed",
+            Self::NonCanonicalVirtualAddress { .. } => {
+                "the HHDM address is not canonical for the active mode"
+            }
+            Self::InvalidEntryPointer { .. } => "a page-table entry pointer is invalid",
+            Self::OutOfFrames => "no free physical frames are available",
+            Self::FrameReleaseFailed(error) => error.description(),
+        }
+    }
+}
+
+/// Maps physical page-table frames through the HHDM.
+pub struct PageTableFrameStore<'a> {
+    allocator: &'a mut FrameAllocator<'static>,
+    ownership: &'a mut PageTableOwnership<MAX_OWNED_TABLES>,
+    reservations: &'a PhysicalRangeSet<MAX_RESERVED_RANGES>,
+    hhdm_offset: u64,
+    physical_bits: u8,
+    virtual_width: VirtualAddressWidth,
+}
+
+impl<'a> PageTableFrameStore<'a> {
+    /// Creates a store after validating the HHDM offset and physical width.
+    pub fn new(
+        allocator: &'a mut FrameAllocator<'static>,
+        ownership: &'a mut PageTableOwnership<MAX_OWNED_TABLES>,
+        reservations: &'a PhysicalRangeSet<MAX_RESERVED_RANGES>,
+        hhdm_offset: u64,
+        capabilities: PagingCapabilities,
+        virtual_width: VirtualAddressWidth,
+    ) -> Result<Self, KernelStoreError> {
+        if hhdm_offset == 0 || !hhdm_offset.is_multiple_of(PAGE_SIZE) {
+            return Err(KernelStoreError::InvalidHhdmOffset);
+        }
+
+        let physical_bits = capabilities.physical_address_bits;
+
+        if !(32..=52).contains(&physical_bits) {
+            return Err(KernelStoreError::InvalidPhysicalAddressWidth);
+        }
+
+        Ok(Self {
+            allocator,
+            ownership,
+            reservations,
+            hhdm_offset,
+            physical_bits,
+            virtual_width,
+        })
+    }
+
+    /// Number of page-table frames that this store currently owns.
+    pub fn owned_frames(&self) -> usize {
+        self.ownership.len()
+    }
+
+    /// Converts one table entry into a checked volatile pointer.
+    fn entry_pointer(
+        &self,
+        table: PhysicalAddress,
+        index: PageTableIndex,
+    ) -> Result<*mut u64, KernelStoreError> {
+        if !table.get().is_multiple_of(PAGE_SIZE) {
+            return Err(KernelStoreError::UnalignedTableAddress {
+                address: table.get(),
+            });
+        }
+
+        if table.get() >= 1u64 << self.physical_bits {
+            return Err(KernelStoreError::PhysicalAddressOutOfRange {
+                address: table.get(),
+            });
+        }
+
+        if !self.ownership.contains(table) {
+            return Err(KernelStoreError::TableNotOwned {
+                address: table.get(),
+            });
+        }
+
+        if self.reservations.contains(table.get()) {
+            return Err(KernelStoreError::ReservedFrame {
+                address: table.get(),
+            });
+        }
+
+        let direct = table.get().checked_add(self.hhdm_offset).ok_or(
+            KernelStoreError::HhdmAddressOverflow {
+                address: table.get(),
+            },
+        )?;
+
+        let direct = VirtualAddress::new(direct, self.virtual_width)
+            .map_err(|_| KernelStoreError::NonCanonicalVirtualAddress { address: direct })?;
+
+        let offset = (index.get() as u64).checked_mul(ENTRY_BYTES).ok_or(
+            KernelStoreError::InvalidEntryPointer {
+                address: direct.get(),
+            },
+        )?;
+
+        let entry =
+            direct
+                .get()
+                .checked_add(offset)
+                .ok_or(KernelStoreError::InvalidEntryPointer {
+                    address: direct.get(),
+                })?;
+
+        VirtualAddress::new(entry, self.virtual_width)
+            .map_err(|_| KernelStoreError::InvalidEntryPointer { address: entry })?;
+
+        if !entry.is_multiple_of(ENTRY_BYTES) {
+            return Err(KernelStoreError::InvalidEntryPointer { address: entry });
+        }
+
+        Ok(entry as *mut u64)
+    }
+
+    /// Zeroes every entry of a newly allocated table.
+    fn zero_table(&mut self, table: PhysicalAddress) -> Result<(), KernelStoreError> {
+        for index in 0..PAGE_TABLE_ENTRY_COUNT as u16 {
+            let Some(index) = PageTableIndex::new(index) else {
+                return Err(KernelStoreError::InvalidEntryPointer {
+                    address: table.get(),
+                });
+            };
+
+            let pointer = self.entry_pointer(table, index)?;
+
+            // Safety: the pointer is inside an owned, mapped table page and is
+            // 8-byte aligned. The frame is not visible to any other user.
+            unsafe {
+                ptr::write_volatile(pointer, 0);
+            }
+        }
+
+        Ok(())
+    }
+}
+
+impl PageTableStore for PageTableFrameStore<'_> {
+    type Error = KernelStoreError;
+
+    fn read_entry(
+        &mut self,
+        table: PhysicalAddress,
+        index: PageTableIndex,
+    ) -> Result<u64, Self::Error> {
+        let pointer = self.entry_pointer(table, index)?;
+
+        // Safety: `entry_pointer` validated ownership, alignment, HHDM
+        // arithmetic and canonicality. Volatile access prevents the compiler
+        // from assuming anything about page-table memory.
+        Ok(unsafe { ptr::read_volatile(pointer) })
+    }
+
+    fn write_entry(
+        &mut self,
+        table: PhysicalAddress,
+        index: PageTableIndex,
+        value: u64,
+    ) -> Result<(), Self::Error> {
+        let pointer = self.entry_pointer(table, index)?;
+
+        // Safety: as for `read_entry`. The frame is owned and mapped, and the
+        // write is the only access that changes it.
+        unsafe {
+            ptr::write_volatile(pointer, value);
+        }
+
+        Ok(())
+    }
+
+    fn allocate_table(&mut self) -> Result<PhysicalAddress, Self::Error> {
+        let frame = self
+            .allocator
+            .allocate_frame()
+            .map_err(|_| KernelStoreError::OutOfFrames)?;
+
+        let address = PhysicalAddress::new(frame, self.physical_bits)
+            .map_err(|_| KernelStoreError::PhysicalAddressOutOfRange { address: frame })?;
+
+        if self.reservations.contains(frame) {
+            let _ = self.allocator.free_frame(frame);
+
+            return Err(KernelStoreError::ReservedFrame { address: frame });
+        }
+
+        match self.ownership.insert(address) {
+            Ok(()) => {}
+
+            Err(PageTableOwnershipError::Full) => {
+                let _ = self.allocator.free_frame(frame);
+
+                return Err(KernelStoreError::OwnershipFull);
+            }
+
+            Err(PageTableOwnershipError::AlreadyOwned) => {
+                return Err(KernelStoreError::FrameAlreadyOwned { address: frame });
+            }
+
+            Err(PageTableOwnershipError::NotOwned) => {
+                return Err(KernelStoreError::TableNotOwned { address: frame });
+            }
+        }
+
+        if let Err(error) = self.zero_table(address) {
+            let _ = self.allocator.free_frame(frame);
+            let _ = self.ownership.remove(address);
+
+            return Err(error);
+        }
+
+        Ok(address)
+    }
+
+    fn release_table(&mut self, table: PhysicalAddress) -> Result<(), Self::Error> {
+        if !self.ownership.contains(table) {
+            return Err(KernelStoreError::TableNotOwned {
+                address: table.get(),
+            });
+        }
+
+        self.allocator
+            .free_frame(table.get())
+            .map_err(KernelStoreError::FrameReleaseFailed)?;
+
+        self.ownership
+            .remove(table)
+            .map_err(|_| KernelStoreError::TableNotOwned {
+                address: table.get(),
+            })?;
+
+        Ok(())
+    }
+}
+
+/// Builds the reservation set from every non-usable memory-map entry.
+///
+/// Usable memory is the only memory that the frame allocator manages. The
+/// reservations repeat that decision as a safety net: a table allocation that
+/// points into reserved memory is rejected even if the allocator is wrong.
+fn build_reservations(
+    response: *mut MemoryMapResponse,
+) -> Result<PhysicalRangeSet<MAX_RESERVED_RANGES>, KernelStoreError> {
+    if response.is_null() {
+        return Err(KernelStoreError::InvalidMemoryMapResponse);
+    }
+
+    // Safety: Limine filled this response before the kernel entry point. The
+    // pointer is checked for null and the entry count is bounded below.
+    let entry_count = unsafe { ptr::read_volatile(ptr::addr_of!((*response).entry_count)) };
+
+    if entry_count == 0 || entry_count > MAX_MEMORY_MAP_ENTRIES as u64 {
+        return Err(KernelStoreError::InvalidMemoryMapResponse);
+    }
+
+    // Safety: as above. The entry array belongs to the bootloader response.
+    let entries = unsafe { ptr::read_volatile(ptr::addr_of!((*response).entries)) };
+
+    if entries.is_null() {
+        return Err(KernelStoreError::NullMemoryMapEntries);
+    }
+
+    let mut set: PhysicalRangeSet<MAX_RESERVED_RANGES> = PhysicalRangeSet::empty();
+
+    for index in 0..entry_count as usize {
+        // Safety: `index` is below the validated entry count.
+        let entry_pointer = unsafe { ptr::read_volatile(entries.add(index)) };
+
+        if entry_pointer.is_null() {
+            return Err(KernelStoreError::InvalidMemoryMapEntry {
+                index: index as u64,
+            });
+        }
+
+        // Safety: Limine filled every entry and the pointer is not null.
+        let entry = unsafe { ptr::read_volatile(entry_pointer) };
+
+        let memory_type =
+            MemoryType::from_raw(entry.entry_type).ok_or(KernelStoreError::UnknownMemoryType {
+                entry_type: entry.entry_type,
+            })?;
+
+        if memory_type == MemoryType::Usable {
+            continue;
+        }
+
+        let range = PhysicalRange::new(entry.base, entry.length)
+            .map_err(|_| KernelStoreError::InvalidReservationRange)?;
+
+        set.insert(range)
+            .map_err(|_| KernelStoreError::ReservationsFull)?;
+    }
+
+    Ok(set)
+}
+
+/// Returns a diagnostic for an owned page-table failure.
+fn describe_table_error(error: &PageTableError<KernelStoreError>) -> &'static str {
+    match error {
+        PageTableError::Store(store) => store.description(),
+        other => other.description(),
+    }
+}
+
+/// Reports a self-test failure and returns `false`.
+fn fail(reason: &str) -> bool {
+    unsafe {
+        crate::serial::write_string("[MEMORY] Page-table store self-test failed: ");
+        crate::serial::write_line(reason);
+    }
+
+    false
+}
+
+/// Exercises the store against the live memory map without switching CR3.
+///
+/// The test creates an empty page table, maps one 4 KiB page, translates it
+/// through the same walker that the kernel uses, unmaps it and destroys the
+/// table. It then verifies that every table frame was released and that the
+/// allocator frame count is restored.
+pub fn self_test(
+    allocator: &mut FrameAllocator<'static>,
+    response: *mut MemoryMapResponse,
+    hhdm: HhdmSummary,
+    capabilities: PagingCapabilities,
+    state: ActivePagingState,
+) -> bool {
+    unsafe {
+        crate::serial::write_line("[MEMORY] Page-table store self-test started.");
+    }
+
+    let reservations = match build_reservations(response) {
+        Ok(reservations) => reservations,
+        Err(error) => return fail(error.description()),
+    };
+
+    let width = match state.levels() {
+        PagingLevels::Four => VirtualAddressWidth::FourLevel,
+        PagingLevels::Five => VirtualAddressWidth::FiveLevel,
+    };
+
+    // Safety: early boot is single-core with interrupts disabled. The registry
+    // is reset before the store uses it.
+    let ownership = unsafe { &mut *ptr::addr_of_mut!(OWNERSHIP) };
+    *ownership = PageTableOwnership::empty();
+
+    let available_before = allocator.available_frames();
+
+    let (owned_frames, levels) = {
+        let store = match PageTableFrameStore::new(
+            allocator,
+            ownership,
+            &reservations,
+            hhdm.offset,
+            capabilities,
+            width,
+        ) {
+            Ok(store) => store,
+            Err(error) => return fail(error.description()),
+        };
+
+        let mut table = match OwnedPageTable::create(store, capabilities, state.levels()) {
+            Ok(table) => table,
+            Err(error) => return fail(describe_table_error(&error)),
+        };
+
+        let root = table.root();
+
+        let test_address = match VirtualAddress::new(TEST_VIRTUAL_ADDRESS, width) {
+            Ok(address) => address,
+            Err(_) => return fail("the test virtual address is not canonical"),
+        };
+
+        if let Err(error) = table.map(
+            test_address,
+            root,
+            PageSize::Size4KiB,
+            nova_memory::paging::flags::PagePermissions::KERNEL_READ_EXECUTE,
+        ) {
+            return fail(describe_table_error(&error));
+        }
+
+        let owned_frames = table.store().owned_frames();
+
+        let translation = {
+            let mut reader = PageTableEntryReader::new(table.store_mut());
+
+            translate(root, test_address, capabilities, state, &mut reader)
+        };
+
+        let translation = match translation {
+            Ok(translation) => translation,
+            Err(error) => return fail(error.description()),
+        };
+
+        if translation.physical_address.get() != root.get() {
+            return fail("the translated address does not match the mapped frame");
+        }
+
+        if let Err(error) = table.unmap(test_address) {
+            return fail(describe_table_error(&error));
+        }
+
+        let store = match table.destroy() {
+            Ok(store) => store,
+            Err(error) => return fail(describe_table_error(&error)),
+        };
+
+        if store.owned_frames() != 0 {
+            return fail("the page-table ownership registry was not released");
+        }
+
+        (owned_frames, translation.levels_walked)
+    };
+
+    if allocator.available_frames() != available_before {
+        return fail("the available frame count was not restored");
+    }
+
+    unsafe {
+        crate::serial::write_string("[MEMORY] Owned page-table frames: ");
+        crate::write_number(owned_frames as u64);
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[MEMORY] Page-table mapping levels: ");
+        crate::write_number(levels as u64);
+        crate::serial::write_line("");
+
+        crate::serial::write_line("[MEMORY] Page-table store self-test passed.");
+    }
+
+    true
+}

@@ -585,6 +585,36 @@ pub extern "C" fn _start() -> ! {
         halt();
     }
 
+    // Verify the NOVA page-table store against the live memory map.
+    //
+    // The test allocates new frames and does not change the live page tables
+    // or CR3. A failure stops boot because the next milestone depends on it.
+    if let Some((memory_map, hhdm)) = discovery {
+        // Safety: the allocator was initialized once and is used only by this
+        // single-core early boot code.
+        let allocator =
+            unsafe { (&mut *core::ptr::addr_of_mut!(FRAME_ALLOCATOR)).assume_init_mut() };
+
+        if !arch::x86_64::paging::store::self_test(
+            allocator,
+            memory_map,
+            hhdm,
+            paging.capabilities,
+            paging.state,
+        ) {
+            unsafe {
+                serial::write_line("[BOOT] Page-table store verification failed.");
+                serial::write_line("[BOOT] Kernel initialization halted.");
+            }
+
+            halt();
+        }
+    } else {
+        unsafe {
+            serial::write_line("[MEMORY] Page-table store self-test skipped.");
+        }
+    }
+
     // Discover and identify PCI hardware.
     report_pci_discovery();
 
