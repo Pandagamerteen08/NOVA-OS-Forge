@@ -108,7 +108,7 @@ NMI is not blocked by `CLI`. The GDT transition and NMI path must be considered 
 | B8 | Add CPU feature detection | Implemented and QEMU-verified: basic CPUID report, plus K3.1 paging capabilities |
 | B9 | Add ACPI, interrupt-controller and timer foundations | Planned |
 | B10 | Add paging foundations (K3.1) | Complete; read-only capability and active-state report verified in QEMU |
-| B11 | Add read-only page-table walking and translation (K3.2) | Next; not implemented |
+| B11 | Add read-only page-table walking and translation (K3.2-B) | Next; K3.2-A entry reader exists; walker not implemented |
 
 ## 5. Display handoff
 

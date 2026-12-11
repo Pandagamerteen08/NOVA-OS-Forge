@@ -5,9 +5,35 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
-## 2026-12-11 - K3.1 reconciliation and repository organization
+## Unreleased - K3.2-A page-table entry reader
 
 ### Added
+
+- Read-only intermediate-entry validation for PML5E, PML4E, PDPTE and PDE
+  entries. It checks Present, physical width, 4 KiB alignment, reserved bits,
+  NX support, PML5 support and level-specific page-size semantics.
+- `PageTableReader` and `PageTableEntryReader`: a host-testable abstraction
+  that reads one raw 64-bit entry from a 512-entry page-table page, rejects
+  indices at or above 512 and rejects an unaligned table address.
+- 28 host-side paging tests for intermediate encodings and reader behavior.
+
+### Unreleased changes
+
+- Status documents record K3.2-A as implemented and K3.2-B as not implemented.
+  K3.2 as a whole is not complete.
+
+### Validation results
+
+- `cargo fmt --all -- --check`: pass.
+- `cargo test --workspace`: 270 passed, 0 failed.
+- Host Clippy and freestanding Clippy with `-D warnings`: pass.
+- `python scripts/core/cli.py verify`: pass.
+- No ISO build, QEMU boot, live page-table access or control-register write was
+  performed for K3.2-A.
+
+## 2026-12-11 - K3.1 reconciliation and repository organization
+
+### Added in K3.1
 
 - K3.1 paging foundations in the project documentation: address and frame
   types, canonical virtual addresses, 4 KiB, 2 MiB and 1 GiB page sizes, x86-64

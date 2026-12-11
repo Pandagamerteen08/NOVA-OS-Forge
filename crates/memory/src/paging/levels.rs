@@ -38,6 +38,15 @@ impl PageTableLevel {
         )
     }
 
+    /// Returns whether this level can hold a table pointer to the next level.
+    ///
+    /// The page table is the last level. A PML5E can point to a table only
+    /// when five-level paging is supported; that capability is checked by the
+    /// entry validator.
+    pub const fn is_intermediate(self) -> bool {
+        !matches!(self, Self::Pt)
+    }
+
     /// Returns the virtual-address index shift for this level.
     pub const fn index_shift(self) -> u8 {
         match self {
@@ -109,6 +118,15 @@ mod tests {
         assert_eq!(PageTableLevel::Pdpt.index_shift(), 30);
         assert_eq!(PageTableLevel::Pd.index_shift(), 21);
         assert_eq!(PageTableLevel::Pt.index_shift(), 12);
+    }
+
+    #[test]
+    fn only_levels_above_the_page_table_are_intermediate() {
+        assert!(PageTableLevel::Pml5.is_intermediate());
+        assert!(PageTableLevel::Pml4.is_intermediate());
+        assert!(PageTableLevel::Pdpt.is_intermediate());
+        assert!(PageTableLevel::Pd.is_intermediate());
+        assert!(!PageTableLevel::Pt.is_intermediate());
     }
 
     #[test]

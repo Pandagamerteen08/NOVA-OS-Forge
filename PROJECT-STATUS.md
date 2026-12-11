@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-11
-**Repository baseline:** `main` at `8f46067`, updated by the K3.1 documentation reconciliation.
+**Repository baseline:** `main` at `8e050e5`, plus the uncommitted K3.2-A page-table entry reader.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -16,8 +16,8 @@ NOVA OS is an independent operating-system research and development project. It 
 | Memory discovery (K1) | Verified baseline | Limine memory-map and HHDM responses are validated and reported. This is discovery, not memory management. |
 | CPUID, GDT/TSS/IDT and exception foundation (K2) | Implemented, unit-tested (decoding), QEMU-verified | CPUID reports the vendor, family, model, stepping and 18 feature bits. The kernel loads its own GDT, TSS and IDT and reads the live GDTR, IDTR, CS, DS, ES, SS, TR and TSS descriptor back before boot continues. A controlled test build executes `UD2` and reports a real invalid-opcode exception (vector 6, error code 0, CS 0x8, RIP and RFLAGS). IST selection is proven with three test gates that report a stack pointer inside the correct stack. Real NMI, double-fault and machine-check delivery is not verified. |
 | Physical memory allocator (K1) | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests at the K1 review; QEMU allocation and release markers pass. |
-| Virtual memory foundations (K3.1) | Implemented, unit-tested, QEMU-verified; no page-table manager | Architecture-independent address and page-size types, x86-64 capability decoding, entry rules and NX-aware permission validation live in `crates/memory/src/paging/` and have 55 paging tests. The kernel reads CR0, CR3, CR4 and EFER and reports the live state without writes. Limine's page tables are untouched. |
-| Page-table walk and translation (K3.2) | Not implemented | No read-only page-table walker and no virtual-to-physical translation. Nothing reads the active page tables yet. |
+| Virtual memory foundations (K3.1) | Implemented, unit-tested, QEMU-verified; no page-table manager | Architecture-independent address and page-size types, x86-64 capability decoding, entry rules and NX-aware permission validation live in `crates/memory/src/paging/` and had 55 paging tests at the K3.1 review. The kernel reads CR0, CR3, CR4 and EFER and reports the live state without writes. Limine's page tables are untouched. |
+| Page-table entry reader and walk (K3.2) | Partial: K3.2-A implemented; K3.2-B not implemented | K3.2-A validates non-leaf PML5E, PML4E, PDPTE and PDE entries and provides a host-testable 512-entry reader abstraction. No live page-table walker and no virtual-to-physical translation. Nothing reads the active page tables yet. |
 | Page-table ownership, allocation and mapping API (K3.3) | Not implemented | No map or unmap operation, no owned page tables and no page-fault handler for a NOVA-owned mapping. Limine-provided page tables are still relied upon. |
 | Kernel virtual address space, protection and heap (K3.4) | Not implemented | No kernel virtual layout policy, no protection boundaries and no kernel heap. |
 | Kernel heap | Not implemented | No general kernel allocator. |
@@ -85,7 +85,8 @@ GitHub Actions evidence:
 K3.1 limitations that remain current:
 
 - NOVA does not walk the page tables and does not translate a virtual address
-  to a physical address. That is K3.2.
+  to a physical address. That is K3.2-B. K3.2-A only decodes entries supplied
+  by a reader.
 - NOVA does not write CR0, CR3, CR4 or EFER.
 - NOVA creates, changes or frees no page table and keeps Limine's tables as
   they are.
@@ -93,6 +94,35 @@ K3.1 limitations that remain current:
 - No kernel virtual address-space policy or kernel heap exists. That is K3.4.
 - No page-fault handler exists for a NOVA-owned mapping.
 - Physical hardware was not validated.
+
+## K3.2-A page-table entry reader
+
+K3.2-A is implemented in the uncommitted working tree on top of `8e050e5`.
+
+- Intermediate-entry validation covers PML5E, PML4E, PDPTE and PDE encodings.
+  It checks Present, physical width, 4 KiB alignment, reserved bits, NX
+  support, PML5 support and level-specific page-size semantics.
+- A PDPTE or PDE with the page-size bit set is reported as a huge-page leaf,
+  not as an intermediate entry. A PML5E or PML4E with the bit set is rejected
+  because the bit is reserved at those levels. At PT, bit 7 is PAT, so the
+  level is rejected before the bit is interpreted.
+- `PageTableReader` and `PageTableEntryReader` read one raw 64-bit entry from
+  a synthetic source or a future kernel-side source. Indices at or above 512
+  and unaligned table addresses are rejected before the source is called.
+- K3.2-A performs no live page-table access, no CR0/CR3/CR4/EFER write, no
+  mapping change and no TLB operation.
+- K3.2-A adds 28 host-side paging tests: 19 intermediate-entry tests, 8 reader
+  tests and 1 level test. The memory crate has 144 tests.
+
+K3.2-A local validation on 2026-12-11:
+
+- `cargo fmt --all -- --check`: pass.
+- `cargo test --workspace`: 270 passed, 0 failed.
+- Host Clippy with `-D warnings`: pass.
+- Freestanding Clippy with `-D warnings`: pass.
+- `python scripts/core/cli.py verify`: pass.
+- No ISO build, QEMU boot, live page-table read or control-register write was
+  performed for K3.2-A.
 
 ## Build and verification workflow
 
@@ -111,7 +141,7 @@ Preserve `build/` outputs between builds. Do not remove known-good images or fir
 
 ## Immediate engineering priorities
 
-1. Implement K3.2: a read-only page-table walker and virtual-to-physical translation that uses the K3.1 entry rules.
+1. Implement K3.2-B: a read-only page-table walker and virtual-to-physical translation that uses the K3.1 leaf rules and the K3.2-A entry reader.
 2. Implement K3.3: NOVA-owned page tables, allocation, map and unmap operations, explicit permissions and page-fault reporting.
 3. Add ACPI discovery and extend PCI discovery with ECAM and BAR validation.
 4. Establish a native driver/resource framework before attempting GPU initialization.

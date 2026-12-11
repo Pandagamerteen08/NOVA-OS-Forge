@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-11
-**Repository baseline:** `main` at `8f46067`, updated by the K3.1 documentation reconciliation.
+**Repository baseline:** `main` at `8e050e5`, plus the uncommitted K3.2-A page-table entry reader.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -95,9 +95,9 @@ Exit criteria:
 
 Do not claim that exceptions or interrupts are fully operational merely because descriptor structures compile.
 
-## 3. Memory management (K1 and K3.1 complete; K3.2 next)
+## 3. Memory management (K1, K3.1 and K3.2-A complete; K3.2-B next)
 
-**Status:** Partial. Physical frame allocation and the K3.1 paging foundations are implemented, unit-tested and QEMU-verified. NOVA does not yet own or change page tables.
+**Status:** Partial. Physical frame allocation, the K3.1 paging foundations and the K3.2-A entry reader are implemented and unit-tested. The read-only page-table walker and translation are K3.2-B and are not implemented. NOVA does not yet own or change page tables.
 
 Verified baseline:
 
@@ -168,21 +168,26 @@ Read-only active-state inspection in the kernel:
 - The kernel writes no control register and creates or changes no page table.
   Limine's page tables remain untouched, and all Limine mappings stay valid.
 
-Evidence: 242 workspace tests pass, including 55 paging tests (18 capabilities,
-25 entry, 8 flags and 4 levels). QEMU shows the paging report and the
-validation message. GitHub Actions run 48843107728 passed.
+At the K3.1 review, 242 workspace tests passed, including 55 paging tests (18
+capabilities, 25 entry, 8 flags and 4 levels). QEMU showed the paging report
+and the validation message. GitHub Actions run 48843107728 passed.
 
-### K3.2 read-only page-table walking and translation (next milestone)
+### K3.2 read-only page-table walking and translation (K3.2-A implemented; K3.2-B next)
 
-K3.2 is not implemented. It will read the page tables that are active on the
+K3.2-A is implemented in the working tree. It validates non-leaf PML5E,
+PML4E, PDPTE and PDE entries and provides a host-testable reader for one entry
+in a 512-entry page-table page. It does not read a live table, walk the
+hierarchy or translate an address.
+
+K3.2-B is not implemented. It will read the page tables that are active on the
 processor and translate a virtual address to a physical address. It will not
 own, create, change or free a page table. Limine's tables stay in place.
 
 1. Start from the live CR3 value and follow the active hierarchy. Support four
    levels, and five levels only when the CPU reports and enables them.
-2. Decode each entry with the K3.1 entry rules. Reject a not-present entry, a
-   reserved bit, a malformed large leaf, an unsupported NX bit and a page size
-   that does not belong to the level.
+2. Decode each entry with the K3.1 leaf rules and the K3.2-A intermediate
+   rules. Reject a not-present entry, a reserved bit, a malformed large leaf,
+   an unsupported NX bit and a page size that does not belong to the level.
 3. Limit the walk to the architectural depth and report a cycle or an
    unexpected table instead of looping.
 4. Translate a virtual address for 4 KiB, 2 MiB and 1 GiB mappings and return
@@ -193,7 +198,13 @@ own, create, change or free a page table. Limine's tables stay in place.
    malformed cases. In QEMU, compare selected translations with the Limine
    responses and the framebuffer.
 
-Exit criteria:
+K3.2-A checks (met):
+
+- Host tests cover valid PML5E, PML4E, PDPTE and PDE encodings, every rejection
+  path, and reader index and address errors.
+- No code reads a live page table or changes page-table memory.
+
+K3.2-B exit criteria (not met):
 
 - Host tests cover every level, every supported page size and every rejection path.
 - A QEMU boot reports a consistent translation for the kernel, framebuffer and HHDM.

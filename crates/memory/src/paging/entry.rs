@@ -1,11 +1,14 @@
 //! x86-64 page-table entry representation and validation.
 //!
-//! Only leaf entries are modeled. The module never mutates page tables and
-//! never installs a mapping. It encodes and decodes one entry so the rules
-//! can be proved before any page-table code is allowed to write memory.
+//! The module models leaf entries and the non-leaf entries that point to the
+//! next table. It never mutates page tables and never installs a mapping. It
+//! encodes and decodes one entry so the rules can be proved before any
+//! page-table code is allowed to write memory.
 //!
-//! The address field depends on the page size:
+//! The address field depends on the entry type and page size:
 //!
+//! - A non-leaf entry points to the next 4 KiB table. Bits 12 and above are
+//!   the table address. Bit 7 is the page-size bit and must be zero.
 //! - A 4 KiB PTE uses bits 12 and above. Bit 7 is PAT.
 //! - A 2 MiB PDE uses bits 21 and above. Bit 7 is the page-size bit and
 //!   bit 12 is PAT.
@@ -53,6 +56,20 @@ pub enum PageTableEntryError {
     ReservedBitsSet,
     /// The page-size bit is missing from a large-page leaf.
     InvalidHugePageEncoding,
+    /// The page-size bit is set while constructing a table entry.
+    PageSizeBitOnIntermediate,
+    /// The page-size bit is reserved at PML5 or PML4; no huge page exists there.
+    ReservedPageSizeBit,
+    /// The entry is a huge-page leaf, not a table pointer.
+    HugePageLeafWhereIntermediateExpected,
+    /// A page table cannot be referenced from this level.
+    IntermediateEntryAtLeafLevel,
+    /// The table address is not aligned to a 4 KiB page.
+    PageTableAddressUnaligned,
+    /// The PAT request does not apply to a table entry; bit 12 is address.
+    PatNotApplicableToIntermediate,
+    /// Five-level paging is unsupported, so a PML5E is not valid.
+    UnsupportedPageTableLevel,
 }
 
 /// A raw 64-bit x86-64 page-table entry.
@@ -150,6 +167,66 @@ impl PageTableEntry {
         Ok(Self(raw))
     }
 
+    /// Creates an intermediate entry that points to the next page table.
+    ///
+    /// The address must be 4 KiB aligned and within the CPU physical width.
+    /// The page-size bit and the PAT request are rejected. Bit 12 is a normal
+    /// address bit in a table entry, not PAT.
+    pub fn new_intermediate(
+        physical_address: u64,
+        flags: PageFlags,
+        level: PageTableLevel,
+        capabilities: PagingCapabilities,
+    ) -> Result<Self, PageTableEntryError> {
+        if !capabilities.has_valid_physical_address_width() {
+            return Err(PageTableEntryError::InvalidPhysicalAddressWidth);
+        }
+
+        if !level.is_intermediate() {
+            return Err(PageTableEntryError::IntermediateEntryAtLeafLevel);
+        }
+
+        if level == PageTableLevel::Pml5 && !capabilities.five_level_supported {
+            return Err(PageTableEntryError::UnsupportedPageTableLevel);
+        }
+
+        if !physical_address.is_multiple_of(4096) {
+            return Err(PageTableEntryError::PageTableAddressUnaligned);
+        }
+
+        if PhysicalAddress::new(physical_address, capabilities.physical_address_bits).is_err() {
+            return Err(PageTableEntryError::PhysicalAddressOutOfRange);
+        }
+
+        if !flags.is_present() {
+            return Err(PageTableEntryError::MissingPresentFlag);
+        }
+
+        if flags.is_no_execute() && !capabilities.nx_supported {
+            return Err(PageTableEntryError::UnsupportedNoExecute);
+        }
+
+        if flags.intersects(PageFlags::PAGE_SIZE) {
+            return Err(PageTableEntryError::PageSizeBitOnIntermediate);
+        }
+
+        if flags.intersects(PageFlags::PAT) {
+            return Err(PageTableEntryError::PatNotApplicableToIntermediate);
+        }
+
+        if flags.bits() & !(LOW_ENTRY_BITS | NX_BIT) != 0 {
+            return Err(PageTableEntryError::ReservedBitsSet);
+        }
+
+        let mut raw = physical_address | (flags.bits() & LOW_ENTRY_BITS);
+
+        if flags.is_no_execute() {
+            raw |= NX_BIT;
+        }
+
+        Ok(Self(raw))
+    }
+
     /// Constructs an entry from its raw hardware representation.
     pub const fn from_raw(raw: u64) -> Self {
         Self(raw)
@@ -170,6 +247,14 @@ impl PageTableEntry {
     /// The reserved alignment bits and the large-page PAT bit are excluded.
     pub const fn physical_address(self, page_size: PageSize) -> u64 {
         self.0 & Self::address_mask(page_size, MAX_PHYSICAL_ADDRESS_BITS)
+    }
+
+    /// Returns the physical address of the next table.
+    ///
+    /// This is only meaningful for an intermediate entry. Flags and the NX bit
+    /// are excluded, and the result is 4 KiB aligned.
+    pub const fn table_address(self) -> u64 {
+        self.0 & Self::intermediate_address_mask(MAX_PHYSICAL_ADDRESS_BITS)
     }
 
     /// Returns the low hardware flag bits.
@@ -265,6 +350,69 @@ impl PageTableEntry {
         Ok(())
     }
 
+    /// Validates a non-leaf entry that points to the next page table.
+    ///
+    /// The page-size bit means a huge-page leaf at PDPT and PD, so that case
+    /// is reported separately. At PML5 and PML4 the bit is reserved. At PT the
+    /// bit is PAT, so the level is rejected before the bit is interpreted.
+    /// NX is accepted when the CPU reports support. A walker must also check
+    /// that EFER.NXE is enabled before it treats the bit as effective.
+    pub fn validate_intermediate(
+        self,
+        level: PageTableLevel,
+        capabilities: PagingCapabilities,
+    ) -> Result<(), PageTableEntryError> {
+        if !capabilities.has_valid_physical_address_width() {
+            return Err(PageTableEntryError::InvalidPhysicalAddressWidth);
+        }
+
+        if !level.is_intermediate() {
+            return Err(PageTableEntryError::IntermediateEntryAtLeafLevel);
+        }
+
+        if level == PageTableLevel::Pml5 && !capabilities.five_level_supported {
+            return Err(PageTableEntryError::UnsupportedPageTableLevel);
+        }
+
+        if !self.is_present() {
+            return Err(PageTableEntryError::MissingPresentFlag);
+        }
+
+        if self.no_execute() && !capabilities.nx_supported {
+            return Err(PageTableEntryError::UnsupportedNoExecute);
+        }
+
+        if self.page_size_bit() {
+            return match level {
+                PageTableLevel::Pml5 | PageTableLevel::Pml4 => {
+                    Err(PageTableEntryError::ReservedPageSizeBit)
+                }
+                PageTableLevel::Pdpt | PageTableLevel::Pd => {
+                    Err(PageTableEntryError::HugePageLeafWhereIntermediateExpected)
+                }
+                PageTableLevel::Pt => Err(PageTableEntryError::IntermediateEntryAtLeafLevel),
+            };
+        }
+
+        // Bits 62:52 are ignored by hardware in non-leaf entries.
+        // Bits 51:MAXPHYADDR are reserved and must remain zero.
+        let address_mask = Self::intermediate_address_mask(MAX_PHYSICAL_ADDRESS_BITS);
+        let ignored_high_bits = 0x7ff0_0000_0000_0000;
+        let allowed_bits = address_mask | LOW_ENTRY_BITS | ignored_high_bits | NX_BIT;
+
+        if self.0 & !allowed_bits != 0 {
+            return Err(PageTableEntryError::ReservedBitsSet);
+        }
+
+        let table_address = self.table_address();
+
+        if PhysicalAddress::new(table_address, capabilities.physical_address_bits).is_err() {
+            return Err(PageTableEntryError::PhysicalAddressOutOfRange);
+        }
+
+        Ok(())
+    }
+
     /// Returns the physical address mask for a page size and address width.
     const fn address_mask(page_size: PageSize, physical_address_bits: u8) -> u64 {
         let bits = if physical_address_bits > MAX_PHYSICAL_ADDRESS_BITS {
@@ -280,6 +428,23 @@ impl PageTableEntry {
         };
 
         upper_bits & !page_size.alignment_mask()
+    }
+
+    /// Returns the address mask for a non-leaf table pointer.
+    const fn intermediate_address_mask(physical_address_bits: u8) -> u64 {
+        let bits = if physical_address_bits > MAX_PHYSICAL_ADDRESS_BITS {
+            MAX_PHYSICAL_ADDRESS_BITS
+        } else {
+            physical_address_bits
+        };
+
+        let upper_bits = if bits >= 64 {
+            u64::MAX
+        } else {
+            (1u64 << bits) - 1
+        };
+
+        upper_bits & !LOW_ENTRY_BITS
     }
 }
 
@@ -764,6 +929,355 @@ mod tests {
                 PageTableLevel::Pt
             ),
             Err(PageTableEntryError::ReservedBitsSet)
+        );
+    }
+}
+
+#[cfg(test)]
+mod intermediate_tests {
+    use super::*;
+
+    const TABLE: u64 = 0x20_0000;
+
+    fn capabilities(bits: u8, nx: bool, five_level: bool) -> PagingCapabilities {
+        PagingCapabilities {
+            physical_address_bits: bits,
+            nx_supported: nx,
+            page_2m_supported: true,
+            page_1g_supported: true,
+            five_level_supported: five_level,
+            pcid_supported: false,
+        }
+    }
+
+    fn supported() -> PagingCapabilities {
+        capabilities(52, true, true)
+    }
+
+    fn create(level: PageTableLevel) -> Result<PageTableEntry, PageTableEntryError> {
+        PageTableEntry::new_intermediate(TABLE, PageFlags::PRESENT, level, supported())
+    }
+
+    #[test]
+    fn accepts_valid_intermediate_encodings_at_every_table_level() {
+        for level in [
+            PageTableLevel::Pml5,
+            PageTableLevel::Pml4,
+            PageTableLevel::Pdpt,
+            PageTableLevel::Pd,
+        ] {
+            let entry = create(level).expect("the intermediate entry is valid");
+
+            assert!(entry.is_present());
+            assert_eq!(entry.table_address(), TABLE);
+            assert_eq!(entry.validate_intermediate(level, supported()), Ok(()));
+        }
+    }
+
+    #[test]
+    fn table_address_excludes_flags_and_nx() {
+        let entry = PageTableEntry::new_intermediate(
+            TABLE,
+            PageFlags::PRESENT
+                | PageFlags::WRITABLE
+                | PageFlags::USER
+                | PageFlags::ACCESSED
+                | PageFlags::DIRTY
+                | PageFlags::GLOBAL
+                | PageFlags::NO_EXECUTE,
+            PageTableLevel::Pml4,
+            supported(),
+        )
+        .expect("the intermediate entry is valid");
+
+        assert_eq!(entry.table_address(), TABLE);
+    }
+
+    #[test]
+    fn rejects_a_missing_present_bit() {
+        assert_eq!(
+            PageTableEntry::new_intermediate(
+                TABLE,
+                PageFlags::WRITABLE,
+                PageTableLevel::Pml4,
+                supported(),
+            ),
+            Err(PageTableEntryError::MissingPresentFlag)
+        );
+
+        assert_eq!(
+            PageTableEntry::from_raw(TABLE)
+                .validate_intermediate(PageTableLevel::Pml4, supported(),),
+            Err(PageTableEntryError::MissingPresentFlag)
+        );
+    }
+
+    #[test]
+    fn rejects_an_address_above_the_physical_width() {
+        let capabilities = capabilities(36, true, true);
+
+        assert_eq!(
+            PageTableEntry::new_intermediate(
+                1 << 36,
+                PageFlags::PRESENT,
+                PageTableLevel::Pml4,
+                capabilities,
+            ),
+            Err(PageTableEntryError::PhysicalAddressOutOfRange)
+        );
+
+        assert_eq!(
+            PageTableEntry::from_raw((1 << 40) | 1)
+                .validate_intermediate(PageTableLevel::Pml4, capabilities,),
+            Err(PageTableEntryError::PhysicalAddressOutOfRange)
+        );
+    }
+
+    #[test]
+    fn rejects_an_invalid_physical_address_width() {
+        let capabilities = capabilities(0, true, true);
+
+        assert_eq!(
+            PageTableEntry::new_intermediate(
+                TABLE,
+                PageFlags::PRESENT,
+                PageTableLevel::Pml4,
+                capabilities,
+            ),
+            Err(PageTableEntryError::InvalidPhysicalAddressWidth)
+        );
+
+        assert_eq!(
+            PageTableEntry::from_raw(TABLE | 1)
+                .validate_intermediate(PageTableLevel::Pml4, capabilities,),
+            Err(PageTableEntryError::InvalidPhysicalAddressWidth)
+        );
+    }
+
+    #[test]
+    fn rejects_a_misaligned_table_address() {
+        assert_eq!(
+            PageTableEntry::new_intermediate(
+                TABLE | 1,
+                PageFlags::PRESENT,
+                PageTableLevel::Pml4,
+                supported(),
+            ),
+            Err(PageTableEntryError::PageTableAddressUnaligned)
+        );
+    }
+
+    #[test]
+    fn allows_ignored_high_bits_in_intermediate_entries() {
+        let entry =
+            PageTableEntry::from_raw(TABLE | 1 | (1 << 52) | (1 << 58) | (1 << 59) | (1 << 62));
+
+        assert_eq!(entry.table_address(), TABLE);
+        assert_eq!(
+            entry.validate_intermediate(PageTableLevel::Pml4, supported()),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn rejects_nx_without_support() {
+        let capabilities = capabilities(52, false, true);
+
+        assert_eq!(
+            PageTableEntry::new_intermediate(
+                TABLE,
+                PageFlags::PRESENT | PageFlags::NO_EXECUTE,
+                PageTableLevel::Pml4,
+                capabilities,
+            ),
+            Err(PageTableEntryError::UnsupportedNoExecute)
+        );
+
+        assert_eq!(
+            PageTableEntry::from_raw(TABLE | 1 | (1 << 63))
+                .validate_intermediate(PageTableLevel::Pml4, capabilities,),
+            Err(PageTableEntryError::UnsupportedNoExecute)
+        );
+    }
+
+    #[test]
+    fn accepts_nx_when_supported() {
+        let entry = PageTableEntry::new_intermediate(
+            TABLE,
+            PageFlags::PRESENT | PageFlags::NO_EXECUTE,
+            PageTableLevel::Pml4,
+            supported(),
+        )
+        .expect("NX is supported");
+
+        assert!(entry.no_execute());
+        assert_eq!(entry.table_address(), TABLE);
+        assert_eq!(
+            entry.validate_intermediate(PageTableLevel::Pml4, supported()),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn rejects_the_page_size_bit_at_pml5_and_pml4() {
+        for level in [PageTableLevel::Pml5, PageTableLevel::Pml4] {
+            assert_eq!(
+                PageTableEntry::from_raw(TABLE | 1 | (1 << 7))
+                    .validate_intermediate(level, supported(),),
+                Err(PageTableEntryError::ReservedPageSizeBit)
+            );
+        }
+    }
+
+    #[test]
+    fn reports_huge_page_leaves_at_pdpt_and_pd() {
+        for level in [PageTableLevel::Pdpt, PageTableLevel::Pd] {
+            assert_eq!(
+                PageTableEntry::from_raw(TABLE | 1 | (1 << 7))
+                    .validate_intermediate(level, supported(),),
+                Err(PageTableEntryError::HugePageLeafWhereIntermediateExpected)
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_the_page_size_flag_when_constructing_an_intermediate_entry() {
+        assert_eq!(
+            PageTableEntry::new_intermediate(
+                TABLE,
+                PageFlags::PRESENT | PageFlags::PAGE_SIZE,
+                PageTableLevel::Pml4,
+                supported(),
+            ),
+            Err(PageTableEntryError::PageSizeBitOnIntermediate)
+        );
+    }
+
+    #[test]
+    fn rejects_an_intermediate_entry_at_the_page_table_level() {
+        assert_eq!(
+            PageTableEntry::from_raw(TABLE | 1)
+                .validate_intermediate(PageTableLevel::Pt, supported(),),
+            Err(PageTableEntryError::IntermediateEntryAtLeafLevel)
+        );
+
+        // Bit 7 is PAT in a 4 KiB PTE. It must not be read as a page-size bit.
+        assert_eq!(
+            PageTableEntry::from_raw(TABLE | 1 | (1 << 7))
+                .validate_intermediate(PageTableLevel::Pt, supported(),),
+            Err(PageTableEntryError::IntermediateEntryAtLeafLevel)
+        );
+    }
+
+    #[test]
+    fn rejects_pml5_without_five_level_support() {
+        let capabilities = capabilities(52, true, false);
+
+        assert_eq!(
+            PageTableEntry::new_intermediate(
+                TABLE,
+                PageFlags::PRESENT,
+                PageTableLevel::Pml5,
+                capabilities,
+            ),
+            Err(PageTableEntryError::UnsupportedPageTableLevel)
+        );
+
+        assert_eq!(
+            PageTableEntry::from_raw(TABLE | 1)
+                .validate_intermediate(PageTableLevel::Pml5, capabilities,),
+            Err(PageTableEntryError::UnsupportedPageTableLevel)
+        );
+    }
+
+    #[test]
+    fn rejects_a_pat_request_on_an_intermediate_entry() {
+        assert_eq!(
+            PageTableEntry::new_intermediate(
+                TABLE,
+                PageFlags::PRESENT | PageFlags::PAT,
+                PageTableLevel::Pml4,
+                supported(),
+            ),
+            Err(PageTableEntryError::PatNotApplicableToIntermediate)
+        );
+    }
+
+    #[test]
+    fn bit_12_is_an_address_bit_in_an_intermediate_entry() {
+        let entry = PageTableEntry::from_raw(TABLE | 1 | (1 << 12));
+
+        assert_eq!(entry.table_address(), TABLE | (1 << 12));
+        assert_eq!(
+            entry.validate_intermediate(PageTableLevel::Pdpt, supported()),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn allows_ignored_and_available_low_bits() {
+        let entry = PageTableEntry::from_raw(
+            TABLE | 1 | (1 << 6) | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11),
+        );
+
+        assert_eq!(
+            entry.validate_intermediate(PageTableLevel::Pml4, supported()),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn accepts_the_highest_address_below_the_width_limit() {
+        let capabilities = capabilities(52, true, true);
+        let address = (1u64 << 52) - 4096;
+
+        let entry = PageTableEntry::new_intermediate(
+            address,
+            PageFlags::PRESENT,
+            PageTableLevel::Pml4,
+            capabilities,
+        )
+        .expect("the address is inside the supported width");
+
+        assert_eq!(entry.table_address(), address);
+    }
+
+    #[test]
+    fn huge_page_leaves_remain_valid_as_leaves() {
+        let one_gib = PageTableEntry::new_leaf(
+            0x4000_0000,
+            PageFlags::PRESENT,
+            PageSize::Size1GiB,
+            PageTableLevel::Pdpt,
+            supported(),
+        )
+        .expect("the 1 GiB leaf is valid");
+
+        assert_eq!(
+            one_gib.validate_intermediate(PageTableLevel::Pdpt, supported()),
+            Err(PageTableEntryError::HugePageLeafWhereIntermediateExpected)
+        );
+        assert_eq!(
+            one_gib.validate_leaf(PageSize::Size1GiB, PageTableLevel::Pdpt, supported()),
+            Ok(())
+        );
+
+        let two_mib = PageTableEntry::new_leaf(
+            0x20_0000,
+            PageFlags::PRESENT,
+            PageSize::Size2MiB,
+            PageTableLevel::Pd,
+            supported(),
+        )
+        .expect("the 2 MiB leaf is valid");
+
+        assert_eq!(
+            two_mib.validate_intermediate(PageTableLevel::Pd, supported()),
+            Err(PageTableEntryError::HugePageLeafWhereIntermediateExpected)
+        );
+        assert_eq!(
+            two_mib.validate_leaf(PageSize::Size2MiB, PageTableLevel::Pd, supported()),
+            Ok(())
         );
     }
 }
