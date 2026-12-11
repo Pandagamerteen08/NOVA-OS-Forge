@@ -1,6 +1,3 @@
-
-#![no_std]
-
 //! x86-64 paging capabilities and active paging state.
 
 use core::arch::asm;

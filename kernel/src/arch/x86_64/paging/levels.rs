@@ -1,6 +1,3 @@
-
-#![no_std]
-
 //! x86-64 page-table hierarchy definitions.
 
 use nova_memory::page::PageSize;

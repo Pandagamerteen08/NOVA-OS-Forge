@@ -1,6 +1,3 @@
-
-#![no_std]
-
 //! x86-64 page-table flags and access permissions.
 
 /// x86-64 page-table entry flags.

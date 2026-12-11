@@ -1,6 +1,3 @@
-
-#![no_std]
-
 //! x86-64 page-table entry representation and validation.
 
 use nova_memory::{
