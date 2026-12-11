@@ -1,0 +1,136 @@
+# NOVA OS Cross-Platform Development Tooling
+
+**Status:** Implemented in `scripts/core/` and `scripts/nova*`.
+**Last updated:** 2026-12-11
+
+## 1. Why one implementation
+
+NOVA OS runs on four development hosts: Windows, macOS, Linux and FreeBSD.
+Four separate copies of the build, test and verification logic would drift.
+The repository therefore uses one Python implementation with a thin entry
+point per shell.
+
+```text
+scripts/
+  nova              POSIX shell entry point (macOS, Linux, FreeBSD)
+  nova.ps1          PowerShell entry point (Windows)
+  core/
+    cli.py          command dispatcher and help text
+    project.py      paths, host detection, tool discovery, subprocess, logging
+    build.py        kernel build, ISO generation, validation, promotion
+    check.py        host and freestanding cargo check
+    clean.py        safe removal of disposable staging
+    environment.py  host, payload and source checks
+    format.py       formatting check or fix
+    report_toolchains.py
+    test.py         host-side workspace tests
+    test_boot.py    QEMU boot test and serial marker checks
+    verify.py       repository structure and reference checks
+    vm.py           graphical QEMU session
+```
+
+The ten original PowerShell scripts stay in `scripts/`. They are unchanged
+and still work on Windows. The shared tooling does not replace them silently.
+
+## 2. Why Python
+
+- It is present on macOS (with the command-line tools), on Linux and on
+  FreeBSD once installed. Windows developers install it once.
+- The standard library covers paths, hashing, subprocess argument lists and
+  temporary files. No third-party package is used.
+- The project already lists Python as a host-side automation language and as
+  not being a kernel dependency. See the language policy in the README.
+- A Rust host tool would need a separate build before it could build the
+  kernel, which adds a bootstrap step and another failure mode.
+
+The cost is that Python 3 is a new host prerequisite. `CONTRIBUTING.md` states
+it, and `nova env` reports a clear error when it is missing.
+
+## 3. Entry points and commands
+
+| Task | POSIX | Windows |
+| --- | --- | --- |
+| Environment check | `sh scripts/nova env` | `.\scripts\nova.ps1 env` |
+| Workspace check | `sh scripts/nova check` | `.\scripts\nova.ps1 check` |
+| Workspace tests | `sh scripts/nova test` | `.\scripts\nova.ps1 test` |
+| Formatting | `sh scripts/nova format` | `.\scripts\nova.ps1 format` |
+| ISO build | `sh scripts/nova build` | `.\scripts\nova.ps1 build` |
+| QEMU boot test | `sh scripts/nova boot-test` | `.\scripts\nova.ps1 boot-test` |
+| Graphical VM | `sh scripts/nova vm` | `.\scripts\nova.ps1 vm` |
+| Structure verification | `sh scripts/nova verify` | `.\scripts\nova.ps1 verify` |
+| Toolchain report | `sh scripts/nova report` | `.\scripts\nova.ps1 report` |
+| Safe clean | `sh scripts/nova clean` | `.\scripts\nova.ps1 clean` |
+
+VS Code tasks in `.vscode/tasks.json` use the POSIX entry point by default and
+a PowerShell override for Windows. VS Code reports FreeBSD as Linux, so the
+default covers FreeBSD as well.
+
+## 4. Safety rules kept by the shared build
+
+- Formatting is checked before the kernel is built.
+- A failed build never replaces `build/candidate/nova-os-uefi-candidate.iso`.
+- The previous candidate is copied to `nova-os-uefi-previous.iso` before a
+  new candidate is promoted.
+- `build/known-good/` is never written by a build.
+- The tracked Limine and OVMF files are read-only inputs. A boot test copies
+  `tools/ovmf/x64/vars.fd` to a temporary file and deletes the copy.
+- `clean` removes only staging paths. It refuses any path outside the
+  repository and never removes the build directory itself. `target/` and the
+  report history need explicit flags.
+- Reports are written to `build/reports/history/` and copied to
+  `build/reports/latest-build.txt`.
+
+## 5. Platform differences
+
+The shared code contains no shell pipelines and no hardcoded Windows paths.
+The differences are limited to:
+
+| Area | Windows | macOS | Linux | FreeBSD |
+| --- | --- | --- | --- | --- |
+| Entry point | `nova.ps1` | `scripts/nova` | `scripts/nova` | `scripts/nova` |
+| xorriso lookup | PATH, then `C:\msys64\usr\bin` | PATH, then Homebrew paths | PATH, then `/usr/bin` | PATH, then `/usr/local/bin` |
+| QEMU lookup | PATH, then Program Files | PATH, then Homebrew paths | PATH | PATH, then `/usr/local/bin` |
+| OVMF | tracked in `tools/` | tracked | tracked | tracked |
+| Python command | `python3`, `python`, then `py -3` | `python3` | `python3` | `python3` |
+
+Every host uses the OVMF payloads that the repository tracks, so the firmware
+is the same everywhere.
+
+## 6. FreeBSD
+
+FreeBSD is a separate operating system, not a Linux distribution. The POSIX
+entry point runs under `/bin/sh` and the Python code uses `pathlib`, so no
+GNU-specific utility is required.
+
+FreeBSD needs Python 3 and the QEMU and xorriso packages installed. GitHub
+has no native FreeBSD runner. The workflow therefore has an advisory job that
+runs the structure and tooling checks inside a FreeBSD VM. It does not prove a
+Rust build or a QEMU boot on FreeBSD. A native FreeBSD host must confirm
+those before this document claims support.
+
+## 7. Continuous integration
+
+`.github/workflows/rust-check.yml` runs:
+
+1. **Host checks** on Windows, Ubuntu and macOS: tooling syntax, formatting,
+   host compilation, freestanding compilation, Clippy on both, workspace
+   tests and `nova verify`.
+2. **QEMU boot validation (Windows)**: the original `Build-NOVA.ps1` and
+   `Test-NOVA.ps1` path, unchanged.
+3. **QEMU boot validation (Linux)**: the shared tooling with `xorriso` and
+   QEMU installed.
+4. **FreeBSD tooling check (advisory)**: structure and syntax only.
+
+The x86-64 freestanding kernel is always checked with `x86_64-unknown-none`.
+Host compilation is not a substitute for that check.
+
+## 8. Known limits
+
+- The FreeBSD path is not confirmed on native hardware.
+- The Linux boot job is new. Its first results are in the Actions tab.
+- macOS is validated for host checks only. A macOS QEMU boot job was not
+  added, because nested virtualisation on macOS runners is less reliable.
+- The PowerShell scripts and the shared tooling are two implementations on
+  Windows. The `.ps1` files remain to protect existing behaviour. A later
+  change can reduce them to wrappers once the shared tooling has a stable
+  history on Windows.
