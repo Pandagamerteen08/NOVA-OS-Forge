@@ -34,14 +34,34 @@ publish versioned releases yet, so entries are grouped by date.
   `documentation/development/ARM64-PORTABILITY-NOTES.md`,
   `documentation/audit/INFRASTRUCTURE-AUDIT-2026-12-11.md` and
   `documentation/audit/VALIDATION-RESULTS-2026-12-11.md`.
+- `documentation/README.md`, an index of every document.
+- 327 `.gitkeep` placeholders, so the planned folders appear on GitHub.
+- Section 6 of `RELEASE-PROCESS.md`: the checklist to run before the
+  repository becomes public.
 
 ### Changed
 
 - `.vscode/tasks.json` chooses the POSIX or the PowerShell entry point by host.
 - `README.md` describes the host table, the command table and the governance
-  documents.
+  documents, and opens with the repository description.
+- `.gitattributes` counts `scripts/nova` as Shell and marks `tools/limine/**`
+  and `third-party/**` as vendored, so Limine's C no longer leads the GitHub
+  language bar.
+- `MASTER-ARCHITECTURE-AND-ROADMAP.md`, `BOOT-PLAN.md`, `TESTING-STRATEGY.md`
+  and `CROSS-PLATFORM-TOOLING.md` now describe the allocator, the descriptor
+  tables, PCI discovery and the green CI run as they are.
+- `third-party/INVENTORY.md` records the owner decision to keep the OVMF
+  payloads under BSD-2-Clause-Patent.
+
+### Fixed
+
+- `crates/memory/src/frame.rs` used `(a + b - 1) / b` where Clippy requires
+  `div_ceil`. That lint failed the CI run on `main`.
+- `scripts/core/verify.py` rejected `.github/ISSUE_TEMPLATE`, which GitHub
+  requires in capitals, and failed the verify step on every host.
+- `LICENSE` lost the leading markdownlint comment, so GitHub now detects
+  GPL-3.0 instead of "Other". The GPL text itself is unchanged.
 
 ### Kept as they were
 
 - The ten PowerShell scripts in `scripts/` are unchanged.
-- `LICENSE` is unchanged (GPLv3).

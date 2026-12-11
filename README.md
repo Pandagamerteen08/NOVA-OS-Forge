@@ -40,25 +40,6 @@ Capability labels used by this project: **implemented**, **unit-tested**,
 **build-verified**, **QEMU-verified**, **tested on physical hardware**, and
 **planned**. A planned feature is not a working feature.
 
-## Languages
-
-GitHub's language bar uses a fixed list of names, so it cannot show a group
-such as "Configuration files". This table is the project's own summary. It
-counts every tracked file.
-
-<!-- languages:start -->
-| Group | Files | Share of tracked bytes |
-| --- | ---: | ---: |
-| Kernel code | 29 | 1.6% |
-| Host tooling | 25 | 1.0% |
-| Build and configuration | 31 | 0.2% |
-| Third-party payloads | 16 | 92.0% |
-| Documentation | 78 | 5.1% |
-| Other | 2 | 0.0% |
-
-Full page: [documentation/LANGUAGES.md](documentation/LANGUAGES.md).
-<!-- languages:end -->
-
 ## Target platform
 
 - CPU architecture: x86-64. This is the only current target.

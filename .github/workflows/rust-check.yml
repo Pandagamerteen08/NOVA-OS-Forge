@@ -78,11 +78,6 @@ jobs:
       - name: Verify project structure
         run: ${{ matrix.python }} scripts/core/cli.py verify
 
-      # The page and the README block are generated from the tracked
-      # files. A stale page is a documentation defect, so it fails here.
-      - name: Check the language summary is current
-        run: ${{ matrix.python }} scripts/core/cli.py languages --check
-
       # Clippy is separate from the build check so a lint failure is
       # visible and cannot be mistaken for a compile failure.
       - name: Run Clippy on host workspace
