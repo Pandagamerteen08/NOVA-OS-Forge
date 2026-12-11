@@ -39,6 +39,8 @@
 *.sh text eol=lf linguist-language=Shell
 *.bash text eol=lf linguist-language=Shell
 *.zsh text eol=lf linguist-language=Shell
+# The POSIX entry point has no extension, so no pattern above matches it.
+scripts/nova text eol=lf linguist-language=Shell
 
 # Build inputs.
 Makefile text eol=lf linguist-language=Makefile
@@ -90,6 +92,14 @@ Cargo.lock text eol=lf linguist-language=TOML linguist-detectable=false
 # ACPI source when platform tables are written by hand.
 *.asl text eol=lf linguist-language=ASL
 *.dsl text eol=lf linguist-language=ASL
+
+# ----------------------------------------------------------------- third-party
+# Limine ships C sources and a header with the bootloader. They are upstream
+# files, not NOVA code, so they must not set the language statistics. The rule
+# is limited to Limine: NOVA tooling under tools/ still counts.
+tools/limine/** linguist-vendored
+# The same applies to anything else filed under third-party/.
+third-party/** linguist-vendored
 
 # ---------------------------------------------------------------------- prose
 # Not counted. Documents, notes, licence text and plain text stay in the repo

@@ -1,5 +1,10 @@
 # Validation Results - 2026-12-11
 
+> **Later status, 2026-12-11:** the Clippy lint below was fixed in
+> `crates/memory/src/frame.rs`, and run 72 passed every job on `main` at commit
+> `80cbd31`. Keep this page as the record of run 48. Read run 72 for the current
+> state.
+
 This file records what GitHub Actions actually reported for branch
 `infrastructure/cross-platform-tooling`. It replaces section 5 of
 [`INFRASTRUCTURE-AUDIT-2026-12-11.md`](INFRASTRUCTURE-AUDIT-2026-12-11.md), which was
