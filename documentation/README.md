@@ -24,6 +24,10 @@ folder, so `../` means the repository root.
 | [SECURITY](../SECURITY.md) | How to report a security problem |
 | [AUTHORS](../AUTHORS.md) | Who writes the code |
 | [CHANGELOG](../CHANGELOG.md) | What changed, by date |
+| [MAINTAINERS](../MAINTAINERS.md) | Who maintains the project and its areas |
+| [RELEASE-PROCESS](../RELEASE-PROCESS.md) | How releases are prepared and stopped |
+| [ACKNOWLEDGMENTS](../ACKNOWLEDGMENTS.md) | Contributors and third-party projects |
+| [CITATION](../CITATION.cff) | Machine-readable citation metadata |
 
 ## Legal
 
@@ -36,6 +40,19 @@ folder, so `../` means the repository root.
 | [third-party/INVENTORY](../third-party/INVENTORY.md) | Every third-party file, with hashes |
 | [TERMS_OF_SERVICE](../TERMS_OF_SERVICE.md) | Draft terms. No service exists yet |
 | [PRIVACY_POLICY](../PRIVACY_POLICY.md) | Draft policy. No data is collected today |
+| [COPYRIGHT](../COPYRIGHT.md) | Copyright ownership and attribution |
+| [TRADEMARKS](../TRADEMARKS.md) | NOVA name and branding policy |
+| [NOTICE](../NOTICE) | Third-party notices and provenance |
+
+## Operations
+
+| Document | What it answers |
+| --- | --- |
+| [DEPLOYMENT](../DEPLOYMENT.md) | How current builds are run and deployed |
+| [HARDWARE-SECURITY](../HARDWARE-SECURITY.md) | Hardware and firmware threat scope |
+| [API-REFERENCE](../API-REFERENCE.md) | Documented interfaces and stability |
+| [USER-GUIDE](../USER-GUIDE.md) | What users can run today |
+| [REPRODUCIBILITY](../REPRODUCIBILITY.md) | How builds and evidence are reproduced |
 
 ## Development
 

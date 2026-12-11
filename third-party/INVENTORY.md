@@ -17,7 +17,7 @@ position.
 | --- | --- | --- | --- | --- |
 | Limine bootloader payloads and source | 15 | 12.11.3 | BSD-2-Clause, plus per-component notices | Keep copyright, conditions and disclaimer; keep `3RDPARTY.md` |
 | Limine Windows host utility | 1 binary + 1 notice | 12.11.3 | MinGW-w64 runtime exception text | Keep the MinGW-w64 notice with the binary |
-| OVMF / EDK II firmware | 3 | `edk2-stable202605-r1` (prebuilt) | Not stated in this repository | **Gap.** Must be recorded before distribution |
+| OVMF / EDK II firmware | 3 | `edk2-stable202605-r1` (prebuilt) | BSD-2-Clause-Patent | Prebuilt redistribution terms need confirmation |
 | GNU GPL version 3 text | 1 | 3, 29 June 2007 | Verbatim license text, not modifiable | Ship unmodified |
 | Creative Commons BY 4.0 text | 1 | 4.0 | Verbatim license deed | Ship unmodified |
 
@@ -102,10 +102,11 @@ redistributed.
 
 **License text:** [`../licenses/EDK-II-BSD-2-Clause-Patent.txt`](../licenses/EDK-II-BSD-2-Clause-Patent.txt)
 
-**Gap.** The repository has no license text for EDK II and no version
-manifest beyond the URL in two README files. EDK II is distributed under a
-BSD-2-Clause-style license (the "BSD-2-Clause-Patent" form for EDK II source),
-but nothing in this repository states it, and no notice file is present.
+**License status.** The exact BSD-2-Clause-Patent license text is kept at
+[`../licenses/EDK-II-BSD-2-Clause-Patent.txt`](../licenses/EDK-II-BSD-2-Clause-Patent.txt).
+The repository still needs confirmation that the redistribution terms for the
+prebuilt package are identical to the EDK II source terms before a redistributed
+image ships.
 
 **Required before any redistributed image ships:**
 
@@ -113,8 +114,8 @@ but nothing in this repository states it, and no notice file is present.
 2. Confirm whether redistribution terms change for the prebuilt package.
 3. Keep the notice with any image that contains these payloads.
 
-This inventory does not add the missing text. Adding a license file is a
-licensing change and needs owner approval.
+The license text is recorded as an owner-approved licensing correction. It does
+not by itself verify third-party redistribution terms for every prebuilt binary.
 
 `tools/ovmf/x64/vars.fd` is writable virtual-machine state. Every test copies
 it to a temporary file; the tracked template is never modified.

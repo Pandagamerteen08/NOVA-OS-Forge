@@ -119,6 +119,12 @@ for the tooling design.
   settled decisions and open questions.
 - [`third-party/INVENTORY.md`](third-party/INVENTORY.md): third-party
   components and licensing notices.
+- [`MAINTAINERS.md`](MAINTAINERS.md): maintenance roles and authority.
+- [`RELEASE-PROCESS.md`](RELEASE-PROCESS.md): release preparation and stop
+  conditions.
+- [`USER-GUIDE.md`](USER-GUIDE.md): current user-facing scope and limitations.
+- [`DEPLOYMENT.md`](DEPLOYMENT.md): current build and QEMU deployment workflow.
+- [`API-REFERENCE.md`](API-REFERENCE.md): public and documented interfaces.
 
 ## Graphics direction
 
@@ -144,6 +150,16 @@ environment.
 - [`SECURITY.md`](SECURITY.md): how to report a vulnerability privately.
 - [`TERMS_OF_SERVICE.md`](TERMS_OF_SERVICE.md): draft terms, not in force.
 - [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md): draft policy, not in force.
+- [`MAINTAINERS.md`](MAINTAINERS.md): project maintenance roles.
+- [`COPYRIGHT.md`](COPYRIGHT.md): copyright ownership and attribution practice.
+- [`TRADEMARKS.md`](TRADEMARKS.md): NOVA name and branding policy.
+- [`ACKNOWLEDGMENTS.md`](ACKNOWLEDGMENTS.md): contributors and third-party
+  projects.
+- [`NOTICE`](NOTICE): third-party notices and provenance summary.
+- [`CITATION.cff`](CITATION.cff): citation metadata for the project.
+- [`HARDWARE-SECURITY.md`](HARDWARE-SECURITY.md): hardware and firmware
+  security scope.
+- [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md): reproducible-build commitments.
 - [Support](SUPPORT.md)
 - [Licensing](LICENSES.md)
 

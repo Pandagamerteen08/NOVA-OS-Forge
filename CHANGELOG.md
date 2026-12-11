@@ -6,14 +6,15 @@ publish versioned releases yet, so entries are grouped by date.
 
 ## Unreleased
 
-### Known problems
-
-- `cargo clippy` fails on `manual_div_ceil` at `crates/memory/src/frame.rs:603`.
-  The fix is one line: `const WORDS: usize = FRAMES.div_ceil(BITS_PER_WORD);`.
-
 ## 2026-12-11
 
 ### Added
+
+- Repository operations documents: `MAINTAINERS.md`,
+  `RELEASE-PROCESS.md`, `ACKNOWLEDGMENTS.md`, `TRADEMARKS.md`,
+  `DEPLOYMENT.md`, `COPYRIGHT.md`, `HARDWARE-SECURITY.md`,
+  `API-REFERENCE.md`, `USER-GUIDE.md`, `REPRODUCIBILITY.md`,
+  `NOTICE`, and `CITATION.cff`.
 
 - Shared development tooling in `scripts/core` (Python 3 standard library only)
   with the `scripts/nova` (POSIX) and `scripts/nova.ps1` (Windows) entry points.

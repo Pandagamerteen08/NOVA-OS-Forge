@@ -88,8 +88,9 @@ Do not read a created file as a passed test.
   paragraph breaks and section indentation differ. The wording is intact.
 - `LICENSES.md`, `licenses/CC-BY-4.0.txt` and `third-party/INVENTORY.md` are
   consistent with each other.
-- The EDK II / OVMF licence text is still missing. `third-party/INVENTORY.md`
-  already records this as a gap. Adding it is a licensing decision.
+- The EDK II / OVMF licence text was missing in the original audit. It was
+  added later at `licenses/EDK-II-BSD-2-Clause-Patent.txt`; this correction
+  does not verify redistribution terms for prebuilt binaries.
 
 No licence file was modified in this change. Removing the first line of
 `LICENSE` is a one-line fix, but it needs the owner's approval and a

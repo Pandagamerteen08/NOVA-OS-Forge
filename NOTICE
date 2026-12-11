@@ -1,0 +1,30 @@
+NOVA OS
+Copyright (C) 2026 Pandagamerteen08
+
+This distribution contains NOVA-authored material and third-party components.
+The applicable NOVA OS software licence is GNU GPL version 3 or later; NOVA OS
+documentation is licensed under CC BY 4.0. Separate third-party licences apply
+to vendored components.
+
+Limine:
+  Limine is included under its BSD-style licence terms. Copyright and licence
+  conditions are kept with the payload in tools/limine/LICENSE. The
+  tools/limine/3RDPARTY.md file records per-component notices.
+
+MinGW-w64 runtime:
+  The tracked Windows Limine utility includes the MinGW-w64 runtime notice.
+  The notice text is kept at
+  tools/limine/limine-tool-windows-x86/COPYING.MinGW-w64-runtime.txt.
+
+EDK II / OVMF:
+  The EDK II / OVMF firmware payloads are third-party components. The
+  BSD-2-Clause-Patent licence text is kept at
+  licenses/EDK-II-BSD-2-Clause-Patent.txt.
+
+GNU GPL v3 and Creative Commons BY 4.0:
+  The project licence text is kept at LICENSE and
+  licenses/CC-BY-4.0.txt.
+
+The authoritative component inventory, paths and redistribution duties are in
+third-party/INVENTORY.md. This notice is informational and does not replace
+the full licences or component notices.

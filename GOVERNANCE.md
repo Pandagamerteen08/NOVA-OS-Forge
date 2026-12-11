@@ -9,6 +9,9 @@ Candler Shaw (@Pandagamerteen08) is the owner and the only maintainer. The owner
 holds the final decision on every change, and holds the repository, the hosting
 and the project name.
 
+Maintenance roles, succession and review authority are documented in
+[MAINTAINERS.md](MAINTAINERS.md).
+
 ## How a change lands
 
 1. Open a pull request against `main`. Small documentation fixes may be made

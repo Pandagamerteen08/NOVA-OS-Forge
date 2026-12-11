@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use NOVA OS in research or another publication, please cite it."
+title: "NOVA OS"
+type: software
+authors:
+  - family-names: Shaw
+    given-names: Candler
+repository-code: "https://github.com/Pandagamerteen08/NOVA-OS-Forge"
+url: "https://github.com/Pandagamerteen08/NOVA-OS-Forge"
+abstract: "An independent, x86-64 UEFI operating-system research project."
+keywords:
+  - operating system
+  - UEFI
+  - x86-64
+  - Rust
+license: GPL-3.0-or-later
