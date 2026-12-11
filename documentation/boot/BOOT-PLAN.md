@@ -30,6 +30,23 @@ The repository baseline:
 
 The baseline QEMU/OVMF workflow has been recorded as passing. Re-run the current scripts when validating later local changes.
 
+```mermaid
+flowchart TD
+    A[UEFI firmware] --> B[Limine bootloader]
+    B --> C["Kernel entry: _start"]
+    C --> D[COM1 serial diagnostics]
+    D --> E[Validate Limine boot information, framebuffer, memory map and HHDM]
+    E --> F[Load NOVA GDT, TSS and IDT]
+    F --> G[Physical frame allocator: allocate and release a frame]
+    G --> H[PCI enumeration: legacy configuration mechanism]
+    H --> I["nova-graphics: framebuffer display"]
+    I --> J[Boot screen and halt]
+```
+
+This diagram shows the verified baseline only. Steps that are planned, such as
+ACPI discovery, interrupt controllers, timers, virtual memory and a scheduler,
+are not in it.
+
 ## 3. CPU-state ownership work
 
 K2 is the CPU foundation milestone. GDT, TSS and IDT are implemented, and QEMU shows their activation in the serial log. The milestone stays open until a controlled exception test verifies delivery, handler output and IST behaviour.

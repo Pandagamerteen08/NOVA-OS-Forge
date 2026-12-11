@@ -100,9 +100,13 @@ Cargo.lock text eol=lf linguist-language=TOML linguist-detectable=false
 *.dsl text eol=lf linguist-language=ASL
 
 # ----------------------------------------------------------------- third-party
-# Limine ships one C source file with the bootloader. It counts, so C stays
-# visible in the language list. The second Limine file is a generated binary
-# blob written as a C array, so it is data, not source, and is not counted.
+# tools/limine/limine.c is vendored Limine source, not NOVA source. At 69 KB
+# it is about a quarter of the tree by bytes, so it would report C as a main
+# language of a Rust project. Only this exact file is excluded. The *.c and
+# *.h rules above stay active, so genuine NOVA C code counts as C.
+tools/limine/limine.c linguist-detectable=false
+# The second Limine file is a generated binary blob written as a C array, so
+# it is data, not source, and is not counted.
 tools/limine/limine-bios-hdd.h linguist-generated linguist-detectable=false
 
 # ---------------------------------------------------------------------- prose

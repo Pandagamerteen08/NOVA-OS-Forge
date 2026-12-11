@@ -10,6 +10,14 @@ publish versioned releases yet, so entries are grouped by date.
 
 ### Added
 
+- A `.gitkeep` file in every directory that `.gitignore` does not exclude, so
+  the whole planned tree is visible on GitHub. Empty folders keep their
+  placeholder; populated folders gained one too.
+- Mermaid diagrams: the verified boot path in `documentation/boot/BOOT-PLAN.md`
+  and the development workflow in
+  `documentation/development/DEVELOPMENT-WORKFLOW.md`.
+
+
 - Repository operations documents: `MAINTAINERS.md`,
   `RELEASE-PROCESS.md`, `ACKNOWLEDGMENTS.md`, `TRADEMARKS.md`,
   `DEPLOYMENT.md`, `COPYRIGHT.md`, `HARDWARE-SECURITY.md`,
@@ -43,6 +51,15 @@ publish versioned releases yet, so entries are grouped by date.
   repository becomes public.
 
 ### Changed
+
+- `README.md` navigation: one Documentation section points to the index, the
+  contributing guide and the security policy. Repeated links were removed from
+  the document and governance lists, and the closing Security section moved
+  into Hardware compatibility.
+- `.gitattributes` stops counting `tools/limine/limine.c`, vendored Limine
+  source that was about a quarter of the tree by bytes. The `*.c` and `*.h`
+  rules stay active, so NOVA C code still counts as C.
+
 
 - The repository became public on 2026-12-11. Private vulnerability reporting,
   secret scanning and push protection are enabled.

@@ -51,6 +51,18 @@ shared implementation is in `scripts/core/`.
 8. Record architectural changes in documentation.
 9. Test boot changes in QEMU before physical hardware.
 
+```mermaid
+flowchart TD
+    A["env: check host tools"] --> B[Make one focused change]
+    B --> C["format: check formatting"]
+    C --> D["check: host and freestanding workspaces"]
+    D --> E["test: workspace tests"]
+    E --> F["build: kernel and ISO candidate"]
+    F --> G["boot-test: QEMU serial markers"]
+    G --> H[Review artifacts and documentation]
+    H --> I[Commit and push]
+```
+
 The exact command set, commit rules and definition of done are in
 [`REPOSITORY-AND-ENGINEERING-STANDARDS.md`](REPOSITORY-AND-ENGINEERING-STANDARDS.md).
 

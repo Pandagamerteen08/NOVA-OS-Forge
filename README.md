@@ -131,11 +131,6 @@ for the tooling design.
   enforced repository rules.
 - [`documentation/development/NOVA-OS-PROJECT-DECISIONS.md`](documentation/development/NOVA-OS-PROJECT-DECISIONS.md):
   settled decisions and open questions.
-- [`third-party/INVENTORY.md`](third-party/INVENTORY.md): third-party
-  components and licensing notices.
-- [`MAINTAINERS.md`](MAINTAINERS.md): maintenance roles and authority.
-- [`RELEASE-PROCESS.md`](RELEASE-PROCESS.md): release preparation and stop
-  conditions.
 - [`USER-GUIDE.md`](USER-GUIDE.md): current user-facing scope and limitations.
 - [`DEPLOYMENT.md`](DEPLOYMENT.md): current build and QEMU deployment workflow.
 - [`API-REFERENCE.md`](API-REFERENCE.md): public and documented interfaces.
@@ -152,16 +147,13 @@ the fallback display path.
 
 No universal hardware compatibility claim is made. QEMU success does not
 establish physical-device support. Each device and configuration must be
-identified and tested independently. Do not write experimental boot images,
-partition tables or filesystems to the disk that hosts your development
-environment.
+identified and tested independently. Use QEMU before physical hardware. Do not
+write experimental boot images, partition tables or filesystems to the disk
+that hosts your development environment.
 
 ## Project governance
 
 - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md): expected behaviour and reporting.
-- [`CONTRIBUTING.md`](CONTRIBUTING.md): how to prepare a host, build, test and
-  contribute.
-- [`SECURITY.md`](SECURITY.md): how to report a vulnerability privately.
 - [`TERMS_OF_SERVICE.md`](TERMS_OF_SERVICE.md): draft terms, not in force.
 - [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md): draft policy, not in force.
 - [`MAINTAINERS.md`](MAINTAINERS.md): project maintenance roles.
@@ -174,8 +166,7 @@ environment.
 - [`HARDWARE-SECURITY.md`](HARDWARE-SECURITY.md): hardware and firmware
   security scope.
 - [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md): reproducible-build commitments.
-- [Support](SUPPORT.md)
-- [Licensing](LICENSES.md)
+- [`SUPPORT.md`](SUPPORT.md): where to ask, and what is not supported.
 
 ## Licensing
 
@@ -186,9 +177,3 @@ See [`LICENSES.md`](LICENSES.md) for the component map and
 [`third-party/INVENTORY.md`](third-party/INVENTORY.md) for third-party
 components. Do not change licence files or legal notices without explicit
 approval.
-
-## Security
-
-Do not report a security problem in a public issue. Follow
-[`SECURITY.md`](SECURITY.md). The kernel is experimental; use QEMU before
-physical hardware.
