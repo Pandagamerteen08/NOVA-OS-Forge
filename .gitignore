@@ -10,6 +10,10 @@
 **/target/
 *.rs.bk
 
+# Python bytecode from the shared development tooling
+__pycache__/
+*.pyc
+
 # Generated build files.
 # build/ holds local ISO candidates, the retained known-good ISO and build
 # reports. It is never deleted by a build failure and is not tracked.
@@ -28,7 +32,7 @@
 # Operating system metadata
 Thumbs.db
 Thumbs.db:encryptable
-ehthumbs.db
+.ehthumbs.db
 .DS_Store
 .AppleDouble
 .LSOverride

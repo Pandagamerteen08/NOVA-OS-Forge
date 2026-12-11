@@ -1,4 +1,4 @@
-name: NOVA OS Rust Workspace Check
+name: NOVA OS Validation
 
 on:
   push:
@@ -11,8 +11,24 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    runs-on: windows-latest
+  # ----------------------------------------------------------------
+  # Host validation on every developer-host operating system that has
+  # a native GitHub runner. The freestanding target is checked on each
+  # host: the host operating system is not the target architecture.
+  # ----------------------------------------------------------------
+  host-checks:
+    name: Host checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python: python
+          - os: ubuntu-latest
+            python: python3
+          - os: macos-latest
+            python: python3
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -23,9 +39,15 @@ jobs:
           components: rustfmt, clippy
           targets: x86_64-unknown-none
 
+      - name: Check shared tooling syntax
+        run: ${{ matrix.python }} -m compileall -q scripts/core
+
+      - name: Show shared tooling help
+        run: ${{ matrix.python }} scripts/core/cli.py --help
+
       # The kernel is no_std and freestanding, so the host check
       # excludes nova-kernel. The freestanding check covers it.
-      - name: Check Windows host workspace
+      - name: Check host workspace
         run: cargo check --workspace --exclude nova-kernel
 
       - name: Check freestanding x86-64 workspace
@@ -36,7 +58,7 @@ jobs:
 
       # Clippy is separate from the build check so a lint failure is
       # visible and cannot be mistaken for a compile failure.
-      - name: Run Clippy on Windows host workspace
+      - name: Run Clippy on host workspace
         run: cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings
 
       - name: Run Clippy on freestanding target
@@ -46,13 +68,16 @@ jobs:
         run: cargo test --workspace --exclude nova-kernel
 
       - name: Verify project structure
-        shell: pwsh
-        run: ./scripts/Verify-Project.ps1
+        run: ${{ matrix.python }} scripts/core/cli.py verify
 
-  # The boot path needs xorriso and QEMU, which the runner image does not
-  # ship. This job installs both, builds the ISO and boots it with OVMF.
-  # It is a separate job so a boot regression is distinct from a lint one.
-  boot:
+  # ----------------------------------------------------------------
+  # QEMU boot validation. xorriso and QEMU are not part of the runner
+  # image, so this job installs both, builds the ISO and boots it with
+  # OVMF. It is separate so a boot regression is distinct from a lint
+  # failure.
+  # ----------------------------------------------------------------
+  boot-windows:
+    name: QEMU boot validation (Windows)
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -86,9 +111,9 @@ jobs:
 
           $MsysBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      # Pin QEMU to the stable 11.1.0 package. The 2026-12-05
-      # pre-release (12.0.0-rc3) hangs at startup on Windows and
-      # produces no serial output, so the boot gate cannot use it.
+      # Pin QEMU to the stable package. The 2026-12-05 pre-release
+      # (12.0.0-rc3) hangs at startup on Windows and produces no serial
+      # output, so the boot gate cannot use it.
       - name: Install QEMU
         run: choco install qemu --version=2026.8.11 --yes --no-progress
 
@@ -99,3 +124,54 @@ jobs:
       - name: Boot NOVA in QEMU
         shell: pwsh
         run: ./scripts/Test-NOVA.ps1
+
+  # ----------------------------------------------------------------
+  # Linux boot validation. It uses the OVMF payloads that the repository
+  # tracks, so the firmware matches the one the Windows job uses.
+  # ----------------------------------------------------------------
+  boot-linux:
+    name: QEMU boot validation (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install xorriso and QEMU
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xorriso qemu-system-x86
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-none
+
+      - name: Build NOVA ISO
+        run: python3 scripts/core/cli.py build
+
+      - name: Boot NOVA in QEMU
+        run: python3 scripts/core/cli.py boot-test
+
+  # ----------------------------------------------------------------
+  # FreeBSD has no native GitHub runner. This job runs the repository
+  # verification and the Python tooling checks inside a FreeBSD VM. It
+  # is advisory: it does not prove a Rust build or a QEMU boot on
+  # FreeBSD. A native FreeBSD host must confirm those separately.
+  # ----------------------------------------------------------------
+  freebsd-advisory:
+    name: FreeBSD tooling check (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Run tooling checks inside FreeBSD
+        uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          prepare: pkg install -y python3
+          run: |
+            python3 -m compileall -q scripts/core
+            python3 scripts/core/cli.py --help
+            python3 scripts/core/cli.py verify
