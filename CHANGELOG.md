@@ -58,7 +58,6 @@ publish versioned releases yet, so entries are grouped by date.
   C source was about a quarter of the tree by bytes. The `*.c` and `*.h` rules
   stay active, so NOVA C code still counts as C.
 
-
 - The repository became public on 2026-12-11. Private vulnerability reporting,
   secret scanning and push protection are enabled.
 - Nine placeholder folders that repeated a sibling under a second name were
