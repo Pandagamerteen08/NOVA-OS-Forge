@@ -411,9 +411,13 @@ impl<S: PageTableStore> OwnedPageTable<S> {
 
     /// Replaces the permissions of an existing leaf.
     ///
-    /// Bits that are not permissions, such as the accessed, dirty and PAT
-    /// bits, are preserved. A non-executable request on a CPU without NX is
-    /// rejected.
+    /// The requested permissions are applied exactly. Bits that are not
+    /// permissions, such as the accessed, dirty and PAT bits, are preserved. A
+    /// non-executable request on a CPU without NX is rejected.
+    ///
+    /// The caller must invalidate the TLB entry for the page after the change
+    /// when this table is active. The table cannot do it itself because it may
+    /// be inactive.
     pub fn protect(
         &mut self,
         virtual_address: VirtualAddress,
@@ -492,6 +496,10 @@ impl<S: PageTableStore> OwnedPageTable<S> {
     }
 
     /// Releases every table page that this table owns and returns the store.
+    ///
+    /// The caller must ensure that this tree is not loaded in CR3 and that no
+    /// other component still uses it. This type cannot detect an active root
+    /// or a borrowed subtree. Destroying an active tree corrupts execution.
     pub fn destroy(mut self) -> Result<S, PageTableError<S::Error>> {
         let root = self.root;
 
@@ -531,6 +539,18 @@ impl<S: PageTableStore> OwnedPageTable<S> {
             return Err(PageTableError::MisalignedVirtualAddress {
                 address: virtual_address.get(),
             });
+        }
+
+        if page_size == PageSize::Size2MiB && !self.capabilities.page_2m_supported {
+            return Err(PageTableError::Entry(
+                PageTableEntryError::UnsupportedPageSize,
+            ));
+        }
+
+        if page_size == PageSize::Size1GiB && !self.capabilities.page_1g_supported {
+            return Err(PageTableError::Entry(
+                PageTableEntryError::UnsupportedPageSize,
+            ));
         }
 
         let flags = permissions
@@ -625,17 +645,17 @@ impl<S: PageTableStore> OwnedPageTable<S> {
                 }
             };
 
+        let Some(slot) = created.iter().position(|slot| slot.is_none()) else {
+            let _ = self.store.release_table(child);
+            return Err(PageTableError::TableDepthExceeded);
+        };
+
         if let Err(error) = self.write(parent, index, entry.raw()) {
             let _ = self.store.release_table(child);
             return Err(error);
         }
 
-        let Some(slot) = created.iter_mut().find(|slot| slot.is_none()) else {
-            let _ = self.store.release_table(child);
-            return Err(PageTableError::TableDepthExceeded);
-        };
-
-        *slot = Some(CreatedTable {
+        created[slot] = Some(CreatedTable {
             parent,
             index,
             child,
@@ -645,13 +665,19 @@ impl<S: PageTableStore> OwnedPageTable<S> {
     }
 
     /// Releases every intermediate table created by a failed map call.
+    ///
+    /// The parent entry is cleared before the child is released. If the clear
+    /// fails, the tree still references the child, so the child must stay
+    /// allocated. A leak is safe; a dangling entry is not.
     fn rollback(&mut self, created: &[Option<CreatedTable>; 4]) {
         for entry in created.iter().rev().flatten() {
-            if let Some(index) = PageTableIndex::new(entry.index) {
-                let _ = self.store.write_entry(entry.parent, index, 0);
-            }
+            let Some(index) = PageTableIndex::new(entry.index) else {
+                continue;
+            };
 
-            let _ = self.store.release_table(entry.child);
+            if self.store.write_entry(entry.parent, index, 0).is_ok() {
+                let _ = self.store.release_table(entry.child);
+            }
         }
     }
 
@@ -670,11 +696,14 @@ impl<S: PageTableStore> OwnedPageTable<S> {
                 break;
             }
 
+            // Detach the child before releasing it. If the write fails, the
+            // parent still references the child, so the child must stay
+            // allocated.
+            self.write(step.parent, step.index, 0)?;
+
             self.store
                 .release_table(step.child)
                 .map_err(PageTableError::Store)?;
-
-            self.write(step.parent, step.index, 0)?;
         }
 
         Ok(())
@@ -715,6 +744,10 @@ impl<S: PageTableStore> OwnedPageTable<S> {
 
             let child = self.table_address(entry.table_address())?;
             let child_level = next_level(level).ok_or(PageTableError::TableDepthExceeded)?;
+
+            // Detach the child before freeing it, so a failure part-way
+            // through destruction cannot leave a dangling entry.
+            self.write(table, index as u16, 0)?;
 
             self.release_tree(child, child_level)?;
             self.store
@@ -803,6 +836,7 @@ mod tests {
         MissingTable,
         OutOfFrames,
         WriteFailed,
+        ReleaseFailed,
     }
 
     struct TestStore {
@@ -811,6 +845,9 @@ mod tests {
         live: usize,
         released: usize,
         writes_until_failure: Option<usize>,
+        fail_write_table: Option<u64>,
+        fail_release: bool,
+        limit: Option<u64>,
     }
 
     impl TestStore {
@@ -821,6 +858,9 @@ mod tests {
                 live: 0,
                 released: 0,
                 writes_until_failure: None,
+                fail_write_table: None,
+                fail_release: false,
+                limit: None,
             }
         }
 
@@ -865,6 +905,10 @@ mod tests {
                 self.writes_until_failure = Some(remaining - 1);
             }
 
+            if self.fail_write_table == Some(table.get()) {
+                return Err(StoreError::WriteFailed);
+            }
+
             let entries = self
                 .tables
                 .get_mut(&table.get())
@@ -876,6 +920,12 @@ mod tests {
         }
 
         fn allocate_table(&mut self) -> Result<PhysicalAddress, Self::Error> {
+            if let Some(limit) = self.limit
+                && self.next >= limit
+            {
+                return Err(StoreError::OutOfFrames);
+            }
+
             if self.next >= 1 << PHYSICAL_BITS {
                 return Err(StoreError::OutOfFrames);
             }
@@ -890,6 +940,10 @@ mod tests {
         }
 
         fn release_table(&mut self, table: PhysicalAddress) -> Result<(), Self::Error> {
+            if self.fail_release {
+                return Err(StoreError::ReleaseFailed);
+            }
+
             if self.tables.remove(&table.get()).is_none() {
                 return Err(StoreError::MissingTable);
             }
@@ -1187,9 +1241,9 @@ mod tests {
         let virtual_address = virtual_address(0x0000_1234_5678_9000);
         let mut table = table();
 
-        // Three intermediate entries are written before the leaf. Let those
-        // succeed and fail the leaf write.
-        table.store_mut().writes_until_failure = Some(3);
+        // Only the leaf write fails. The rollback writes target the parent
+        // tables and succeed, so every created table is released.
+        table.store_mut().fail_write_table = Some(FIRST_TABLE + 3 * TABLE_BYTES);
 
         assert_eq!(
             table.map(
@@ -1202,5 +1256,264 @@ mod tests {
         );
 
         assert_eq!(table.store().live_tables(), 1);
+    }
+
+    #[test]
+    fn fails_cleanly_when_the_root_cannot_be_allocated() {
+        let mut store = TestStore::new();
+        store.limit = Some(FIRST_TABLE);
+
+        let result = OwnedPageTable::create(store, capabilities(), PagingLevels::Four);
+
+        assert!(matches!(
+            result,
+            Err(PageTableError::Store(StoreError::OutOfFrames))
+        ));
+    }
+
+    #[test]
+    fn fails_cleanly_when_an_intermediate_cannot_be_allocated() {
+        let mut table = table();
+
+        // Only the root and one intermediate table may be allocated.
+        table.store_mut().limit = Some(FIRST_TABLE + 2 * TABLE_BYTES);
+
+        assert_eq!(
+            table.map(
+                virtual_address(0x0000_1234_5678_9000),
+                physical(0x20_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_ONLY,
+            ),
+            Err(PageTableError::Store(StoreError::OutOfFrames))
+        );
+
+        assert_eq!(table.store().live_tables(), 1);
+    }
+
+    #[test]
+    fn an_intermediate_write_failure_releases_the_child() {
+        let mut table = table();
+        table.store_mut().writes_until_failure = Some(0);
+
+        assert_eq!(
+            table.map(
+                virtual_address(0x0000_1234_5678_9000),
+                physical(0x20_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_ONLY,
+            ),
+            Err(PageTableError::Store(StoreError::WriteFailed))
+        );
+
+        assert_eq!(table.store().live_tables(), 1);
+    }
+
+    #[test]
+    fn a_failed_rollback_keeps_the_child_reachable() {
+        let mut table = table();
+
+        // The three intermediate writes succeed and the leaf write fails.
+        // Every rollback clear also fails, so the children stay allocated.
+        table.store_mut().writes_until_failure = Some(3);
+
+        assert_eq!(
+            table.map(
+                virtual_address(0x0000_1234_5678_9000),
+                physical(0x20_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_ONLY,
+            ),
+            Err(PageTableError::Store(StoreError::WriteFailed))
+        );
+
+        assert_eq!(table.store().live_tables(), 4);
+    }
+
+    #[test]
+    fn a_failed_cleanup_keeps_the_table_allocated() {
+        let address = virtual_address(0x0000_1234_5678_9000);
+        let mut table = table();
+
+        table
+            .map(
+                address,
+                physical(0x20_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_EXECUTE,
+            )
+            .expect("the mapping must succeed");
+
+        assert_eq!(table.store().live_tables(), 4);
+
+        // The PDPT is the parent of the PD. Failing its write must stop the
+        // cleanup before the PD is released.
+        table.store_mut().fail_write_table = Some(FIRST_TABLE + TABLE_BYTES);
+
+        assert_eq!(
+            table.unmap(address),
+            Err(PageTableError::Store(StoreError::WriteFailed))
+        );
+
+        // The PT was detached from the PD and released. The PD is still
+        // referenced by the PDPT, so it stays allocated.
+        assert_eq!(table.store().live_tables(), 3);
+
+        table.store_mut().fail_write_table = None;
+        table.destroy().expect("the table must be destroyed");
+    }
+
+    #[test]
+    fn destroy_reports_a_release_failure() {
+        let mut table = table();
+        table.store_mut().fail_release = true;
+
+        assert!(matches!(
+            table.destroy(),
+            Err(PageTableError::Store(StoreError::ReleaseFailed))
+        ));
+    }
+
+    #[test]
+    fn the_store_rejects_releasing_an_unowned_table() {
+        let mut table = table();
+
+        assert_eq!(
+            table
+                .store_mut()
+                .release_table(physical(0x99_9000, PHYSICAL_BITS)),
+            Err(StoreError::MissingTable)
+        );
+
+        assert_eq!(table.store().live_tables(), 1);
+    }
+
+    #[test]
+    fn rejects_a_smaller_mapping_inside_a_large_page() {
+        let base = virtual_address(0x0000_1234_5680_0000);
+        let mut table = table();
+
+        table
+            .map(
+                base,
+                physical(0x20_0000, PHYSICAL_BITS),
+                PageSize::Size2MiB,
+                PagePermissions::KERNEL_READ_EXECUTE,
+            )
+            .expect("the large mapping must succeed");
+
+        assert_eq!(
+            table.map(
+                virtual_address(0x0000_1234_5680_1000),
+                physical(0x30_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_ONLY,
+            ),
+            Err(PageTableError::HugePageInPath {
+                level: PageTableLevel::Pd,
+            })
+        );
+    }
+
+    #[test]
+    fn maps_and_translates_a_five_level_page() {
+        let base = VirtualAddress::new(0x0001_2345_6789_0000, VirtualAddressWidth::FiveLevel)
+            .expect("the address must be canonical");
+
+        let mut table =
+            OwnedPageTable::create(TestStore::new(), capabilities(), PagingLevels::Five)
+                .expect("the empty table must be created");
+
+        table
+            .map(
+                base,
+                physical(0x20_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_EXECUTE,
+            )
+            .expect("the mapping must succeed");
+
+        assert_eq!(table.store().live_tables(), 5);
+
+        let root = table.root();
+        let mut reader = PageTableEntryReader::new(table.store_mut());
+
+        let five_level_state = ActivePagingState::from_registers(
+            1 << 31,
+            root.get(),
+            (1 << 5) | (1 << 12),
+            (1 << 10) | (1 << 11),
+        );
+
+        let translation = translate(root, base, capabilities(), five_level_state, &mut reader)
+            .expect("the five-level mapping must translate");
+
+        assert_eq!(translation.physical_address.get(), 0x20_0000);
+        assert_eq!(translation.levels_walked, 5);
+    }
+
+    #[test]
+    fn rejects_a_non_executable_mapping_without_nx() {
+        let capabilities = PagingCapabilities {
+            nx_supported: false,
+            ..capabilities()
+        };
+
+        let mut table = OwnedPageTable::create(TestStore::new(), capabilities, PagingLevels::Four)
+            .expect("the empty table must be created");
+
+        assert_eq!(
+            table.map(
+                virtual_address(0x0000_1234_5678_9000),
+                physical(0x20_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_ONLY,
+            ),
+            Err(PageTableError::Permission(
+                PageFlagError::NoExecuteUnsupported
+            ))
+        );
+
+        assert_eq!(table.store().live_tables(), 1);
+    }
+
+    #[test]
+    fn rejects_an_unsupported_large_page() {
+        let capabilities = PagingCapabilities {
+            page_2m_supported: false,
+            ..capabilities()
+        };
+
+        let mut table = OwnedPageTable::create(TestStore::new(), capabilities, PagingLevels::Four)
+            .expect("the empty table must be created");
+
+        assert_eq!(
+            table.map(
+                virtual_address(0x0000_1234_5680_0000),
+                physical(0x20_0000, PHYSICAL_BITS),
+                PageSize::Size2MiB,
+                PagePermissions::KERNEL_READ_EXECUTE,
+            ),
+            Err(PageTableError::Entry(
+                PageTableEntryError::UnsupportedPageSize
+            ))
+        );
+
+        assert_eq!(table.store().live_tables(), 1);
+    }
+
+    #[test]
+    fn protect_rejects_an_unmapped_page() {
+        let mut table = table();
+
+        assert_eq!(
+            table.protect(
+                virtual_address(0x0000_1234_5678_9000),
+                PagePermissions::KERNEL_READ_ONLY,
+            ),
+            Err(PageTableError::NotMapped {
+                level: PageTableLevel::Pml4,
+            })
+        );
     }
 }
