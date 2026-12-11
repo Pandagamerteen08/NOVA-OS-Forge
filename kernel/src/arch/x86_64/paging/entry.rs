@@ -1,15 +1,8 @@
 //! x86-64 page-table entry representation and validation.
 
-use nova_memory::{
-    address::PhysicalAddress,
-    page::PageSize,
-};
+use nova_memory::{address::PhysicalAddress, page::PageSize};
 
-use super::{
-    capabilities::PagingCapabilities,
-    flags::PageFlags,
-    levels::PageTableLevel,
-};
+use super::{capabilities::PagingCapabilities, flags::PageFlags, levels::PageTableLevel};
 
 const ADDRESS_FIELD_MASK: u64 = 0x000f_ffff_ffff_f000;
 const NX_BIT: u64 = 1 << 63;
@@ -219,9 +212,11 @@ mod tests {
         assert!(entry.is_present());
         assert_eq!(entry.physical_address(), 0x4000);
 
-        assert!(entry
-            .validate_leaf(PageSize::Size4KiB, PageTableLevel::Pt, test_capabilities())
-            .is_ok());
+        assert!(
+            entry
+                .validate_leaf(PageSize::Size4KiB, PageTableLevel::Pt, test_capabilities())
+                .is_ok()
+        );
     }
 
     #[test]
@@ -237,9 +232,11 @@ mod tests {
 
         assert_ne!(entry.raw() & HUGE_PAGE_BIT, 0);
 
-        assert!(entry
-            .validate_leaf(PageSize::Size2MiB, PageTableLevel::Pd, test_capabilities())
-            .is_ok());
+        assert!(
+            entry
+                .validate_leaf(PageSize::Size2MiB, PageTableLevel::Pd, test_capabilities())
+                .is_ok()
+        );
     }
 
     #[test]
@@ -252,10 +249,7 @@ mod tests {
             test_capabilities(),
         );
 
-        assert_eq!(
-            result,
-            Err(PageTableEntryError::PhysicalAddressUnaligned)
-        );
+        assert_eq!(result, Err(PageTableEntryError::PhysicalAddressUnaligned));
     }
 
     #[test]
@@ -273,10 +267,7 @@ mod tests {
             capabilities,
         );
 
-        assert_eq!(
-            result,
-            Err(PageTableEntryError::UnsupportedNoExecute)
-        );
+        assert_eq!(result, Err(PageTableEntryError::UnsupportedNoExecute));
     }
 
     #[test]
@@ -289,9 +280,6 @@ mod tests {
             test_capabilities(),
         );
 
-        assert_eq!(
-            result,
-            Err(PageTableEntryError::InvalidPageTableLevel)
-        );
+        assert_eq!(result, Err(PageTableEntryError::InvalidPageTableLevel));
     }
 }

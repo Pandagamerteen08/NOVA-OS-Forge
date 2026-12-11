@@ -44,7 +44,6 @@ impl ActivePagingState {
 }
 
 impl PagingCapabilities {
-
     /// Detects paging capabilities using supported CPUID leaves.
     pub fn detect() -> Self {
         let basic = __cpuid(0);

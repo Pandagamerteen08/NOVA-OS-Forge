@@ -168,8 +168,7 @@ mod tests {
 
     #[test]
     fn flags_can_be_removed() {
-        let flags = (PageFlags::PRESENT | PageFlags::WRITABLE)
-            .without(PageFlags::WRITABLE);
+        let flags = (PageFlags::PRESENT | PageFlags::WRITABLE).without(PageFlags::WRITABLE);
 
         assert!(flags.is_present());
         assert!(!flags.is_writable());
