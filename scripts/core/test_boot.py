@@ -1,0 +1,272 @@
+"""Boot the candidate ISO under OVMF and check the kernel serial markers."""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import project as p
+
+REQUIRED_MARKERS = [
+    ("NOVA OS", "kernel banner"),
+    ("Kernel entry point reached.", "kernel entry point"),
+    ("[MEMORY] Limine memory map discovered.", "memory map discovery"),
+    ("[MEMORY] Memory map validation successful.", "memory map validation"),
+    (
+        "[MEMORY] Physical frame allocator initialized.",
+        "physical frame allocator initialization",
+    ),
+    ("[MEMORY] Test frame allocated at:", "physical frame allocation"),
+    ("[MEMORY] Test frame released successfully.", "physical frame release"),
+    (
+        "[MEMORY] Frame allocation verification passed.",
+        "frame allocation verification",
+    ),
+    ("[PCI] PCI configuration access initialized.", "PCI configuration access"),
+    ("[PCI] Enumeration complete.", "PCI enumeration completed"),
+    ("NOVA kernel is alive.", "kernel liveness"),
+]
+
+EXCEPTION_MARKERS = [
+    ("[EXCEPTION] NOVA CPU EXCEPTION", "CPU exception handler entered"),
+    ("[EXCEPTION] Type: INVALID OPCODE", "invalid-opcode exception identified"),
+    ("[EXCEPTION] Vector: 0x6", "exception vector 6"),
+    ("[EXCEPTION] System halted.", "exception handler halted safely"),
+]
+
+PCI_DISCOVERED = re.compile(r"\[PCI\] Devices discovered:\s*(\d+)")
+PCI_STORED = re.compile(r"\[PCI\] Devices stored:\s*(\d+)")
+
+
+def _timestamp():
+    return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def _select_iso(argument):
+    if argument:
+        iso = Path(argument)
+    elif p.CANDIDATE_ISO.is_file():
+        iso = p.CANDIDATE_ISO
+    else:
+        iso = p.LEGACY_ISO
+
+    if not iso.is_file():
+        raise p.ToolError(
+            "No ISO image found at " + str(iso) + ". Run 'nova build' first."
+        )
+
+    return iso.resolve()
+
+
+def _temporary_vars():
+    handle, name = tempfile.mkstemp(prefix="nova-ovmf-vars-", suffix=".fd")
+    os.close(handle)
+    shutil.copyfile(p.OVMF_VARS, name)
+    return Path(name)
+
+
+def _command(qemu, iso, serial_path, variables, display):
+    command = [
+        str(qemu),
+        "-m",
+        "512",
+        "-machine",
+        "q35",
+        "-serial",
+        "file:" + serial_path.as_posix(),
+        "-monitor",
+        "none",
+        "-nic",
+        "none",
+        "-no-reboot",
+        "-drive",
+        "if=pflash,format=raw,unit=0,readonly=on,file="
+        + p.OVMF_CODE.as_posix(),
+        "-drive",
+        "if=pflash,format=raw,unit=1,file=" + variables.as_posix(),
+        "-boot",
+        "order=d",
+        "-cdrom",
+        iso.as_posix(),
+    ]
+
+    if display:
+        command.extend(["-display", display])
+
+    return command
+
+
+def _check_pci(text, missing):
+    discovered = PCI_DISCOVERED.search(text)
+    stored = PCI_STORED.search(text)
+
+    if not discovered or not stored:
+        p.failed("PCI device discovery returned no valid inventory.")
+        missing.append("valid PCI device inventory")
+        return
+
+    found = int(discovered.group(1))
+    kept = int(stored.group(1))
+
+    if found > 0 and kept > 0 and kept <= found:
+        p.ok("PCI devices discovered: " + str(found))
+        p.ok("PCI devices stored: " + str(kept))
+        return
+
+    p.failed("PCI device discovery returned no valid inventory.")
+    missing.append("valid PCI device inventory")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="nova boot-test",
+        description=(
+            "Boot the candidate ISO under OVMF in QEMU, capture the serial "
+            "log and check the required kernel markers."
+        ),
+    )
+    parser.add_argument("--iso", help="ISO to boot (default: candidate ISO)")
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=90,
+        help="seconds to wait for the markers (default: 90)",
+    )
+    parser.add_argument(
+        "--exception-test",
+        action="store_true",
+        help="also require the controlled CPU exception markers",
+    )
+    args = parser.parse_args(argv)
+
+    iso = _select_iso(args.iso)
+
+    qemu = p.find_qemu()
+    if not qemu:
+        raise p.ToolError("qemu-system-x86_64 was not found. Install QEMU.")
+
+    p.require_file(p.OVMF_CODE, "tools/ovmf/x64/code.fd")
+    p.require_file(p.OVMF_VARS, "tools/ovmf/x64/vars.fd")
+
+    p.QEMU_REPORTS.mkdir(parents=True, exist_ok=True)
+    stamp = _timestamp()
+    serial_path = p.QEMU_REPORTS / ("boot-" + stamp + ".log")
+    latest_path = p.QEMU_REPORTS / "latest-boot.log"
+    stdout_path = p.QEMU_REPORTS / ("qemu-stdout-" + stamp + ".log")
+    stderr_path = p.QEMU_REPORTS / ("qemu-stderr-" + stamp + ".log")
+
+    markers = list(REQUIRED_MARKERS)
+    if args.exception_test:
+        markers.extend(EXCEPTION_MARKERS)
+
+    variables = _temporary_vars()
+    process = None
+    exited_early = False
+
+    p.info("")
+    p.info("NOVA OS QEMU boot test")
+    p.info("Host: " + p.host_description())
+    p.info("ISO: " + str(iso))
+    p.info("QEMU: " + str(qemu))
+    p.info("Serial log: " + str(serial_path))
+    p.info("Timeout: " + str(args.timeout) + " seconds")
+
+    if args.exception_test:
+        p.info("Test mode: CPU exception (#UD, vector 6)")
+
+    try:
+        command = _command(qemu, iso, serial_path, variables, "none")
+        p.info("Starting QEMU...")
+
+        with open(stdout_path, "w", encoding="utf-8") as out, open(
+            stderr_path, "w", encoding="utf-8"
+        ) as err:
+            process = subprocess.Popen(
+                command, cwd=str(p.ROOT), stdout=out, stderr=err
+            )
+
+            deadline = time.monotonic() + args.timeout
+
+            while time.monotonic() < deadline:
+                time.sleep(0.5)
+
+                if serial_path.is_file():
+                    current = serial_path.read_text(
+                        encoding="utf-8", errors="replace"
+                    )
+                    if all(text in current for text, _label in markers):
+                        break
+
+                if process.poll() is not None:
+                    exited_early = True
+                    break
+
+        if process.poll() is None:
+            p.info("Stopping QEMU...")
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+    finally:
+        if process is not None and process.poll() is None:
+            process.terminate()
+        if variables.exists():
+            variables.unlink()
+
+    serial = ""
+    if serial_path.is_file():
+        serial = serial_path.read_text(encoding="utf-8", errors="replace")
+        shutil.copyfile(serial_path, latest_path)
+
+    if not serial:
+        p.failed("QEMU produced no serial output.")
+        p.failed("The ISO did not reach the NOVA kernel.")
+
+        if exited_early and process is not None:
+            p.info("QEMU exit code: " + str(process.returncode))
+
+        for label, path in (("QEMU standard error", stderr_path), (
+            "QEMU standard output",
+            stdout_path,
+        )):
+            if path.is_file():
+                text = path.read_text(encoding="utf-8", errors="replace").strip()
+                if text:
+                    p.info(label + ":")
+                    p.info(text)
+        return 1
+
+    missing = []
+    for text, label in markers:
+        if text in serial:
+            p.ok("Serial marker: " + label)
+        else:
+            p.failed("Missing serial marker: " + label)
+            missing.append(text)
+
+    _check_pci(serial, missing)
+
+    p.info("")
+    p.info("Serial output:")
+    p.info("----------------------------------------")
+    p.info(serial.rstrip())
+    p.info("----------------------------------------")
+
+    if missing:
+        p.info("")
+        p.info("QEMU BOOT TEST FAILED")
+        p.info("Serial log: " + str(serial_path))
+        return 1
+
+    p.info("")
+    p.info("QEMU BOOT TEST PASSED")
+    p.info("Serial log: " + str(serial_path))
+    return 0

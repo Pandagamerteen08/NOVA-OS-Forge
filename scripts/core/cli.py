@@ -1,0 +1,94 @@
+"""Command line dispatcher for the shared NOVA OS tooling."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import build
+import check
+import clean
+import environment
+import format as format_command
+import project
+import report_toolchains
+import test
+import test_boot
+import verify
+import vm
+
+COMMANDS = {
+    "build": (build.main, "build the kernel and a validated ISO candidate"),
+    "boot-test": (test_boot.main, "boot the ISO in QEMU and check serial markers"),
+    "check": (check.main, "check the host and freestanding workspaces"),
+    "clean": (clean.main, "remove disposable build staging safely"),
+    "env": (environment.main, "check host tools, payloads and source files"),
+    "format": (format_command.main, "check or apply Rust formatting"),
+    "report": (report_toolchains.main, "report installed host toolchains"),
+    "test": (test.main, "run the host-side workspace tests"),
+    "verify": (verify.main, "verify repository structure and references"),
+    "vm": (vm.main, "launch the graphical QEMU virtual machine"),
+}
+
+HELP = """NOVA OS development tooling
+
+Usage:
+  sh scripts/nova <command> [options]        macOS, Linux and FreeBSD
+  powershell scripts/nova.ps1 <command>      Windows
+
+The same Python implementation runs on every supported host. Python 3 is
+required; no third-party package is used.
+
+Commands:
+  build       build the kernel and a validated ISO candidate
+  boot-test   boot the ISO in QEMU and check the serial markers
+  check       check the host and freestanding workspaces
+  clean       remove disposable build staging safely
+  env         check host tools, payloads and source files
+  format      check or apply Rust formatting (--fix)
+  report      report installed host toolchains
+  test        run the host-side workspace tests
+  verify      verify repository structure and references
+  vm          launch the graphical QEMU virtual machine
+
+Examples:
+  sh scripts/nova env
+  sh scripts/nova build
+  sh scripts/nova boot-test
+  sh scripts/nova clean --preview
+
+Run a command with --help for its own options.
+"""
+
+
+def main(argv=None):
+    arguments = list(sys.argv[1:] if argv is None else argv)
+
+    if not arguments or arguments[0] in ("-h", "--help", "help"):
+        print(HELP)
+        return 0
+
+    command = arguments[0]
+    entry = COMMANDS.get(command)
+
+    if entry is None:
+        print("Unknown command: " + command, file=sys.stderr)
+        print(HELP, file=sys.stderr)
+        return 2
+
+    handler = entry[0]
+
+    try:
+        return handler(arguments[1:]) or 0
+    except project.ToolError as error:
+        project.failed(str(error))
+        return 1
+    except KeyboardInterrupt:
+        print("Interrupted.", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())
