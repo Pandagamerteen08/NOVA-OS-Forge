@@ -12,6 +12,7 @@ folder, so `../` means the repository root.
 | [ROADMAP](../ROADMAP.md) | The plan, in order |
 | [MASTER-ARCHITECTURE-AND-ROADMAP](MASTER-ARCHITECTURE-AND-ROADMAP.md) | The long design |
 | [PROJECT-ROADMAP](PROJECT-ROADMAP.md) | Milestones |
+| [LANGUAGES](LANGUAGES.md) | Which files count, in the project's own groups |
 
 ## Take part
 
