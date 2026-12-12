@@ -168,6 +168,34 @@
       "description": "AML boundary"
     },
     {
+      "text": "[ECAM] PCI Express configuration probe started.",
+      "description": "ECAM probe start"
+    },
+    {
+      "text": "[ECAM] Bus window mapped at ",
+      "description": "ECAM bus window mapping"
+    },
+    {
+      "text": "[ECAM] Buses scanned: ",
+      "description": "ECAM bus scan"
+    },
+    {
+      "text": "[ECAM] Configuration reads: ",
+      "description": "ECAM configuration reads"
+    },
+    {
+      "text": "[ECAM] Devices discovered: ",
+      "description": "ECAM device discovery"
+    },
+    {
+      "text": "[ECAM] Window unmapped.",
+      "description": "ECAM window cleanup"
+    },
+    {
+      "text": "[ECAM] Legacy comparison passed.",
+      "description": "ECAM and legacy PCI comparison"
+    },
+    {
       "text": "[ACPI] MADT found:",
       "description": "ACPI MADT discovery"
     },
@@ -360,6 +388,22 @@
       "description": "PCI enumeration completed"
     },
     {
+      "text": "[RES] BAR probe started.",
+      "description": "PCI BAR probe start"
+    },
+    {
+      "text": "[RES] Devices probed: ",
+      "description": "PCI BAR probe completion"
+    },
+    {
+      "text": "[RES] Resources claimed: ",
+      "description": "PCI resource claims"
+    },
+    {
+      "text": "[RES] Devices remain uninitialized; no BAR is mapped.",
+      "description": "PCI resources remain unmapped"
+    },
+    {
       "text": "NOVA kernel is alive.",
       "description": "kernel liveness"
     }
@@ -412,6 +456,108 @@
     {
       "text": "[EXCEPTION] System halted.",
       "description": "exception handler halted safely"
+    }
+  ],
+  "driver": [
+    {
+      "text": "[DRIVER] Driver framework ready.",
+      "description": "driver registry initialized"
+    },
+    {
+      "text": "[DRIVER] Device matched by driver: edu",
+      "description": "edu device matched by driver"
+    },
+    {
+      "text": "[DRIVER] edu ID: ",
+      "description": "edu identification register"
+    },
+    {
+      "text": "[DRIVER] Liveness value: ",
+      "description": "edu liveness register"
+    },
+    {
+      "text": "[DRIVER] MSI vector: ",
+      "description": "edu MSI vector claimed"
+    },
+    {
+      "text": "[DRIVER] Interrupts observed: ",
+      "description": "edu interrupt delivered"
+    },
+    {
+      "text": "[DRIVER] edu probe passed.",
+      "description": "edu probe passed"
+    },
+    {
+      "text": "[DRIVER] BAR unmapped, MSI masked, vector released.",
+      "description": "driver resource cleanup"
+    },
+    {
+      "text": "[DRIVER] Cleanup complete.",
+      "description": "driver cleanup complete"
+    }
+  ],
+  "block": [
+    {
+      "text": "[ATA] Primary master probe started.",
+      "description": "ATA primary master probe"
+    },
+    {
+      "text": "[ATA] Primary master model: ",
+      "description": "ATA identify model"
+    },
+    {
+      "text": "[ATA] Capacity: ",
+      "description": "ATA capacity"
+    },
+    {
+      "text": "[ATA] Sector first LBA 0 checksum: ",
+      "description": "first sector read"
+    },
+    {
+      "text": "[ATA] Sector middle LBA 1024 checksum: ",
+      "description": "middle sector read"
+    },
+    {
+      "text": "[ATA] Sector last LBA 2047 checksum: ",
+      "description": "last sector read"
+    },
+    {
+      "text": "[ATA] Out-of-range read rejected.",
+      "description": "ATA bounds check"
+    },
+    {
+      "text": "[ATA] Invalid request rejected.",
+      "description": "ATA length check"
+    },
+    {
+      "text": "[ATA] Read-only test complete; no write command issued.",
+      "description": "ATA read-only completion"
+    }
+  ],
+  "dma": [
+    {
+      "text": "[DMA] Buffer physical: ",
+      "description": "DMA buffer allocation"
+    },
+    {
+      "text": "[DMA] To-device completion: passed.",
+      "description": "RAM-to-device DMA completion"
+    },
+    {
+      "text": "[DMA] From-device completion: passed.",
+      "description": "device-to-RAM DMA completion"
+    },
+    {
+      "text": "[DMA] Round-trip verified: ",
+      "description": "DMA data round trip"
+    },
+    {
+      "text": "[DMA] Bus master restored: ",
+      "description": "bus-master restore"
+    },
+    {
+      "text": "[DRIVER] DMA frame released.",
+      "description": "DMA buffer release"
     }
   ],
   "page_fault": [

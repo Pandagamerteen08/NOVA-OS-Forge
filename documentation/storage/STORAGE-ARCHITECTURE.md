@@ -1,6 +1,8 @@
 # NOVA OS Storage Architecture
 
-**Status:** Design only. No storage driver or filesystem exists.
+**Status:** Design plus one read-only ATA PIO demonstration. No partition layer,
+filesystem or write path exists. The QEMU evidence is in
+[hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
 **Last reviewed:** 2026-12-12
 
 NOVA OS should use storage efficiently and explain where every meaningful

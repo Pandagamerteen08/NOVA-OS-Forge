@@ -42,6 +42,9 @@ keeps them. A removed document is not current guidance.
 | [memory/KERNEL-VIRTUAL-LAYOUT](memory/KERNEL-VIRTUAL-LAYOUT.md) | Kernel virtual layout, protection boundaries and bootstrap heap |
 | [interrupts/ACPI-MADT](interrupts/ACPI-MADT.md) | ACPI RSDP, MADT parsing and interrupt-controller topology |
 | [acpi/ACPI-TABLES](acpi/ACPI-TABLES.md) | Validated FADT, MCFG and DSDT support and the AML boundary |
+| [hardware/PCI-ECAM](hardware/PCI-ECAM.md) | PCI Express ECAM address math, bus-window mapping and QEMU reads |
+| [hardware/PCI-RESOURCES](hardware/PCI-RESOURCES.md) | BAR decoding, controlled sizing, resource claims and limits |
+| [hardware/DEVICE-DRIVERS](hardware/DEVICE-DRIVERS.md) | Driver matching, MSI, constrained DMA and read-only ATA PIO evidence |
 | [interrupts/APIC-TIMER-IRQ](interrupts/APIC-TIMER-IRQ.md) | Local APIC timer, PIT source and controlled I/O APIC route |
 | [interrupts/IRQ-FRAMEWORK](interrupts/IRQ-FRAMEWORK.md) | General IRQ registration, dispatch rules and acknowledgement |
 | [scheduling/SCHEDULER](scheduling/SCHEDULER.md) | Timer calibration, round-robin scheduler policy and boot evidence |

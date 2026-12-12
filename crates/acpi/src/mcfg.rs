@@ -84,6 +84,19 @@ impl EcamRegion {
         self.segment == segment && bus >= self.first_bus && bus <= self.last_bus
     }
 
+    /// Returns the physical base of one 1 MiB bus window.
+    ///
+    /// Returns `None` when the bus is outside this region or the address
+    /// calculation overflows. The bus range is at most 256 buses, so the shift
+    /// cannot lose a bit.
+    pub fn bus_base(&self, bus: u8) -> Option<u64> {
+        if bus < self.first_bus || bus > self.last_bus {
+            return None;
+        }
+
+        self.base.checked_add(((bus - self.first_bus) as u64) << 20)
+    }
+
     /// Returns the physical offset of one aligned configuration register.
     ///
     /// The device, function and register numbers are validated, the register

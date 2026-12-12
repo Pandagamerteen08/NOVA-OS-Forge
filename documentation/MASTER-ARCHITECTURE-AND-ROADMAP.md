@@ -31,8 +31,9 @@ active paging state. NOVA now walks the tables, owns its page tables, applies a
 documented kernel layout and runs a bootstrap heap. Limine's tables stay
 allocated and unchanged.
 
-NOVA does not yet have a device-driver framework, filesystem, storage stack,
-network stack, SMP or desktop environment.
+NOVA has a minimal driver registry and one QEMU device demonstration, but no
+general driver model, IOMMU, filesystem, storage stack, network stack, SMP or
+desktop environment.
 
 GDT, TSS and IDT are implemented, activated, and validated by reading the live
 processor state back. A controlled `UD2` test produces a real invalid-opcode
@@ -61,7 +62,7 @@ paging, copy-on-write, process-creation syscall, signal, filesystem loader or
 POSIX environment. The kernel stays mapped, supervisor-only, in every user
 address space.
 
-PCI discovery through the legacy configuration mechanism is implemented and QEMU-verified. ACPI RSDP, XSDT and MADT discovery is implemented and QEMU-verified. PCI ECAM, BAR management and the ACPI namespace are not implemented.
+PCI discovery through the legacy configuration mechanism, PCI Express ECAM configuration reads, and BAR decoding/sizing/resource claims are implemented and QEMU-verified. ACPI RSDP, XSDT, MADT and the FADT/MCFG/DSDT foundation are implemented and QEMU-verified. A minimal driver registry, one mapped `edu` BAR, one MSI route, a constrained 4 KiB DMA transfer and a read-only ATA PIO path are QEMU-verified. A general driver model, IOMMU isolation and the ACPI namespace are not implemented.
 
 ## 3. Language and toolchain policy
 
@@ -152,29 +153,30 @@ Storage work begins with safe block-device abstractions and disposable disk imag
 Processes, user mode, syscalls, scheduling, enforcement and ELF loading now
 exist as a tested foundation. Application runtimes, libraries and a broad
 application-language ecosystem remain product-layer work. The next kernel
-prerequisite is the Phase 3 device-resource foundation: ACPI namespace, PCI
-ECAM, BAR ownership, DMA policy and a driver framework.
+prerequisite is the Phase 4 storage foundation and a general driver model. The
+bounded Phase 3 device-resource work is complete.
 
 Storage capacity must use decimal SI labels for decimal quantities and IEC
 labels for binary quantities, and must distinguish physical, partition,
 filesystem, reserved, used and available space. The policy is recorded in
-`storage/STORAGE-ARCHITECTURE.md`. No storage subsystem exists yet.
+`storage/STORAGE-ARCHITECTURE.md`. No writable storage stack or filesystem
+exists yet; one read-only ATA PIO path is QEMU-verified.
 
 ## 10. System phases
 
-| Phase | Scope                                                     | Direction                                                  |
-| ----- | --------------------------------------------------------- | ---------------------------------------------------------- |
-| 0     | Workspace and development foundation                      | Baseline complete                                          |
-| 1     | First boot and framebuffer                                | Baseline complete                                          |
-| 2     | CPU foundations, memory management, exceptions/interrupts | Complete through K4; maintenance continues                 |
-| 3     | ACPI, PCI, device resources and drivers                   | Next: ACPI namespace, PCI ECAM, BAR ownership, driver core |
-| 4     | Storage and core services                                 | Planned                                                    |
-| 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                     |
-| 6     | Desktop environment                                       | Planned                                                    |
-| 7     | Applications and SDK                                      | Planned                                                    |
-| 8     | Installer, updates and recovery                           | Planned                                                    |
-| 9     | Additional architectures                                  | Deferred                                                   |
-| 10    | Foreign application compatibility                         | Deferred                                                   |
+| Phase | Scope                                                     | Direction                                                                          |
+| ----- | --------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| 0     | Workspace and development foundation                      | Baseline complete                                                                  |
+| 1     | First boot and framebuffer                                | Baseline complete                                                                  |
+| 2     | CPU foundations, memory management, exceptions/interrupts | Complete through K4; maintenance continues                                         |
+| 3     | ACPI, PCI, device resources and drivers                   | Complete in QEMU through D3.6; general driver model and ACPI namespace remain      |
+| 4     | Storage and core services                                 | Planned                                                                            |
+| 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                                             |
+| 6     | Desktop environment                                       | Planned                                                                            |
+| 7     | Applications and SDK                                      | Planned                                                                            |
+| 8     | Installer, updates and recovery                           | Planned                                                                            |
+| 9     | Additional architectures                                  | Deferred                                                                           |
+| 10    | Foreign application compatibility                         | Deferred                                                                           |
 
 ## 11. Engineering and verification rules
 

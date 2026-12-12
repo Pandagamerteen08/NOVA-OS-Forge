@@ -1,0 +1,341 @@
+//! Read-only ATA PIO access on the legacy primary channel.
+//!
+//! This is a small demonstration for a disposable QEMU disk on an i440fx
+//! machine. It issues IDENTIFY and READ SECTOR commands only. No write command
+//! exists in this module.
+
+use core::arch::asm;
+
+use nova_drivers::ata::{Identify, SECTOR_BYTES, SECTOR_WORDS, parse_identify, validate_read};
+
+use crate::arch::x86_64::interrupts;
+
+/// Primary channel command block base.
+const IO_BASE: u16 = 0x1f0;
+
+/// Primary channel control block base.
+const CONTROL_BASE: u16 = 0x3f6;
+
+/// Data register.
+const REG_DATA: u16 = 0;
+
+/// Error/features register.
+const REG_ERROR: u16 = 1;
+
+/// Sector count register.
+const REG_COUNT: u16 = 2;
+
+/// LBA low register.
+const REG_LBA_LOW: u16 = 3;
+
+/// LBA middle register.
+const REG_LBA_MID: u16 = 4;
+
+/// LBA high register.
+const REG_LBA_HIGH: u16 = 5;
+
+/// Drive/head register.
+const REG_DRIVE: u16 = 6;
+
+/// Status/command register.
+const REG_STATUS: u16 = 7;
+
+/// Busy status bit.
+const STATUS_BSY: u8 = 0x80;
+
+/// Data-request status bit.
+const STATUS_DRQ: u8 = 0x08;
+
+/// Device-fault status bit.
+const STATUS_DF: u8 = 0x20;
+
+/// Error status bit.
+const STATUS_ERR: u8 = 0x01;
+
+/// READ SECTOR command (LBA28).
+const CMD_READ_SECTORS: u8 = 0x20;
+
+/// IDENTIFY DEVICE command.
+const CMD_IDENTIFY: u8 = 0xec;
+
+/// Primary master drive/head value.
+const DRIVE_MASTER: u8 = 0xa0;
+
+/// Timeout in timestamp-counter cycles.
+const TIMEOUT_CYCLES: u64 = 2_000_000_000;
+
+/// One probed read-only disk.
+struct Disk {
+    identify: Identify,
+}
+
+/// Probes the primary master and reports bounded read-only results.
+///
+/// The function is safe to skip: an absent or non-ATA primary master leaves
+/// the rest of boot unchanged.
+pub fn report() {
+    unsafe {
+        crate::serial::write_line("[ATA] Primary master probe started.");
+    }
+
+    let disk = match probe() {
+        Ok(disk) => disk,
+        Err(reason) => {
+            unsafe {
+                crate::serial::write_string("[ATA] No usable primary master: ");
+                crate::serial::write_line(reason);
+                crate::serial::write_line("[ATA] Read-only test skipped.");
+            }
+
+            return;
+        }
+    };
+
+    unsafe {
+        crate::serial::write_string("[ATA] Primary master model: ");
+        crate::serial::write_line(disk.identify.model_str());
+
+        crate::serial::write_string("[ATA] Capacity: ");
+        crate::write_number(disk.identify.sectors);
+        crate::serial::write_string(" sectors (");
+        crate::write_number(disk.identify.bytes().unwrap_or(0));
+        crate::serial::write_line(" bytes).");
+    }
+
+    if let Err(reason) = validate_read(0, 1, disk.identify.sectors) {
+        report_failure(reason.description());
+        return;
+    }
+
+    let mut sector = [0u8; SECTOR_BYTES];
+    let middle = disk.identify.sectors / 2;
+    let last = disk.identify.sectors - 1;
+
+    for (label, lba) in [("first", 0u64), ("middle", middle), ("last", last)] {
+        if let Err(reason) = read_sector(&disk, lba, &mut sector) {
+            report_failure(reason);
+            return;
+        }
+
+        unsafe {
+            crate::serial::write_string("[ATA] Sector ");
+            crate::serial::write_string(label);
+            crate::serial::write_string(" LBA ");
+            crate::write_number(lba);
+            crate::serial::write_string(" checksum: ");
+            crate::write_hex_u64(u64::from(fnv1a(&sector)));
+            crate::serial::write_line("");
+        }
+    }
+
+    if validate_read(disk.identify.sectors, 1, disk.identify.sectors).is_err() {
+        unsafe {
+            crate::serial::write_line("[ATA] Out-of-range read rejected.");
+        }
+    } else {
+        report_failure("the out-of-range request was accepted");
+        return;
+    }
+
+    if validate_read(0, 0, disk.identify.sectors).is_err() {
+        unsafe {
+            crate::serial::write_line("[ATA] Invalid request rejected.");
+        }
+    } else {
+        report_failure("the empty request was accepted");
+        return;
+    }
+
+    unsafe {
+        crate::serial::write_line("[ATA] Read-only test complete; no write command issued.");
+    }
+}
+
+/// Reads the primary master IDENTIFY block.
+fn probe() -> Result<Disk, &'static str> {
+    unsafe {
+        outb(IO_BASE + REG_DRIVE, DRIVE_MASTER);
+    }
+    io_delay();
+
+    let status = unsafe { inb(IO_BASE + REG_STATUS) };
+
+    if status == 0 || status == 0xff {
+        return Err("the primary master did not respond");
+    }
+
+    unsafe {
+        outb(IO_BASE + REG_COUNT, 0);
+        outb(IO_BASE + REG_LBA_LOW, 0);
+        outb(IO_BASE + REG_LBA_MID, 0);
+        outb(IO_BASE + REG_LBA_HIGH, 0);
+        outb(IO_BASE + REG_STATUS, CMD_IDENTIFY);
+    }
+    io_delay();
+
+    let status = wait_until_ready()?;
+
+    if status & STATUS_ERR != 0 {
+        return Err("the IDENTIFY command failed");
+    }
+
+    if status & STATUS_DRQ == 0 {
+        return Err("the IDENTIFY command produced no data");
+    }
+
+    let mut words = [0u16; SECTOR_WORDS];
+
+    for word in &mut words {
+        *word = unsafe { inw(IO_BASE + REG_DATA) };
+    }
+
+    let identify = parse_identify(&words).map_err(|error| error.description())?;
+
+    Ok(Disk { identify })
+}
+
+/// Reads one sector by LBA28 into `buffer`.
+fn read_sector(disk: &Disk, lba: u64, buffer: &mut [u8; SECTOR_BYTES]) -> Result<(), &'static str> {
+    if lba > 0x0fff_ffff {
+        return Err("the LBA is above the LBA28 limit");
+    }
+
+    validate_read(lba, 1, disk.identify.sectors).map_err(|error| error.description())?;
+
+    wait_until_ready()?;
+
+    unsafe {
+        outb(IO_BASE + REG_DRIVE, 0xe0 | ((lba >> 24) as u8 & 0x0f));
+    }
+    io_delay();
+
+    unsafe {
+        outb(IO_BASE + REG_COUNT, 1);
+        outb(IO_BASE + REG_LBA_LOW, lba as u8);
+        outb(IO_BASE + REG_LBA_MID, (lba >> 8) as u8);
+        outb(IO_BASE + REG_LBA_HIGH, (lba >> 16) as u8);
+        outb(IO_BASE + REG_STATUS, CMD_READ_SECTORS);
+    }
+    io_delay();
+
+    let status = wait_until_ready()?;
+
+    if status & STATUS_ERR != 0 {
+        let error = unsafe { inb(IO_BASE + REG_ERROR) };
+        unsafe {
+            crate::serial::write_string("[ATA] Device error register: ");
+            crate::write_hex_u64(u64::from(error));
+            crate::serial::write_line("");
+        }
+        return Err("the READ SECTOR command failed");
+    }
+
+    if status & STATUS_DF != 0 {
+        return Err("the READ SECTOR command reported a device fault");
+    }
+
+    if status & STATUS_DRQ == 0 {
+        return Err("the READ SECTOR command produced no data");
+    }
+
+    for index in 0..SECTOR_WORDS {
+        let word = unsafe { inw(IO_BASE + REG_DATA) };
+        buffer[index * 2] = word as u8;
+        buffer[index * 2 + 1] = (word >> 8) as u8;
+    }
+
+    Ok(())
+}
+
+/// Waits until BSY is clear and returns the last status byte.
+fn wait_until_ready() -> Result<u8, &'static str> {
+    let start = interrupts::read_tsc();
+
+    loop {
+        let status = unsafe { inb(IO_BASE + REG_STATUS) };
+
+        if status == 0xff {
+            return Err("the primary channel floats high");
+        }
+
+        if status & STATUS_BSY == 0 {
+            return Ok(status);
+        }
+
+        if interrupts::read_tsc().wrapping_sub(start) > TIMEOUT_CYCLES {
+            return Err("the ATA command timed out");
+        }
+
+        core::hint::spin_loop();
+    }
+}
+
+/// Gives the device 400 ns through four alternate-status reads.
+fn io_delay() {
+    for _ in 0..4 {
+        unsafe {
+            let _ = inb(CONTROL_BASE);
+        }
+    }
+}
+
+/// Reports one failed read-only check.
+fn report_failure(reason: &'static str) {
+    unsafe {
+        crate::serial::write_string("[ATA] Read-only test failed: ");
+        crate::serial::write_line(reason);
+    }
+}
+
+/// Returns a 32-bit FNV-1a checksum of one sector.
+fn fnv1a(bytes: &[u8; SECTOR_BYTES]) -> u32 {
+    let mut hash = 0x811c_9dc5u32;
+
+    for byte in bytes {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+
+    hash
+}
+
+/// Writes one byte to an I/O port.
+///
+/// # Safety
+///
+/// The caller must select a port that accepts an 8-bit write.
+unsafe fn outb(port: u16, value: u8) {
+    unsafe {
+        asm!("out dx, al", in("dx") port, in("al") value, options(nostack));
+    }
+}
+
+/// Reads one byte from an I/O port.
+///
+/// # Safety
+///
+/// The caller must select a readable port.
+unsafe fn inb(port: u16) -> u8 {
+    let value: u8;
+
+    unsafe {
+        asm!("in al, dx", in("dx") port, out("al") value, options(nostack));
+    }
+
+    value
+}
+
+/// Reads one 16-bit word from an I/O port.
+///
+/// # Safety
+///
+/// The caller must select the ATA data register while DRQ is set.
+unsafe fn inw(port: u16) -> u16 {
+    let value: u16;
+
+    unsafe {
+        asm!("in ax, dx", in("dx") port, out("ax") value, options(nostack));
+    }
+
+    value
+}

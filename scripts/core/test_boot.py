@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -16,7 +17,7 @@ from pathlib import Path
 import project as p
 
 MARKER_MANIFEST = p.ROOT / "scripts" / "core" / "boot_markers.json"
-MARKER_SECTIONS = ("normal", "exception", "page_fault")
+MARKER_SECTIONS = ("normal", "exception", "page_fault", "driver", "dma", "block")
 
 
 def load_markers():
@@ -72,6 +73,19 @@ MARKERS = load_markers()
 REQUIRED_MARKERS = MARKERS["normal"]
 EXCEPTION_MARKERS = MARKERS["exception"]
 PAGE_FAULT_MARKERS = MARKERS["page_fault"]
+DRIVER_MARKERS = MARKERS["driver"]
+DMA_MARKERS = MARKERS["dma"]
+BLOCK_MARKERS = MARKERS["block"]
+
+# i440fx has no MCFG or ECAM aperture. The block test still checks the normal
+# kernel path, but it cannot require the q35 ECAM markers.
+BLOCK_EXCLUDED_PREFIXES = ("[ECAM]", "[ACPI] MCFG found:")
+BLOCK_CAPACITY = re.compile(r"\[ATA\] Capacity:\s*(\d+) sectors")
+BLOCK_CHECKSUM = re.compile(
+    r"\[ATA\] Sector (first|middle|last) LBA \d+ checksum: 0x([0-9a-f]+)"
+)
+BLOCK_SECTORS = 2048
+BLOCK_BYTES = BLOCK_SECTORS * 512
 
 PCI_DISCOVERED = re.compile(r"\[PCI\] Devices discovered:\s*(\d+)")
 PCI_STORED = re.compile(r"\[PCI\] Devices stored:\s*(\d+)")
@@ -149,13 +163,22 @@ def _temporary_vars():
     return Path(name)
 
 
-def _command(qemu, iso, serial_path, variables, display):
+def _command(
+    qemu,
+    iso,
+    serial_path,
+    variables,
+    display,
+    device_test=False,
+    machine="q35",
+    block_disk=None,
+):
     command = [
         str(qemu),
         "-m",
         "512",
         "-machine",
-        "q35",
+        machine,
         "-serial",
         "file:" + serial_path.as_posix(),
         "-nic",
@@ -173,6 +196,21 @@ def _command(qemu, iso, serial_path, variables, display):
     ]
 
     command.extend(["-monitor", "none"])
+
+    if device_test:
+        # A disposable, emulated device. The test never uses host hardware.
+        command.extend(["-device", "edu"])
+
+    if block_disk is not None:
+        # A disposable raw image on the i440fx primary IDE channel.
+        command.extend(
+            [
+                "-drive",
+                "file="
+                + block_disk.as_posix()
+                + ",format=raw,if=ide,index=0,media=disk",
+            ]
+        )
 
     if display:
         command.extend(["-display", display])
@@ -235,6 +273,67 @@ def _check_page_fault_details(text, missing):
         p.ok("Page-fault error code: 0x" + error.group(1))
 
 
+def _fnv1a(data):
+    value = 0x811C9DC5
+
+    for byte in data:
+        value ^= byte
+        value = (value * 0x01000193) & 0xFFFFFFFF
+
+    return value
+
+
+def _create_block_disk():
+    handle, name = tempfile.mkstemp(prefix="nova-block-", suffix=".img")
+    os.close(handle)
+    image = Path(name)
+    data = bytearray(BLOCK_BYTES)
+
+    data[0:512] = bytes((index * 3 + 7) & 0xFF for index in range(512))
+    data[1024 * 512:1024 * 512 + 512] = bytes(
+        (index * 7 + 3) & 0xFF for index in range(512)
+    )
+    data[2047 * 512:2048 * 512] = bytes(
+        (index * 13 + 11) & 0xFF for index in range(512)
+    )
+
+    image.write_bytes(data)
+    expected = {
+        "first": _fnv1a(data[0:512]),
+        "middle": _fnv1a(data[1024 * 512:1024 * 512 + 512]),
+        "last": _fnv1a(data[2047 * 512:2048 * 512]),
+    }
+
+    return image, expected
+
+
+def _check_block(text, missing, expected, image, before_hash):
+    capacity = BLOCK_CAPACITY.search(text)
+
+    if not capacity or int(capacity.group(1)) != BLOCK_SECTORS:
+        p.failed("The ATA capacity is not the disposable image capacity.")
+        missing.append("ATA capacity")
+    else:
+        p.ok("ATA capacity: " + capacity.group(1) + " sectors")
+
+    checksums = {match.group(1): int(match.group(2), 16) for match in BLOCK_CHECKSUM.finditer(text)}
+
+    for label in ("first", "middle", "last"):
+        if checksums.get(label) != expected[label]:
+            p.failed("The ATA " + label + " sector checksum does not match the image.")
+            missing.append("ATA " + label + " sector data")
+        else:
+            p.ok("ATA " + label + " sector checksum: 0x" + format(expected[label], "08x"))
+
+    after_hash = hashlib.sha256(image.read_bytes()).hexdigest()
+
+    if before_hash != after_hash:
+        p.failed("The disposable disk image changed during the read-only test.")
+        missing.append("unchanged disposable disk image")
+    else:
+        p.ok("Disposable disk image unchanged: " + after_hash)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova boot-test",
@@ -266,10 +365,41 @@ def main(argv=None):
             "error-code and handler markers"
         ),
     )
+    parser.add_argument(
+        "--driver-test",
+        action="store_true",
+        help=(
+            "boot the normal ISO with a QEMU edu device and require the "
+            "driver, MSI and cleanup markers"
+        ),
+    )
+    parser.add_argument(
+        "--dma-test",
+        action="store_true",
+        help=(
+            "boot the normal ISO with a QEMU edu device and require the "
+            "bounded DMA round-trip markers"
+        ),
+    )
+    parser.add_argument(
+        "--block-test",
+        action="store_true",
+        help=(
+            "boot an i440fx machine with a disposable ATA disk and require "
+            "the read-only sector markers"
+        ),
+    )
     args = parser.parse_args(argv)
 
-    if args.exception_test and args.page_fault_test:
-        parser.error("choose only one test build")
+    modes = (
+        int(args.exception_test)
+        + int(args.page_fault_test)
+        + int(args.driver_test)
+        + int(args.dma_test)
+        + int(args.block_test)
+    )
+    if modes > 1:
+        parser.error("choose only one test mode")
 
     iso = _select_iso(args.iso, args.exception_test, args.page_fault_test)
 
@@ -288,14 +418,35 @@ def main(argv=None):
     stderr_path = p.QEMU_REPORTS / ("qemu-stderr-" + stamp + ".log")
 
     markers = list(REQUIRED_MARKERS)
+    if args.block_test:
+        markers = [
+            marker
+            for marker in markers
+            if not marker[0].startswith(BLOCK_EXCLUDED_PREFIXES)
+        ]
     if args.exception_test:
         markers.extend(EXCEPTION_MARKERS)
     if args.page_fault_test:
         markers.extend(PAGE_FAULT_MARKERS)
+    if args.driver_test:
+        markers.extend(DRIVER_MARKERS)
+    if args.dma_test:
+        markers.extend(DRIVER_MARKERS)
+        markers.extend(DMA_MARKERS)
+    if args.block_test:
+        markers.extend(BLOCK_MARKERS)
 
     variables = _temporary_vars()
+    block_disk = None
+    block_expected = None
+    block_hash = None
     process = None
     exited_early = False
+
+    if args.block_test:
+        block_disk, block_expected = _create_block_disk()
+        block_hash = hashlib.sha256(block_disk.read_bytes()).hexdigest()
+        p.info("Disposable disk: " + str(block_disk))
 
     p.info("")
     p.info("NOVA OS QEMU boot test")
@@ -311,8 +462,26 @@ def main(argv=None):
     if args.page_fault_test:
         p.info("Test mode: controlled page fault (#PF, vector 14)")
 
+    if args.driver_test:
+        p.info("Test mode: QEMU edu driver, MMIO, MSI and cleanup")
+
+    if args.dma_test:
+        p.info("Test mode: QEMU edu driver and constrained DMA round trip")
+
+    if args.block_test:
+        p.info("Test mode: i440fx ATA PIO read-only disposable disk")
+
     try:
-        command = _command(qemu, iso, serial_path, variables, "none")
+        command = _command(
+            qemu,
+            iso,
+            serial_path,
+            variables,
+            "none",
+            args.driver_test or args.dma_test,
+            "pc" if args.block_test else "q35",
+            block_disk,
+        )
         p.info("Starting QEMU...")
 
         with open(stdout_path, "w", encoding="utf-8") as out, open(
@@ -373,6 +542,10 @@ def main(argv=None):
                 if text:
                     p.info(label + ":")
                     p.info(text)
+
+        if block_disk is not None and block_disk.exists():
+            block_disk.unlink()
+
         return 1
 
     missing = []
@@ -391,6 +564,12 @@ def main(argv=None):
 
     if args.page_fault_test:
         _check_page_fault_details(serial, missing)
+
+    if args.block_test and block_disk is not None and block_expected is not None:
+        _check_block(serial, missing, block_expected, block_disk, block_hash)
+
+        if block_disk.exists():
+            block_disk.unlink()
 
     p.info("")
     p.info("Serial output:")

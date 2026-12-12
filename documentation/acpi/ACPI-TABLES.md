@@ -7,8 +7,8 @@ common validated table interface, the Fixed ACPI Description Table (FADT), the
 Memory Mapped Configuration Table (MCFG) and DSDT validation with an explicit
 AML boundary.
 
-It does not map ECAM, read PCI configuration space through ECAM, evaluate AML,
-or program any power-management register.
+It does not map ECAM (D3.2 does), read PCI configuration space through ECAM,
+evaluate AML, or program any power-management register.
 
 ## Implemented scope
 
@@ -117,7 +117,8 @@ and MCFG data, not the namespace.
 
 ## Limits
 
-- ECAM is described, validated and reported, but not mapped or used.
+- This document stops at MCFG validation. D3.2 maps ECAM and reads
+  configuration space; see [hardware/PCI-ECAM](../hardware/PCI-ECAM.md).
 - Only the DSDT address, SCI interrupt and general flags are decoded from the
   FADT.
 - The MCFG parser keeps at most 16 regions; the DSDT path accepts at most
@@ -127,6 +128,11 @@ and MCFG data, not the namespace.
 
 ## Next
 
-D3.2 adds ECAM configuration access from the validated MCFG: a fixed
-uncacheable virtual window, checked segment/bus/device/function/register
-offsets, preserved legacy access as a fallback, and QEMU reads of real devices.
+D3.2 is complete: ECAM configuration access uses a remapped 1 MiB uncacheable
+window, checked segment/bus/device/function/register offsets, the preserved
+legacy fallback, and QEMU reads of real devices. D3.3 validated BARs and claimed
+resources. D3.4 through D3.6 completed the bounded QEMU driver, DMA and
+read-only ATA demonstrations; see
+[hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md). The next ACPI step is
+namespace evaluation; the next PCI step is a general driver model, not another
+single-device demonstration.

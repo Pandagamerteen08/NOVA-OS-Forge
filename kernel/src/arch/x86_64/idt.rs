@@ -348,6 +348,14 @@ core::arch::global_asm!(
         push 0xff
         jmp nova_interrupt_common
 
+    // One dedicated device vector for the bounded edu driver test. The gate is
+    // installed only while the test owns the vector.
+    .global nova_irq_driver
+    nova_irq_driver:
+        push 0
+        push 0x60
+        jmp nova_interrupt_common
+
     // Interrupt gates have no CPU error code. Normalise the frame with a
     // zero error code, then share the register-save path.
     nova_interrupt_common:
@@ -487,6 +495,7 @@ unsafe extern "C" {
     fn nova_irq_timer();
     fn nova_irq_ioapic();
     fn nova_irq_spurious();
+    fn nova_irq_driver();
 
     #[cfg(feature = "exception-test")]
     fn nova_ist_probe_1();
@@ -509,6 +518,30 @@ pub fn ioapic_stub_address() -> u64 {
 /// Returns the spurious-interrupt stub address.
 pub fn spurious_stub_address() -> u64 {
     nova_irq_spurious as *const () as u64
+}
+
+/// Returns the dedicated device-driver stub address (vector 0x60).
+pub fn driver_stub_address() -> u64 {
+    nova_irq_driver as *const () as u64
+}
+
+/// Clears one device interrupt gate.
+///
+/// # Safety
+///
+/// Maskable interrupts must be disabled and the vector must not be in use by
+/// another route.
+pub unsafe fn clear_interrupt_gate(vector: usize) -> Result<(), &'static str> {
+    if !(EXCEPTION_COUNT..IDT_ENTRY_COUNT).contains(&vector) {
+        return Err("the interrupt gate vector is invalid");
+    }
+
+    // Safety: the IDT is active and interrupts are disabled.
+    unsafe {
+        core::ptr::write_unaligned(core::ptr::addr_of_mut!(IDT[vector]), IdtGate::ABSENT);
+    }
+
+    Ok(())
 }
 
 /// Installs one present interrupt gate.

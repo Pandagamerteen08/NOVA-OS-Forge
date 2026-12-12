@@ -25,11 +25,13 @@ use nova_memory::paging::ownership::PageTableOwnership;
 use nova_memory::paging::reader::{PageTableEntryReader, PageTableReader};
 use nova_memory::paging::table::OwnedPageTable;
 use nova_memory::paging::walker::{PageTranslation, translate};
+use nova_memory::range::PhysicalRangeSet;
 
 use super::capabilities::PagingSnapshot;
 use super::reader::HhdmPageTableReader;
 use super::store::{
-    MAX_OWNED_TABLES, PageTableFrameStore, build_reservations, describe_table_error,
+    MAX_OWNED_TABLES, MAX_RESERVED_RANGES, PageTableFrameStore, build_reservations,
+    describe_table_error,
 };
 
 /// Ownership registry for the tree that the kernel runs on.
@@ -45,6 +47,12 @@ static mut ACTIVE_ROOT: u64 = 0;
 /// HHDM offset of the active tree. Zero before the switch.
 static mut ACTIVE_HHDM: u64 = 0;
 
+/// Reserved physical ranges captured before the switch.
+///
+/// The page-table store needs them after the switch when a later stage maps a
+/// device window. The kernel is single-core at this point.
+static mut ACTIVE_RESERVATIONS: PhysicalRangeSet<MAX_RESERVED_RANGES> = PhysicalRangeSet::empty();
+
 /// Returns the active NOVA-owned root physical address.
 pub fn active_root_physical() -> u64 {
     unsafe { ACTIVE_ROOT }
@@ -53,6 +61,54 @@ pub fn active_root_physical() -> u64 {
 /// Returns the HHDM offset of the active tree.
 pub fn hhdm_offset() -> u64 {
     unsafe { ACTIVE_HHDM }
+}
+
+/// Opens the active NOVA-owned tree for controlled mappings.
+///
+/// The root is adopted, not created, so its existing mappings are kept. The
+/// handle cannot be destroyed: the root belongs to the running address space.
+/// The caller must be single-core with interrupts disabled and must drop the
+/// handle before another component uses these statics.
+pub fn open_active<'a>(
+    allocator: &'a mut FrameAllocator<'static>,
+    hhdm: HhdmSummary,
+    paging: PagingSnapshot,
+) -> Result<OwnedPageTable<PageTableFrameStore<'a>>, &'static str> {
+    // Safety: `activate` stored the root before the tree became active.
+    let root = unsafe { ACTIVE_ROOT };
+
+    if root == 0 {
+        return Err("the active page table is not recorded");
+    }
+
+    let width = match paging.state.levels() {
+        PagingLevels::Four => VirtualAddressWidth::FourLevel,
+        PagingLevels::Five => VirtualAddressWidth::FiveLevel,
+    };
+
+    let root = PhysicalAddress::new(root, paging.capabilities.physical_address_bits)
+        .map_err(|_| "the active page table is outside the physical width")?;
+
+    // Safety: early boot is single-core with interrupts disabled. The
+    // ownership registry and reservations were filled before the switch and
+    // are not used by another component while this handle exists.
+    let ownership: &'static mut PageTableOwnership<MAX_OWNED_TABLES> =
+        unsafe { &mut *ptr::addr_of_mut!(ACTIVE_OWNERSHIP) };
+    let reservations: &'static PhysicalRangeSet<MAX_RESERVED_RANGES> =
+        unsafe { &*ptr::addr_of!(ACTIVE_RESERVATIONS) };
+
+    let store = PageTableFrameStore::new(
+        allocator,
+        ownership,
+        reservations,
+        hhdm.offset,
+        paging.capabilities,
+        width,
+    )
+    .map_err(|error| error.description())?;
+
+    OwnedPageTable::adopt(store, paging.capabilities, paging.state.levels(), root)
+        .map_err(|error| describe_table_error(&error))
 }
 
 /// CR3 value that Limine installed, kept for diagnostics and for recovery.
@@ -285,6 +341,15 @@ pub fn activate(
         Err(error) => return fail(error.description()),
     };
 
+    // Keep the reservations for mappings that a later stage adds to the
+    // active tree. The store reads the same copy.
+    unsafe {
+        ptr::write(ptr::addr_of_mut!(ACTIVE_RESERVATIONS), reservations);
+    }
+
+    // Safety: the static was just filled and is not mutated again.
+    let reservations = unsafe { &*ptr::addr_of!(ACTIVE_RESERVATIONS) };
+
     let width = match paging.state.levels() {
         PagingLevels::Four => VirtualAddressWidth::FourLevel,
         PagingLevels::Five => VirtualAddressWidth::FiveLevel,
@@ -356,7 +421,7 @@ pub fn activate(
     let store = match PageTableFrameStore::new(
         allocator,
         ownership,
-        &reservations,
+        reservations,
         hhdm.offset,
         paging.capabilities,
         width,

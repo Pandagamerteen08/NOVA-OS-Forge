@@ -504,6 +504,33 @@ fn computes_offsets_across_two_segments() {
 }
 
 #[test]
+fn applies_the_mcfg_starting_bus_offset() {
+    let body = mcfg_body(&[mcfg_entry(0xb000_0000, 0, 16, 31)]);
+    let mcfg = Mcfg::parse(&table(b"MCFG", &body)).expect("valid MCFG");
+    let region = mcfg.regions()[0];
+
+    assert_eq!(region.bus_base(16), Some(0xb000_0000));
+    assert_eq!(region.bus_base(17), Some(0xb010_0000));
+    assert_eq!(region.bus_base(15), None);
+    assert_eq!(region.bus_base(32), None);
+    assert_eq!(mcfg.config_offset(0, 16, 0, 0, 0), Some(0xb000_0000));
+    assert_eq!(mcfg.config_offset(0, 17, 0, 0, 0), Some(0xb010_0000));
+}
+
+#[test]
+fn validates_ecam_device_function_and_register_boundaries() {
+    let body = mcfg_body(&[mcfg_entry(0xb000_0000, 0, 0, 255)]);
+    let mcfg = Mcfg::parse(&table(b"MCFG", &body)).expect("valid MCFG");
+
+    assert_eq!(mcfg.config_offset(0, 0, 31, 7, 0xffc), Some(0xb00f_fffc));
+    assert_eq!(mcfg.config_offset(0, 0, 32, 0, 0), None);
+    assert_eq!(mcfg.config_offset(0, 0, 0, 8, 0), None);
+    assert_eq!(mcfg.config_offset(0, 0, 0, 0, 0x1000), None);
+    assert_eq!(mcfg.config_offset(0, 0, 0, 0, 0xffe), None);
+    assert_eq!(mcfg.config_offset(1, 0, 0, 0, 0), None);
+}
+
+#[test]
 fn rejects_an_unaligned_ecam_base() {
     let body = mcfg_body(&[mcfg_entry(0xb000_1000, 0, 0, 255)]);
 

@@ -28,6 +28,7 @@ nova-acpi = { path = "../crates/acpi" }
 nova-apic = { path = "../crates/apic" }
 nova-boot-protocol = { path = "../crates/boot-protocol" }
 nova-cpu = { path = "../crates/cpu" }
+nova-drivers = { path = "../crates/drivers" }
 nova-elf = { path = "../crates/elf" }
 nova-process = { path = "../crates/process" }
 nova-graphics = { path = "../crates/graphics" }

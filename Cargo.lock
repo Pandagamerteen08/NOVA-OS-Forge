@@ -65,6 +65,7 @@ dependencies = [
  "nova-apic",
  "nova-boot-protocol",
  "nova-cpu",
+ "nova-drivers",
  "nova-elf",
  "nova-graphics",
  "nova-irq",

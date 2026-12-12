@@ -65,27 +65,36 @@ static mut FADT_TABLE_BYTES: [u8; MAX_FADT_BYTES] = [0; MAX_FADT_BYTES];
 /// Storage for the copied MCFG.
 static mut MCFG_TABLE_BYTES: [u8; MAX_MCFG_BYTES] = [0; MAX_MCFG_BYTES];
 
-/// Discovers and reports the ACPI interrupt-controller topology.
+/// The validated ACPI tables that later boot stages reuse.
+#[derive(Clone, Copy, Debug)]
+pub struct AcpiTables {
+    /// Interrupt-controller topology. Required by the APIC path.
+    pub madt: Madt,
+    /// Validated PCI Express ECAM regions, when the platform provides them.
+    pub mcfg: Option<Mcfg>,
+}
+
+/// Discovers and reports the ACPI tables.
 ///
-/// Returns true when the RSDP, root table and MADT are all valid. A failure is
-/// reported and does not stop boot.
+/// Returns the MADT and, when valid, the MCFG. A failure is reported and does
+/// not stop boot. Only the MADT is required by the APIC path.
 pub fn report(
     memory_map: *mut MemoryMapResponse,
     hhdm: HhdmSummary,
     paging: PagingSnapshot,
-) -> Option<Madt> {
+) -> Option<AcpiTables> {
     unsafe {
         crate::serial::write_line("[ACPI] Discovery started.");
     }
 
     match discover(memory_map, hhdm, paging) {
-        Ok(madt) => {
+        Ok(tables) => {
             unsafe {
                 crate::serial::write_line("[ACPI] Interrupt topology validated.");
                 crate::serial::write_line("[ACPI] Interrupt controllers are not initialized.");
             }
 
-            Some(madt)
+            Some(tables)
         }
 
         Err(reason) => {
@@ -100,7 +109,7 @@ fn discover(
     memory_map: *mut MemoryMapResponse,
     hhdm: HhdmSummary,
     paging: PagingSnapshot,
-) -> Result<Madt, &'static str> {
+) -> Result<AcpiTables, &'static str> {
     let capabilities = paging.capabilities;
     let state = paging.state;
 
@@ -310,10 +319,10 @@ fn discover(
         madt_length = length;
     }
 
-    // The FADT, MCFG and DSDT are informational in this milestone. A failure
-    // is reported and does not stop boot because only the MADT is needed for
-    // the APIC path.
-    report_platform_tables(acpi, &root_table, &mut walker);
+    // The FADT and DSDT are informational. The MCFG is kept for the ECAM
+    // probe. A failure is reported and does not stop boot because only the
+    // MADT is needed for the APIC path.
+    let mcfg = report_platform_tables(acpi, &root_table, &mut walker);
 
     let madt = madt.ok_or("the ACPI tables contain no MADT")?;
     let summary = madt.summary();
@@ -373,7 +382,7 @@ fn discover(
         crate::serial::write_line(".");
     }
 
-    Ok(madt)
+    Ok(AcpiTables { madt, mcfg })
 }
 
 /// Copies ACPI table bytes from the HHDM after validation.
@@ -522,13 +531,13 @@ impl AcpiReader {
 
 /// Reports FADT, MCFG and DSDT validation.
 ///
-/// A failure is reported and does not stop boot. The tables are informational
-/// until ECAM mapping and AML evaluation exist.
+/// A failure is reported and does not stop boot. The MCFG is returned when it
+/// is valid so the ECAM probe can reuse it.
 fn report_platform_tables(
     reader: AcpiReader,
     root_table: &RootTable<'_>,
     walker: &mut PageTableEntryReader<HhdmPageTableReader>,
-) {
+) -> Option<Mcfg> {
     match report_fadt(reader, root_table, walker) {
         Some(fadt) => report_dsdt(fadt.dsdt_address(), reader, walker),
         None => unsafe {
@@ -536,7 +545,7 @@ fn report_platform_tables(
         },
     }
 
-    report_mcfg(reader, root_table, walker);
+    report_mcfg(reader, root_table, walker)
 }
 
 /// Finds the FADT, validates it and reports its fields.
@@ -698,12 +707,12 @@ fn acpi_checksum(physical: u64, length: usize, hhdm: HhdmSummary) -> Result<u8, 
     Ok(sum)
 }
 
-/// Finds the MCFG, validates every ECAM region and reports the result.
+/// Finds the MCFG, validates every ECAM region and returns the kept copy.
 fn report_mcfg(
     reader: AcpiReader,
     root_table: &RootTable<'_>,
     walker: &mut PageTableEntryReader<HhdmPageTableReader>,
-) {
+) -> Option<Mcfg> {
     // Safety: early boot is single-core and this buffer is used only here.
     let buffer = unsafe { &mut *ptr::addr_of_mut!(MCFG_TABLE_BYTES) };
 
@@ -714,11 +723,11 @@ fn report_mcfg(
                 crate::serial::write_line("[ACPI] MCFG not found.");
             }
 
-            return;
+            return None;
         }
         Err(reason) => {
             report_failure("[ACPI] MCFG not available: ", reason);
-            return;
+            return None;
         }
     };
 
@@ -726,14 +735,14 @@ fn report_mcfg(
         Ok(mcfg) => mcfg,
         Err(error) => {
             report_failure("[ACPI] MCFG invalid: ", error.description());
-            return;
+            return None;
         }
     };
 
     for region in mcfg.regions() {
         if let Err(reason) = validate_ecam_region(region, reader) {
             report_failure("[ACPI] MCFG invalid: ", reason);
-            return;
+            return None;
         }
     }
 
@@ -764,6 +773,8 @@ fn report_mcfg(
             crate::serial::write_line(".");
         }
     }
+
+    Some(mcfg)
 }
 
 /// Checks one ECAM region against the physical width and the memory map.
@@ -850,7 +861,13 @@ const fn is_mmio_memory(kind: MemoryType) -> bool {
 }
 
 /// Returns the memory-map type of the page that contains the address.
-fn page_kind(memory_map: *mut MemoryMapResponse, page: u64) -> Result<MemoryType, &'static str> {
+///
+/// `Ok(None)` means that no memory-map entry covers the page. That is normal
+/// for a PCI MMIO hole, but callers must not treat it as RAM.
+pub(crate) fn page_kind_optional(
+    memory_map: *mut MemoryMapResponse,
+    page: u64,
+) -> Result<Option<MemoryType>, &'static str> {
     if memory_map.is_null() {
         return Err("the memory-map response is null");
     }
@@ -888,11 +905,23 @@ fn page_kind(memory_map: *mut MemoryMapResponse, page: u64) -> Result<MemoryType
 
         if page >= base && page - base < length {
             return MemoryType::from_raw(raw_type)
-                .ok_or("an ACPI page has an unknown memory-map type");
+                .ok_or("an ACPI page has an unknown memory-map type")
+                .map(Some);
         }
     }
 
-    Err("an ACPI page is not in the memory map")
+    Ok(None)
+}
+
+/// Returns the memory-map type of the page that contains the address.
+///
+/// An address outside every memory-map entry is an error. Callers that accept
+/// a PCI MMIO hole must use [`page_kind_optional`].
+pub(crate) fn page_kind(
+    memory_map: *mut MemoryMapResponse,
+    page: u64,
+) -> Result<MemoryType, &'static str> {
+    page_kind_optional(memory_map, page)?.ok_or("an ACPI page is not in the memory map")
 }
 
 /// Returns true for memory types that can hold ACPI tables.

@@ -25,7 +25,7 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 0     | Workspace, scripts, tracked boot inputs                       | Verified baseline                           |
 | 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline                           |
 | 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues  |
-| 3     | ACPI, PCI, device resources and drivers                       | Partial: PCI and ACPI MADT                  |
+| 3     | ACPI, PCI, device resources and drivers                       | Complete in QEMU through D3.6; no physical hardware |
 | 4     | Storage, filesystems and core services                        | Planned                                     |
 | 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only                   |
 | 6     | Desktop environment                                           | Planned                                     |
@@ -912,31 +912,33 @@ K4 is complete. The completion record is
 
 ## 5. ACPI and PCI device discovery
 
-**Status:** Partial. Legacy PCI enumeration, ACPI RSDP/MADT discovery and the D3.1 FADT/MCFG/DSDT foundation are implemented and QEMU-verified; PCI ECAM, BAR management and the ACPI namespace are planned.
+**Status:** D3.1 through D3.6 are implemented and QEMU-verified. This covers validated ACPI tables, ECAM reads, BAR resources, one matched driver, one MSI, constrained DMA and read-only ATA PIO. It does not cover the ACPI namespace, a general driver model, IOMMU isolation, writable storage or a filesystem.
 
 Verified:
 
 - ACPI RSDP revision 2 is validated, the XSDT is walked, and the MADT reports 1 local APIC, 1 I/O APIC and 5 interrupt source overrides in QEMU.
 - D3.1 validates the FADT, the MCFG and the DSDT. QEMU reports a 244-byte FADT at revision 3, a 8428-byte DSDT, and one ECAM region for segment 0, buses 0 through 255 at `0xe0000000`.
+- D3.2 maps one 1 MiB ECAM bus window at a time as read-only uncacheable memory, remaps it in place for each bus, and reads configuration space through it. QEMU: 256 buses, 8209 reads and 5 devices found; all 5 match legacy enumeration.
+- D3.3 decodes I/O, 32-bit and 64-bit BARs, probes sizes with a saved and verified restore, and claims non-overlapping resources. QEMU: SATA and SMBus BARs validated, 3 resources claimed, display BAR skipped, no BAR mapped.
+- D3.4 matches QEMU `edu` through a fixed driver registry, maps its BAR, verifies ID and liveness, enables MSI vector `0x60`, acknowledges one interrupt and cleans up. D3.5 adds a validated 4 KiB DMA round trip; D3.6 reads three sectors from a disposable i440fx ATA disk and rejects bounds and length errors.
 - PCI Configuration Mechanism #1 reads configuration space through ports 0xCF8 and 0xCFC.
 - Buses 0 through 255, devices 0 through 31 and multifunction functions 0 through 7 are enumerated.
 - Vendor, device, revision, class, subclass and programming interface are reported.
 - QEMU reports 5 PCI devices in the boot test.
-- The `nova-acpi` crate has 45 host tests.
+- The `nova-acpi` crate has 47 host tests; `nova-drivers` has 59 host tests across BAR, framework, DMA and ATA.
+- Workspace tests: 612 passed.
 
 Not implemented:
 
-- PCI ECAM access. The MCFG is validated, but no ECAM page is mapped or read.
 - The ACPI namespace (AML). The DSDT is validated and not interpreted.
-- BAR validation and resource assignment.
-- Driver binding and device initialization.
+- General resource assignment and a general driver model. One QEMU device is matched and initialized.
+- IOMMU isolation. DMA addresses are physical and the device is not confined.
+- Writable storage, partitions or a filesystem. ATA is read-only.
 
 Next work:
 
-1. Add PCI ECAM from the validated MCFG (D3.2).
-2. Validate BAR ranges and expose owned device resources (D3.3).
-3. Hand an interrupt resource to a minimal driver framework (D3.4).
-4. Add one read-only block-device path on a disposable QEMU disk (D3.5).
+1. Phase 4 storage and filesystem work, separately reviewed.
+2. A general platform and driver model before any physical-device enablement.
 
 Exit criteria:
 
@@ -975,26 +977,212 @@ Evidence:
 - Normal, exception and page-fault builds and boots pass. The boot harness
   requires the FADT, MCFG, DSDT and AML-boundary markers.
 
-Limits: no ECAM access, no AML interpreter, no SSDT, no power-management
-registers, and no physical-hardware test. The MCFG keeps at most 16 regions and
-the DSDT path accepts at most 1 MiB. The record is
+Limits: D3.1 itself adds no ECAM access (D3.2 does), no AML interpreter, no
+SSDT, no power-management registers, and no physical-hardware test. The MCFG
+keeps at most 16 regions and the DSDT path accepts at most 1 MiB. The record is
 [documentation/acpi/ACPI-TABLES.md](documentation/acpi/ACPI-TABLES.md).
 
-Milestone complete. Next: D3.2 PCI Express ECAM.
+Milestone complete.
+
+### D3.2 PCI Express ECAM (complete)
+
+D3.2 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- The validated MCFG supplies the segment, starting bus, ending bus and base.
+- One 1 MiB bus window is mapped at `0xffffb00000000000` between unmapped guard
+  pages, read-only and uncacheable through PAT. The complete aperture is never
+  mapped.
+- Every one of the 256 pages is checked against the physical address width and
+  the reserved-memory map before the first mapping.
+- Later buses remap the existing 4 KiB leaves in place and invalidate each page;
+  the page-table structure is reused instead of rebuilt per bus.
+- Reads use aligned 32-bit volatile loads. Device, function and register bounds
+  and the full configuration offset are checked.
+- ECAM and legacy PCI share `scan_bus`, so both paths apply identical identity
+  and multifunction rules.
+- The window is unmapped after the probe and both guard pages are checked to be
+  absent. Legacy access remains the fallback.
+- No configuration write, BAR access, bus-master enable, resource allocation,
+  device initialization or DMA is performed.
+
+Evidence:
+
+- `nova-acpi` has 47 host tests, including ECAM address calculation,
+  starting-bus offsets, multiple segments and regions, boundaries, overflow and
+  invalid region selection. `nova-memory` covers the in-place 4 KiB remap.
+- QEMU q35: 1 region, segment 0, buses 0 through 255 at `0xe0000000`; 256 buses
+  scanned, 8209 configuration reads, 5 devices found.
+- ECAM and legacy enumeration both report the same 5 devices: 5 matched, 0
+  mismatched, 0 only in legacy, 0 only in ECAM.
+- Normal, exception and page-fault builds and boots pass. The boot harness
+  requires the ECAM probe, mapping, read, discovery, cleanup and comparison
+  markers.
+
+Limits: read-only configuration access only; no BAR probe or resize, no
+configuration writes, no resource allocation, no bus mastering, no DMA and no
+driver claim. One window is mapped at a time, the MCFG keeps at most 16 regions,
+and QEMU only; no physical hardware was tested. The record is
+[documentation/hardware/PCI-ECAM.md](documentation/hardware/PCI-ECAM.md).
+
+Milestone complete.
+
+### D3.3 BAR validation and resource ownership (complete)
+
+D3.3 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- `nova-drivers` owns the vendor-neutral PCI core, so BAR logic has host tests.
+- I/O, 32-bit memory and 64-bit memory BARs are decoded. Reserved encodings,
+  missing 64-bit upper halves and BAR pairs are handled explicitly.
+- BAR sizes are probed only after saving the command register and all six BARs,
+  clearing decode and bus-master bits, and verifying the safe state. Every BAR
+  and the command register are restored and read back. A failed restore halts
+  boot rather than leaving a device modified.
+- The active display device is skipped because the firmware framebuffer is in
+  use. The complete device is left untouched.
+- A fixed resource table checks size alignment, overflow, I/O-space bounds and
+  overlaps. I/O and memory are separate address spaces.
+- Memory BAR pages may not overlap usable RAM, ACPI memory, bootloader memory,
+  the kernel image or the framebuffer. An unlisted page is accepted as a PCI
+  MMIO hole. Ranges over 64 MiB are not validated.
+- No BAR is mapped, reassigned, initialized or attached to a driver.
+
+Evidence:
+
+- QEMU q35: 2 devices probed; SATA BAR4 I/O `0x6040` size 32, SATA BAR5 memory
+  `0x81010000` size 4096, SMBus BAR4 I/O `0x6000` size 64. 3 resources claimed,
+  0 rejected. The display BAR was skipped.
+- D3.3 added 22 `nova-drivers` host tests; the crate now has 59. 47 `nova-acpi` tests pass.
+- Normal, exception and page-fault builds and boots pass. The boot harness
+  requires the BAR probe, claim, and unmapped-resource markers.
+
+Limits: type-0 headers only; legacy configuration writes only; no BAR mapping,
+resource assignment, device initialization, driver, interrupt or DMA. BAR
+sizes are unknown when a mask is invalid. QEMU only; no physical hardware was
+tested. The record is
+[documentation/hardware/PCI-RESOURCES.md](documentation/hardware/PCI-RESOURCES.md).
+
+Milestone complete. D3.4 followed.
+
+### D3.4 driver matching, MSI and resource handoff (complete)
+
+D3.4 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- `nova-drivers::framework` is a fixed-capacity descriptor registry. It rejects
+  empty names, empty matches and duplicate names. Matching uses vendor, device
+  and class fields.
+- The kernel matches the QEMU `edu` device and hands it the claimed BAR0
+  resource. The BAR is mapped read/write uncacheable only for the bounded test,
+  with unmapped guard pages and checked PAT, permission, NX and page-size bits.
+- The MSI capability parser bounds the list walk, checks the status capability
+  bit, rejects loops and out-of-range fields, and saves address, data and
+  control fields. Vector `0x60` uses a dedicated IDT stub and the existing
+  `nova-irq` registry. The handler reads the device interrupt status and
+  acknowledges it at `0x64`.
+- Cleanup masks MSI, restores the capability, clears the gate and unmaps the
+  BAR. A restore failure forces the enable bit clear; if that also fails, the
+  mapping and handler are retained rather than unmapped under an active device.
+- Failure leaves the device detected but not functional; the kernel continues
+  boot and the test markers fail.
+
+Evidence:
+
+- QEMU: `edu` ID `0x10000ed`, liveness `0x5a5aa5a5`, MSI vector `0x60`, one
+  interrupt with status `0x1`, probe passed and cleanup complete.
+- `nova-drivers` framework and MSI tests pass. QEMU driver boot passes.
+
+Limits: one device, one descriptor, MSI only, no MSI-X, INTx fallback, unload,
+reset or power management, and no general driver claim. QEMU only. The record is
+[documentation/hardware/DEVICE-DRIVERS.md](documentation/hardware/DEVICE-DRIVERS.md).
+
+Milestone complete. D3.5 followed.
+
+### D3.5 constrained DMA policy (complete)
+
+D3.5 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- `nova-drivers::dma` validates a physical range against an inclusive address
+  limit, a maximum transfer, start and length alignment, a null address, zero
+  length, capacity and overflow. Host tests cover each rejection.
+- The kernel allocates one page, validates it below 4 GiB, writes a known
+  pattern through the HHDM and performs 4096-byte RAM-to-device and
+  device-to-RAM transfers. The CPU buffer is cleared between transfers.
+- Bus mastering is first placed in a verified masked state, enabled only for
+  the transfers and restored to the saved command value. A failed restore
+  halts.
+- Completion is polled with a bounded TSC timeout. A timeout halts without
+  freeing the buffer. The frame is released only after completion and bus-master
+  cleanup.
+
+Evidence:
+
+- QEMU: buffer at `0x178000`, both transfers passed, 4096-byte round trip
+  verified, bus-master state restored and frame released.
+- DMA validation tests pass. QEMU DMA boot passes.
+
+Limits: one 4 KiB buffer, one device, polling completion, no IOMMU and no
+isolation claim. QEMU only. The record is
+[documentation/hardware/DEVICE-DRIVERS.md](documentation/hardware/DEVICE-DRIVERS.md).
+
+Milestone complete. D3.6 followed.
+
+### D3.6 read-only block device (complete)
+
+D3.6 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- `nova-drivers::ata` parses ATA IDENTIFY, validates the ATA signature, reports
+  capacity and model, and validates every read against capacity, a 128-sector
+  limit, zero length and overflow.
+- The kernel uses the legacy primary channel on i440fx with IDENTIFY (0xEC) and
+  READ SECTOR (0x20), LBA28, one 512-byte sector per request and polling. There
+  is no write command in the module.
+- The boot harness creates a disposable 1 MiB raw image with known first,
+  middle and last sectors, checks the serial FNV-1a checksums, checks capacity,
+  and requires the image SHA-256 to be unchanged. The image is deleted after
+  the test.
+
+Evidence:
+
+- QEMU: `QEMU HARDDISK`, 2048 sectors, first/middle/last checksums matched,
+  out-of-range and empty requests rejected, read-only test complete, image hash
+  unchanged.
+- ATA parser and request tests pass. QEMU block boot passes.
+
+Limits: one primary master, LBA28, one sector per command, polling, no device
+error injection, no partitions, no filesystem and no writes. QEMU only. The
+record is [documentation/hardware/DEVICE-DRIVERS.md](documentation/hardware/DEVICE-DRIVERS.md).
+
+Milestone complete. Phase 3 is complete in QEMU; physical hardware is not
+verified.
 
 ## 6. Driver framework
 
-**Status:** Scaffold.
+**Status:** Minimal framework, one QEMU device.
 
-The driver framework follows discovery and resource management. It should provide:
+Implemented for one QEMU device:
 
-- Device identity and matching.
-- Probe, bind and failure handling.
-- Owned MMIO and I/O resources.
-- DMA abstractions and constraints.
-- Interrupt registration.
-- Reset, power and recovery hooks.
-- Capability reporting.
+- Fixed descriptor registration and vendor/device/class matching.
+- One claimed BAR mapped with checked attributes and guard pages.
+- One MSI route through the existing IRQ registry.
+- A constrained DMA range validator and one real 4 KiB transfer.
+- Controlled failure and cleanup paths.
+
+Still missing:
+
+- A general resource manager and ownership transfer between drivers.
+- Probe, bind, unload and recovery hooks.
+- MSI-X, INTx fallback and shared interrupts.
+- IOMMU or equivalent DMA isolation.
+- Reset, power management and capability reporting.
 
 New drivers should normally be written in Rust. Existing C or C++ code may be integrated only when there is a clear technical, licensing and maintenance case.
 
@@ -1016,7 +1204,8 @@ No GPU reset, firmware loading or register programming should be attempted durin
 
 ## 8. Storage and filesystems
 
-**Status:** Scaffold.
+**Status:** Scaffold plus a read-only ATA PIO demonstration. No partition or
+filesystem layer exists.
 
 Sequence:
 
@@ -1052,12 +1241,14 @@ A multi-language application ecosystem is a long-term product goal, not a kernel
 
 ## 11. Next milestone after K4
 
-**Status:** In progress. D3.1 is complete; D3.2 is next.
+**Status:** In progress. D3.1, D3.2 and D3.3 are complete; D3.4 is next.
 
 The Phase 3 device-resource and driver foundation started with D3.1, the
-validated ACPI FADT/MCFG/DSDT foundation. PCI ECAM, validated BAR ownership, an
-interrupt-resource handoff to a minimal driver framework, and one read-only
-block-device path on a disposable QEMU disk remain.
+validated ACPI FADT/MCFG/DSDT foundation, continued with D3.2 ECAM
+configuration access, and now includes D3.3 BAR validation and resource
+claims. An interrupt-resource handoff to a minimal driver framework, a
+constrained DMA policy and one read-only block-device path on a disposable
+QEMU disk remain.
 
 It depends on the completed K4 foundations: frame allocation, NOVA-owned page
 tables, kernel protection and heap, APIC/IOAPIC routing, the IRQ registry,

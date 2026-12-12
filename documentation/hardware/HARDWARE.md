@@ -1,7 +1,9 @@
 # NOVA OS Hardware and Drivers
 
-**Status:** Tracking template and research record. No hardware is supported
-beyond the firmware framebuffer and PCI enumeration in QEMU.
+**Status:** Tracking template and research record. QEMU validation exists for
+PCI resources, one `edu` driver, constrained DMA and one read-only ATA path. No
+physical-hardware driver is supported; the firmware framebuffer remains the
+only display path.
 **Last reviewed:** 2026-12-12
 
 This page merges the former hardware matrix, development laptop record and
@@ -92,10 +94,16 @@ PCI devices below the host bridge are found by PCI enumeration, not by ACPI.
 Host bridges are the exception and come from ACPI. PCIe configuration space
 usually uses ECAM, whose base comes from the ACPI `MCFG` table.
 
-D3.1 now validates the FADT, the MCFG and the DSDT, and reports the ECAM
-regions. ECAM is not mapped and no configuration space is read through it yet,
-so step 1 below is only partly done. See
-[acpi/ACPI-TABLES](../acpi/ACPI-TABLES.md).
+D3.1 validates the FADT, the MCFG and the DSDT. D3.2 maps one validated ECAM
+bus window at a time as read-only uncacheable memory, reads real configuration
+space and compares the result with legacy PCI enumeration. D3.3 decodes,
+sizes and claims BAR resources without mapping or initializing them. D3.4
+matches one QEMU `edu` device, maps its BAR for the bounded test and delivers
+one acknowledged MSI. D3.5 performs a constrained 4 KiB DMA round trip without
+an IOMMU. D3.6 reads sectors from a disposable ATA disk on i440fx. Steps 1 to 5
+below are demonstrated in QEMU for one device each; they are not a general
+driver model. See [acpi/ACPI-TABLES](../acpi/ACPI-TABLES.md), [PCI-ECAM](PCI-ECAM.md),
+[PCI-RESOURCES](PCI-RESOURCES.md) and [DEVICE-DRIVERS](DEVICE-DRIVERS.md).
 
 A GPU driver cannot start until the kernel can:
 
@@ -112,10 +120,10 @@ Recommended progression:
 | Step | Work | Exit criterion |
 | --- | --- | --- |
 | 1 | PCI enumeration and identity | All bus 0 functions listed with identity |
-| 2 | Resource mapping | BARs sized and mapped read-only; no overlap; a known register reads sanely |
-| 3 | Interrupts | One interrupt delivered and acknowledged, INTx then MSI |
-| 4 | DMA and IOMMU | A device reads a known buffer and writes a known pattern |
-| 5 | Driver model | A stub driver binds, probes, unloads and reports its state |
+| 2 | Resource mapping | BARs sized and mapped with the correct attributes; no overlap; a known register reads sanely. Demonstrated for QEMU `edu` in D3.4. |
+| 3 | Interrupts | One interrupt delivered and acknowledged, INTx then MSI. MSI demonstrated for `edu` in D3.4. |
+| 4 | DMA and IOMMU | A device reads a known buffer and writes a known pattern. D3.5 demonstrates the transfers, but no IOMMU isolation exists. |
+| 5 | Driver model | A stub driver binds, probes, unloads and reports its state. D3.4 has fixed registration and matching; there is no unload path. |
 | 6 | Vendor-neutral GPU interface | Defined and tested with the stub driver only |
 | 7 | Vendor feasibility | NVIDIA first: read-only identification and GSP study, no firmware load |
 | 8 | GPU memory and command submission | Only after steps 1 to 7 pass in QEMU, then on the laptop |

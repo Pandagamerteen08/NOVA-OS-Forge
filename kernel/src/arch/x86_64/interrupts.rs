@@ -42,6 +42,9 @@ pub const IOAPIC_VECTOR: u8 = 0x51;
 /// Spurious vector. The local APIC uses it only for a spurious interrupt.
 pub const SPURIOUS_VECTOR: u8 = 0xff;
 
+/// Vector reserved for a bounded device-driver test.
+pub const DRIVER_VECTOR: u8 = 0x60;
+
 /// PIT frequency used by the controlled route.
 const PIT_HZ: u32 = 100;
 
@@ -385,6 +388,50 @@ pub fn run_controlled_test() -> bool {
     }
 
     true
+}
+
+/// Claims the dedicated driver vector.
+///
+/// The gate and the registry entry are installed together. A caller must run
+/// [`release_driver_vector`] after it masks the device interrupt source.
+pub fn claim_driver_vector(handler: nova_irq::Handler) -> Result<u8, &'static str> {
+    unsafe {
+        idt::install_interrupt_gate(DRIVER_VECTOR, idt::driver_stub_address(), 0)?;
+    }
+
+    if let Err(error) = IRQ_REGISTRY.register(DRIVER_VECTOR, handler) {
+        unsafe {
+            let _ = idt::clear_interrupt_gate(DRIVER_VECTOR as usize);
+        }
+
+        return Err(error.description());
+    }
+
+    let gate = idt::gate(DRIVER_VECTOR as usize);
+
+    if !gate.is_present() || gate.handler() != idt::driver_stub_address() {
+        let _ = IRQ_REGISTRY.unregister(DRIVER_VECTOR);
+        unsafe {
+            let _ = idt::clear_interrupt_gate(DRIVER_VECTOR as usize);
+        }
+
+        return Err("the driver interrupt gate did not install");
+    }
+
+    Ok(DRIVER_VECTOR)
+}
+
+/// Releases the dedicated driver vector after its device source is masked.
+pub fn release_driver_vector() -> Result<(), &'static str> {
+    IRQ_REGISTRY
+        .unregister(DRIVER_VECTOR)
+        .map_err(|error| error.description())?;
+
+    unsafe {
+        idt::clear_interrupt_gate(DRIVER_VECTOR as usize)?;
+    }
+
+    Ok(())
 }
 
 /// Dispatches one interrupt from the assembly entry.

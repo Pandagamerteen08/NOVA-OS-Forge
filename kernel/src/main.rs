@@ -565,8 +565,9 @@ pub extern "C" fn _start() -> ! {
     // Discover and validate the bootloader memory map and HHDM.
     let discovery = report_memory_discovery();
 
-    // The MADT stays alive until the APIC registers are read after the switch.
-    let mut interrupt_topology = None;
+    // The validated MADT and MCFG stay alive until the ECAM probe and the
+    // APIC register reads after the switch.
+    let mut acpi_tables = None;
 
     // Translate live addresses before the frame allocator can reclaim
     // bootloader memory. Limine keeps its page tables in
@@ -583,12 +584,12 @@ pub extern "C" fn _start() -> ! {
 
             // Parse ACPI tables before the frame allocator runs and before the
             // CR3 switch. Limine still owns the page tables and the HHDM.
-            interrupt_topology = arch::x86_64::acpi::report(memory_map, hhdm, paging);
+            acpi_tables = arch::x86_64::acpi::report(memory_map, hhdm, paging);
 
             // Define PAT entry 4 as uncacheable before any device window is
             // mapped. A CPU without PAT stops boot because APIC MMIO is unsafe
             // without an uncacheable mapping.
-            if interrupt_topology.is_some()
+            if acpi_tables.is_some()
                 && let Err(reason) = arch::x86_64::pat::initialize()
             {
                 unsafe {
@@ -661,7 +662,7 @@ pub extern "C" fn _start() -> ! {
             memory_map,
             hhdm,
             paging,
-            interrupt_topology.as_ref(),
+            acpi_tables.as_ref().map(|tables| &tables.madt),
             framebuffer_response,
         ) {
             unsafe {
@@ -704,10 +705,35 @@ pub extern "C" fn _start() -> ! {
             halt();
         }
 
+        // Probe PCI Express ECAM on the active tree. One 1 MiB bus window is
+        // mapped, read and unmapped at a time. A failure is reported and
+        // legacy Configuration Mechanism #1 remains the fallback.
+        if let Some(tables) = acpi_tables.as_ref() {
+            if let Some(mcfg) = tables.mcfg.as_ref() {
+                match arch::x86_64::paging::switch::open_active(allocator, hhdm, paging) {
+                    Ok(mut ecam_table) => {
+                        arch::x86_64::ecam::probe(&mut ecam_table, mcfg, memory_map, paging);
+                    }
+                    Err(reason) => unsafe {
+                        serial::write_string("[ECAM] Active page table not available: ");
+                        serial::write_line(reason);
+                        serial::write_line("[ECAM] Legacy PCI access remains in use.");
+                    },
+                }
+            } else {
+                unsafe {
+                    serial::write_line(
+                        "[ECAM] No validated MCFG region; legacy PCI access remains in use.",
+                    );
+                }
+            }
+        }
+
         // The APIC windows are mapped and active now. Read the controller
         // registers. A failure stops boot because later interrupt work depends
         // on the same windows and attributes.
-        if let Some(topology) = interrupt_topology.as_ref() {
+        if let Some(tables) = acpi_tables.as_ref() {
+            let topology = &tables.madt;
             if !arch::x86_64::apic::report(paging, Some(topology)) {
                 unsafe {
                     serial::write_line("[BOOT] APIC register access failed.");
@@ -763,8 +789,23 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
-    // Discover and identify PCI hardware.
-    report_pci_discovery();
+    // Discover and identify PCI hardware. BAR probing uses the legacy
+    // configuration mechanism and leaves every value restored.
+    let boot_memory_map = discovery
+        .map(|(memory_map, _)| memory_map)
+        .unwrap_or(core::ptr::null_mut());
+    report_pci_discovery(boot_memory_map);
+
+    // The edu driver test owns one mapped BAR and one MSI vector only for its
+    // bounded run. It is skipped when QEMU did not add the device.
+    if let Some((memory_map, hhdm)) = discovery {
+        run_driver_test(memory_map, hhdm, paging);
+    }
+
+    // The legacy ATA path is read-only and skips itself when the primary
+    // master is absent. The block test boots an i440fx machine with a
+    // disposable disk image.
+    drivers::ata::report();
 
     let framebuffer_response =
         unsafe { core::ptr::read_volatile(core::ptr::addr_of!(FRAMEBUFFER_REQUEST.response)) };
@@ -875,7 +916,191 @@ pub extern "C" fn _start() -> ! {
 // ============================================================
 
 /// Enumerates PCI devices and reports their identities over COM1.
-fn report_pci_discovery() {
+/// Returns a short name for one memory-map type.
+fn memory_type_label(kind: nova_memory::MemoryType) -> &'static str {
+    use nova_memory::MemoryType;
+
+    match kind {
+        MemoryType::Usable => "usable RAM",
+        MemoryType::Reserved => "reserved",
+        MemoryType::AcpiReclaimable => "ACPI reclaimable",
+        MemoryType::AcpiNvs => "ACPI NVS",
+        MemoryType::BadMemory => "bad memory",
+        MemoryType::BootloaderReclaimable => "bootloader reclaimable",
+        MemoryType::ExecutableAndModules => "kernel or module",
+        MemoryType::Framebuffer => "framebuffer",
+        MemoryType::ReservedMapped => "reserved and mapped",
+    }
+}
+
+const MAX_REPORTED_PCI_RESOURCES: usize = 64;
+
+/// PCI resources claimed by the boot probe. No resource is mapped here.
+static mut PCI_RESOURCES: drivers::pci::ResourceTable<MAX_REPORTED_PCI_RESOURCES> =
+    drivers::pci::ResourceTable::empty();
+
+/// Legacy PCI inventory kept for driver matching.
+static mut PCI_INVENTORY: [drivers::pci::PciDevice; drivers::pci::MAX_PCI_DEVICES] =
+    [drivers::pci::PciDevice::EMPTY; drivers::pci::MAX_PCI_DEVICES];
+
+/// Number of valid entries in `PCI_INVENTORY`.
+static mut PCI_INVENTORY_COUNT: usize = 0;
+
+/// Returns whether every page of one memory BAR is firmware-reserved.
+///
+/// An unknown size checks only the first page. The resource is still recorded
+/// as `UnknownSize` and is never mapped by this milestone.
+fn memory_resource_is_reserved(
+    memory_map: *mut MemoryMapResponse,
+    resource: &drivers::pci::PciResource,
+) -> bool {
+    use drivers::pci::ResourceType;
+    use nova_memory::MemoryType;
+
+    if resource.resource_type == ResourceType::Io {
+        return true;
+    }
+
+    if memory_map.is_null() || !resource.base.is_multiple_of(nova_memory::PAGE_SIZE) {
+        return false;
+    }
+
+    let size = resource.size.unwrap_or(nova_memory::PAGE_SIZE);
+
+    if size == 0 || size > 64 * 1024 * 1024 {
+        return false;
+    }
+
+    let pages = size.div_ceil(nova_memory::PAGE_SIZE);
+
+    for page in 0..pages {
+        let Some(offset) = page.checked_mul(nova_memory::PAGE_SIZE) else {
+            return false;
+        };
+        let Some(physical) = resource.base.checked_add(offset) else {
+            return false;
+        };
+
+        match arch::x86_64::acpi::page_kind_optional(memory_map, physical) {
+            // An unlisted page is a PCI MMIO hole. It is not RAM and is safe
+            // from the memory-map point of view. Reserved pages are firmware
+            // MMIO. Every RAM, ACPI, framebuffer or kernel page is rejected.
+            Ok(None | Some(MemoryType::Reserved | MemoryType::ReservedMapped)) => {}
+            Ok(Some(kind)) => unsafe {
+                serial::write_string("[RES] Memory type for ");
+                write_hex_u64(physical);
+                serial::write_string(": ");
+                serial::write_line(memory_type_label(kind));
+                return false;
+            },
+            Err(reason) => unsafe {
+                serial::write_string("[RES] Memory lookup for ");
+                write_hex_u64(physical);
+                serial::write_string(" failed: ");
+                serial::write_line(reason);
+                return false;
+            },
+        }
+    }
+
+    true
+}
+
+/// Reports and claims the resources of one probed device.
+fn claim_device_resources(
+    device: &drivers::pci::PciDevice,
+    probed: drivers::pci::ProbedBars,
+    memory_map: *mut MemoryMapResponse,
+    resources: &mut drivers::pci::ResourceTable<MAX_REPORTED_PCI_RESOURCES>,
+    rejected: &mut usize,
+) {
+    use drivers::pci::PciResource;
+
+    for entry in probed.bars.iter().flatten() {
+        let resource = PciResource::from_bar(device.address, entry.bar, entry.size);
+
+        if !memory_resource_is_reserved(memory_map, &resource) {
+            unsafe {
+                serial::write_string("[RES] Rejected: ");
+                write_number(device.address.segment as u64);
+                serial::write_string(":");
+                write_number(device.address.bus as u64);
+                serial::write_string(":");
+                write_number(device.address.device as u64);
+                serial::write_string(".");
+                write_number(device.address.function as u64);
+                serial::write_string(" BAR");
+                write_number(entry.bar.index as u64);
+                serial::write_string(" base=");
+                write_hex_u64(entry.bar.base);
+                serial::write_string(" size=");
+                match entry.size {
+                    Some(size) => write_number(size),
+                    None => serial::write_string("unknown"),
+                }
+                serial::write_line(" is not reserved MMIO space.");
+            }
+
+            *rejected += 1;
+            continue;
+        }
+
+        match resources.claim(resource) {
+            Ok(()) => unsafe {
+                serial::write_string("[RES] ");
+                write_number(device.address.segment as u64);
+                serial::write_string(":");
+                write_number(device.address.bus as u64);
+                serial::write_string(":");
+                write_number(device.address.device as u64);
+                serial::write_string(".");
+                write_number(device.address.function as u64);
+                serial::write_string(" BAR");
+                write_number(entry.bar.index as u64);
+                serial::write_string(" ");
+                serial::write_string(match entry.bar.kind {
+                    drivers::pci::BarKind::Io => "io",
+                    drivers::pci::BarKind::Memory32 => "mem32",
+                    drivers::pci::BarKind::Memory64 => "mem64",
+                });
+                serial::write_string(" base=");
+                write_hex_u64(entry.bar.base);
+
+                match entry.size {
+                    Some(size) => {
+                        serial::write_string(" size=");
+                        write_number(size);
+                    }
+                    None => serial::write_string(" size=unknown"),
+                }
+
+                serial::write_string(" prefetch=");
+                serial::write_line(if entry.bar.prefetchable {
+                    "yes."
+                } else {
+                    "no."
+                });
+            },
+            Err(error) => unsafe {
+                serial::write_string("[RES] Conflict: ");
+                write_number(device.address.segment as u64);
+                serial::write_string(":");
+                write_number(device.address.bus as u64);
+                serial::write_string(":");
+                write_number(device.address.device as u64);
+                serial::write_string(".");
+                write_number(device.address.function as u64);
+                serial::write_string(" BAR");
+                write_number(entry.bar.index as u64);
+                serial::write_string(": ");
+                serial::write_line(error.description());
+            },
+        }
+    }
+}
+
+/// Enumerates PCI devices, probes BAR sizes safely and claims resources.
+fn report_pci_discovery(memory_map: *mut MemoryMapResponse) {
     let mut inventory = [drivers::pci::PciDevice::EMPTY; drivers::pci::MAX_PCI_DEVICES];
 
     let summary = drivers::pci::enumerate(&arch::x86_64::pci::LegacyPciConfig, &mut inventory);
@@ -922,10 +1147,261 @@ fn report_pci_discovery() {
             serial::write_string(" prog_if=");
             write_hex_u64(device.programming_interface as u64);
 
+            serial::write_string(" segment=");
+            write_hex_u64(device.address.segment as u64);
+
             serial::write_line("");
         }
 
         serial::write_line("[PCI] Enumeration complete.");
+    }
+
+    let mut resources = drivers::pci::ResourceTable::<MAX_REPORTED_PCI_RESOURCES>::empty();
+    let mut rejected = 0usize;
+    let mut probed_devices = 0usize;
+
+    unsafe {
+        serial::write_line("[RES] BAR probe started.");
+    }
+
+    for device in &inventory[..summary.stored_count] {
+        if device.header_type & 0x7f != 0 {
+            continue;
+        }
+
+        if device.class_code == 0x03 {
+            unsafe {
+                serial::write_string("[RES] Skip ");
+                write_number(device.address.segment as u64);
+                serial::write_string(":");
+                write_number(device.address.bus as u64);
+                serial::write_string(":");
+                write_number(device.address.device as u64);
+                serial::write_string(".");
+                write_number(device.address.function as u64);
+                serial::write_line(" display; framebuffer is active.");
+            }
+
+            continue;
+        }
+
+        let raw_bars = drivers::pci::read_bars(&arch::x86_64::pci::LegacyPciConfig, device.address);
+
+        if raw_bars.iter().all(|value| *value == 0) {
+            continue;
+        }
+
+        let probed = match unsafe {
+            drivers::pci::probe_bars(&arch::x86_64::pci::LegacyPciConfig, device)
+        } {
+            Ok(probed) => probed,
+            Err(error) => {
+                unsafe {
+                    serial::write_string("[RES] Probe failed for ");
+                    write_number(device.address.segment as u64);
+                    serial::write_string(":");
+                    write_number(device.address.bus as u64);
+                    serial::write_string(":");
+                    write_number(device.address.device as u64);
+                    serial::write_string(".");
+                    write_number(device.address.function as u64);
+                    serial::write_string(": ");
+                    serial::write_line(error.description());
+                }
+
+                rejected += 1;
+
+                if matches!(
+                    error,
+                    drivers::pci::BarProbeError::BarRestoreFailed(_)
+                        | drivers::pci::BarProbeError::CommandRestoreFailed
+                ) {
+                    unsafe {
+                        serial::write_line("[RES] Device restoration failed; halting.");
+                    }
+
+                    halt();
+                }
+
+                continue;
+            }
+        };
+
+        probed_devices += 1;
+        claim_device_resources(device, probed, memory_map, &mut resources, &mut rejected);
+    }
+
+    let claimed = resources.len();
+
+    // Safety: early boot is single-core and this is the only writer.
+    unsafe {
+        PCI_RESOURCES = resources;
+        PCI_INVENTORY = inventory;
+        PCI_INVENTORY_COUNT = summary.stored_count;
+
+        serial::write_string("[RES] Devices probed: ");
+        write_number(probed_devices as u64);
+        serial::write_line(".");
+
+        serial::write_string("[RES] Resources claimed: ");
+        write_number(claimed as u64);
+        serial::write_string(", rejected: ");
+        write_number(rejected as u64);
+        serial::write_line(".");
+        serial::write_line("[RES] Devices remain uninitialized; no BAR is mapped.");
+    }
+
+    arch::x86_64::ecam::report_comparison(&inventory, summary.stored_count);
+}
+
+// ============================================================
+// BOUNDED DRIVER TEST
+// ============================================================
+
+/// Matches the claimed QEMU edu device and runs one bounded driver probe.
+///
+/// The test does not halt boot when the device is absent or the probe fails.
+/// A failed device stays detected but not functional; the driver test boot
+/// section requires the pass and cleanup markers.
+fn run_driver_test(
+    memory_map: *mut MemoryMapResponse,
+    hhdm: HhdmSummary,
+    paging: arch::x86_64::paging::capabilities::PagingSnapshot,
+) {
+    use nova_drivers::framework::{DriverDescriptor, DriverRegistry};
+
+    const EDU_DRIVER: DriverDescriptor = DriverDescriptor {
+        name: "edu",
+        vendor_id: Some(drivers::edu::VENDOR_ID),
+        device_id: Some(drivers::edu::DEVICE_ID),
+        class_code: None,
+    };
+
+    let mut registry = DriverRegistry::<4>::empty();
+
+    if let Err(error) = registry.register(EDU_DRIVER) {
+        unsafe {
+            serial::write_string("[DRIVER] Registration failed: ");
+            serial::write_line(error.description());
+        }
+
+        return;
+    }
+
+    // Safety: early boot is single-core and the PCI probe stored these once.
+    let inventory = unsafe {
+        let count = PCI_INVENTORY_COUNT.min(drivers::pci::MAX_PCI_DEVICES);
+        &(&*core::ptr::addr_of!(PCI_INVENTORY))[..count]
+    };
+
+    let Some(device) = inventory
+        .iter()
+        .find(|device| registry.find(device).is_some())
+    else {
+        unsafe {
+            serial::write_line("[DRIVER] edu device not present; test skipped.");
+        }
+
+        return;
+    };
+
+    let Some(descriptor) = registry.find(device) else {
+        return;
+    };
+
+    unsafe {
+        serial::write_string("[DRIVER] Device matched by driver: ");
+        serial::write_line(descriptor.name);
+        serial::write_line("[DRIVER] Driver framework ready.");
+    }
+
+    // Safety: the resource table was stored once after the BAR probe.
+    let resource = unsafe {
+        (&*core::ptr::addr_of!(PCI_RESOURCES))
+            .iter()
+            .find(|resource| resource.address == device.address && resource.bar == 0)
+    };
+
+    let Some(resource) = resource else {
+        unsafe {
+            serial::write_line("[DRIVER] edu BAR0 is not claimed; probe failed.");
+        }
+
+        return;
+    };
+
+    unsafe {
+        serial::write_string("[DRIVER] Claimed BAR0 base: ");
+        write_hex_u64(resource.base);
+        serial::write_string(", size: ");
+        match resource.size {
+            Some(size) => write_number(size),
+            None => serial::write_string("unknown"),
+        }
+        serial::write_line("");
+    }
+
+    // Safety: the allocator was initialized once and no other component uses
+    // it while interrupts are disabled.
+    let allocator = unsafe { (&mut *core::ptr::addr_of_mut!(FRAME_ALLOCATOR)).assume_init_mut() };
+
+    // One page is enough for the bounded edu transfer. The driver does not
+    // free it until both transfers have completed and bus mastering is off.
+    let dma_physical = match allocator.allocate_frame() {
+        Ok(address) => address,
+        Err(error) => {
+            unsafe {
+                serial::write_string("[DRIVER] DMA frame allocation failed: ");
+                serial::write_line(error.description());
+            }
+
+            return;
+        }
+    };
+
+    let mut table = match arch::x86_64::paging::switch::open_active(allocator, hhdm, paging) {
+        Ok(table) => table,
+        Err(reason) => {
+            let _ = allocator.free_frame(dma_physical);
+
+            unsafe {
+                serial::write_string("[DRIVER] Active page table unavailable: ");
+                serial::write_line(reason);
+            }
+
+            return;
+        }
+    };
+
+    match drivers::edu::run(
+        &mut table,
+        device,
+        resource,
+        memory_map,
+        paging,
+        hhdm,
+        dma_physical,
+    ) {
+        drivers::edu::Outcome::Passed => unsafe {
+            serial::write_line("[DRIVER] edu probe passed.");
+            serial::write_line("[DRIVER] BAR unmapped, MSI masked, vector released.");
+            serial::write_line("[DRIVER] Cleanup complete.");
+        },
+        drivers::edu::Outcome::Failed(reason) => unsafe {
+            serial::write_string("[DRIVER] edu probe failed: ");
+            serial::write_line(reason);
+        },
+    }
+
+    if let Err(error) = allocator.free_frame(dma_physical) {
+        unsafe {
+            serial::write_string("[DRIVER] DMA frame release failed: ");
+            serial::write_line(error.description());
+        }
+    } else {
+        unsafe {
+            serial::write_line("[DRIVER] DMA frame released.");
+        }
     }
 }
 

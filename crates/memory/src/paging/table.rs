@@ -139,6 +139,8 @@ pub struct ProtectedPage {
 pub enum PageTableError<E> {
     /// The store failed.
     Store(E),
+    /// An adopted root cannot be destroyed.
+    AdoptedTable,
     /// The CPU does not report a usable physical address width.
     InvalidPhysicalAddressWidth,
     /// The root address is invalid for the reported width.
@@ -206,6 +208,7 @@ impl<E> PageTableError<E> {
     pub const fn description(&self) -> &'static str {
         match self {
             Self::Store(_) => "the page-table store failed",
+            Self::AdoptedTable => "an adopted page table cannot be destroyed",
             Self::InvalidPhysicalAddressWidth => {
                 "the CPU reports an unusable physical address width"
             }
@@ -247,6 +250,7 @@ pub struct OwnedPageTable<S> {
     root: PhysicalAddress,
     capabilities: PagingCapabilities,
     levels: PagingLevels,
+    owns_root: bool,
 }
 
 /// One created intermediate table, kept for rollback.
@@ -327,6 +331,7 @@ impl<S: PageTableStore> OwnedPageTable<S> {
             root,
             capabilities,
             levels,
+            owns_root: true,
         };
 
         if let Err(error) = table.clear(table.root) {
@@ -335,6 +340,50 @@ impl<S: PageTableStore> OwnedPageTable<S> {
         }
 
         Ok(table)
+    }
+
+    /// Adopts an existing, zeroed root that is already active or owned.
+    ///
+    /// The store must be able to read the root, which proves that it owns the
+    /// page. The root is not cleared and its existing mappings are kept. The
+    /// returned table cannot be destroyed: the root belongs to its existing
+    /// address space.
+    pub fn adopt(
+        mut store: S,
+        capabilities: PagingCapabilities,
+        levels: PagingLevels,
+        root: PhysicalAddress,
+    ) -> Result<Self, PageTableError<S::Error>> {
+        if !capabilities.has_valid_physical_address_width() {
+            return Err(PageTableError::InvalidPhysicalAddressWidth);
+        }
+
+        if root.address_bits() != capabilities.physical_address_bits {
+            return Err(PageTableError::PhysicalAddressWidthMismatch {
+                expected: capabilities.physical_address_bits,
+                found: root.address_bits(),
+            });
+        }
+
+        if !root.is_aligned(TABLE_BYTES) {
+            return Err(PageTableError::MisalignedTableAddress {
+                address: root.get(),
+            });
+        }
+
+        // A read proves that the store owns and can access the root.
+        let index = PageTableIndex::new(0).ok_or(PageTableError::IndexOutOfRange { index: 0 })?;
+        store
+            .read_entry(root, index)
+            .map_err(PageTableError::Store)?;
+
+        Ok(Self {
+            store,
+            root,
+            capabilities,
+            levels,
+            owns_root: false,
+        })
     }
 
     /// Returns the physical address of the root table.
@@ -469,6 +518,95 @@ impl<S: PageTableStore> OwnedPageTable<S> {
                 self.rollback_clone(root_index);
                 Err(error)
             }
+        }
+    }
+
+    /// Replaces the physical address of an existing 4 KiB leaf.
+    ///
+    /// Permissions and cache mode are applied exactly. The accessed and dirty
+    /// bits are preserved. The caller must invalidate the TLB entry for the
+    /// page after the change when this table is active.
+    pub fn remap_4k(
+        &mut self,
+        virtual_address: VirtualAddress,
+        physical_address: PhysicalAddress,
+        permissions: PagePermissions,
+        cache_mode: PageCacheMode,
+    ) -> Result<ProtectedPage, PageTableError<S::Error>> {
+        let virtual_address = self.validate_virtual(virtual_address)?;
+
+        if physical_address.address_bits() != self.capabilities.physical_address_bits {
+            return Err(PageTableError::PhysicalAddressWidthMismatch {
+                expected: self.capabilities.physical_address_bits,
+                found: physical_address.address_bits(),
+            });
+        }
+
+        if !physical_address.get().is_multiple_of(TABLE_BYTES) {
+            return Err(PageTableError::MisalignedPhysicalAddress {
+                address: physical_address.get(),
+            });
+        }
+
+        if !virtual_address.get().is_multiple_of(TABLE_BYTES) {
+            return Err(PageTableError::MisalignedVirtualAddress {
+                address: virtual_address.get(),
+            });
+        }
+
+        let flags = permissions
+            .to_flags(self.capabilities.nx_supported)
+            .map_err(PageTableError::Permission)?
+            .union(cache_mode.to_flags());
+
+        let mut table = self.root;
+        let mut level = self.levels.root();
+
+        loop {
+            let index = index_at(virtual_address, level);
+            let raw = self.read(table, index)?;
+            let entry = PageTableEntry::from_raw(raw);
+
+            if !entry.is_present() {
+                return Err(PageTableError::NotMapped { level });
+            }
+
+            if level == PageTableLevel::Pt {
+                entry
+                    .validate_leaf(PageSize::Size4KiB, level, self.capabilities)
+                    .map_err(PageTableError::Entry)?;
+
+                let preserved = PageFlags::from_bits_retain(
+                    entry.raw() & (PageFlags::ACCESSED.bits() | PageFlags::DIRTY.bits()),
+                );
+                let updated = PageTableEntry::new_leaf(
+                    physical_address.get(),
+                    flags.union(preserved),
+                    PageSize::Size4KiB,
+                    level,
+                    self.capabilities,
+                )
+                .map_err(PageTableError::Entry)?;
+
+                self.write(table, index, updated.raw())?;
+
+                return Ok(ProtectedPage {
+                    physical_address,
+                    page_size: PageSize::Size4KiB,
+                    level,
+                });
+            }
+
+            if entry.page_size_bit() {
+                return Err(PageTableError::HugePageInPath { level });
+            }
+
+            entry
+                .validate_intermediate(level, self.capabilities)
+                .map_err(PageTableError::Entry)?;
+
+            table = self.table_address(entry.table_address())?;
+            level = next_level(level).ok_or(PageTableError::TableDepthExceeded)?;
         }
     }
 
@@ -630,6 +768,10 @@ impl<S: PageTableStore> OwnedPageTable<S> {
     /// other component still uses it. This type cannot detect an active root
     /// or a borrowed subtree. Destroying an active tree corrupts execution.
     pub fn destroy(mut self) -> Result<S, PageTableError<S::Error>> {
+        if !self.owns_root {
+            return Err(PageTableError::AdoptedTable);
+        }
+
         let root = self.root;
 
         self.release_tree(root, self.levels.root())?;
@@ -1298,6 +1440,109 @@ mod tests {
         assert!(translation.pat);
         assert_eq!(translation.leaf_entry.raw() & 0x80, 0x80);
         assert_eq!(translation.leaf_entry.raw() & 0x18, 0);
+    }
+
+    #[test]
+    fn remaps_a_4k_leaf_and_changes_its_attributes() {
+        let mut table = table();
+        let page = virtual_address(0x0000_1234_5678_9000);
+
+        table
+            .map(
+                page,
+                physical(0x20_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_ONLY,
+            )
+            .expect("the initial mapping must succeed");
+
+        let replaced = table
+            .remap_4k(
+                page,
+                physical(0x30_0000, PHYSICAL_BITS),
+                PagePermissions::KERNEL_READ_WRITE,
+                PageCacheMode::Uncacheable,
+            )
+            .expect("the remap must succeed");
+
+        assert_eq!(replaced.physical_address.get(), 0x30_0000);
+
+        let root = table.root();
+        let mut reader = PageTableEntryReader::new(table.store_mut());
+        let translation = translate(root, page, capabilities(), state(root.get()), &mut reader)
+            .expect("the remapped page must translate");
+
+        assert_eq!(translation.physical_address.get(), 0x30_0000);
+        assert!(translation.pat);
+        assert!(translation.permissions.writable);
+        assert_eq!(table.store().live_tables(), 4);
+    }
+
+    #[test]
+    fn rejects_a_remap_of_an_unmapped_page() {
+        let mut table = table();
+        let page = virtual_address(0x0000_1234_5678_9000);
+
+        assert!(matches!(
+            table.remap_4k(
+                page,
+                physical(0x20_0000, PHYSICAL_BITS),
+                PagePermissions::KERNEL_READ_ONLY,
+                PageCacheMode::WriteBack,
+            ),
+            Err(PageTableError::NotMapped { .. })
+        ));
+    }
+
+    #[test]
+    fn adopts_an_existing_root_and_keeps_its_mappings() {
+        let mut store = TestStore::new();
+        let root = store
+            .allocate_table()
+            .expect("the test store must allocate a root");
+        let mut table = OwnedPageTable::adopt(store, capabilities(), PagingLevels::Four, root)
+            .expect("the existing root must be adopted");
+        let page = virtual_address(0x0000_1234_5678_9000);
+
+        table
+            .map(
+                page,
+                physical(0x20_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_ONLY,
+            )
+            .expect("the adopted table must accept a mapping");
+
+        assert_eq!(table.root(), root);
+        assert_eq!(table.store().live_tables(), 4);
+
+        let root_address = table.root();
+        let mut reader = PageTableEntryReader::new(table.store_mut());
+        let translation = translate(
+            root_address,
+            page,
+            capabilities(),
+            state(root_address.get()),
+            &mut reader,
+        )
+        .expect("the new mapping must translate");
+
+        assert_eq!(translation.physical_address.get(), 0x20_0000);
+        assert!(matches!(table.destroy(), Err(PageTableError::AdoptedTable)));
+    }
+
+    #[test]
+    fn rejects_a_misaligned_adopted_root() {
+        let mut store = TestStore::new();
+        let root = store
+            .allocate_table()
+            .expect("the test store must allocate a root");
+        let misaligned = physical(root.get() + 4, PHYSICAL_BITS);
+
+        assert!(matches!(
+            OwnedPageTable::adopt(store, capabilities(), PagingLevels::Four, misaligned),
+            Err(PageTableError::MisalignedTableAddress { .. })
+        ));
     }
 
     #[test]

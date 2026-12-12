@@ -1,0 +1,171 @@
+# Device drivers, interrupts, DMA and block reads
+
+This document records D3.4, D3.5 and D3.6. These are bounded QEMU
+demonstrations, not a general driver model, IOMMU implementation or storage
+stack.
+
+## Status
+
+| Milestone | Status | Evidence |
+| --- | --- | --- |
+| D3.4 driver matching and MSI | Implemented, host-tested, QEMU-verified | QEMU `edu`: ID, liveness, MSI vector `0x60`, one acknowledged interrupt |
+| D3.5 constrained DMA | Implemented, host-tested, QEMU-verified | QEMU `edu`: 4096-byte RAM-to-device-to-RAM round trip, bus master enabled and restored |
+| D3.6 read-only ATA PIO | Implemented, host-tested, QEMU-verified | i440fx disposable 1 MiB disk: IDENTIFY, three checked reads, rejected bounds and length, unchanged image hash |
+
+All three were exercised in QEMU only. No physical device was used.
+
+## D3.4: driver matching and interrupt handoff
+
+`nova-drivers::framework` is a fixed-capacity registry of `DriverDescriptor`
+values. A descriptor matches on vendor ID, device ID, class code, or a
+combination. Registration rejects an empty name, an empty match and duplicate
+names. The registry does not allocate and does not probe a device by itself.
+
+The kernel registers one descriptor for QEMU `edu` (`1234:11e8`). It finds the
+device in the stored PCI inventory, then finds the claimed BAR0 resource. A
+device that is absent is reported and the driver test is skipped. A device that
+fails remains detected but not functional; the kernel continues boot.
+
+The interrupt path reuses `nova-irq`, the existing IDT gates and the local APIC
+EOI. Vector `0x60` has a dedicated assembly stub and an IDT gate that exist only
+for the bounded test. The MSI capability parser walks the PCI capability list
+with a bound, checks the status capability bit, rejects loops, unaligned
+offsets and capabilities that would leave configuration space, and saves the
+original address, data and control fields. The test programs the bootstrap
+local APIC destination `0xfee00000`, enables one vector, verifies the enable bit,
+triggers the device, acknowledges the device status in the handler, restores the
+saved capability fields and leaves the enable bit clear, then clears the gate.
+If masking fails, it retains the handler and mapping instead of unmapping memory
+that the device may still access.
+
+QEMU evidence:
+
+```text
+[DRIVER] Device matched by driver: edu
+[DRIVER] Driver framework ready.
+[DRIVER] Claimed BAR0 base: 0x81000000, size: 1048576
+[DRIVER] edu ID: 0x10000ed
+[DRIVER] Liveness value: 0x5a5aa5a5
+[DRIVER] MSI vector: 0x60
+[DRIVER] Interrupts observed: 1, IRQ status: 0x1
+[DRIVER] edu probe passed.
+[DRIVER] BAR unmapped, MSI masked, vector released.
+[DRIVER] Cleanup complete.
+```
+
+The BAR is mapped read/write uncacheable only while the test owns it. Both guard
+pages must be unmapped, and the mapping is checked for PAT, write permission,
+no-execute and 4 KiB size before the first device access. The mapping is a
+temporary driver copy; the D3.3 discovery table stays in its unmapped state.
+
+Limits: one descriptor and one device. No driver unload, no shared interrupt,
+no MSI-X, no INTx fallback, no device reset, no power management and no general
+driver claim.
+
+## D3.5: constrained DMA
+
+`nova-drivers::dma` validates a device-visible physical range against:
+
+- The device's inclusive maximum address.
+- The largest transfer size.
+- The required start and length alignment.
+- A checked end address.
+
+The validation rejects a zero length, a null address, an over-limit transfer,
+misalignment, a range outside the device address space and end-address overflow.
+It is host-tested. The kernel allocates one page, validates it below the
+`edu` 32-bit limit, writes a deterministic pattern through the HHDM, enables
+PCI bus mastering only for the test, and performs two 4096-byte transfers
+through the device-local buffer. It clears the CPU buffer between transfers so
+the second transfer must refill it from the device.
+
+A host-tested `DmaLease` tracks `Prepared`, `InFlight` and `Complete`. The buffer
+can be released only from `Complete`; a timeout leaves it in flight. Bus
+mastering starts in a known masked state: if QEMU left it enabled, the test
+first disables it, verifies the clear, then enables it and verifies the set. The
+original command value is restored and read back. A restore failure halts.
+
+The device command register is polled with a bounded TSC timeout. A timeout
+halts without releasing the frame: the device may still write to it. The frame
+is released only after both transfers complete and bus mastering is off.
+
+QEMU evidence:
+
+```text
+[DMA] Buffer physical: 0x178000
+[DMA] To-device completion: passed.
+[DMA] From-device completion: passed.
+[DMA] Round-trip verified: 4096 bytes.
+[DMA] Bus master restored: original state retained.
+[DRIVER] DMA frame released.
+```
+
+The kernel has no IOMMU setup. QEMU was not configured with an emulated IOMMU,
+and no isolation claim is made. DMA addresses are physical addresses; a device
+can access any physical memory that it is programmed with. The policy limits
+what the driver hands to this one device, not what the device can reach. A
+general driver must not be built on this path until an IOMMU or an equivalent
+enforced isolation mechanism exists.
+
+Limits: one 4096-byte buffer, one device, polling completion, no timeout
+recovery, no cache-maintenance interface, no IOMMU, no physical hardware, no
+writes to storage.
+
+## D3.6: read-only ATA PIO
+
+The block path uses the legacy primary ATA channel on an i440fx machine:
+
+- Command block `0x1f0`, control block `0x3f6`.
+- Primary master only.
+- IDENTIFY DEVICE (0xEC) and READ SECTOR (0x20).
+- 512-byte sectors, LBA28, one sector per request.
+- PIO polling, no DMA and no interrupt.
+
+`nova-drivers::ata` parses IDENTIFY, validates the ATA signature, reports 28-bit
+or 48-bit capacity, extracts the model string and validates every read against
+capacity, a 128-sector limit, zero length and overflow. It has host tests.
+
+The kernel reads the first, middle and last sector of a disposable 1 MiB raw
+image. The host test writes known patterns, computes the expected FNV-1a
+checksum for each sector, boots the normal ISO on an i440fx machine, compares
+the serial checksums and verifies that the complete image SHA-256 is unchanged.
+The image is deleted after the test. The kernel has no ATA write command.
+
+QEMU evidence:
+
+```text
+[ATA] Primary master model: QEMU HARDDISK
+[ATA] Capacity: 2048 sectors (1048576 bytes).
+[ATA] Sector first LBA 0 checksum: 0xe01c1dc5
+[ATA] Sector middle LBA 1024 checksum: 0xe161b9c5
+[ATA] Sector last LBA 2047 checksum: 0x2ad9bdc5
+[ATA] Out-of-range read rejected.
+[ATA] Invalid request rejected.
+[ATA] Read-only test complete; no write command issued.
+```
+
+The host also requires the disposable image hash to be unchanged. QEMU device
+errors and command timeouts are not injected or tested; the parser and request
+validation paths are host-tested, but a real device error was not demonstrated.
+
+Limits: one controller, one master, LBA28, one sector per command, polling,
+no hotplug, no error recovery, no partition parsing, no filesystem, no write
+path and no physical hardware.
+
+## Tests and commands
+
+- `nova-drivers`: 59 host tests across PCI, framework, DMA and ATA.
+- Workspace: 612 tests passed.
+- `sh scripts/nova boot-test --driver-test`
+- `sh scripts/nova boot-test --dma-test`
+- `sh scripts/nova boot-test --block-test`
+- Normal, exception and page-fault builds and boots pass.
+
+## What is not claimed
+
+- General driver support from one QEMU device.
+- DMA isolation without an IOMMU.
+- Bus-master safety for arbitrary devices.
+- Storage support from one read-only ATA path.
+- Filesystem support from sector reads.
+- Physical-hardware validation.
