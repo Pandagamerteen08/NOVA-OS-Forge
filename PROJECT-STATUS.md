@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` at the K4.5 close-out milestone.
+**Repository baseline:** `main` at the K4.6 close-out milestone.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -28,12 +28,13 @@ NOVA OS is an independent operating-system research and development project. It 
 | PAT/UC mapping and APIC register access (K4.3) | Complete and QEMU-verified | PAT entry 4 is uncacheable. A 33-page APIC virtual window has unmapped guards. Local APIC ID, version, spurious vector and task priority are read. I/O APIC ID and version are read. |
 | Local APIC timer and controlled IRQ route (K4.4) | Complete and QEMU-verified | Three timer ticks and ten PIT interrupts were delivered through real gates and local APIC EOI. Sources are masked and interrupts are disabled after the test. |
 | General IRQ registration and dispatch (K4.5) | Complete and QEMU-verified | `nova-irq` registers one handler per device vector, rejects reserved and duplicate vectors, and dispatches the K4.4 timer and PIT routes. The boot test matched registry counters to handler counts with 0 unhandled interrupts. |
-| IRQ controllers and timer | Partial: general registration; one tested route | The local APIC timer and one PIT I/O APIC route work through the registry. There is no other device route and no scheduler timer. |
+| Calibrated timer and single-core scheduling (K4.6) | Complete and QEMU-verified | The local APIC timer is calibrated against the PIT and TSC to 628,418 counts per 100 Hz tick. The timed window delivered 5 ticks at 98 Hz. A round-robin scheduler with 3 kernel task records passed its policy test. Context switching is not included. |
+| IRQ controllers and timer | Partial: general registration; one tested route | The local APIC timer runs at a calibrated 100 Hz tick and one PIT I/O APIC route works through the registry. There is no other device route. |
 | PCI/ACPI discovery | Partial: PCI and ACPI MADT implemented; ACPI namespace not implemented | Legacy PCI Configuration Mechanism #1 enumeration reports 5 devices in QEMU. ACPI RSDP, XSDT and MADT discovery pass. No ECAM, BAR management, DSDT, FADT or MCFG parsing. |
 | Driver framework | Scaffold | Workspace crates exist, but this is not a functioning driver model. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
 | Storage/filesystems | Scaffold / planned | No working native storage stack or filesystem. |
-| Scheduler, processes and user mode | Not implemented | No user-space execution model. |
+| Scheduler, processes and user mode | Scheduler policy only | Round-robin policy and kernel task records exist. No context switch, preemption, user mode or process model exists. |
 | Desktop environment | Planned | No compositor, window manager or desktop shell. |
 | Physical hardware compatibility | Not verified | QEMU validation does not establish laptop hardware support. |
 
@@ -58,6 +59,61 @@ machine-check stacks.
 - A real NMI, double fault and machine check were not generated; only the
 stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
+
+## K4.6 calibrated timer and single-core scheduling
+
+K4.6 is complete and QEMU-verified on 2026-12-12. The local APIC timer now
+produces a calibrated 100 Hz tick, and a round-robin scheduler selects kernel
+task records.
+
+New code:
+
+- `crates/time` adds PIT calibration, frequency and tick-count arithmetic and
+  now has 12 tests.
+- `crates/sched` is a round-robin policy with a fixed task table and 16 tests.
+- `kernel/src/arch/x86_64/interrupts.rs` measures the TSC with PIT channel 2,
+  measures the local APIC timer with a masked one-shot count, and starts and
+  stops the calibrated tick.
+- `kernel/src/sched.rs` creates three kernel tasks with 16 KiB reserved stacks
+  and runs the policy and timed tick tests.
+- The boot harness requires the calibration and scheduler markers.
+
+QEMU evidence:
+
+- TSC 3.0966 GHz, local APIC timer 62.84 MHz.
+- 628,418 counts per tick at 100 Hz.
+- Round-robin order `B C A B C`; finishing A leaves `B C`.
+- Five real timer ticks in the timed window, observed rate 98 Hz.
+- The test stopped the tick and disabled interrupts.
+
+Validation:
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 453 passed, 0 failed |
+| Scheduler crate tests | 16 |
+| Time crate tests | 12 |
+| IRQ crate tests | 13 |
+| Host Clippy, all targets, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova verify` | Pass |
+| `nova languages --check` | Pass |
+| Normal, exception and page-fault ISO builds and boots | Pass |
+
+Exit criteria:
+
+- The tick interval comes from a measured clock.
+- The measured rate is within the accepted range.
+- Ready tasks are selected in round-robin order.
+- A finished task is skipped.
+- The boot test fails on a missing tick, a wrong order or a wrong rate.
+
+Limits:
+
+- No context switch or preemption. Task stacks are reserved but unused.
+- No idle loop. The tick stops after the test.
+- Only the bootstrap processor is tested. Physical hardware was not tested.
 
 ## K4.5 general IRQ registration and dispatch
 

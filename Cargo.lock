@@ -64,6 +64,7 @@ dependencies = [
  "nova-graphics",
  "nova-irq",
  "nova-memory",
+ "nova-sched",
  "nova-time",
 ]
 
@@ -84,6 +85,10 @@ version = "0.0.1"
 
 [[package]]
 name = "nova-process"
+version = "0.0.1"
+
+[[package]]
+name = "nova-sched"
 version = "0.0.1"
 
 [[package]]

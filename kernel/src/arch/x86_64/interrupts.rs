@@ -18,7 +18,7 @@
 //! APIC end-of-interrupt after a handled or unhandled device interrupt.
 
 use core::arch::asm;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use nova_acpi::madt::Madt;
 use nova_apic::{
@@ -26,7 +26,10 @@ use nova_apic::{
     local_window,
 };
 use nova_irq::{Dispatch, IrqError, Registry};
-use nova_time::{pit_divisor, pit_rate_generator_command};
+use nova_time::{
+    PIT_CALIBRATION_MICROS, counts_per_tick, hz_from_ticks, pit_calibration_command,
+    pit_calibration_divisor, pit_divisor, pit_rate_generator_command,
+};
 
 use super::idt;
 
@@ -42,11 +45,21 @@ pub const SPURIOUS_VECTOR: u8 = 0xff;
 /// PIT frequency used by the controlled route.
 const PIT_HZ: u32 = 100;
 
-/// Local APIC timer initial count.
+/// Window used to measure the local APIC timer rate.
+const APIC_MEASURE_MICROS: u32 = 10_000;
+
+/// Fallback count for a 100 Hz tick when calibration fails.
 ///
-/// The local APIC divides its input clock by 16. One million counts is long
-/// enough to see several periodic ticks and short enough for a bounded test.
-const TIMER_INITIAL_COUNT: u32 = 1_000_000;
+/// A 100 MHz local APIC clock divided by 16 gives 625 counts per 10 ms.
+const TIMER_FALLBACK_COUNT: u32 = 625;
+
+/// Accepted timestamp-counter rate range.
+const TSC_MIN_HZ: u64 = 100_000_000;
+const TSC_MAX_HZ: u64 = 20_000_000_000;
+
+/// Accepted local APIC timer rate range after the divide-by-16 prescaler.
+const APIC_MIN_HZ: u64 = 100_000;
+const APIC_MAX_HZ: u64 = 1_000_000_000;
 
 /// Number of local APIC timer ticks required by the test.
 const REQUIRED_TIMER_TICKS: u64 = 3;
@@ -60,8 +73,14 @@ const TEST_TIMEOUT_CYCLES: u64 = 10_000_000_000;
 /// PIT channel 0 data port.
 const PIT_CHANNEL0: u16 = 0x40;
 
+/// PIT channel 2 data port.
+const PIT_CHANNEL2: u16 = 0x42;
+
 /// PIT command port.
 const PIT_COMMAND: u16 = 0x43;
+
+/// Speaker and PIT channel 2 gate control port.
+const PIT_GATE_PORT: u16 = 0x61;
 
 /// 8259 master data port.
 const PIC_MASTER_DATA: u16 = 0x21;
@@ -81,12 +100,19 @@ pub static SPURIOUS_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
 /// Device interrupts that reached dispatch without a registered handler.
 pub static UNHANDLED_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
 
+/// Calibrated local APIC timer counts for one 100 Hz tick.
+static TIMER_COUNTS_PER_TICK: AtomicU32 = AtomicU32::new(0);
+
+/// Measured timestamp-counter rate.
+static TSC_HZ: AtomicU64 = AtomicU64::new(0);
+
 /// General device-vector registry. The kernel owns the gates and the EOI.
 static IRQ_REGISTRY: Registry = Registry::new();
 
-/// Counts one local APIC timer interrupt.
+/// Counts one local APIC timer interrupt and advances the scheduler.
 fn timer_handler() {
     TIMER_TICKS.fetch_add(1, Ordering::SeqCst);
+    crate::sched::on_tick();
 }
 
 /// Counts one I/O APIC PIT interrupt.
@@ -204,12 +230,15 @@ pub fn initialize(topology: &Madt) -> Result<(), &'static str> {
 
     start_pit()?;
 
+    let timer_counts = calibrate_timer(local_base);
+    TIMER_COUNTS_PER_TICK.store(timer_counts, Ordering::SeqCst);
+
     let timer_lvt = encode_timer_lvt(TIMER_VECTOR, true, false)
         .ok_or("the local APIC timer vector is invalid")?;
 
     write_mmio(local_base, local::LVT_TIMER, timer_lvt);
     write_mmio(local_base, local::TIMER_DIVIDE, 0b0011);
-    write_mmio(local_base, local::TIMER_INITIAL_COUNT, TIMER_INITIAL_COUNT);
+    write_mmio(local_base, local::TIMER_INITIAL_COUNT, timer_counts);
 
     unsafe {
         crate::serial::write_string("[IRQ] Legacy PIC masked. Local APIC ID: ");
@@ -234,7 +263,7 @@ pub fn initialize(topology: &Madt) -> Result<(), &'static str> {
         crate::write_hex_u64(TIMER_VECTOR as u64);
 
         crate::serial::write_string(", initial count: ");
-        crate::write_number(TIMER_INITIAL_COUNT as u64);
+        crate::write_number(u64::from(timer_counts));
         crate::serial::write_line("");
 
         crate::serial::write_line("[IRQ] Registered interrupt vectors: 2");
@@ -484,7 +513,7 @@ fn write_io_redirection(base: u64, index: u32, low: u32, high: u32) {
 }
 
 /// Reads the timestamp counter with a load fence.
-fn read_tsc() -> u64 {
+pub(crate) fn read_tsc() -> u64 {
     let low: u32;
     let high: u32;
 
@@ -510,4 +539,198 @@ unsafe fn outb(port: u16, value: u8) {
     unsafe {
         asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack));
     }
+}
+
+/// Reads one byte from an I/O port.
+///
+/// # Safety
+///
+/// The caller must select a readable port.
+unsafe fn inb(port: u16) -> u8 {
+    let value: u8;
+
+    unsafe {
+        asm!("in al, dx", in("dx") port, out("al") value, options(nomem, nostack));
+    }
+
+    value
+}
+
+/// Starts the calibrated periodic scheduler tick.
+///
+/// The timer count comes from the boot calibration. Interrupts must be
+/// disabled, and the timer gate must already be installed.
+pub fn start_scheduler_tick() -> Result<(), &'static str> {
+    let counts = TIMER_COUNTS_PER_TICK.load(Ordering::SeqCst);
+
+    if counts == 0 {
+        return Err("the local APIC timer is not calibrated");
+    }
+
+    let timer_lvt = encode_timer_lvt(TIMER_VECTOR, true, false)
+        .ok_or("the local APIC timer vector is invalid")?;
+
+    let local_base = local_window();
+
+    write_mmio(local_base, local::LVT_TIMER, timer_lvt);
+    write_mmio(local_base, local::TIMER_DIVIDE, 0b0011);
+    write_mmio(local_base, local::TIMER_INITIAL_COUNT, counts);
+
+    Ok(())
+}
+
+/// Masks the scheduler tick and stops the timer count.
+pub fn stop_scheduler_tick() {
+    let local_base = local_window();
+
+    write_mmio(local_base, local::LVT_TIMER, 1 << 16);
+    write_mmio(local_base, local::TIMER_INITIAL_COUNT, 0);
+}
+
+/// Returns the measured timestamp-counter rate.
+pub fn tsc_frequency_hz() -> u64 {
+    TSC_HZ.load(Ordering::SeqCst)
+}
+
+/// Calibrates the local APIC timer and returns its count for one 100 Hz tick.
+///
+/// A failed measurement is reported and does not stop boot. The fallback count
+/// matches a 100 MHz local APIC clock with divide-by-16.
+fn calibrate_timer(local_base: u64) -> u32 {
+    match measure_tsc_hz() {
+        Ok(tsc_hz) => {
+            TSC_HZ.store(tsc_hz, Ordering::SeqCst);
+
+            unsafe {
+                crate::serial::write_string("[TIME] TSC frequency: ");
+                crate::write_number(tsc_hz);
+                crate::serial::write_line(" Hz");
+            }
+
+            match measure_apic_hz(local_base, tsc_hz) {
+                Ok(apic_hz) => match counts_per_tick(apic_hz, PIT_HZ) {
+                    Ok(counts) => {
+                        unsafe {
+                            crate::serial::write_string("[TIME] Local APIC timer frequency: ");
+                            crate::write_number(apic_hz);
+                            crate::serial::write_line(" Hz");
+
+                            crate::serial::write_string("[TIME] Local APIC timer calibrated: ");
+                            crate::write_number(u64::from(counts));
+                            crate::serial::write_line(" counts per tick at 100 Hz.");
+                        }
+
+                        return counts;
+                    }
+
+                    Err(error) => unsafe {
+                        crate::serial::write_string("[TIME] APIC count error: ");
+                        crate::serial::write_line(error.description());
+                    },
+                },
+
+                Err(reason) => unsafe {
+                    crate::serial::write_string("[TIME] APIC calibration failed: ");
+                    crate::serial::write_line(reason);
+                },
+            }
+        }
+
+        Err(reason) => unsafe {
+            crate::serial::write_string("[TIME] TSC calibration failed: ");
+            crate::serial::write_line(reason);
+        },
+    }
+
+    unsafe {
+        crate::serial::write_string("[TIME] Using fallback count: ");
+        crate::write_number(u64::from(TIMER_FALLBACK_COUNT));
+        crate::serial::write_line(" counts per tick at 100 Hz.");
+    }
+
+    TIMER_FALLBACK_COUNT
+}
+
+/// Measures the timestamp-counter rate with a PIT channel 2 one-shot.
+fn measure_tsc_hz() -> Result<u64, &'static str> {
+    let divisor =
+        pit_calibration_divisor(PIT_CALIBRATION_MICROS).map_err(|error| error.description())?;
+
+    // Safety: PIT channel 2 and the gate control port drive only timer 2.
+    unsafe {
+        let status = inb(PIT_GATE_PORT);
+
+        outb(PIT_GATE_PORT, status & !0x03);
+        outb(PIT_COMMAND, pit_calibration_command());
+        outb(PIT_CHANNEL2, divisor as u8);
+        outb(PIT_CHANNEL2, (divisor >> 8) as u8);
+
+        let start = read_tsc();
+
+        outb(PIT_GATE_PORT, (status & !0x02) | 0x01);
+
+        let mut finished = false;
+
+        for _ in 0..200_000_000u32 {
+            if inb(PIT_GATE_PORT) & 0x20 != 0 {
+                finished = true;
+                break;
+            }
+
+            core::hint::spin_loop();
+        }
+
+        let end = read_tsc();
+
+        outb(PIT_GATE_PORT, status & !0x03);
+
+        if !finished {
+            return Err("the PIT calibration window did not finish");
+        }
+
+        let hz = hz_from_ticks(end.wrapping_sub(start), PIT_CALIBRATION_MICROS)
+            .map_err(|error| error.description())?;
+
+        if !(TSC_MIN_HZ..=TSC_MAX_HZ).contains(&hz) {
+            return Err("the timestamp-counter rate is outside the accepted range");
+        }
+
+        Ok(hz)
+    }
+}
+
+/// Measures the local APIC timer rate with a masked one-shot count.
+fn measure_apic_hz(local_base: u64, tsc_hz: u64) -> Result<u64, &'static str> {
+    // Mask the timer and load the largest one-shot count.
+    write_mmio(local_base, local::LVT_TIMER, 1 << 16);
+    write_mmio(local_base, local::TIMER_DIVIDE, 0b0011);
+    write_mmio(local_base, local::TIMER_INITIAL_COUNT, u32::MAX);
+
+    let start = read_tsc();
+    let window = tsc_hz.saturating_mul(u64::from(APIC_MEASURE_MICROS)) / 1_000_000;
+
+    if window == 0 {
+        return Err("the APIC measurement window is zero");
+    }
+
+    while read_tsc().wrapping_sub(start) < window {
+        core::hint::spin_loop();
+    }
+
+    let remaining = read_mmio(local_base, local::TIMER_CURRENT_COUNT);
+
+    write_mmio(local_base, local::TIMER_INITIAL_COUNT, 0);
+
+    if remaining == u32::MAX {
+        return Err("the local APIC timer did not count");
+    }
+
+    let elapsed = u64::from(u32::MAX - remaining);
+    let hz = hz_from_ticks(elapsed, APIC_MEASURE_MICROS).map_err(|error| error.description())?;
+
+    if !(APIC_MIN_HZ..=APIC_MAX_HZ).contains(&hz) {
+        return Err("the local APIC timer rate is outside the accepted range");
+    }
+
+    Ok(hz)
 }

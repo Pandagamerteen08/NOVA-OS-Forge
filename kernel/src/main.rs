@@ -27,6 +27,7 @@ use nova_memory::{
 mod arch;
 mod drivers;
 mod heap;
+mod sched;
 mod serial;
 
 // ============================================================
@@ -727,6 +728,15 @@ pub extern "C" fn _start() -> ! {
             if !arch::x86_64::interrupts::run_controlled_test() {
                 unsafe {
                     serial::write_line("[BOOT] Controlled interrupt test failed.");
+                    serial::write_line("[BOOT] Kernel initialization halted.");
+                }
+
+                halt();
+            }
+
+            if !sched::run() {
+                unsafe {
+                    serial::write_line("[BOOT] Scheduler self-test failed.");
                     serial::write_line("[BOOT] Kernel initialization halted.");
                 }
 

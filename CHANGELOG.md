@@ -5,6 +5,36 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K4.6 calibrated timer and single-core scheduling
+
+### Added in K4.6
+
+- The local APIC timer is calibrated at boot. PIT channel 2 measures the TSC
+  rate, and a masked one-shot measures the local APIC timer rate. QEMU measured
+  3.0966 GHz and 62.84 MHz, so one 100 Hz tick needs 628,418 counts.
+- A failed calibration is reported and uses a 625-count fallback.
+- `crates/sched`: a host-tested round-robin policy with identifier 0 reserved
+  for idle, per-task states, selection slices and tick counters. It has 16
+  tests.
+- `kernel/src/sched.rs` creates three kernel task records with 16 KiB reserved
+  stacks and runs a deterministic policy test plus a timed tick window.
+- The boot test requires five real ticks, the `B C A B C` order and an observed
+  rate between 50 Hz and 200 Hz. QEMU reported 98 Hz.
+- `documentation/scheduling/SCHEDULER.md` records the design and evidence.
+- The boot harness requires the calibration and scheduler markers.
+
+### Validation results
+
+- `cargo test --workspace`: 453 passed, 0 failed; `nova-time` has 12 tests.
+- QEMU: 628,418 counts per tick; 5 ticks at 98 Hz; policy and scheduler tests
+  passed.
+- Normal, exception and page-fault builds and boots pass.
+
+### Known limitations
+
+- No context switch or preemption. Task stacks are reserved but unused.
+- The tick stops after the test, so there is no idle loop.
+
 ## Unreleased - K4.5 general IRQ registration and dispatch
 
 ### Added in K4.5

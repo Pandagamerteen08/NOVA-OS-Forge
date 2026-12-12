@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-12
-**Repository baseline:** `main` at the K4.5 close-out milestone.
+**Repository baseline:** `main` at the K4.6 close-out milestone.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, and K4.5 general IRQ registration and dispatch are complete and QEMU-verified. A calibrated scheduler timer and scheduling are next.
+**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, and K4.6 calibrated scheduler tick and single-core scheduling are complete and QEMU-verified. Context switching and syscall entry are next.
 
 Dependencies:
 
@@ -336,7 +336,7 @@ Sequence:
 2. Local APIC and I/O APIC support where required. Base and window validation is complete in K4.2; uncacheable mapping and register reads are complete in K4.3.
 3. Timer source selection and interrupt delivery. Complete in K4.4.
 4. IRQ registration and acknowledgement. Complete in K4.5.
-5. Single-core scheduler and kernel threads.
+5. Single-core scheduler and kernel threads. Complete in K4.6.
 6. Context switching and syscall entry.
 7. SMP only after per-CPU state and synchronization are designed.
 
@@ -539,7 +539,48 @@ Exit criteria (all met):
 Limits: one handler per vector, no shared lines, no driver users, no calibrated
 scheduler tick, no SMP and no physical-hardware test.
 
-Milestone complete. Next: a calibrated scheduler timer and scheduling.
+Milestone complete. K4.6 calibrated timer and scheduling followed.
+
+### K4.6 calibrated timer and single-core scheduling (complete)
+
+K4.6 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- The local APIC timer is calibrated at boot against the PIT and the timestamp
+  counter. QEMU measured a 3.0966 GHz TSC and a 62.84 MHz APIC timer, so one
+  100 Hz tick needs 628,418 counts.
+- A failed calibration is reported and uses a 625-count fallback. The tick
+  still needs a working timer gate.
+- `nova-sched` is a host-tested round-robin policy with identifier 0 reserved
+  for idle, per-task stack tops, states, selection slices and tick counters.
+  It has 16 tests.
+- `kernel/src/sched.rs` creates three kernel task records with 16 KiB reserved
+  stacks, runs a deterministic round-robin test and a timed tick window.
+- The timed window requires five real ticks, the expected task order and an
+  observed rate between 50 Hz and 200 Hz. QEMU reported 98 Hz.
+- The tick is stopped and interrupts are disabled after the test.
+
+Validation:
+
+- QEMU: calibration 628,418 counts per tick, policy order `B C A B C`, five
+  ticks at 98 Hz, scheduler self-test passed.
+- `cargo test --workspace`: 453 passed, 0 failed. `nova-sched` has 16 tests and
+  `nova-time` has 12.
+- Normal, exception and page-fault builds and boots pass.
+
+Exit criteria (all met):
+
+- The tick interval comes from a measured clock, not a fixed guess.
+- The measured rate is within the accepted boot-test range.
+- The scheduler selects ready tasks in round-robin order.
+- A finished task is skipped.
+- The boot test fails on a missing tick, a wrong order or a wrong rate.
+
+Limits: no context switch or preemption, no idle loop, the tick stops after the
+test, no SMP and no physical-hardware test.
+
+Milestone complete. Next: context switching and syscall entry.
 
 ## 5. ACPI and PCI device discovery
 

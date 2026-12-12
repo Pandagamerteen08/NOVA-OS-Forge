@@ -1,0 +1,474 @@
+#![no_std]
+
+//! Single-core scheduler policy.
+//!
+//! The scheduler owns a fixed table of kernel tasks and selects the next ready
+//! task in round-robin order. It keeps policy only: it does not switch stacks,
+//! save registers or run interrupt code. The kernel calls [`Scheduler::tick`]
+//! from the calibrated timer path and performs the switch in a later milestone.
+
+/// Task identifier. Identifier zero is reserved for the idle task.
+pub type TaskId = u8;
+
+/// Reserved identifier for the idle task.
+pub const IDLE_TASK: TaskId = 0;
+
+/// Number of task slots, including the reserved idle identifier.
+pub const MAX_TASKS: usize = 8;
+
+/// Stack alignment required by the x86-64 ABI.
+pub const STACK_ALIGNMENT: u64 = 16;
+
+/// State of one kernel task.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TaskState {
+    /// The slot holds no task.
+    Empty,
+    /// The task can run.
+    Ready,
+    /// The task is selected on the processor.
+    Running,
+    /// The task has finished and is skipped.
+    Finished,
+}
+
+/// One kernel task record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Task {
+    id: TaskId,
+    stack_top: u64,
+    state: TaskState,
+    slices: u64,
+}
+
+/// A rejected scheduler operation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SchedError {
+    /// The identifier is zero, which is reserved for the idle task.
+    ReservedId,
+    /// The identifier is outside the task table.
+    InvalidId,
+    /// The identifier already has a task.
+    DuplicateId,
+    /// The stack top is zero or not 16-byte aligned.
+    InvalidStack,
+    /// The task does not exist.
+    MissingTask,
+    /// The task is not ready to start.
+    NotReady,
+    /// Another task is already running.
+    AlreadyRunning,
+}
+
+impl SchedError {
+    /// Returns a short diagnostic for serial output.
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::ReservedId => "the task identifier is reserved for idle",
+            Self::InvalidId => "the task identifier is outside the table",
+            Self::DuplicateId => "the task identifier already exists",
+            Self::InvalidStack => "the task stack top is invalid",
+            Self::MissingTask => "the task does not exist",
+            Self::NotReady => "the task is not ready to start",
+            Self::AlreadyRunning => "another task is already running",
+        }
+    }
+}
+
+const EMPTY_TASK: Task = Task {
+    id: IDLE_TASK,
+    stack_top: 0,
+    state: TaskState::Empty,
+    slices: 0,
+};
+
+/// Fixed-size round-robin scheduler.
+pub struct Scheduler {
+    tasks: [Task; MAX_TASKS],
+    current: Option<TaskId>,
+    ticks: u64,
+}
+
+impl Scheduler {
+    /// Creates an empty scheduler.
+    pub const fn new() -> Self {
+        Self {
+            tasks: [EMPTY_TASK; MAX_TASKS],
+            current: None,
+            ticks: 0,
+        }
+    }
+
+    /// Adds one ready task with a reserved stack.
+    ///
+    /// The stack top must be non-zero and 16-byte aligned. The slot is indexed
+    /// by the identifier, so the identifier must be in `1..MAX_TASKS`.
+    pub fn add(&mut self, id: TaskId, stack_top: u64) -> Result<(), SchedError> {
+        if id == IDLE_TASK {
+            return Err(SchedError::ReservedId);
+        }
+
+        if usize::from(id) >= MAX_TASKS {
+            return Err(SchedError::InvalidId);
+        }
+
+        if stack_top == 0 || !stack_top.is_multiple_of(STACK_ALIGNMENT) {
+            return Err(SchedError::InvalidStack);
+        }
+
+        let slot = &mut self.tasks[usize::from(id)];
+
+        if slot.state != TaskState::Empty {
+            return Err(SchedError::DuplicateId);
+        }
+
+        *slot = Task {
+            id,
+            stack_top,
+            state: TaskState::Ready,
+            slices: 0,
+        };
+
+        Ok(())
+    }
+
+    /// Selects the first task and marks it running.
+    pub fn start(&mut self, id: TaskId) -> Result<(), SchedError> {
+        if self.current.is_some() {
+            return Err(SchedError::AlreadyRunning);
+        }
+
+        let slot = self.task_mut(id)?;
+
+        if slot.state != TaskState::Ready {
+            return Err(SchedError::NotReady);
+        }
+
+        slot.state = TaskState::Running;
+        self.current = Some(id);
+
+        Ok(())
+    }
+
+    /// Advances one scheduler tick and returns the selected task.
+    ///
+    /// The running task returns to the ready set. Selection continues from the
+    /// next identifier and skips empty, finished and non-ready slots. When no
+    /// other task is ready, the running task keeps the processor.
+    pub fn tick(&mut self) -> Option<TaskId> {
+        self.ticks = self.ticks.saturating_add(1);
+
+        let previous = self.current;
+
+        if let Some(id) = previous
+            && let Some(slot) = self.tasks.get_mut(usize::from(id))
+            && slot.state == TaskState::Running
+        {
+            slot.state = TaskState::Ready;
+        }
+
+        let start = previous.map_or(1, |id| usize::from(id).saturating_add(1));
+
+        for offset in 0..MAX_TASKS {
+            let index = (start + offset) % MAX_TASKS;
+            let slot = &mut self.tasks[index];
+
+            if slot.state == TaskState::Ready {
+                slot.state = TaskState::Running;
+                slot.slices = slot.slices.saturating_add(1);
+                self.current = Some(slot.id);
+
+                return Some(slot.id);
+            }
+        }
+
+        // No ready task exists. Keep the previous task only when it is still
+        // the running task.
+        if let Some(id) = previous
+            && let Some(slot) = self.tasks.get_mut(usize::from(id))
+            && slot.state == TaskState::Running
+        {
+            slot.slices = slot.slices.saturating_add(1);
+
+            return Some(id);
+        }
+
+        self.current = None;
+
+        None
+    }
+
+    /// Marks one task finished.
+    pub fn finish(&mut self, id: TaskId) -> Result<(), SchedError> {
+        let slot = self.task_mut(id)?;
+
+        if slot.state == TaskState::Empty {
+            return Err(SchedError::MissingTask);
+        }
+
+        slot.state = TaskState::Finished;
+
+        if self.current == Some(id) {
+            self.current = None;
+        }
+
+        Ok(())
+    }
+
+    /// Returns the selected task identifier.
+    pub fn current(&self) -> Option<TaskId> {
+        self.current
+    }
+
+    /// Returns one task record.
+    pub fn task(&self, id: TaskId) -> Option<&Task> {
+        self.tasks
+            .get(usize::from(id))
+            .filter(|task| task.state != TaskState::Empty)
+    }
+
+    /// Returns the number of ready or running tasks.
+    pub fn ready_count(&self) -> usize {
+        self.tasks
+            .iter()
+            .filter(|task| matches!(task.state, TaskState::Ready | TaskState::Running))
+            .count()
+    }
+
+    /// Returns the number of task slots in use.
+    pub fn task_count(&self) -> usize {
+        self.tasks
+            .iter()
+            .filter(|task| task.state != TaskState::Empty)
+            .count()
+    }
+
+    /// Returns how many ticks the scheduler processed.
+    pub fn ticks(&self) -> u64 {
+        self.ticks
+    }
+
+    /// Returns how many times one task was selected.
+    pub fn slices(&self, id: TaskId) -> u64 {
+        self.tasks
+            .get(usize::from(id))
+            .map_or(0, |task| task.slices)
+    }
+
+    fn task_mut(&mut self, id: TaskId) -> Result<&mut Task, SchedError> {
+        if id == IDLE_TASK || usize::from(id) >= MAX_TASKS {
+            return Err(SchedError::InvalidId);
+        }
+
+        let slot = &mut self.tasks[usize::from(id)];
+
+        if slot.state == TaskState::Empty {
+            return Err(SchedError::MissingTask);
+        }
+
+        Ok(slot)
+    }
+}
+
+impl Default for Scheduler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Returns the state of one task, or `Empty` when the slot is unused.
+pub fn task_state(scheduler: &Scheduler, id: TaskId) -> TaskState {
+    scheduler
+        .tasks
+        .get(usize::from(id))
+        .map_or(TaskState::Empty, |task| task.state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STACK_A: u64 = 0xffff_9000_0000_4000;
+    const STACK_B: u64 = 0xffff_9000_0000_8000;
+    const STACK_C: u64 = 0xffff_9000_0000_c000;
+
+    fn three_tasks() -> Scheduler {
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(scheduler.add(1, STACK_A), Ok(()));
+        assert_eq!(scheduler.add(2, STACK_B), Ok(()));
+        assert_eq!(scheduler.add(3, STACK_C), Ok(()));
+
+        scheduler
+    }
+
+    #[test]
+    fn a_new_scheduler_is_empty() {
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(scheduler.task_count(), 0);
+        assert_eq!(scheduler.ready_count(), 0);
+        assert_eq!(scheduler.current(), None);
+        assert_eq!(scheduler.ticks(), 0);
+        assert_eq!(scheduler.tick(), None);
+    }
+
+    #[test]
+    fn adds_ready_tasks() {
+        let scheduler = three_tasks();
+
+        assert_eq!(scheduler.task_count(), 3);
+        assert_eq!(scheduler.ready_count(), 3);
+        assert_eq!(
+            scheduler.task(1).map(|task| task.state),
+            Some(TaskState::Ready)
+        );
+        assert_eq!(task_state(&scheduler, 2), TaskState::Ready);
+    }
+
+    #[test]
+    fn rejects_the_reserved_id() {
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(
+            scheduler.add(IDLE_TASK, STACK_A),
+            Err(SchedError::ReservedId)
+        );
+    }
+
+    #[test]
+    fn rejects_an_id_outside_the_table() {
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(
+            scheduler.add(MAX_TASKS as TaskId, STACK_A),
+            Err(SchedError::InvalidId)
+        );
+    }
+
+    #[test]
+    fn rejects_a_duplicate_id() {
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(scheduler.add(1, STACK_A), Ok(()));
+        assert_eq!(scheduler.add(1, STACK_B), Err(SchedError::DuplicateId));
+        assert_eq!(scheduler.task_count(), 1);
+    }
+
+    #[test]
+    fn rejects_an_invalid_stack_top() {
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(scheduler.add(1, 0), Err(SchedError::InvalidStack));
+        assert_eq!(scheduler.add(1, STACK_A + 8), Err(SchedError::InvalidStack));
+    }
+
+    #[test]
+    fn starts_a_ready_task() {
+        let mut scheduler = three_tasks();
+
+        assert_eq!(scheduler.start(1), Ok(()));
+        assert_eq!(scheduler.current(), Some(1));
+        assert_eq!(task_state(&scheduler, 1), TaskState::Running);
+        assert_eq!(scheduler.ready_count(), 3);
+    }
+
+    #[test]
+    fn rejects_starting_twice() {
+        let mut scheduler = three_tasks();
+
+        assert_eq!(scheduler.start(1), Ok(()));
+        assert_eq!(scheduler.start(2), Err(SchedError::AlreadyRunning));
+    }
+
+    #[test]
+    fn rejects_starting_a_missing_task() {
+        let mut scheduler = three_tasks();
+
+        assert_eq!(scheduler.start(4), Err(SchedError::MissingTask));
+    }
+
+    #[test]
+    fn selects_tasks_in_round_robin_order() {
+        let mut scheduler = three_tasks();
+
+        assert_eq!(scheduler.start(1), Ok(()));
+
+        let order: [Option<TaskId>; 5] = [
+            scheduler.tick(),
+            scheduler.tick(),
+            scheduler.tick(),
+            scheduler.tick(),
+            scheduler.tick(),
+        ];
+
+        assert_eq!(order, [Some(2), Some(3), Some(1), Some(2), Some(3)]);
+        assert_eq!(scheduler.slices(1), 1);
+        assert_eq!(scheduler.slices(2), 2);
+        assert_eq!(scheduler.slices(3), 2);
+        assert_eq!(scheduler.ticks(), 5);
+    }
+
+    #[test]
+    fn skips_a_finished_task() {
+        let mut scheduler = three_tasks();
+
+        assert_eq!(scheduler.start(1), Ok(()));
+        assert_eq!(scheduler.finish(1), Ok(()));
+        assert_eq!(scheduler.current(), None);
+        assert_eq!(scheduler.tick(), Some(2));
+        assert_eq!(scheduler.tick(), Some(3));
+        assert_eq!(scheduler.tick(), Some(2));
+    }
+
+    #[test]
+    fn a_single_task_keeps_the_processor() {
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(scheduler.add(1, STACK_A), Ok(()));
+        assert_eq!(scheduler.start(1), Ok(()));
+        assert_eq!(scheduler.tick(), Some(1));
+        assert_eq!(scheduler.tick(), Some(1));
+        assert_eq!(scheduler.slices(1), 2);
+    }
+
+    #[test]
+    fn returns_none_when_no_task_is_ready() {
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(scheduler.add(1, STACK_A), Ok(()));
+        assert_eq!(scheduler.finish(1), Ok(()));
+        assert_eq!(scheduler.tick(), None);
+        assert_eq!(scheduler.current(), None);
+    }
+
+    #[test]
+    fn rejects_finishing_a_missing_task() {
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(scheduler.finish(1), Err(SchedError::MissingTask));
+    }
+
+    #[test]
+    fn reports_clear_error_descriptions() {
+        assert_eq!(
+            SchedError::ReservedId.description(),
+            "the task identifier is reserved for idle"
+        );
+        assert_eq!(
+            SchedError::InvalidStack.description(),
+            "the task stack top is invalid"
+        );
+        assert_eq!(
+            SchedError::AlreadyRunning.description(),
+            "another task is already running"
+        );
+    }
+
+    #[test]
+    fn the_default_scheduler_is_empty() {
+        let scheduler = Scheduler::default();
+
+        assert_eq!(scheduler.task_count(), 0);
+    }
+}

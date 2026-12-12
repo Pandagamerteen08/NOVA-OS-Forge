@@ -31,6 +31,7 @@ nova-cpu = { path = "../crates/cpu" }
 nova-graphics = { path = "../crates/graphics" }
 nova-irq = { path = "../crates/irq" }
 nova-memory = { path = "../crates/memory" }
+nova-sched = { path = "../crates/sched" }
 nova-time = { path = "../crates/time" }
 
 [lints]
