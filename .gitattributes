@@ -185,9 +185,22 @@ COPYING text eol=lf linguist-language=Text linguist-detectable=false
 *.jpeg binary
 *.gif binary
 *.webp binary
+*.avif binary
+*.ico binary
+*.cur binary
 *.mp4 binary
 *.webm binary
+*.mov binary
 *.svg text eol=lf
+# Audio and fonts are binary project assets.
+*.wav binary
+*.flac binary
+*.ogg binary
+*.mp3 binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
 
 # Tracked binaries: no diff, merge or line-ending conversion.
 *.bin binary

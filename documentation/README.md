@@ -59,6 +59,12 @@ keeps them. A removed document is not current guidance.
 | [development/NOVA-OS-PROJECT-DECISIONS](development/NOVA-OS-PROJECT-DECISIONS.md) | Settled decisions and open questions |
 | [testing/TESTING-STRATEGY](testing/TESTING-STRATEGY.md) | Test levels, evidence and QEMU policy |
 
+## Reports
+
+| Document | What it answers |
+| --- | --- |
+| [reports/ASSET-MEDIA-ORGANIZATION-REPORT](reports/ASSET-MEDIA-ORGANIZATION-REPORT.md) | Asset and media organization audit, path decisions and validation |
+
 ## What was removed
 
 These were deleted because they repeated another document, described an old

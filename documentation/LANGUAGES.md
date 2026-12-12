@@ -36,11 +36,11 @@ vendored Limine C and Makefile files show zero.
 | --- | ---: | ---: | ---: | --- |
 | Kernel code | 69 | 646,860 | 5.4% | `.rs` |
 | Host tooling | 25 | 143,154 | 1.2% | `.py`, `.ps1`, `no extension` |
-| Build and configuration | 34 | 38,768 | 0.3% | `.toml`, `.json`, `no extension` |
-| Third-party payloads | 16 | 10,855,368 | 90.1% | `.efi`, `.bin`, `.fd` |
-| Documentation | 46 | 369,174 | 3.1% | `.md`, `.txt`, `no extension` |
+| Build and configuration | 34 | 38,974 | 0.3% | `.toml`, `.json`, `no extension` |
+| Third-party payloads | 16 | 10,855,368 | 90.0% | `.efi`, `.bin`, `.fd` |
+| Documentation | 47 | 382,785 | 3.2% | `.md`, `.txt`, `no extension` |
 | Other | 2 | 832 | 0.0% | `.cff`, `no extension` |
-| **All counted files** | 192 | 12,054,156 | 100.0% | |
+| **All counted files** | 193 | 12,067,973 | 100.0% | |
 
 ## Without binary payloads
 
@@ -50,13 +50,13 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group | Files | Bytes | Share of tracked bytes |
 | --- | ---: | ---: | ---: |
-| Kernel code | 69 | 646,860 | 45.1% |
-| Host tooling | 25 | 143,154 | 10.0% |
-| Build and configuration | 34 | 38,768 | 2.7% |
-| Third-party payloads | 16 | 234,338 | 16.4% |
-| Documentation | 46 | 369,174 | 25.8% |
+| Kernel code | 69 | 646,860 | 44.7% |
+| Host tooling | 25 | 143,154 | 9.9% |
+| Build and configuration | 34 | 38,974 | 2.7% |
+| Third-party payloads | 16 | 234,338 | 16.2% |
+| Documentation | 47 | 382,785 | 26.5% |
 | Other | 2 | 832 | 0.1% |
-| **All text and source** | 192 | 1,433,126 | 100.0% |
+| **All text and source** | 193 | 1,446,943 | 100.0% |
 
 ## What each group holds
 
@@ -86,7 +86,7 @@ The rule reads the name first, then the path:
 
 ## Notes
 
-- `.gitkeep` placeholders are not counted. There are 431 of them.
+- `.gitkeep` placeholders are not counted. There are 443 of them.
 - Bytes are file sizes, not line counts.
 - This page measures the repository. It does not describe how far
   each subsystem is implemented. See `PROJECT-STATUS.md` for that.

@@ -17,7 +17,9 @@ diverge.
 | Path | Purpose | State |
 | --- | --- | --- |
 | `kernel/` | Kernel library and executable, linker script | Real |
-| `crates/` | Reusable Rust subsystems | 17 workspace members; 3 crates with working code, the rest scaffolds |
+| `crates/` | Reusable Rust subsystems | 19 workspace members; several with working code, the rest scaffolds |
+| `assets/` | Distributable runtime assets | Scaffold: branding, cursors, fonts, icons, sounds, themes, wallpapers |
+| `media/` | Project screenshots, videos, diagrams and reference media | Scaffold: category directories only |
 | `boot/limine/` | Bootloader configuration | Real |
 | `tools/` | Limine and OVMF payloads, tool notes | Protected |
 | `scripts/` | Host-side PowerShell build and check scripts | Real |
@@ -32,7 +34,7 @@ These directories are planned but contain no tracked files. They are listed
 here so nobody is surprised that a clone does not contain them:
 
 ```text
-applications/  assets/     audio/      benchmarks/  compatibility/
+applications/  audio/      benchmarks/  compatibility/
 configuration/ desktop/    drivers/    engines/     examples/
 formats/       graphics/   input/      installer/   networking/
 recovery/      runtime/    sdk/        storage/     system/
@@ -50,6 +52,24 @@ directories are not tracked. Create the directory when it has content.
 - **Rust files:** `snake_case.rs`.
 - **Scripts:** `Verb-Noun.ps1`, matching the existing set.
 - **Build output:** never tracked. `build/` and `target/` are ignored.
+
+### Asset and media rules
+
+- `assets/` holds NOVA-owned runtime or distributable assets: branding,
+  cursors, fonts, icons, sounds, themes and wallpapers.
+- `media/` holds project presentation and evidence: screenshots, videos,
+  diagrams, architecture visuals, hardware photos and branding history.
+- `assets/branding/` is the only canonical home for logos and wordmarks.
+  `media/branding/` holds derived presentation material or historical records,
+  not a second copy of a runtime asset.
+- Screenshots go under `media/screenshots/<area>/`. Recordings go under
+  `media/videos/<area>/`.
+- Asset and media file names use lowercase kebab-case with no spaces or
+  version suffixes.
+- A binary asset is tracked only when something uses it or a documented plan
+  names its purpose. Do not add a build pipeline before the consumer exists.
+- `.gitkeep` may keep a documented asset or media category that has no files
+  yet. It is not a licence to create arbitrary empty directories.
 
 ### Documentation roots
 

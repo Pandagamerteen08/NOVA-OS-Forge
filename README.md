@@ -228,7 +228,10 @@ boot/             Limine configuration
 tools/            Limine, OVMF and tool provenance
 scripts/          Shared Python tooling and PowerShell entry points
 documentation/    Current technical documents
-media/            Diagrams, screenshots and recordings (placeholders only)
+assets/           Distributable fonts, icons, sounds, themes, wallpapers,
+                  branding and cursors (category scaffold)
+media/            Screenshots, videos, diagrams and project media
+                  (category scaffold)
 third-party/      Third-party inventory and notices
 ```
 
