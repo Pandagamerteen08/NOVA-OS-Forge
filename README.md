@@ -38,19 +38,24 @@ validates page-table entries, flags and permissions, and reports the active
 paging state at boot. The live diagnostic reads Limine's page tables through
 the HHDM, derives the root from CR3, translates the kernel entry point, the
 CR3 root address and the framebuffer, and reports the results. Every
-page-table page is checked against the memory map first. The walk is read-only: the kernel writes no
-control register, changes no page-table entry, flushes no TLB entry and does
-not change Limine's page tables. NOVA does not yet own a page-table manager,
-map pages or provide a kernel heap.
+page-table page is checked against the memory map first. That walk is
+read-only and changes no Limine entry.
+
+K3.3 paging ownership is implemented and QEMU-verified. NOVA clones the kernel
+image and HHDM root entries into tables that it owns, proves 11 live addresses
+in both trees, loads its own root into CR3 and invalidates cached translations.
+The page-fault handler reports CR2 and every decoded error-code bit. A separate
+test build proves that path with one controlled fault; a normal boot never
+faults. The handler reports a fault and halts; recovery is not implemented.
 
 Legacy PCI Configuration Mechanism #1 enumeration is implemented and
 QEMU-verified. ACPI discovery, PCI ECAM, BAR resource management and driver
 binding are not implemented.
 
-NOVA OS is not yet a usable general-purpose operating system. It has no
-NOVA-owned page table, mapping API, kernel heap, DMA support, operational
-interrupt/timer subsystem, native device-driver framework, storage stack,
-scheduler, user space or desktop environment.
+NOVA OS is not yet a usable general-purpose operating system. It has no public
+mapping API, kernel heap, DMA support, operational interrupt/timer subsystem,
+native device-driver framework, storage stack, scheduler, user space or
+desktop environment.
 
 Capability labels used by this project: **implemented**, **unit-tested**,
 **build-verified**, **QEMU-verified**, **tested on physical hardware**, and
