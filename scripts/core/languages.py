@@ -265,12 +265,14 @@ def _is_excluded(path, patterns):
     return False
 
 
-def untracked_source_files():
-    """Return untracked paths that the summary counts once they are staged.
+def untracked_counted_files():
+    """Return untracked paths that would change the summary once staged.
 
-    ``git ls-files`` lists tracked files only. A new source file that has not
-    been staged is invisible to the count, so the generated page is stale the
-    moment the commit lands. Callers warn about it instead of hiding it.
+    ``git ls-files`` lists tracked files only. Any untracked file is invisible
+    to the count, so a page generated before that file is staged looks current
+    and then fails on every host after the commit. This check covers every
+    file the summary counts, not only source files: the generated report and
+    the boot marker manifest caused exactly that failure once.
     """
     try:
         completed = subprocess.run(
@@ -286,7 +288,16 @@ def untracked_source_files():
         return []
 
     text = completed.stdout.decode("utf-8", "replace")
-    return [item for item in text.split("\0") if item and _language_of(item)]
+    found = []
+
+    for item in text.split("\0"):
+        if not item or item.endswith("/"):
+            continue
+        if item == PLACEHOLDER or item.endswith("/" + PLACEHOLDER):
+            continue
+        found.append(item)
+
+    return found
 
 
 def gather_languages(overrides=None):
@@ -610,28 +621,44 @@ def main(argv=None):
     page_ok = _read(REPORT_PATH) == page
     readme_ok = _read(README_PATH) == readme
 
-    # A new, unstaged source file is not in `git ls-files`, so the count would
-    # change when the commit lands and break the CI check. Say so now.
-    pending = untracked_source_files()
-    if pending:
-        p.warn(
-            str(len(pending))
-            + " untracked source file(s) are not counted until staged: "
-            + ", ".join(pending[:5])
-        )
+    # An unstaged file is not in `git ls-files`, so the count would change
+    # when the commit lands and break the CI check on every host. A page that
+    # is current against this working tree is therefore not current against
+    # the commit. Treat that as a failure, not a warning.
+    pending = untracked_counted_files()
 
     if arguments.check:
         p.info("NOVA OS language summary")
         p.info("Host: " + p.host_description())
-        if page_ok and readme_ok:
+
+        if page_ok and readme_ok and not pending:
             p.ok("The language summary matches the tracked files.")
             return 0
+
         if not page_ok:
             p.failed("documentation/LANGUAGES.md is out of date.")
         if not readme_ok:
             p.failed("The README languages block is out of date.")
+
+        if pending:
+            p.failed(
+                str(len(pending))
+                + " untracked file(s) would change the summary once staged:"
+            )
+            for name in pending[:5]:
+                p.failed(" - " + name)
+            p.failed("Stage them, or add them to .gitignore, then regenerate.")
+
         p.info("Run: python scripts/core/cli.py languages")
         return 1
+
+    if pending:
+        p.warn(
+            str(len(pending))
+            + " untracked file(s) are not counted yet: "
+            + ", ".join(pending[:5])
+        )
+        p.warn("Regenerate after they are staged, or the next commit is stale.")
 
     if page_ok:
         p.ok("documentation/LANGUAGES.md is already current.")

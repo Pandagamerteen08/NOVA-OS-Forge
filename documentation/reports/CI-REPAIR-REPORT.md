@@ -91,6 +91,11 @@ This is the guard that the duplicated list did not have.
 - `scripts/check-all.sh` now runs `nova check`, `nova verify` and
   `nova languages --check`, so the local gate runs the same language check as
   CI on every host.
+- `nova languages --check` now fails when any untracked file would change the
+  summary. Before, it only warned, and only about language files. The first
+  attempt at this repair hit the same trap again: the new report and the new
+  marker manifest were untracked when the page was generated, so the page was
+  correct for the working tree and wrong for the commit.
 - The generated page states the two rules that matter: only languages with
   tracked source files are listed, and Markdown, README and plain-text files
   are excluded.
