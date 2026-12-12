@@ -328,6 +328,8 @@ $RequiredMarkers = @(
     @{ Text = '[IRQ] Test sources masked; interrupts disabled.'; Description = 'interrupt test cleanup' },
     @{ Text = '[SCHED] Tasks created: 3'; Description = 'scheduler task creation' },
     @{ Text = '[SCHED] Round-robin policy passed.'; Description = 'scheduler round-robin policy' },
+    @{ Text = '[SCHED] Switch order:'; Description = 'context switch order' },
+    @{ Text = '[SCHED] Context switch test passed.'; Description = 'context switch test' },
     @{ Text = '[SCHED] Scheduler tick observed:'; Description = 'scheduler tick delivery' },
     @{ Text = '[SCHED] Scheduler self-test passed.'; Description = 'scheduler self-test' },
     @{ Text = '[SCHED] Tick stopped; interrupts disabled.'; Description = 'scheduler test cleanup' },

@@ -44,8 +44,9 @@ registers. K4.4 proves one local APIC timer path and one PIT route through the
 I/O APIC, with real interrupt gates and end-of-interrupt. K4.5 adds a general
 device-vector registry, dispatch rules and kernel-owned acknowledgement. K4.6
 calibrates the local APIC timer to a 100 Hz tick and adds a round-robin
-scheduler policy with kernel task records. Context switching and preemption
-remain separate work.
+scheduler policy with kernel task records. K4.7 adds a cooperative kernel
+context switch: two tasks alternate on reserved stacks and return to boot.
+Preemption and syscall entry remain separate work.
 
 PCI discovery through the legacy configuration mechanism is implemented and QEMU-verified. ACPI RSDP, XSDT and MADT discovery is implemented and QEMU-verified. PCI ECAM, BAR management and the ACPI namespace are not implemented.
 
@@ -142,7 +143,7 @@ Processes, user mode, syscalls, scheduling, permissions, application loading and
 | ----- | --------------------------------------------------------- | ---------------------------------------------------------- |
 | 0     | Workspace and development foundation                      | Baseline complete                                          |
 | 1     | First boot and framebuffer                                | Baseline complete                                          |
-| 2     | CPU foundations, memory management, exceptions/interrupts | Current: K1 to K4.6 complete; context switching and syscall entry next |
+| 2     | CPU foundations, memory management, exceptions/interrupts | Current: K1 to K4.7 complete; syscall entry and preemption next |
 | 3     | ACPI, PCI, device resources and drivers                   | Partial: PCI enumeration and ACPI MADT                     |
 | 4     | Storage and core services                                 | Planned                                                    |
 | 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                     |

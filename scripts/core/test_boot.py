@@ -94,6 +94,8 @@ REQUIRED_MARKERS = [
     ("[IRQ] Test sources masked; interrupts disabled.", "interrupt test cleanup"),
     ("[SCHED] Tasks created: 3", "scheduler task creation"),
     ("[SCHED] Round-robin policy passed.", "scheduler round-robin policy"),
+    ("[SCHED] Switch order:", "context switch order"),
+    ("[SCHED] Context switch test passed.", "context switch test"),
     ("[SCHED] Scheduler tick observed:", "scheduler tick delivery"),
     ("[SCHED] Scheduler self-test passed.", "scheduler self-test"),
     ("[SCHED] Tick stopped; interrupts disabled.", "scheduler test cleanup"),

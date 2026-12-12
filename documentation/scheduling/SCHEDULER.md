@@ -99,8 +99,8 @@ cleanup markers.
 
 ## Limits
 
-- No context switch. Tasks are records and reserved stacks; the boot code still
-  runs on one stack.
+- K4.6 itself had no context switch. K4.7 adds one; see
+  [CONTEXT-SWITCH](CONTEXT-SWITCH.md).
 - No preemption and no idle task loop.
 - The tick stops after the test, so nothing runs between timer interrupts.
 - The local APIC timer is calibrated per boot. No wall-clock date or uptime
@@ -122,3 +122,5 @@ cleanup markers.
 - `scripts/core/test_boot.py` and `scripts/Test-NOVA.ps1`: required markers.
 
 K4.5 record: [IRQ-FRAMEWORK](../interrupts/IRQ-FRAMEWORK.md).
+K4.7 adds a cooperative context switch on these task records:
+[CONTEXT-SWITCH](CONTEXT-SWITCH.md).

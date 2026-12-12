@@ -4,13 +4,16 @@
 //! records, the reserved stacks and the boot test. The calibrated timer calls
 //! [`on_tick`] from the interrupt handler.
 //!
-//! The test does not switch stacks or restore registers. Stack switching is the
-//! next milestone, so each task reserves a real stack that the switch can use.
+//! K4.6 proved the policy and the calibrated tick. K4.7 adds a cooperative
+//! context switch: two tasks on reserved stacks alternate through the scheduler
+//! and return to the boot context.
 
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use nova_sched::{Scheduler, TaskId, TaskState, task_state};
+
+use super::arch::x86_64::context::{self, Context};
 
 /// Stack size reserved for one test task.
 const TASK_STACK_SIZE: usize = 16 * 1024;
@@ -44,6 +47,21 @@ static mut STACK_C: TaskStack = TaskStack([0; TASK_STACK_SIZE]);
 /// Persistent scheduler state. The interrupt handler and the boot code use the
 /// same instance on the single bootstrap processor.
 static mut SCHEDULER: Scheduler = Scheduler::new();
+
+/// Saved boot context, used to return from the switch test.
+static mut BOOT_CONTEXT: Context = Context::new();
+
+/// Saved context for task A.
+static mut CONTEXT_A: Context = Context::new();
+
+/// Saved context for task B.
+static mut CONTEXT_B: Context = Context::new();
+
+/// Number of context switches performed by the switch test.
+static SWITCH_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// Non-zero when a task aborted the switch test.
+static SWITCH_FAILED: AtomicU64 = AtomicU64::new(0);
 
 /// Scheduler ticks delivered by the timer interrupt.
 static TICK_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -330,6 +348,185 @@ fn run_tick_test() -> bool {
     true
 }
 
+/// Records one task entry in the selection log.
+fn record_switch(id: TaskId) {
+    SWITCH_COUNT.fetch_add(1, Ordering::SeqCst);
+
+    let index = ORDER_LEN.fetch_add(1, Ordering::SeqCst) as usize;
+
+    if index < ORDER.len() {
+        ORDER[index].store(u64::from(id), Ordering::SeqCst);
+    }
+}
+
+/// Aborts the switch test and returns to the boot context.
+fn task_abort(from: *mut Context, reason: &'static str) -> ! {
+    unsafe {
+        crate::serial::write_string("[SCHED] Switch test FAILED: ");
+        crate::serial::write_line(reason);
+
+        SWITCH_FAILED.store(1, Ordering::SeqCst);
+
+        context::switch(from, core::ptr::addr_of!(BOOT_CONTEXT));
+    }
+
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+/// First test task. It selects B, switches, resumes and selects B again.
+extern "C" fn task_a_entry() -> ! {
+    record_switch(TASK_A);
+
+    let a_context = core::ptr::addr_of_mut!(CONTEXT_A);
+    let b_context = core::ptr::addr_of!(CONTEXT_B);
+
+    // Safety: interrupts are disabled and both contexts are prepared.
+    if unsafe { (*scheduler()).tick() } != Some(TASK_B) {
+        task_abort(a_context, "task A did not select B");
+    }
+
+    // Safety: the contexts are live and the stacks are reserved.
+    unsafe {
+        context::switch(a_context, b_context);
+    }
+
+    record_switch(TASK_A);
+
+    if unsafe { (*scheduler()).tick() } != Some(TASK_B) {
+        task_abort(a_context, "task A did not select B again");
+    }
+
+    unsafe {
+        context::switch(a_context, b_context);
+    }
+
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+/// Second test task. It selects A, resumes, then returns to boot.
+extern "C" fn task_b_entry() -> ! {
+    record_switch(TASK_B);
+
+    let b_context = core::ptr::addr_of_mut!(CONTEXT_B);
+    let a_context = core::ptr::addr_of!(CONTEXT_A);
+
+    if unsafe { (*scheduler()).tick() } != Some(TASK_A) {
+        task_abort(b_context, "task B did not select A");
+    }
+
+    // Safety: the contexts are live and the stacks are reserved.
+    unsafe {
+        context::switch(b_context, a_context);
+    }
+
+    record_switch(TASK_B);
+
+    // Safety: this is the last task action. Finishing the task clears the
+    // current selection before the boot context resumes.
+    unsafe {
+        let _ = (*scheduler()).finish(TASK_B);
+
+        context::switch(b_context, core::ptr::addr_of!(BOOT_CONTEXT));
+    }
+
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+/// Runs the two-task context switch test.
+///
+/// The boot context switches to A. A selects B and switches. B selects A and
+/// switches. A selects B again and switches. B returns to the boot context.
+/// The expected entry order is `A B A B` with four switches.
+fn run_switch_test() -> bool {
+    reset_counters();
+    SWITCH_COUNT.store(0, Ordering::SeqCst);
+    SWITCH_FAILED.store(0, Ordering::SeqCst);
+
+    if let Err(reason) = setup_tasks() {
+        unsafe {
+            crate::serial::write_string("[SCHED] Switch task setup failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    // The switch test uses two tasks. Finishing C keeps the round-robin path
+    // between A and B only.
+    // Safety: the boot path has exclusive access while interrupts are off.
+    unsafe {
+        let _ = (*scheduler()).finish(TASK_C);
+    }
+
+    let a_top = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_A.0).cast::<u8>()) };
+    let b_top = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_B.0).cast::<u8>()) };
+
+    let a_context = core::ptr::addr_of_mut!(CONTEXT_A);
+    let b_context = core::ptr::addr_of_mut!(CONTEXT_B);
+
+    if let Err(reason) = context::prepare(a_context, a_top, task_a_entry) {
+        unsafe {
+            crate::serial::write_string("[SCHED] Task A context failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    if let Err(reason) = context::prepare(b_context, b_top, task_b_entry) {
+        unsafe {
+            crate::serial::write_string("[SCHED] Task B context failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_line("[SCHED] Context switch test started.");
+
+        // Safety: interrupts are disabled and both task contexts are ready.
+        context::switch(
+            core::ptr::addr_of_mut!(BOOT_CONTEXT),
+            core::ptr::addr_of!(CONTEXT_A),
+        );
+    }
+
+    let order_ok = order_matches(&[TASK_A, TASK_B, TASK_A, TASK_B]);
+    let count = SWITCH_COUNT.load(Ordering::SeqCst);
+    let failed = SWITCH_FAILED.load(Ordering::SeqCst) != 0;
+
+    unsafe {
+        crate::serial::write_string("[SCHED] Switch order:");
+        report_order();
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[SCHED] Context switches: ");
+        crate::write_number(count);
+        crate::serial::write_line("");
+    }
+
+    if failed || !order_ok || count != 4 {
+        unsafe {
+            crate::serial::write_line("[SCHED] Context switch test FAILED.");
+        }
+
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_line("[SCHED] Context switch test passed.");
+    }
+
+    true
+}
+
 /// Initializes the scheduler and runs the boot self-test.
 ///
 /// Returns false when a policy check or the timed tick window fails. The caller
@@ -356,6 +553,10 @@ pub fn run() -> bool {
     }
 
     if !run_policy_test() {
+        return false;
+    }
+
+    if !run_switch_test() {
         return false;
     }
 

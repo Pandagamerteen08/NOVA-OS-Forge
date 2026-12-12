@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-12
-**Repository baseline:** `main` at the K4.6 close-out milestone.
+**Repository baseline:** `main` at the K4.7 close-out milestone.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, and K4.6 calibrated scheduler tick and single-core scheduling are complete and QEMU-verified. Context switching and syscall entry are next.
+**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, and K4.7 kernel context switching are complete and QEMU-verified. Syscall entry and interrupt-driven preemption are next.
 
 Dependencies:
 
@@ -337,7 +337,8 @@ Sequence:
 3. Timer source selection and interrupt delivery. Complete in K4.4.
 4. IRQ registration and acknowledgement. Complete in K4.5.
 5. Single-core scheduler and kernel threads. Complete in K4.6.
-6. Context switching and syscall entry.
+6. Context switching and syscall entry. Context switching is complete in
+   K4.7; syscall entry is next.
 7. SMP only after per-CPU state and synchronization are designed.
 
 Keep IF disabled until all required interrupt gates and controller paths are installed and tested.
@@ -581,6 +582,42 @@ Limits: no context switch or preemption, no idle loop, the tick stops after the
 test, no SMP and no physical-hardware test.
 
 Milestone complete. Next: context switching and syscall entry.
+
+### K4.7 kernel context switching (complete)
+
+K4.7 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- `kernel/src/arch/x86_64/context.rs` holds a saved stack pointer, saves
+  `rbp`, `rbx` and `r12` to `r15`, loads the next stack and returns into the
+  saved stream.
+- A new task starts from a 64-byte initial frame on its reserved stack. The
+  entry stack is `8 mod 16`, as the System V ABI expects.
+- `nova_sched::initial_stack_pointer` computes the frame pointer and has three
+  new host tests for alignment and size. The crate now has 19 tests.
+- Two tasks alternate through the round-robin policy and return to the boot
+  context. The boot code requires entry order `A B A B` and four switches.
+- A wrong selection logs the reason and fails the test.
+
+Validation:
+
+- QEMU: `[SCHED] Switch order: A B A B`, four switches, switch test passed,
+  then five timer ticks at 97 Hz.
+- `cargo test --workspace`: 456 passed, 0 failed.
+- Normal, exception and page-fault builds and boots pass.
+
+Exit criteria (all met):
+
+- The two tasks enter in the expected order.
+- Registers and stack pointers survive each switch.
+- The boot context resumes and checks the result.
+- A wrong selection fails the boot test.
+
+Limits: cooperative switch only, no preemption or idle loop, no user mode, one
+processor, no physical-hardware test.
+
+Milestone complete. Next: syscall entry and interrupt-driven preemption.
 
 ## 5. ACPI and PCI device discovery
 

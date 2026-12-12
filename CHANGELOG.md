@@ -5,6 +5,35 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K4.7 kernel context switching
+
+### Added in K4.7
+
+- `kernel/src/arch/x86_64/context.rs`: a saved-stack-pointer context, the
+  `nova_context_switch` assembly and a builder for the first task frame.
+  The switch saves `rbp`, `rbx` and `r12` to `r15`.
+- `nova_sched::initial_stack_pointer`: aligned first-frame pointer with three
+  new host tests. The crate now has 19 tests.
+- Two task entries in `kernel/src/sched.rs`. They alternate through the
+  scheduler and return to the boot context.
+- A boot test that requires entry order `A B A B` and four switches. A wrong
+  selection logs the reason and fails the test.
+- `documentation/scheduling/CONTEXT-SWITCH.md` records the design and evidence.
+- The boot harness requires the switch-order and pass markers.
+
+### Validation results
+
+- `cargo test --workspace`: 456 passed, 0 failed.
+- QEMU: four switches in the order `A B A B`; switch test passed; five timer
+  ticks at 97 Hz.
+- Normal, exception and page-fault builds and boots pass.
+
+### Known limitations
+
+- The switch is cooperative. Timer interrupts do not switch tasks.
+- No preemption, idle loop, user mode, floating-point state save or physical
+  hardware test.
+
 ## Unreleased - K4.6 calibrated timer and single-core scheduling
 
 ### Added in K4.6

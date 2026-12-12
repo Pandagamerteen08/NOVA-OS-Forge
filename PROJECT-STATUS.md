@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` at the K4.6 close-out milestone.
+**Repository baseline:** `main` at the K4.7 close-out milestone.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -34,7 +34,8 @@ NOVA OS is an independent operating-system research and development project. It 
 | Driver framework | Scaffold | Workspace crates exist, but this is not a functioning driver model. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
 | Storage/filesystems | Scaffold / planned | No working native storage stack or filesystem. |
-| Scheduler, processes and user mode | Scheduler policy only | Round-robin policy and kernel task records exist. No context switch, preemption, user mode or process model exists. |
+| Context switching (K4.7) | Complete and QEMU-verified | A cooperative switch saves the callee-saved registers and changes the stack. Two tasks entered in the order `A B A B` with four switches and returned to boot. Preemption is not included. |
+| Scheduler, processes and user mode | Scheduler policy and kernel switching | Round-robin policy, kernel task records and a cooperative switch exist. No preemption, user mode or process model exists. |
 | Desktop environment | Planned | No compositor, window manager or desktop shell. |
 | Physical hardware compatibility | Not verified | QEMU validation does not establish laptop hardware support. |
 
@@ -59,6 +60,53 @@ machine-check stacks.
 - A real NMI, double fault and machine check were not generated; only the
 stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
+
+## K4.7 kernel context switching
+
+K4.7 is complete and QEMU-verified on 2026-12-12. Two kernel tasks run on their
+reserved stacks and return to the boot context.
+
+New code:
+
+- `kernel/src/arch/x86_64/context.rs` adds the saved stack pointer, the
+  `nova_context_switch` assembly and the first-frame builder.
+- `nova_sched::initial_stack_pointer` computes the aligned frame pointer and
+  has three new tests. The crate now has 19 tests.
+- `kernel/src/sched.rs` adds the two task entries and the switch test.
+- The boot harness requires the switch-order and pass markers.
+
+QEMU evidence:
+
+- Entry order `A B A B` with four switches.
+- Return to the boot context and a passed switch test.
+- Five timer ticks at 97 Hz after the switch test.
+- Registers and stack pointers survived every switch.
+
+Validation:
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 456 passed, 0 failed |
+| Scheduler crate tests | 19 |
+| Host Clippy, all targets, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova verify` | Pass |
+| `nova languages --check` | Pass |
+| Normal, exception and page-fault ISO builds and boots | Pass |
+
+Exit criteria:
+
+- The two tasks enter in the expected order.
+- Registers and stack pointers survive each switch.
+- The boot context resumes and checks the result.
+- A wrong selection fails the boot test.
+
+Limits:
+
+- Cooperative switch only. Timer interrupts do not switch tasks.
+- No preemption, idle loop, user mode or floating-point state save.
+- One bootstrap processor. Physical hardware was not tested.
 
 ## K4.6 calibrated timer and single-core scheduling
 

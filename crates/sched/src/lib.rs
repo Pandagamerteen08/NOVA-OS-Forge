@@ -19,6 +19,12 @@ pub const MAX_TASKS: usize = 8;
 /// Stack alignment required by the x86-64 ABI.
 pub const STACK_ALIGNMENT: u64 = 16;
 
+/// Bytes reserved at the top of a task stack for the first context frame.
+///
+/// The frame holds six callee-saved registers, the entry address and eight
+/// bytes of padding that keep the entry stack aligned.
+pub const CONTEXT_FRAME_BYTES: u64 = 64;
+
 /// State of one kernel task.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TaskState {
@@ -276,6 +282,21 @@ impl Default for Scheduler {
     }
 }
 
+/// Returns the first saved stack pointer for one task stack.
+///
+/// The pointer is 16-byte aligned and leaves [`CONTEXT_FRAME_BYTES`] for the
+/// initial register frame and the entry address.
+pub fn initial_stack_pointer(stack_top: u64) -> Result<u64, SchedError> {
+    if stack_top == 0
+        || !stack_top.is_multiple_of(STACK_ALIGNMENT)
+        || stack_top < CONTEXT_FRAME_BYTES
+    {
+        return Err(SchedError::InvalidStack);
+    }
+
+    Ok(stack_top - CONTEXT_FRAME_BYTES)
+}
+
 /// Returns the state of one task, or `Empty` when the slot is unused.
 pub fn task_state(scheduler: &Scheduler, id: TaskId) -> TaskState {
     scheduler
@@ -470,5 +491,30 @@ mod tests {
         let scheduler = Scheduler::default();
 
         assert_eq!(scheduler.task_count(), 0);
+    }
+
+    #[test]
+    fn computes_an_aligned_initial_stack_pointer() {
+        let pointer = initial_stack_pointer(0x1_0000).unwrap();
+
+        assert_eq!(pointer, 0x1_0000 - CONTEXT_FRAME_BYTES);
+        assert!(pointer.is_multiple_of(STACK_ALIGNMENT));
+        assert_eq!(pointer + CONTEXT_FRAME_BYTES, 0x1_0000);
+    }
+
+    #[test]
+    fn rejects_a_stack_too_small_for_the_frame() {
+        assert_eq!(
+            initial_stack_pointer(CONTEXT_FRAME_BYTES - STACK_ALIGNMENT),
+            Err(SchedError::InvalidStack)
+        );
+    }
+
+    #[test]
+    fn rejects_a_misaligned_frame_stack() {
+        assert_eq!(
+            initial_stack_pointer(0x1_0008),
+            Err(SchedError::InvalidStack)
+        );
     }
 }
