@@ -48,6 +48,7 @@ pub enum FrameAllocatorError {
     UnalignedFrameAddress,
     UnmanagedFrameAddress,
     DoubleFree,
+    ReservedFrame,
 }
 
 impl FrameAllocatorError {
@@ -64,6 +65,7 @@ impl FrameAllocatorError {
             Self::UnalignedFrameAddress => "physical frame address is not page aligned",
             Self::UnmanagedFrameAddress => "physical frame address is not managed",
             Self::DoubleFree => "physical frame has already been released",
+            Self::ReservedFrame => "physical page zero is reserved",
         }
     }
 }
@@ -217,11 +219,22 @@ impl<'a> FrameAllocator<'a> {
             return Err(FrameAllocatorError::BitmapCapacityExceeded);
         }
 
+        // Physical page zero holds real-mode and firmware data. A page table
+        // there also makes CR3 read as zero, which is indistinguishable from a
+        // missing root. Mark the frame allocated so it is never handed out,
+        // even when the bootloader memory map calls it usable.
+        let mut reserved_frames = 0usize;
+
+        if region_count > 0 && regions[0].physical_start == 0 && regions[0].frame_count > 0 {
+            bitmap[0] |= 1;
+            reserved_frames = 1;
+        }
+
         Ok(Self {
             regions: &regions[..region_count],
             bitmap,
             total_frames,
-            allocated_frames: 0,
+            allocated_frames: reserved_frames,
             next_hint: 0,
         })
     }
@@ -265,6 +278,10 @@ impl<'a> FrameAllocator<'a> {
 
     /// Releases a previously allocated physical frame.
     pub fn free_frame(&mut self, address: u64) -> Result<(), FrameAllocatorError> {
+        if address == 0 {
+            return Err(FrameAllocatorError::ReservedFrame);
+        }
+
         if !address.is_multiple_of(PAGE_SIZE) {
             return Err(FrameAllocatorError::UnalignedFrameAddress);
         }
@@ -579,8 +596,28 @@ mod tests {
         let mut allocator = create_allocator(&entries, &mut regions, &mut bitmap);
 
         assert_eq!(allocator.total_frames(), 64);
-        assert_eq!(allocator.allocate_frame(), Ok(0));
-        assert_eq!(allocator.available_frames(), 63);
+        assert_eq!(allocator.allocate_frame(), Ok(PAGE_SIZE));
+        assert_eq!(allocator.available_frames(), 62);
+    }
+
+    #[test]
+    fn reserves_physical_page_zero() {
+        let entries = [entry(0, 4 * PAGE_SIZE, MEMMAP_USABLE)];
+
+        let mut regions = [FrameRegion::EMPTY; 1];
+        let mut bitmap = [0u64; 1];
+
+        let mut allocator = create_allocator(&entries, &mut regions, &mut bitmap);
+
+        assert_eq!(allocator.total_frames(), 4);
+        assert_eq!(allocator.available_frames(), 3);
+        assert_eq!(allocator.allocate_frame(), Ok(PAGE_SIZE));
+
+        // Page zero is never handed out and cannot be released.
+        assert_eq!(
+            allocator.free_frame(0),
+            Err(FrameAllocatorError::ReservedFrame)
+        );
     }
 
     #[test]
@@ -610,10 +647,14 @@ mod tests {
         let mut allocator = create_allocator(&entries, &mut regions, &mut bitmap);
 
         assert_eq!(allocator.total_frames(), FRAMES);
-        assert_eq!(allocator.allocate_frame(), Ok(0));
         assert_eq!(allocator.allocate_frame(), Ok(PAGE_SIZE));
-        assert_eq!(allocator.free_frame(0), Ok(()));
-        assert_eq!(allocator.available_frames(), FRAMES - 1);
+        assert_eq!(allocator.allocate_frame(), Ok(2 * PAGE_SIZE));
+        assert_eq!(
+            allocator.free_frame(0),
+            Err(FrameAllocatorError::ReservedFrame)
+        );
+        assert_eq!(allocator.free_frame(PAGE_SIZE), Ok(()));
+        assert_eq!(allocator.available_frames(), FRAMES - 2);
     }
 
     #[test]

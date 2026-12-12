@@ -5,6 +5,31 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K3.3-D verified CR3 switch
+
+### Added in K3.3-D
+
+- `kernel/src/arch/x86_64/paging/switch.rs` loads the NOVA-owned page-table
+  tree into CR3 after proving that 11 live addresses are mapped identically in
+  Limine's tree and in the clone. The list includes the live stack pointer,
+  which Limine owns and the linker script does not define.
+- Physical page zero is reserved in the frame allocator, so a page table can
+  never make CR3 read as zero. Releasing page zero returns `ReservedFrame`.
+- Post-switch checks read CR3 back, run a stack probe, read one framebuffer
+  byte and re-translate every checked address through the owning store. A
+  failed check loads Limine's saved CR3 value again.
+- QEMU boot markers and `test_boot.py` gates for the switch.
+
+### Validation results
+
+- `cargo test --workspace`: 335 passed, 0 failed.
+- Host and freestanding Clippy with `-D warnings`: pass.
+- `python scripts/core/cli.py verify`: pass.
+- ISO build: pass, 5894144 bytes.
+- QEMU boot: pass. CR3 moved from `0x1fe07000` to `0x1000`; 11 addresses were
+  verified before and after the switch; the kernel stayed alive; the
+  framebuffer rendered.
+
 ## Unreleased - K3.2 complete: live read-only page-table translation
 
 ### Added in K3.2-C

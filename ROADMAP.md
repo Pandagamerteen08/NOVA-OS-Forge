@@ -97,7 +97,7 @@ Do not claim that exceptions or interrupts are fully operational merely because 
 
 ## 3. Memory management (K1, K3.1 and K3.2 complete; K3.3 next)
 
-**Status:** Partial. Physical frame allocation and K3.1 are complete. K3.2 read-only page-table walking and translation is complete, committed and QEMU-verified. NOVA does not yet own or change page tables. K3.3 is next.
+**Status:** Partial. Physical frame allocation, K3.1 and K3.2 are complete. K3.3-A to K3.3-D are complete and QEMU-verified: NOVA builds its own page tables and runs on them. TLB management (K3.3-E), the page-fault handler (K3.3-F) and close-out (K3.3-G) are next.
 
 Verified baseline:
 
@@ -231,19 +231,27 @@ K3.2 checks (met):
 K3.2 is complete and read-only. Page-table ownership, mapping, unmapping and
 page-fault handling are K3.3.
 
-### K3.3 page-table ownership, allocation, mapping and unmapping (future)
+### K3.3 page-table ownership, allocation, mapping and unmapping (in progress)
 
-K3.3 is not implemented. It will give NOVA its own page tables and an explicit
-mapping interface.
+K3.3-A to K3.3-D are complete and QEMU-verified:
 
-1. Define an owned page-table representation and a frame source for new tables.
-2. Add explicit map and unmap operations with page size and permission arguments.
-3. Change a mapping only through those operations, never through a raw entry value.
-4. Reserve kernel, bootloader and firmware-owned frames explicitly before general allocation.
-5. Flush the translation lookaside buffer correctly after a change.
-6. Extend the existing page-fault exception handler to report the failed access and to handle a controlled test mapping.
-7. Establish safe MMIO mapping rules and guard pages.
-8. Keep the Limine framebuffer mapping valid across every mapping change.
+- K3.3-A and K3.3-B add the frame ownership registry, the reservation set, the
+  kernel `PageTableStore` over the HHDM and its boot self-test.
+- K3.3-C clones the kernel image and HHDM root entries into NOVA-owned tables
+  and verifies the cloned translations.
+- K3.3-D loads the cloned tree into CR3. Before the switch it translates 11
+  live addresses in Limine's tree and in the clone, and it refuses to switch
+  when one is missing or different. The list includes the live stack pointer,
+  the stack page and the page below it, the switch routine, the serial routine,
+  the HHDM base, the HHDM kernel alias and the framebuffer. Physical page zero
+  is reserved, so a page table can never make CR3 read as zero. On failure the
+  saved Limine CR3 is loaded again.
+
+Remaining work:
+
+1. K3.3-E: single-page and full-address-space TLB invalidation, with and without PCID.
+2. K3.3-F: page-fault handler with CR2 and error-code decoding and a controlled test fault.
+3. K3.3-G: documentation close-out and full validation.
 
 Exit criteria:
 

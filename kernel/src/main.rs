@@ -618,6 +618,27 @@ pub extern "C" fn _start() -> ! {
 
             halt();
         }
+
+        // Load the cloned tree into CR3. The switch checks every live address,
+        // including the stack that Limine owns, and loads Limine's CR3 again
+        // when a check fails. A failure stops boot.
+        let framebuffer_response =
+            unsafe { core::ptr::read_volatile(core::ptr::addr_of!(FRAMEBUFFER_REQUEST.response)) };
+
+        if !arch::x86_64::paging::switch::activate(
+            allocator,
+            memory_map,
+            hhdm,
+            paging,
+            framebuffer_response,
+        ) {
+            unsafe {
+                serial::write_line("[BOOT] Page-table switch failed.");
+                serial::write_line("[BOOT] Kernel initialization halted.");
+            }
+
+            halt();
+        }
     } else {
         unsafe {
             serial::write_line("[MEMORY] Page-table store self-test skipped.");

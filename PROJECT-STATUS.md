@@ -18,7 +18,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | Physical memory allocator (K1) | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests at the K1 review; QEMU allocation and release markers pass. |
 | Virtual memory foundations (K3.1) | Implemented, unit-tested, QEMU-verified; no page-table manager | Architecture-independent address and page-size types, x86-64 capability decoding, entry rules and NX-aware permission validation live in `crates/memory/src/paging/` and had 55 paging tests at the K3.1 review. The kernel reads CR0, CR3, CR4 and EFER and reports the live state without writes. Limine's page tables are untouched. |
 | Page-table reader, walk and live translation (K3.2) | Complete and QEMU-verified; read-only | K3.2-A validates PML5E, PML4E, PDPTE and PDE entries. K3.2-B adds the read-only walker for four- and five-level paging and 4 KiB, 2 MiB and 1 GiB leaves. K3.2-C reads Limine's live page tables through the checked HHDM reader. K3.2-D translates the kernel entry point, the HHDM root and the framebuffer in QEMU. No table, control register or TLB entry is changed. |
-| Page-table ownership, allocation and mapping API (K3.3) | Not implemented | No map or unmap operation, no owned page tables and no page-fault handler for a NOVA-owned mapping. Limine-provided page tables are still relied upon. |
+| Page-table ownership, allocation and mapping API (K3.3) | K3.3-A to K3.3-D complete and QEMU-verified; TLB and page-fault work remains | The frame ownership registry, reservations, kernel store, mapping clone and the verified CR3 switch are implemented. NOVA runs on its own page tables after boot. TLB helpers (K3.3-E), the page-fault handler (K3.3-F) and close-out (K3.3-G) remain. |
 | Kernel virtual address space, protection and heap (K3.4) | Not implemented | No kernel virtual layout policy, no protection boundaries and no kernel heap. |
 | Kernel heap | Not implemented | No general kernel allocator. |
 | IRQ controllers and timer | Not implemented | No operational interrupt-controller or timer subsystem. |
@@ -82,17 +82,44 @@ GitHub Actions evidence:
   validation on Windows and Linux; controlled exception validation; and the
   advisory FreeBSD tooling check.
 
-K3.1 limitations that remain current:
+Current limitations:
 
-- K3.2 performs a read-only walk and translation. It does not own, change or
-  free a page table, and it does not translate the framebuffer range yet.
-- NOVA does not write CR0, CR3, CR4 or EFER.
-- NOVA creates, changes or frees no page table and keeps Limine's tables as
-  they are.
-- No virtual mapping or unmapping API exists. That is K3.3.
+- NOVA writes CR3 once, in the K3.3-D verified switch. It does not write CR0,
+  CR4 or EFER.
+- From K3.3-D NOVA runs on page tables that it owns. Limine's tables stay
+  allocated and unchanged, so the saved CR3 value remains a valid fallback.
+- No public map or unmap API exists yet. TLB management and the page-fault
+  handler are K3.3-E and K3.3-F.
 - No kernel virtual address-space policy or kernel heap exists. That is K3.4.
 - No page-fault handler exists for a NOVA-owned mapping.
 - Physical hardware was not validated.
+
+## K3.3-D verified CR3 switch
+
+K3.3-A and K3.3-B are in `1e592b2`; K3.3-C is in `669bb4a`. K3.3-D adds
+`kernel/src/arch/x86_64/paging/switch.rs`.
+
+- The switch builds a fresh owned tree, clones the kernel image and HHDM root
+  entries, then translates 11 live addresses through Limine's tree and through
+  the clone. Both physical addresses must match. The list holds the kernel
+  entry, the live stack pointer, the stack page, the page below the stack, the
+  switch routine, the serial routine, the ownership registry, the HHDM base,
+  the new root through the HHDM, the HHDM kernel alias and the framebuffer.
+- Physical page zero is reserved by the frame allocator, so a page table can
+  never make CR3 read as zero. Releasing page zero returns `ReservedFrame`.
+- The switch writes CR3, reads it back, writes a serial line, runs a stack
+  probe, reads one framebuffer byte and translates the same addresses again
+  through the store that owns the tree.
+- On a failed check the saved Limine CR3 value is loaded again before boot
+  stops. Limine's tables are never freed, so the saved root stays valid.
+- QEMU: 11 addresses verified before and after, CR3 moved from `0x1fe07000` to
+  `0x1000`, the kernel stayed alive, PCI enumeration ran, and the framebuffer
+  rendered. The refusal path for a missing stack mapping is covered by code
+  review only; it was not triggered by a test.
+- `cargo test --workspace`: 335 passed, 0 failed. The memory crate ran 209
+  tests; the frame allocator adds two page-zero tests.
+- TLB management (K3.3-E), the page-fault handler (K3.3-F) and close-out
+  (K3.3-G) remain.
 
 ## K3.2 read-only page-table walking and translation
 

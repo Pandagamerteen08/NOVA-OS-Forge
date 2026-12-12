@@ -6,11 +6,14 @@
 //! reads and serial reporting.
 //!
 //! Live page tables stay unchanged during discovery. The store writes only to
-//! frames that it allocated itself, so it cannot disturb Limine's tables. No
-//! control register is written and no TLB operation is executed yet.
+//! frames that it allocated itself, so it cannot disturb Limine's tables.
+//! K3.3-D is the first and only module that writes CR3: it checks every live
+//! address against the cloned tree, switches, verifies, and restores Limine's
+//! tree on failure. No TLB operation is executed yet.
 
 pub mod capabilities;
 pub mod clone;
 pub mod reader;
 pub mod store;
+pub mod switch;
 pub mod translate;
