@@ -88,7 +88,8 @@ preemption test and confirms that the timer still works with preemption off.
   after the test.
 - Only two tasks and one processor. There is no priority, load balancing or
   idle task.
-- No syscall entry, user mode, floating-point state or guard pages.
+- No user mode, floating-point state or guard pages. K4.9 adds syscall
+  entry: [SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md).
 - The final switch leaves the last interrupt frame on the task stack. The test
   then stops using those stacks.
 - Physical hardware was not tested.
@@ -103,3 +104,4 @@ preemption test and confirms that the timer still works with preemption off.
 - `scripts/core/test_boot.py` and `scripts/Test-NOVA.ps1`: required markers.
 
 K4.7 record: [CONTEXT-SWITCH](CONTEXT-SWITCH.md).
+K4.9 record: [SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md).

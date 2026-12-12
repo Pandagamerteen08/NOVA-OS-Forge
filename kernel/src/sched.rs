@@ -13,8 +13,10 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use nova_sched::{Scheduler, TaskId, TaskState, task_state};
+use nova_syscall::{ERROR_INVALID, PING_VALUE, SYS_ADD, SYS_PING, SYS_VERSION, VERSION_VALUE};
 
 use super::arch::x86_64::context::{self, Context};
+use super::arch::x86_64::syscall;
 
 /// Stack size reserved for one test task.
 const TASK_STACK_SIZE: usize = 16 * 1024;
@@ -84,6 +86,9 @@ static PREEMPT_LOOPS_A: AtomicU64 = AtomicU64::new(0);
 
 /// Loop iterations completed by task B.
 static PREEMPT_LOOPS_B: AtomicU64 = AtomicU64::new(0);
+
+/// Syscalls issued from the preemptible task loops.
+static PREEMPT_SYSCALLS: AtomicU64 = AtomicU64::new(0);
 
 /// Scheduler ticks delivered by the timer interrupt.
 static TICK_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -708,13 +713,29 @@ fn preempt_loop(id: TaskId, context: *mut Context) -> ! {
         asm!("sti", options(nomem, nostack));
     }
 
+    let mut iterations = 0u64;
+
     loop {
+        iterations = iterations.wrapping_add(1);
+
         match id {
             TASK_A => {
                 PREEMPT_LOOPS_A.fetch_add(1, Ordering::SeqCst);
             }
             _ => {
                 PREEMPT_LOOPS_B.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        // Prove syscall entry while timer preemption can arrive between calls.
+        if iterations & 0xff == 0 {
+            // Safety: main installs the syscall gate before this test.
+            let result = unsafe { syscall::invoke(SYS_ADD, u64::from(id), 7, 0) };
+
+            PREEMPT_SYSCALLS.fetch_add(1, Ordering::SeqCst);
+
+            if result != u64::from(id) + 7 {
+                PREEMPT_FAILED.store(1, Ordering::SeqCst);
             }
         }
 
@@ -750,6 +771,7 @@ fn run_preempt_test() -> bool {
     PREEMPT_TASK.store(0, Ordering::SeqCst);
     PREEMPT_LOOPS_A.store(0, Ordering::SeqCst);
     PREEMPT_LOOPS_B.store(0, Ordering::SeqCst);
+    PREEMPT_SYSCALLS.store(0, Ordering::SeqCst);
 
     if let Err(reason) = setup_tasks() {
         unsafe {
@@ -826,6 +848,7 @@ fn run_preempt_test() -> bool {
     let failed = PREEMPT_FAILED.load(Ordering::SeqCst) != 0;
     let loops_a = PREEMPT_LOOPS_A.load(Ordering::SeqCst);
     let loops_b = PREEMPT_LOOPS_B.load(Ordering::SeqCst);
+    let syscalls = PREEMPT_SYSCALLS.load(Ordering::SeqCst);
 
     let expected = [
         TASK_B, TASK_A, TASK_B, TASK_A, TASK_B, TASK_A, TASK_B, TASK_A,
@@ -846,9 +869,19 @@ fn run_preempt_test() -> bool {
         crate::serial::write_string(", B ");
         crate::write_number(loops_b);
         crate::serial::write_line("");
+
+        crate::serial::write_string("[SYSCALL] Syscalls under preemption: ");
+        crate::write_number(syscalls);
+        crate::serial::write_line("");
     }
 
-    if failed || switches != PREEMPT_LIMIT || !order_ok || loops_a == 0 || loops_b == 0 {
+    if failed
+        || switches != PREEMPT_LIMIT
+        || !order_ok
+        || loops_a == 0
+        || loops_b == 0
+        || syscalls == 0
+    {
         unsafe {
             crate::serial::write_line("[SCHED] Interrupt-driven preemption test FAILED.");
         }
@@ -858,6 +891,64 @@ fn run_preempt_test() -> bool {
 
     unsafe {
         crate::serial::write_line("[SCHED] Interrupt-driven preemption test passed.");
+    }
+
+    true
+}
+
+/// Runs the direct syscall entry checks with interrupts disabled.
+fn run_syscall_test() -> bool {
+    let calls_before = syscall::SYSCALL_CALLS.load(Ordering::SeqCst);
+    let errors_before = syscall::SYSCALL_ERRORS.load(Ordering::SeqCst);
+
+    // Safety: main installs the syscall gate before the scheduler test runs.
+    let ping = unsafe { syscall::invoke(SYS_PING, 0, 0, 0) };
+    let add = unsafe { syscall::invoke(SYS_ADD, 40, 2, 0) };
+    let version = unsafe { syscall::invoke(SYS_VERSION, 0, 0, 0) };
+    let invalid = unsafe { syscall::invoke(99, 0, 0, 0) };
+
+    let calls = syscall::SYSCALL_CALLS.load(Ordering::SeqCst) - calls_before;
+    let errors = syscall::SYSCALL_ERRORS.load(Ordering::SeqCst) - errors_before;
+    let last = syscall::SYSCALL_LAST_RESULT.load(Ordering::SeqCst);
+
+    unsafe {
+        crate::serial::write_line("[SYSCALL] Syscall entry test started.");
+
+        crate::serial::write_string("[SYSCALL] Ping: ");
+        crate::write_hex_u64(ping);
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[SYSCALL] Add: ");
+        crate::write_number(add);
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[SYSCALL] Version: ");
+        crate::write_hex_u64(version);
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[SYSCALL] Errors: ");
+        crate::write_number(errors);
+        crate::serial::write_line("");
+    }
+
+    let ok = ping == PING_VALUE
+        && add == 42
+        && version == VERSION_VALUE
+        && invalid == ERROR_INVALID
+        && last == ERROR_INVALID
+        && calls == 4
+        && errors == 1;
+
+    if !ok {
+        unsafe {
+            crate::serial::write_line("[SYSCALL] Syscall entry test FAILED.");
+        }
+
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_line("[SYSCALL] Syscall entry test passed.");
     }
 
     true
@@ -889,6 +980,10 @@ pub fn run() -> bool {
     }
 
     if !run_policy_test() {
+        return false;
+    }
+
+    if !run_syscall_test() {
         return false;
     }
 

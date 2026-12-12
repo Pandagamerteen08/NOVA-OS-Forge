@@ -5,6 +5,33 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K4.9 syscall entry
+
+### Added in K4.9
+
+- `crates/syscall`: call numbers, result values and a dispatch table for ping,
+  add and version. An unknown number returns `u64::MAX`. The crate has 8 host
+  tests.
+- `kernel/src/arch/x86_64/syscall.rs`: an `int 0x80` interrupt gate, an
+  assembly stub that remaps the arguments, a Rust handler and a caller helper.
+- The kernel counts calls, errors and the last result.
+- Direct calls run from boot code. The preemptible task loops call `SYS_ADD`
+  every 256 iterations, so syscall entry is tested under timer preemption.
+- `documentation/syscalls/SYSCALL-ENTRY.md` records the design and evidence.
+- The boot harness requires the syscall markers.
+
+### Validation results
+
+- QEMU: ping `0x41564f4e`, add 42, version `0x409`, one rejected number, 4
+  direct calls and 1952 calls under preemption.
+- `cargo test --workspace`: 464 passed, 0 failed.
+- Normal, exception and page-fault builds and boots pass.
+
+### Known limitations
+
+- Ring 0 only. No user mode, pointer validation or errno table.
+- Three calls. No file, memory, process or time service.
+
 ## Unreleased - K4.8 interrupt-driven preemption
 
 ### Added in K4.8

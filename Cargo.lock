@@ -65,6 +65,7 @@ dependencies = [
  "nova-irq",
  "nova-memory",
  "nova-sched",
+ "nova-syscall",
  "nova-time",
 ]
 
@@ -97,6 +98,10 @@ version = "0.0.1"
 
 [[package]]
 name = "nova-storage"
+version = "0.0.1"
+
+[[package]]
+name = "nova-syscall"
 version = "0.0.1"
 
 [[package]]

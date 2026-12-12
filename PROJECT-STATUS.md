@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` at the K4.8 close-out milestone.
+**Repository baseline:** `main` at the K4.9 close-out milestone.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -35,6 +35,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
 | Storage/filesystems | Scaffold / planned | No working native storage stack or filesystem. |
 | Context switching (K4.7) | Complete and QEMU-verified | A cooperative switch saves the callee-saved registers and changes the stack. Two tasks entered in the order `A B A B` with four switches and returned to boot. Preemption is not included. |
+| Syscall entry (K4.9) | Complete and QEMU-verified | `int 0x80` gate with 3 calls. Ping, add and version returned the expected values; an unknown number was rejected; 1952 calls ran under preemption. Ring 0 only. |
 | Preemptive scheduling (K4.8) | Complete and QEMU-verified | Timer interrupts switch two tasks. Eight switches in the order B A B A B A B A; both loops advanced; preemption is disabled after the test. |
 | Scheduler, processes and user mode | Scheduler policy, switching and preemption | Round-robin policy, kernel task records, a cooperative switch and timer-driven preemption exist. No syscall entry, user mode or process model exists. |
 | Desktop environment | Planned | No compositor, window manager or desktop shell. |
@@ -61,6 +62,56 @@ machine-check stacks.
 - A real NMI, double fault and machine check were not generated; only the
 stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
+
+## K4.9 syscall entry
+
+K4.9 is complete and QEMU-verified on 2026-12-12. Kernel code can enter the
+kernel call table through `int 0x80`.
+
+New code:
+
+- `crates/syscall`: call numbers, results and a dispatch table with 8 host
+  tests.
+- `kernel/src/arch/x86_64/syscall.rs`: gate installation, assembly stub, Rust
+  handler and the caller helper.
+- `kernel/src/main.rs` installs the gate before the scheduler test.
+- `kernel/src/sched.rs` runs four direct calls and calls `SYS_ADD` from both
+  preemptible task loops.
+- The boot harness requires the syscall markers.
+
+QEMU evidence:
+
+- Ping `0x41564f4e`, add 42, version `0x409`.
+- One unknown number returned `u64::MAX` and counted one error.
+- 1952 calls from the preemptible loops.
+- The scheduler and preemption tests still passed; 5 timer ticks at 97 Hz.
+
+Validation:
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 464 passed, 0 failed |
+| Syscall crate tests | 8 |
+| Host Clippy, all targets, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova verify` | Pass |
+| `nova languages --check` | Pass |
+| Normal, exception and page-fault ISO builds and boots | Pass |
+
+Exit criteria:
+
+- A gate call reaches the handler with the correct arguments.
+- Valid calls return the expected results.
+- An unknown number returns the error value.
+- Calls work while timer preemption is active.
+
+Limits:
+
+- Ring 0 only. No user mode or privilege check.
+- Plain integer arguments. No pointer validation.
+- Three calls. No file, memory, process or time service.
+- One processor. Physical hardware was not tested.
 
 ## K4.8 interrupt-driven preemption
 

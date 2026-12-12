@@ -10,5 +10,6 @@ pub mod interrupts;
 pub mod paging;
 pub mod pat;
 pub mod pci;
+pub mod syscall;
 pub mod tss;
 pub mod validation;

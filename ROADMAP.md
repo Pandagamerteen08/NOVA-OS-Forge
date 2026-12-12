@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-12
-**Repository baseline:** `main` at the K4.8 close-out milestone.
+**Repository baseline:** `main` at the K4.9 close-out milestone.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, and K4.8 interrupt-driven preemption are complete and QEMU-verified. Syscall entry is next.
+**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, and K4.9 syscall entry are complete and QEMU-verified. User mode is next.
 
 Dependencies:
 
@@ -337,9 +337,8 @@ Sequence:
 3. Timer source selection and interrupt delivery. Complete in K4.4.
 4. IRQ registration and acknowledgement. Complete in K4.5.
 5. Single-core scheduler and kernel threads. Complete in K4.6.
-6. Context switching, preemption and syscall entry. Context switching is
-   complete in K4.7 and interrupt-driven preemption in K4.8; syscall entry is
-   next.
+6. Context switching, preemption and syscall entry. Complete in K4.7, K4.8
+   and K4.9. User mode is next.
 7. SMP only after per-CPU state and synchronization are designed.
 
 Keep IF disabled until all required interrupt gates and controller paths are installed and tested.
@@ -658,6 +657,40 @@ Limits: two tasks only, one processor, no syscall entry or user mode, no
 floating-point state, no physical-hardware test.
 
 Milestone complete. Next: syscall entry.
+
+### K4.9 syscall entry (complete)
+
+K4.9 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- An `int 0x80` interrupt gate, a dedicated assembly stub and a Rust handler.
+  The number is in `rax`, arguments in `rdi`, `rsi` and `rdx`, result in
+  `rax`.
+- `crates/syscall` holds the call numbers and a host-tested dispatch table:
+  ping, add and version. An unknown number returns `u64::MAX`.
+- The kernel counts calls, errors and the last result.
+- Direct calls run from boot code. The preemption task loops also call `SYS_ADD`
+  every 256 iterations, so the path is tested under timer preemption.
+
+Validation:
+
+- QEMU: ping `0x41564f4e`, add 42, version `0x409`, one rejected number, 4
+  direct calls and 1952 calls under preemption.
+- `cargo test --workspace`: 464 passed, 0 failed. `nova-syscall` has 8 tests.
+- Normal, exception and page-fault builds and boots pass.
+
+Exit criteria (all met):
+
+- A gate call reaches the Rust handler with the correct arguments.
+- Valid calls return the expected results.
+- An unknown number returns the error value and increments the error count.
+- Calls work while timer preemption is active.
+
+Limits: ring 0 only, no user mode, no pointer validation, three calls, one
+processor, no physical-hardware test.
+
+Milestone complete. Next: user mode.
 
 ## 5. ACPI and PCI device discovery
 

@@ -330,6 +330,8 @@ $RequiredMarkers = @(
     @{ Text = '[SCHED] Round-robin policy passed.'; Description = 'scheduler round-robin policy' },
     @{ Text = '[SCHED] Switch order:'; Description = 'context switch order' },
     @{ Text = '[SCHED] Context switch test passed.'; Description = 'context switch test' },
+    @{ Text = '[SYSCALL] Syscall entry test passed.'; Description = 'syscall entry test' },
+    @{ Text = '[SYSCALL] Syscalls under preemption:'; Description = 'syscalls under preemption' },
     @{ Text = '[SCHED] Preemption order:'; Description = 'preemption order' },
     @{ Text = '[SCHED] Interrupt-driven preemption test passed.'; Description = 'preemption test' },
     @{ Text = '[SCHED] Scheduler tick observed:'; Description = 'scheduler tick delivery' },

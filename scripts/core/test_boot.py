@@ -96,6 +96,8 @@ REQUIRED_MARKERS = [
     ("[SCHED] Round-robin policy passed.", "scheduler round-robin policy"),
     ("[SCHED] Switch order:", "context switch order"),
     ("[SCHED] Context switch test passed.", "context switch test"),
+    ("[SYSCALL] Syscall entry test passed.", "syscall entry test"),
+    ("[SYSCALL] Syscalls under preemption:", "syscalls under preemption"),
     ("[SCHED] Preemption order:", "preemption order"),
     ("[SCHED] Interrupt-driven preemption test passed.", "preemption test"),
     ("[SCHED] Scheduler tick observed:", "scheduler tick delivery"),

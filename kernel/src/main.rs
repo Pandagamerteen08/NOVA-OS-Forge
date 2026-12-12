@@ -734,6 +734,18 @@ pub extern "C" fn _start() -> ! {
                 halt();
             }
 
+            // Install the software syscall gate before the scheduler test can
+            // call it.
+            if let Err(reason) = arch::x86_64::syscall::initialize() {
+                unsafe {
+                    serial::write_string("[BOOT] Syscall initialization failed: ");
+                    serial::write_line(reason);
+                    serial::write_line("[BOOT] Kernel initialization halted.");
+                }
+
+                halt();
+            }
+
             if !sched::run() {
                 unsafe {
                     serial::write_line("[BOOT] Scheduler self-test failed.");
