@@ -45,6 +45,7 @@ keeps them. A removed document is not current guidance.
 | [interrupts/IRQ-FRAMEWORK](interrupts/IRQ-FRAMEWORK.md) | General IRQ registration, dispatch rules and acknowledgement |
 | [scheduling/SCHEDULER](scheduling/SCHEDULER.md) | Timer calibration, round-robin scheduler policy and boot evidence |
 | [scheduling/CONTEXT-SWITCH](scheduling/CONTEXT-SWITCH.md) | Kernel context switch, first frame and two-task test |
+| [scheduling/PREEMPTION](scheduling/PREEMPTION.md) | Timer-driven preemption and the two-task test |
 | [interrupts/PAT-APIC-MMIO](interrupts/PAT-APIC-MMIO.md) | PAT/UC mapping, APIC virtual windows and controller register reads |
 | [interrupts/APIC-GROUNDWORK](interrupts/APIC-GROUNDWORK.md) | K4.2 APIC base validation record |
 | [graphics/GRAPHICS-ARCHITECTURE](graphics/GRAPHICS-ARCHITECTURE.md) | Framebuffer stack and the vendor-neutral GPU direction |

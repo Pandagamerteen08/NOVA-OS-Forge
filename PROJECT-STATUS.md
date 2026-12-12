@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` at the K4.7 close-out milestone.
+**Repository baseline:** `main` at the K4.8 close-out milestone.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -35,7 +35,8 @@ NOVA OS is an independent operating-system research and development project. It 
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
 | Storage/filesystems | Scaffold / planned | No working native storage stack or filesystem. |
 | Context switching (K4.7) | Complete and QEMU-verified | A cooperative switch saves the callee-saved registers and changes the stack. Two tasks entered in the order `A B A B` with four switches and returned to boot. Preemption is not included. |
-| Scheduler, processes and user mode | Scheduler policy and kernel switching | Round-robin policy, kernel task records and a cooperative switch exist. No preemption, user mode or process model exists. |
+| Preemptive scheduling (K4.8) | Complete and QEMU-verified | Timer interrupts switch two tasks. Eight switches in the order B A B A B A B A; both loops advanced; preemption is disabled after the test. |
+| Scheduler, processes and user mode | Scheduler policy, switching and preemption | Round-robin policy, kernel task records, a cooperative switch and timer-driven preemption exist. No syscall entry, user mode or process model exists. |
 | Desktop environment | Planned | No compositor, window manager or desktop shell. |
 | Physical hardware compatibility | Not verified | QEMU validation does not establish laptop hardware support. |
 
@@ -60,6 +61,56 @@ machine-check stacks.
 - A real NMI, double fault and machine check were not generated; only the
 stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
+
+## K4.8 interrupt-driven preemption
+
+K4.8 is complete and QEMU-verified on 2026-12-12. The timer interrupt now
+switches between two running kernel tasks.
+
+New code:
+
+- `kernel/src/arch/x86_64/interrupts.rs`: the timer handler acknowledges the
+  local APIC and then calls `preempt`. Dispatch skips its own acknowledge for
+  the timer vector.
+- `sched::preempt`: switches from the interrupted task's handler frame and
+  updates the current pointer when the task resumes.
+- Two preemptible task loops with a one-second progress guard.
+- The boot test requires eight switches, the order `B A B A B A B A` and a
+  non-zero loop count for both tasks.
+- The boot harness requires the preemption markers.
+
+QEMU evidence:
+
+- Eight timer-driven switches in the order `B A B A B A B A`.
+- Loop counts A 292125, B 235961.
+- Return to boot and a passed preemption test.
+- Five timer ticks at 99 Hz after preemption is turned off.
+
+Validation:
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 456 passed, 0 failed |
+| Host Clippy, all targets, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova verify` | Pass |
+| `nova languages --check` | Pass |
+| Normal, exception and page-fault ISO builds and boots | Pass |
+
+Exit criteria:
+
+- Timer interrupts switch tasks without a task call.
+- Both tasks make progress between switches.
+- A task resumes at the interrupted instruction.
+- Preemption turns off after the test and the tick window still passes.
+
+Limits:
+
+- Two tasks only. One processor. No priority or idle task.
+- No syscall entry, user mode or floating-point state.
+- Preemption runs only during the boot test.
+- Physical hardware was not tested.
 
 ## K4.7 kernel context switching
 

@@ -110,9 +110,18 @@ static TSC_HZ: AtomicU64 = AtomicU64::new(0);
 static IRQ_REGISTRY: Registry = Registry::new();
 
 /// Counts one local APIC timer interrupt and advances the scheduler.
+///
+/// The handler acknowledges the local APIC before [`crate::sched::preempt`]
+/// can switch to another task. The dispatch path skips its own end-of-interrupt
+/// for this vector.
 fn timer_handler() {
     TIMER_TICKS.fetch_add(1, Ordering::SeqCst);
-    crate::sched::on_tick();
+
+    let selected = crate::sched::on_tick();
+
+    end_of_interrupt();
+
+    crate::sched::preempt(selected);
 }
 
 /// Counts one I/O APIC PIT interrupt.
@@ -385,6 +394,9 @@ pub fn run_controlled_test() -> bool {
 /// handled or unhandled device vector. A spurious vector does not use EOI.
 pub fn dispatch(vector: u64) {
     match IRQ_REGISTRY.dispatch(vector as u8) {
+        // The timer handler acknowledges before a task switch can suspend this
+        // interrupt. Every other handled vector acknowledges here.
+        Dispatch::Handled if vector as u8 == TIMER_VECTOR => {}
         Dispatch::Handled => end_of_interrupt(),
         Dispatch::Spurious => {
             SPURIOUS_INTERRUPTS.fetch_add(1, Ordering::SeqCst);

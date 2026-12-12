@@ -4,9 +4,10 @@
 //! records, the reserved stacks and the boot test. The calibrated timer calls
 //! [`on_tick`] from the interrupt handler.
 //!
-//! K4.6 proved the policy and the calibrated tick. K4.7 adds a cooperative
+//! K4.6 proved the policy and the calibrated tick. K4.7 added a cooperative
 //! context switch: two tasks on reserved stacks alternate through the scheduler
-//! and return to the boot context.
+//! and return to the boot context. K4.8 adds interrupt-driven preemption: the
+//! timer handler switches between the two running tasks.
 
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -23,6 +24,9 @@ const TEST_TICKS: u64 = 5;
 
 /// Number of scheduler ticks used by the policy test.
 const POLICY_TICKS: u64 = 5;
+
+/// Number of preemption switches required by the preemption test.
+const PREEMPT_LIMIT: u64 = 8;
 
 /// Capacity of the selection log.
 const ORDER_CAPACITY: usize = 8;
@@ -63,6 +67,24 @@ static SWITCH_COUNT: AtomicU64 = AtomicU64::new(0);
 /// Non-zero when a task aborted the switch test.
 static SWITCH_FAILED: AtomicU64 = AtomicU64::new(0);
 
+/// Saved context of the running task, or zero when preemption is off.
+static PREEMPT_CONTEXT: AtomicU64 = AtomicU64::new(0);
+
+/// Task identifier of the running task during the preemption test.
+static PREEMPT_TASK: AtomicU64 = AtomicU64::new(0);
+
+/// Number of timer-driven task switches.
+static PREEMPT_SWITCHES: AtomicU64 = AtomicU64::new(0);
+
+/// Non-zero when the preemption test failed.
+static PREEMPT_FAILED: AtomicU64 = AtomicU64::new(0);
+
+/// Loop iterations completed by task A.
+static PREEMPT_LOOPS_A: AtomicU64 = AtomicU64::new(0);
+
+/// Loop iterations completed by task B.
+static PREEMPT_LOOPS_B: AtomicU64 = AtomicU64::new(0);
+
 /// Scheduler ticks delivered by the timer interrupt.
 static TICK_COUNT: AtomicU64 = AtomicU64::new(0);
 
@@ -81,7 +103,9 @@ fn scheduler() -> *mut Scheduler {
 }
 
 /// Advances the scheduler by one tick. Called from the timer interrupt.
-pub fn on_tick() {
+///
+/// Returns the selected task so the interrupt path can preempt to it.
+pub fn on_tick() -> Option<TaskId> {
     TICK_COUNT.fetch_add(1, Ordering::SeqCst);
 
     // Safety: the kernel is single-core, timer entry clears IF and the boot
@@ -97,6 +121,8 @@ pub fn on_tick() {
             ORDER[index].store(u64::from(id), Ordering::SeqCst);
         }
     }
+
+    selected
 }
 
 /// Clears the per-window counters.
@@ -187,7 +213,7 @@ fn run_policy_test() -> bool {
     reset_counters();
 
     for _ in 0..POLICY_TICKS {
-        on_tick();
+        let _ = on_tick();
     }
 
     let expected = [TASK_B, TASK_C, TASK_A, TASK_B, TASK_C];
@@ -229,8 +255,8 @@ fn run_policy_test() -> bool {
         return false;
     }
 
-    on_tick();
-    on_tick();
+    let _ = on_tick();
+    let _ = on_tick();
 
     let finished_ok =
         order_matches(&[TASK_B, TASK_C]) && unsafe { (*scheduler()).current() } == Some(TASK_C);
@@ -527,6 +553,316 @@ fn run_switch_test() -> bool {
     true
 }
 
+/// Returns true when the first entries of the selection log match the order.
+fn order_prefix_matches(expected: &[TaskId]) -> bool {
+    expected
+        .iter()
+        .enumerate()
+        .all(|(index, id)| ORDER[index].load(Ordering::SeqCst) == u64::from(*id))
+}
+
+/// Sets the current preemption task from one context pointer.
+fn set_preempt_current(context: *mut Context) {
+    let id = if context == core::ptr::addr_of_mut!(CONTEXT_A) {
+        TASK_A
+    } else {
+        TASK_B
+    };
+
+    PREEMPT_CONTEXT.store(context as usize as u64, Ordering::SeqCst);
+    PREEMPT_TASK.store(u64::from(id), Ordering::SeqCst);
+}
+
+/// Aborts the preemption test before interrupts start.
+fn preempt_abort(from: *mut Context, reason: &'static str) -> ! {
+    unsafe {
+        crate::serial::write_string("[SCHED] Preemption FAILED: ");
+        crate::serial::write_line(reason);
+
+        PREEMPT_FAILED.store(1, Ordering::SeqCst);
+
+        context::switch(from, core::ptr::addr_of!(BOOT_CONTEXT));
+    }
+
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+/// Switches to another task from the timer interrupt.
+///
+/// The handler already sent end-of-interrupt. The interrupted task resumes when
+/// another timer tick selects it again.
+pub fn preempt(selected: Option<TaskId>) {
+    let from = PREEMPT_CONTEXT.load(Ordering::SeqCst) as usize as *mut Context;
+
+    if from.is_null() {
+        return;
+    }
+
+    if PREEMPT_SWITCHES.load(Ordering::SeqCst) >= PREEMPT_LIMIT {
+        // Safety: the test is complete. Finish both tasks and resume boot.
+        unsafe {
+            let _ = (*scheduler()).finish(TASK_A);
+            let _ = (*scheduler()).finish(TASK_B);
+
+            crate::serial::write_line("[SCHED] Preemption limit reached; returning to boot.");
+
+            context::switch(from, core::ptr::addr_of!(BOOT_CONTEXT));
+        }
+
+        return;
+    }
+
+    let current = PREEMPT_TASK.load(Ordering::SeqCst) as TaskId;
+    let next = match selected {
+        Some(id) => id,
+        None => {
+            PREEMPT_FAILED.store(1, Ordering::SeqCst);
+
+            // Safety: the test cannot continue. Return to boot.
+            unsafe {
+                context::switch(from, core::ptr::addr_of!(BOOT_CONTEXT));
+            }
+
+            return;
+        }
+    };
+
+    if next == current {
+        return;
+    }
+
+    let to = match next {
+        TASK_A => core::ptr::addr_of!(CONTEXT_A),
+        TASK_B => core::ptr::addr_of!(CONTEXT_B),
+        _ => {
+            PREEMPT_FAILED.store(1, Ordering::SeqCst);
+
+            // Safety: the test cannot continue. Return to boot.
+            unsafe {
+                context::switch(from, core::ptr::addr_of!(BOOT_CONTEXT));
+            }
+
+            return;
+        }
+    };
+
+    PREEMPT_SWITCHES.fetch_add(1, Ordering::SeqCst);
+
+    // Safety: both contexts are live and the interrupt gate cleared IF.
+    unsafe {
+        context::switch(from, to);
+    }
+
+    // This task is current again after the interrupting task gave control back.
+    set_preempt_current(from);
+}
+
+/// Task A entry for the preemption test.
+extern "C" fn preempt_a_entry() -> ! {
+    let a_context = core::ptr::addr_of_mut!(CONTEXT_A);
+    let b_context = core::ptr::addr_of!(CONTEXT_B);
+
+    // Safety: interrupts are off and the scheduler holds A as running.
+    if unsafe { (*scheduler()).tick() } != Some(TASK_B) {
+        preempt_abort(a_context, "task A did not select B");
+    }
+
+    // Safety: both contexts are prepared. This switch makes B resumable.
+    unsafe {
+        context::switch(a_context, b_context);
+    }
+
+    preempt_loop(TASK_A, a_context)
+}
+
+/// Task B entry for the preemption test.
+extern "C" fn preempt_b_entry() -> ! {
+    let b_context = core::ptr::addr_of_mut!(CONTEXT_B);
+    let a_context = core::ptr::addr_of!(CONTEXT_A);
+
+    // Safety: interrupts are off and the scheduler holds B as running.
+    if unsafe { (*scheduler()).tick() } != Some(TASK_A) {
+        preempt_abort(b_context, "task B did not select A");
+    }
+
+    // Safety: both contexts are prepared. This switch makes A resumable.
+    unsafe {
+        context::switch(b_context, a_context);
+    }
+
+    preempt_loop(TASK_B, b_context)
+}
+
+/// Runs the preemptible loop for one task until the test returns to boot.
+fn preempt_loop(id: TaskId, context: *mut Context) -> ! {
+    set_preempt_current(context);
+
+    let tsc_hz = super::arch::x86_64::interrupts::tsc_frequency_hz();
+    let start = super::arch::x86_64::interrupts::read_tsc();
+    let budget = if tsc_hz == 0 { 3_000_000_000 } else { tsc_hz };
+
+    // Safety: the task context is live and the timer gate is installed.
+    unsafe {
+        asm!("sti", options(nomem, nostack));
+    }
+
+    loop {
+        match id {
+            TASK_A => {
+                PREEMPT_LOOPS_A.fetch_add(1, Ordering::SeqCst);
+            }
+            _ => {
+                PREEMPT_LOOPS_B.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        if PREEMPT_FAILED.load(Ordering::SeqCst) != 0 {
+            break;
+        }
+
+        if super::arch::x86_64::interrupts::read_tsc().wrapping_sub(start) > budget {
+            PREEMPT_FAILED.store(1, Ordering::SeqCst);
+            break;
+        }
+    }
+
+    // Safety: the loop is over. Disable interrupts before the last switch.
+    unsafe {
+        asm!("cli", options(nomem, nostack));
+
+        context::switch(context, core::ptr::addr_of!(BOOT_CONTEXT));
+    }
+
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+/// Runs the interrupt-driven preemption test.
+fn run_preempt_test() -> bool {
+    reset_counters();
+
+    PREEMPT_SWITCHES.store(0, Ordering::SeqCst);
+    PREEMPT_FAILED.store(0, Ordering::SeqCst);
+    PREEMPT_CONTEXT.store(0, Ordering::SeqCst);
+    PREEMPT_TASK.store(0, Ordering::SeqCst);
+    PREEMPT_LOOPS_A.store(0, Ordering::SeqCst);
+    PREEMPT_LOOPS_B.store(0, Ordering::SeqCst);
+
+    if let Err(reason) = setup_tasks() {
+        unsafe {
+            crate::serial::write_string("[SCHED] Preemption task setup failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    // The preemption test uses two tasks.
+    // Safety: the boot path has exclusive access while interrupts are off.
+    unsafe {
+        let _ = (*scheduler()).finish(TASK_C);
+    }
+
+    let a_top = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_A.0).cast::<u8>()) };
+    let b_top = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_B.0).cast::<u8>()) };
+
+    let a_context = core::ptr::addr_of_mut!(CONTEXT_A);
+    let b_context = core::ptr::addr_of_mut!(CONTEXT_B);
+
+    if let Err(reason) = context::prepare(a_context, a_top, preempt_a_entry) {
+        unsafe {
+            crate::serial::write_string("[SCHED] Task A preempt context failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    if let Err(reason) = context::prepare(b_context, b_top, preempt_b_entry) {
+        unsafe {
+            crate::serial::write_string("[SCHED] Task B preempt context failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    if let Err(reason) = super::arch::x86_64::interrupts::start_scheduler_tick() {
+        unsafe {
+            crate::serial::write_string("[SCHED] Preemption tick start failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_line("[SCHED] Interrupt-driven preemption test started.");
+
+        // Safety: interrupts are off and both task contexts are ready.
+        context::switch(
+            core::ptr::addr_of_mut!(BOOT_CONTEXT),
+            core::ptr::addr_of!(CONTEXT_A),
+        );
+    }
+
+    // The boot context resumes here after the last timer tick.
+    // Safety: leave the test with interrupts disabled.
+    unsafe {
+        asm!("cli", options(nomem, nostack));
+    }
+
+    super::arch::x86_64::interrupts::stop_scheduler_tick();
+
+    // Preemption ends with the test. The later tick window must not switch
+    // tasks from a stale context pointer.
+    PREEMPT_CONTEXT.store(0, Ordering::SeqCst);
+    PREEMPT_TASK.store(0, Ordering::SeqCst);
+
+    let switches = PREEMPT_SWITCHES.load(Ordering::SeqCst);
+    let failed = PREEMPT_FAILED.load(Ordering::SeqCst) != 0;
+    let loops_a = PREEMPT_LOOPS_A.load(Ordering::SeqCst);
+    let loops_b = PREEMPT_LOOPS_B.load(Ordering::SeqCst);
+
+    let expected = [
+        TASK_B, TASK_A, TASK_B, TASK_A, TASK_B, TASK_A, TASK_B, TASK_A,
+    ];
+    let order_ok = order_prefix_matches(&expected);
+
+    unsafe {
+        crate::serial::write_string("[SCHED] Preemption order:");
+        report_order();
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[SCHED] Preemptions: ");
+        crate::write_number(switches);
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[SCHED] Task loops: A ");
+        crate::write_number(loops_a);
+        crate::serial::write_string(", B ");
+        crate::write_number(loops_b);
+        crate::serial::write_line("");
+    }
+
+    if failed || switches != PREEMPT_LIMIT || !order_ok || loops_a == 0 || loops_b == 0 {
+        unsafe {
+            crate::serial::write_line("[SCHED] Interrupt-driven preemption test FAILED.");
+        }
+
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_line("[SCHED] Interrupt-driven preemption test passed.");
+    }
+
+    true
+}
+
 /// Initializes the scheduler and runs the boot self-test.
 ///
 /// Returns false when a policy check or the timed tick window fails. The caller
@@ -557,6 +893,10 @@ pub fn run() -> bool {
     }
 
     if !run_switch_test() {
+        return false;
+    }
+
+    if !run_preempt_test() {
         return false;
     }
 

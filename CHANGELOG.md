@@ -5,6 +5,36 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K4.8 interrupt-driven preemption
+
+### Added in K4.8
+
+- The timer handler now sends end-of-interrupt and then calls
+  `sched::preempt(selected)`. The switch runs inside the handler, on the
+  interrupted task's stack.
+- A resumed task unwinds its saved handler frame and `iretq`, so it continues
+  at the interrupted instruction.
+- Dispatch skips its own end-of-interrupt for the timer vector.
+- The resume path updates the current context pointer for the next tick.
+- Two preemptible task loops, an eight-switch limit and a one-second progress
+  guard.
+- The boot test requires the order `B A B A B A B A`, eight switches and
+  progress from both tasks.
+- `documentation/scheduling/PREEMPTION.md` records the design and evidence.
+
+### Validation results
+
+- QEMU: eight timer-driven switches; both loops advanced; preemption test
+  passed; five timer ticks at 99 Hz after preemption was turned off.
+- `cargo test --workspace`: 456 passed, 0 failed.
+- Normal, exception and page-fault builds and boots pass.
+
+### Known limitations
+
+- Two tasks only, one processor, no priority and no idle task.
+- No syscall entry, user mode, floating-point state save or physical-hardware
+  test.
+
 ## Unreleased - K4.7 kernel context switching
 
 ### Added in K4.7

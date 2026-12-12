@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-12
-**Repository baseline:** `main` at the K4.7 close-out milestone.
+**Repository baseline:** `main` at the K4.8 close-out milestone.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, and K4.7 kernel context switching are complete and QEMU-verified. Syscall entry and interrupt-driven preemption are next.
+**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, and K4.8 interrupt-driven preemption are complete and QEMU-verified. Syscall entry is next.
 
 Dependencies:
 
@@ -337,8 +337,9 @@ Sequence:
 3. Timer source selection and interrupt delivery. Complete in K4.4.
 4. IRQ registration and acknowledgement. Complete in K4.5.
 5. Single-core scheduler and kernel threads. Complete in K4.6.
-6. Context switching and syscall entry. Context switching is complete in
-   K4.7; syscall entry is next.
+6. Context switching, preemption and syscall entry. Context switching is
+   complete in K4.7 and interrupt-driven preemption in K4.8; syscall entry is
+   next.
 7. SMP only after per-CPU state and synchronization are designed.
 
 Keep IF disabled until all required interrupt gates and controller paths are installed and tested.
@@ -617,7 +618,46 @@ Exit criteria (all met):
 Limits: cooperative switch only, no preemption or idle loop, no user mode, one
 processor, no physical-hardware test.
 
-Milestone complete. Next: syscall entry and interrupt-driven preemption.
+Milestone complete. Next: syscall entry.
+
+### K4.8 interrupt-driven preemption (complete)
+
+K4.8 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- The timer handler now acknowledges the local APIC, then calls
+  `sched::preempt(selected)`. The switch runs inside the interrupt handler on
+  the interrupted task's stack.
+- A resumed task returns through its saved handler frame and `iretq`, so it
+  continues at the interrupted instruction.
+- Dispatch skips its own end-of-interrupt for the timer vector, because the
+  timer handler owns it.
+- The resume path updates the current context pointer so the next tick switches
+  from the right task.
+- Two tasks run counter loops with interrupts enabled. After eight switches the
+  next tick returns to the boot context.
+- A one-second guard stops a task that makes no progress.
+
+Validation:
+
+- QEMU: `[SCHED] Preemption order: B A B A B A B A`, eight preemptions, both
+  loop counters advanced, preemption test passed, then five timer ticks at
+  99 Hz.
+- `cargo test --workspace`: 456 passed, 0 failed.
+- Normal, exception and page-fault builds and boots pass.
+
+Exit criteria (all met):
+
+- Timer interrupts switch tasks without a task call.
+- Both tasks make progress between switches.
+- The task resumes at the interrupted instruction after `iretq`.
+- Preemption turns off after the test and the tick window still passes.
+
+Limits: two tasks only, one processor, no syscall entry or user mode, no
+floating-point state, no physical-hardware test.
+
+Milestone complete. Next: syscall entry.
 
 ## 5. ACPI and PCI device discovery
 

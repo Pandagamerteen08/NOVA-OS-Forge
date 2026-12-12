@@ -91,7 +91,7 @@ The boot harness requires the switch-order and pass markers.
 ## Limits
 
 - The switch is cooperative. A task switches only when it calls the switch.
-  Timer interrupts do not switch tasks.
+  K4.8 adds timer-driven preemption on this switch: [PREEMPTION](PREEMPTION.md).
 - Interrupts are disabled for the test. There is no interrupt-driven
   preemption and no idle loop.
 - Only the SysV callee-saved registers `rbp`, `rbx` and `r12` to `r15` are
@@ -109,3 +109,4 @@ The boot harness requires the switch-order and pass markers.
 - `scripts/core/test_boot.py` and `scripts/Test-NOVA.ps1`: required markers.
 
 K4.6 record: [SCHEDULER](SCHEDULER.md).
+K4.8 record: [PREEMPTION](PREEMPTION.md).
