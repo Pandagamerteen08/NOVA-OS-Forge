@@ -5,6 +5,30 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - linker visibility, host tooling and framebuffer validation
+
+### Changed
+
+- Corrected the linker-script language attribute to `Linker-Script`. The old
+  space-separated value was split by Git into `Linker` and `Script`, so GitHub
+  Linguist could not classify `kernel/linker.ld`.
+- Added `documentation/development/LINKER-SCRIPT.md` with the file location,
+  tracking state, build wiring, symbol contract and paging relationship.
+- The POSIX and PowerShell entry points now test each candidate Python before
+  use. A Windows Store `python3` alias can no longer hide a working `python`.
+- `nova env` now gives host-specific install guidance for missing `xorriso`
+  and QEMU.
+- `nova verify` rejects the broken linker-language attribute.
+- Fixed an undefined null dereference in `Display::from_limine`; the existing
+  null-response host test now exercises defined behaviour.
+
+### Validation
+
+- K4.4 CI run 48923116981 passed all 10 jobs.
+- Workspace tests: 417 passed, 0 failed; graphics has 106 host tests.
+- The linked kernel has page-aligned text, rodata, data and bss boundaries;
+  `__kernel_end` equals the page-aligned `__bss_end`.
+
 ## Unreleased - K4.4 local APIC timer and controlled I/O APIC routing
 
 ### Added in K4.4

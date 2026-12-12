@@ -35,7 +35,7 @@ The development host is not the target. Every host builds the kernel for
 
 Every host needs:
 
-- Python 3, standard library only. No package installation is needed.
+- Python 3.8 or newer, standard library only. No package installation is needed.
 - `rustup` with the stable toolchain. [`rust-toolchain.toml`](rust-toolchain.toml)
   adds `rustfmt`, `clippy` and the `x86_64-unknown-none` target on first use.
 - `xorriso`, to generate the ISO.

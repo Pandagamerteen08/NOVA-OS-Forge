@@ -98,7 +98,7 @@ checks that the next allocation reuses the first free run.
 
 ## Evidence
 
-QEMU boot on 2026-12-12:
+K3.4 close-out QEMU boot on 2026-12-12:
 
 ```text
 [MEMORY] Kernel layout validated: 6 regions.
@@ -112,11 +112,14 @@ QEMU boot on 2026-12-12:
 [MEMORY] Heap self-test passed: 1048576 bytes free.
 ```
 
-- The kernel image has 617 pages, all protected individually.
-- The CR3 switch owned 14 page-table frames: 11 for the clone and 3 for the
-  heap mapping.
+- The K3.4 image had 617 pages, all protected individually.
+- The K3.4 CR3 switch owned 14 page-table frames: 11 for the clone and 3 for
+  the heap mapping.
 - CR3 became `0x162000`; the kernel stayed alive, PCI found 5 devices, and the
   framebuffer rendered.
+- The K4.4 normal boot has 667 image leaves: 68 text, 13 rodata, 1 boot data
+  and 585 data. It owns 17 switch frames after the APIC window is added. These
+  are current values, not a replacement for the K3.4 record.
 - Workspace tests: 367 passed, 0 failed. The memory crate has 236 tests,
   including 156 paging tests, 11 layout tests and 9 heap tests.
 
@@ -139,4 +142,6 @@ QEMU boot on 2026-12-12:
 - `kernel/src/arch/x86_64/paging/layout.rs`: linker symbols, page protection,
   heap mapping and checks.
 - `kernel/src/heap.rs`: heap initialization and boot self-test.
-- `kernel/linker.ld`: section boundary symbols and page-aligned bss end.
+- `kernel/linker.ld`: section boundary symbols and page-aligned bss end. See
+  [LINKER-SCRIPT](../development/LINKER-SCRIPT.md) for its Git visibility and
+  build wiring.

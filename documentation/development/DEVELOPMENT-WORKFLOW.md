@@ -3,12 +3,12 @@
 ## Host environment
 
 NOVA OS development is supported on Windows, macOS, Linux and FreeBSD. The
-shared tooling is Python 3 with the standard library only. Every host builds
-the kernel for `x86_64-unknown-none`.
+shared tooling is Python 3.8 or newer with the standard library only. Every
+host builds the kernel for `x86_64-unknown-none`.
 
 Required on every host:
 
-- Python 3.
+- Python 3.8 or newer.
 - `rustup` with the stable toolchain. [`rust-toolchain.toml`](../../rust-toolchain.toml)
   adds `rustfmt`, `clippy` and the x86-64 bare-metal target.
 - `xorriso`.
@@ -65,6 +65,8 @@ flowchart TD
 
 The exact command set, commit rules and definition of done are in
 [`REPOSITORY-AND-ENGINEERING-STANDARDS.md`](REPOSITORY-AND-ENGINEERING-STANDARDS.md).
+The kernel linker script and its layout contract are in
+[`LINKER-SCRIPT.md`](LINKER-SCRIPT.md).
 
 ## Build scripts
 

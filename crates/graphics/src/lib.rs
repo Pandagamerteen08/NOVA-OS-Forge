@@ -808,6 +808,12 @@ impl Display {
     /// be readable, and the selected framebuffer must stay mapped and
     /// writable for the lifetime of the returned display.
     pub unsafe fn from_limine(response: *mut FramebufferResponse) -> Result<Self, GraphicsError> {
+        // `as_ref` requires a non-null pointer even when its result is only
+        // checked afterwards, so reject null before dereferencing it.
+        if response.is_null() {
+            return Err(GraphicsError::MissingResponse);
+        }
+
         let response = unsafe { response.as_ref() }.ok_or(GraphicsError::MissingResponse)?;
 
         if response.framebuffer_count == 0 || response.framebuffers.is_null() {

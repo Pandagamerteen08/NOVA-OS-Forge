@@ -55,6 +55,7 @@ keeps them. A removed document is not current guidance.
 | Document | What it answers |
 | --- | --- |
 | [development/DEVELOPMENT-WORKFLOW](development/DEVELOPMENT-WORKFLOW.md) | Day-to-day commands and review flow |
+| [development/LINKER-SCRIPT](development/LINKER-SCRIPT.md) | Linker script location, build wiring, visibility fix and layout contract |
 | [development/REPOSITORY-AND-ENGINEERING-STANDARDS](development/REPOSITORY-AND-ENGINEERING-STANDARDS.md) | Enforced repository and engineering rules |
 | [development/LANGUAGE-AND-TOOLCHAIN-PLAN](development/LANGUAGE-AND-TOOLCHAIN-PLAN.md) | Language roles, statuses and adoption gates |
 | [development/CROSS-PLATFORM-TOOLING](development/CROSS-PLATFORM-TOOLING.md) | The shared host tooling design |

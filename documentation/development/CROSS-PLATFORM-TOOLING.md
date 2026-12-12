@@ -1,7 +1,7 @@
 # NOVA OS Cross-Platform Development Tooling
 
 **Status:** Implemented in `scripts/core/` and `scripts/nova*`.
-**Last updated:** 2026-12-11
+**Last updated:** 2026-12-12
 
 ## 1. Why one implementation
 
@@ -43,8 +43,10 @@ and still work on Windows. The shared tooling does not replace them silently.
 - A Rust host tool would need a separate build before it could build the
   kernel, which adds a bootstrap step and another failure mode.
 
-The cost is that Python 3 is a new host prerequisite. `CONTRIBUTING.md` states
-it, and `nova env` reports a clear error when it is missing.
+The cost is that Python 3.8 or newer is a new host prerequisite.
+`CONTRIBUTING.md` states it, and `nova env` reports a clear error when it is
+missing. Both entry points test each candidate interpreter before use, so a
+Windows Store `python3` alias cannot mask a working `python` installation.
 
 ## 3. Entry points and commands
 
@@ -127,8 +129,8 @@ Host compilation is not a substitute for that check.
 ## 8. Known limits
 
 - The FreeBSD path is not confirmed on native hardware.
-- The Linux boot job runs on every push. The whole workflow passed on
-  `main` at `84197ed` (run 71, 2026-12-11).
+- The Linux boot job runs on every push. The K4.4 workflow passed all 10 jobs
+  on `main` at `b8514ca` (run 48923116981, 2026-12-12).
 - macOS is validated for host checks only. A macOS QEMU boot job was not
   added, because nested virtualisation on macOS runners is less reliable.
 - The PowerShell scripts and the shared tooling are two implementations on

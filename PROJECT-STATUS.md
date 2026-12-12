@@ -12,7 +12,9 @@ NOVA OS is an independent operating-system research and development project. It 
 | --- | --- | --- |
 | x86-64 UEFI boot | Verified baseline | Limine boot path and QEMU/OVMF workflow are present in the repository. |
 | Serial diagnostics | Verified baseline | Kernel initializes COM1 and emits boot diagnostics. |
-| Framebuffer boot display | Verified baseline | Kernel renders through the Limine-provided framebuffer and `nova-graphics`. |
+| Framebuffer boot display | Verified baseline | Kernel renders through the Limine-provided framebuffer and `nova-graphics`; 106 graphics host tests pass. |
+| Kernel linker script | Implemented, tracked and QEMU-verified | `kernel/linker.ld` is a tracked source file, wired through `.cargo/config.toml`; its symbols and page alignment match the validated paging layout. |
+| Host build tooling | Implemented; Windows, Linux and macOS host checks pass | One Python implementation with POSIX and PowerShell entry points. Linux and Windows also run QEMU boots; a full macOS build and boot was not executed. |
 | Memory discovery (K1) | Verified baseline | Limine memory-map and HHDM responses are validated and reported. This is discovery, not memory management. |
 | CPUID, GDT/TSS/IDT and exception foundation (K2) | Implemented, unit-tested (decoding), QEMU-verified | CPUID reports the vendor, family, model, stepping and 18 feature bits. The kernel loads its own GDT, TSS and IDT and reads the live GDTR, IDTR, CS, DS, ES, SS, TR and TSS descriptor back before boot continues. A controlled test build executes `UD2` and reports a real invalid-opcode exception (vector 6, error code 0, CS 0x8, RIP and RFLAGS). IST selection is proven with three test gates that report a stack pointer inside the correct stack. Real NMI, double-fault and machine-check delivery is not verified. |
 | Physical memory allocator (K1) | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests at the K1 review; QEMU allocation and release markers pass. |
@@ -300,8 +302,9 @@ New code:
   tests for allocation, alignment, exhaustion, reuse and invalid release.
 - `kernel/linker.ld` exports the image, text, rodata, data and bss boundaries
   and aligns the end of bss to a page.
-- `kernel/src/arch/x86_64/paging/layout.rs` validates the layout, protects all
-  617 image pages, maps the heap and checks the guards before CR3 is loaded.
+- `kernel/src/arch/x86_64/paging/layout.rs` validates the layout and protects
+  all image pages. The K3.4 close-out had 617; the current K4.4 image has 667
+  protected pages. The heap and its guards are checked before CR3 is loaded.
 - `kernel/src/heap.rs` initializes the heap and runs a write, read, release and
   reuse self-test after the switch.
 

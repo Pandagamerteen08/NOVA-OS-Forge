@@ -14,9 +14,18 @@ What exists today, and nothing more:
 - A validated 32-bit RGB framebuffer, with checked pixel offsets.
 - Software primitives, a 5x7 bitmap font and text measurement.
 - A boot screen drawn by the kernel through the `nova-graphics` crate.
-- Verified in QEMU after K1: the memory discovery lines appear on COM1 and the
-  1024x768 boot screen is unchanged. A broken test-harness lifetime bug was
-  found and fixed; it was not a rendering defect.
+- Framebuffer validation rejects null responses, missing framebuffer entries,
+  zero dimensions, non-32-bit or non-RGB formats, invalid channel masks,
+  misaligned addresses, undersized pitch and overflowing geometry.
+- Drawing clips every primitive to the visible width and height. It never
+  writes pitch padding or bytes outside `pitch * height`. Host tests append
+  guard words to catch out-of-region writes.
+- The kernel initializes the display after the CR3 switch and after the
+  controlled K4.4 interrupt test. The current boot test saw the 1024x768
+  framebuffer, completed rendering and reported `[GRAPHICS] NOVA screen
+  rendered.` in QEMU.
+- A host test covers a null Limine response. The old code called `as_ref` on
+  null before checking it; that undefined behaviour is fixed.
 
 What does not exist: surfaces, back buffers, alpha blending, damage tracking,
 multiple displays, rotation handling, a compositor, a window manager, any GPU

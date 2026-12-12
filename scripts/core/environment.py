@@ -22,6 +22,7 @@ SOURCES = [
     ".cargo/config.toml",
     "kernel/Cargo.toml",
     "kernel/linker.ld",
+    "documentation/development/LINKER-SCRIPT.md",
     "kernel/src/main.rs",
     "kernel/src/lib.rs",
     "crates/boot-protocol/Cargo.toml",
@@ -29,6 +30,24 @@ SOURCES = [
     "scripts/nova.ps1",
     "scripts/core/cli.py",
 ]
+
+
+def _install_hint(package):
+    """Return host-specific package guidance for one missing tool."""
+    if p.IS_WINDOWS:
+        if package == "xorriso":
+            return "On Windows, MSYS2 provides it with: pacman -S xorriso"
+        return "Install the QEMU project build and add qemu-system-x86_64 to PATH."
+
+    if p.IS_MACOS:
+        return "On macOS: brew install " + package
+
+    if p.IS_FREEBSD:
+        return "On FreeBSD: pkg install " + package
+
+    return "On Debian or Ubuntu: sudo apt install " + (
+        "xorriso" if package == "xorriso" else "qemu-system-x86"
+    )
 
 
 def _lines(completed):
@@ -108,15 +127,18 @@ def main(argv=None):
         p.ok("xorriso: " + str(xorriso))
     else:
         problems.append(
-            "xorriso was not found. Install it or add it to PATH. On Windows, "
-            "MSYS2 provides it with: pacman -S xorriso"
+            "xorriso was not found. Install it or add it to PATH. "
+            + _install_hint("xorriso")
         )
 
     qemu = p.find_qemu()
     if qemu:
         p.ok("qemu-system-x86_64: " + str(qemu))
     else:
-        problems.append("qemu-system-x86_64 was not found. Install QEMU.")
+        problems.append(
+            "qemu-system-x86_64 was not found. Install QEMU. "
+            + _install_hint("qemu")
+        )
 
     p.section("Boot payloads and firmware")
     for relative in PAYLOADS:

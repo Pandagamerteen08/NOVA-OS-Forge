@@ -65,6 +65,7 @@ SKIPPED_DIRECTORIES = {".git", "target", ".freebuff", "build", "__pycache__"}
 # fixed by GitHub, so it is the single allowed exception to the lowercase rule.
 ALLOWED_UPPERCASE_DIRECTORIES = {".github/ISSUE_TEMPLATE"}
 PAYLOAD_IGNORE_RULE = re.compile(r"^!?\*\.(efi|fd|bin)$")
+LINKER_ATTRIBUTE = "*.ld text eol=lf linguist-language=Linker-Script linguist-detectable=true"
 SCRIPT_REFERENCE = re.compile(r"scripts[\\/]([A-Za-z0-9_\-]+\.ps1)")
 WORKSPACE_PREFIX = "${workspaceFolder}"
 
@@ -179,6 +180,17 @@ def main(argv=None):
     for line in ignore_text.splitlines():
         if PAYLOAD_IGNORE_RULE.match(line.strip()):
             denied.append(line.strip())
+
+    attributes = (p.ROOT / ".gitattributes").read_text(encoding="utf-8")
+    if LINKER_ATTRIBUTE not in attributes:
+        p.failed("The linker-script language attribute is missing or unquoted.")
+        p.failed(
+            "Use: " + LINKER_ATTRIBUTE
+            + " (Linguist uses hyphens instead of spaces in language names)."
+        )
+        problems.append("linker script visibility")
+    else:
+        p.ok("Linker script is explicitly classified and visible to Git.")
 
     if denied:
         p.failed("The .gitignore file hides boot payloads that the build needs:")
