@@ -1,101 +1,162 @@
-# Syscall entry (K4.9)
+# Syscall entry and ABI (K4.9 to K4.13)
 
-**Status:** Complete and QEMU-verified on 2026-12-12.
+**Status:** K4.9 entry, K4.10 ring-3 caller and K4.13 ABI and pointer checks are
+complete and QEMU-verified on 2026-12-12.
 
-K4.9 adds a software syscall gate, a small call table and a boot test that runs
-calls from boot code and from the preemptive task loops.
+## ABI
 
-## Scope
+| Item | Definition |
+| --- | --- |
+| Instruction | `int 0x80` through a DPL 3 interrupt gate |
+| Number | `rax` |
+| Arguments | `rdi`, `rsi`, `rdx`, in that order |
+| Result | `rax` |
+| Error values | `0xffff_ffff_ffff_ffff` and the next four values |
+| ABI version | `0x040d`, returned by `SYS_VERSION` |
+| Preserved registers | Callee-saved `rbp`, `rbx`, `r12` to `r15` |
+| Clobbered registers | `rcx`, `r11` from the interrupt path; `rdi`, `rsi`, `rdx` hold arguments |
+| Stack | The TSS ring-0 stack; the kernel abandons it on exit or fault |
+| Interrupts | Clear during the handler; restored by `iretq` |
 
-- A ring-0 `int 0x80` gate with a dedicated assembly stub.
-- Number in `rax`, arguments in `rdi`, `rsi` and `rdx`, result in `rax`.
-- Three calls: ping, add and version. An unknown number returns an error value.
-- A host-tested dispatch table in `nova-syscall`.
-- Boot checks for direct calls and calls from preemptible tasks.
-- User mode, a per-process table and pointer validation are later work.
+The gate is an interrupt gate, so a timer interrupt cannot preempt a syscall
+between entry and return. A user program cannot return through the exit path:
+`SYS_EXIT` and a user fault resume a saved kernel context instead.
 
-## Entry path
+Errors are high `u64` values, not negative `errno` integers:
 
-1. The caller loads the number and arguments, then executes `int 0x80`.
-2. The CPU loads the gate target from the IDT and clears `IF`.
-3. `nova_syscall_stub` saves `rbp`, `rbx` and `r12` to `r15`.
-4. The stub moves `rax` to `rdi`, `rdi` to `rsi`, `rsi` to `rdx` and `rdx` to
-   `rcx`, so the Rust handler receives the SysV order.
-5. The stub aligns the stack, calls `nova_syscall_handler` and restores the
-   saved registers.
-6. The result returns in `rax`. `iretq` restores `RIP`, `CS` and `RFLAGS`.
+| Value | Name | Meaning |
+| --- | --- | --- |
+| `u64::MAX` | `ERROR_INVALID` | Unknown syscall number |
+| `u64::MAX - 1` | `ERROR_FAULT` | Invalid or unmapped user pointer or range |
+| `u64::MAX - 2` | `ERROR_ARGUMENT` | Invalid argument value or length |
+| `u64::MAX - 3` | `ERROR_STATE` | No active process for a process call |
+| `u64::MAX - 4` | `ERROR_PERMISSION` | Reserved for an access failure |
 
-The gate is an interrupt gate. A timer interrupt cannot preempt a syscall
-between entry and `iretq`. Interrupts run again after the return. K4.10 makes
-the gate DPL 3, so ring-3 code can call it:
-[USER-MODE](../usermode/USER-MODE.md).
+`nova-syscall` provides `is_error`. Normal results are small values, so the
+current error set cannot collide with them. A future ABI change must bump
+`SYS_VERSION`; callers must not infer capabilities from the version alone.
 
 ## Call table
 
-| Number | Name | Result |
-| --- | --- | --- |
-| 0 | `SYS_PING` | `0x41564f4e` (`NOVA` in little-endian bytes) |
-| 1 | `SYS_ADD` | First argument plus second, wrapping |
-| 2 | `SYS_VERSION` | `0x0409`, version 4.9 |
-| 3 | `SYS_EXIT` | Kernel intercepts; never returns to the caller |
-| other | None | `u64::MAX` and one error count |
+| Number | Name | Arguments | Success result |
+| --- | --- | --- | --- |
+| 0 | `SYS_PING` | None | `0x41564f4e` (`NOVA`) |
+| 1 | `SYS_ADD` | `a`, `b` | `a + b`, wrapping |
+| 2 | `SYS_VERSION` | None | `0x040d` |
+| 3 | `SYS_EXIT` | Status | Does not return |
+| 4 | `SYS_GETPID` | None | Calling PID |
+| 5 | `SYS_WRITE` | User pointer, length | Number of bytes written |
+| other | None | None | `ERROR_INVALID` |
 
-The kernel counts every call, every unknown call and the last result.
+`SYS_WRITE` writes raw bytes to COM1, not to a terminal device. No terminal
+subsystem exists. Length must be 1 to 256 bytes. The user range must be
+readable in the calling process.
 
-## Boot test
+There is no yield call. The scheduler handoff runs from the timer interrupt,
+not from a user request.
 
-Direct calls run with interrupts disabled:
+## Entry path
+
+1. Ring-3 code loads the number and arguments, then executes `int 0x80`.
+2. The CPU reads the gate from the IDT, switches to the ring-0 stack and clears
+   `IF`.
+3. `nova_syscall_stub` saves `rbp`, `rbx` and `r12` to `r15`.
+4. The stub moves `(rax, rdi, rsi, rdx)` to the SysV arguments
+   `(rdi, rsi, rdx, rcx)`.
+5. The stub aligns the stack, calls `nova_syscall_handler` and restores the
+   saved registers.
+6. The handler returns a value in `rax`; `iretq` restores `RIP`, `CS` and
+   `RFLAGS`.
+
+`SYS_EXIT` and a contained user fault do not use step 6. They restore the saved
+kernel CR3, flush cached translations, and switch to the boot context that
+started the process.
+
+## User-pointer rule
+
+A syscall never dereferences a user pointer. `SYS_WRITE`:
+
+1. Rejects a length of zero or more than 256 bytes with `ERROR_ARGUMENT`.
+2. Requires an active loaded process and its address space.
+3. Checks canonicality and the 64 MiB user window.
+4. Walks every page in the range.
+5. Requires `PRESENT` and `USER` on every leaf.
+6. Copies each page through its physical frame and the HHDM.
+7. Returns `ERROR_FAULT` on any missing page or permission.
+
+Validation is not a check of the first byte. A buffer that starts near the end
+of one page and continues into an unmapped page is rejected. The kernel pointer
+`0xffff_ffff_8000_0000` and the noncanonical pointer `0x0001_0000_0000_0000`
+are rejected before any read.
+
+The check and copy happen with interrupts disabled. The process cannot unmap
+the buffer from another processor because SMP is not supported. A future
+blocking syscall must revalidate after it resumes.
+
+No syscall writes to user memory yet. `validate_user_range` has a write mode
+for a future copy-out call, but it is not exposed through the ABI.
+
+## Boot checks
+
+Direct kernel-mode calls:
 
 ```text
 [SYSCALL] Unknown syscall number: 99
 [SYSCALL] Syscall entry test started.
 [SYSCALL] Ping: 0x41564f4e
 [SYSCALL] Add: 42
-[SYSCALL] Version: 0x409
+[SYSCALL] Version: 0x40d
 [SYSCALL] Errors: 1
 [SYSCALL] Syscall entry test passed.
 ```
 
-The test requires the exact results, four calls, one error and the error value
-as the last result.
+Ring-3 checks from loaded ELF programs:
 
-The preemption task loops call `SYS_ADD` every 256 iterations. The kernel
-checks each result against the task identifier. Timer preemption can arrive
-between calls, so the test proves the syscall path under the preemptive
-scheduler:
+- `SYS_GETPID` returns 1 for process A and 2 for process B.
+- `SYS_WRITE` rejects a kernel pointer, a noncanonical pointer, a zero length
+  and a buffer that crosses into an unmapped page.
+- `SYS_WRITE` writes a read-only code-page buffer (`NOVA-ELF-A`).
+- An unknown number returns `ERROR_INVALID`.
+- `SYS_EXIT(7)` ends process A normally.
+- `SYS_ADD` still works from the preemptive kernel loops.
+
+QEMU output includes:
 
 ```text
-[SYSCALL] Syscalls under preemption: 1952
-[SCHED] Interrupt-driven preemption test passed.
+NOVA-ELF-A
+[SYSCALL] Syscalls under preemption: 2173
 ```
 
 ## Tests
 
-- `nova-syscall` has 8 host tests for the call results, the wrap rule, the
-  error value, the unused argument and distinct call numbers.
-- The boot test covers gate installation, argument moves, return value,
-  unknown-call counting and calls under preemption.
-- Workspace tests: 464 passed, 0 failed.
-- Normal, exception and page-fault ISO builds and boots pass.
-- QEMU: 4 direct calls, 1 rejected number and 1952 calls under preemption.
+- `nova-syscall` has 9 host tests for results, wrapping, the ABI version, error
+  values, unknown numbers and distinct call numbers.
+- The kernel checks direct calls and calls during timer preemption.
+- Ring-3 programs cover valid and rejected pointers.
+- The boot harness requires the syscall marker and the loader/isolation marker.
+- Full workspace: 522 tests passed.
 
 ## Limits
 
-- K4.9 ran every call at ring 0. K4.10 adds one ring-3 caller and the exit
-  path; general user processes are later work.
-- Arguments are plain integers. There is no pointer validation or copy-in and
-  copy-out.
-- Three calls only. No file, memory, process or time service.
-- No syscall restart, signal or errno table.
+- Six calls. No memory, file, device, time or process-creation service.
+- `SYS_WRITE` has no terminal object, escapes, formatting or buffering.
+- No copy-out syscall, so the write-permission path is tested only by address
+  space unit checks, not from ring 3.
+- No signal, restart, errno table or asynchronous cancellation.
+- No capability or user-identity model; every process has the same syscall
+  rights.
+- Error values are not POSIX `errno` values.
 - One processor. Physical hardware was not tested.
 
 ## Code
 
-- `crates/syscall/src/lib.rs`: call numbers, results and the dispatch table.
-- `kernel/src/arch/x86_64/syscall.rs`: gate, stub, handler and caller helper.
-- `kernel/src/main.rs`: gate installation before the scheduler test.
-- `kernel/src/sched.rs`: direct syscall test and calls in the preemption loops.
+- `crates/syscall/src/lib.rs`: numbers, results, errors and the pure table.
+- `kernel/src/arch/x86_64/syscall.rs`: gate, stub, dispatch, PID and copy-in.
+- `kernel/src/arch/x86_64/process.rs`: range walk and `copy_from_user`.
+- `kernel/src/arch/x86_64/idt.rs`: controlled user-fault path.
+- `kernel/src/sched.rs`: exit path, loaded-process tests and checks.
 - `scripts/core/test_boot.py` and `scripts/Test-NOVA.ps1`: required markers.
 
 K4.8 record: [PREEMPTION](../scheduling/PREEMPTION.md).
 K4.10 record: [USER-MODE](../usermode/USER-MODE.md).
+K4.12 record: [PROCESS-MODEL](../processes/PROCESS-MODEL.md).

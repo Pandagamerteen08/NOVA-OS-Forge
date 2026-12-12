@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` at the K4.11 close-out milestone.
+**Repository baseline:** `main` plus the uncommitted K4.12 to K4.15 close-out work. K4 is complete.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -35,23 +35,77 @@ NOVA OS is an independent operating-system research and development project. It 
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
 | Storage/filesystems | Scaffold / planned | No working native storage stack or filesystem. |
 | Context switching (K4.7) | Complete and QEMU-verified | A cooperative switch saves the callee-saved registers and changes the stack. Two tasks entered in the order `A B A B` with four switches and returned to boot. Preemption is not included. |
-| User process model (K4.11) | Complete and QEMU-verified | Private page-table root with shared kernel mappings; user code and stack frames; scheduler task D of kind User; exit code 7; kernel root restored. No loader or teardown. |
+| User process model (K4.11) | Complete and QEMU-verified | Private page-table root with shared kernel mappings; user code and stack frames; scheduler task D of kind User; exit code 7; kernel root restored. K4.12 to K4.15 replaced the one-off process with the general path below. |
+| ELF64 user-program loader (K4.12) | Complete and QEMU-verified | `nova-elf` validates static x86-64 `ET_EXEC` images with checked arithmetic and a 64 MiB user window. Loader maps per-segment permissions, zero-fills memory, creates a 16 KiB NX stack and validates the entry. 32 host tests. Four images load and run in QEMU. |
+| Syscall ABI and user-pointer checks (K4.13) | Complete and QEMU-verified | Six calls (ping, add, version, exit, get-PID, serial write), ABI `0x040d`, five error classes. Every buffer page is permission-checked before a copy. Ring 3 rejects kernel, noncanonical, unmapped and overlong buffers. 9 crate tests. |
+| Process lifecycle and reclamation (K4.14) | Complete and QEMU-verified | `nova-process` enforces six states, monotonic PIDs and legal transitions (20 tests). AddressSpace map/protect/unmap/destroy releases owned data and table frames, never shared kernel frames. Four processes plus three repeated cycles return the allocator from 279 to 279 frames. |
+| Isolation, W^X and user faults (K4.15) | Complete and QEMU-verified | Cross-process reads and writes, kernel reads, code writes, `UD2` and stack execution all terminate only the offending process with recorded vector, error and address. Code is read-only/executable; stacks are NX. Ring-0 faults stay fatal. |
 | User mode (K4.10) | Complete and QEMU-verified | One ring-3 program on two user pages. It checked two syscall results and exited with code 7. No per-process address space or loader. |
 | Syscall entry (K4.9) | Complete and QEMU-verified | `int 0x80` gate with 3 calls. Ping, add and version returned the expected values; an unknown number was rejected; 1952 calls ran under preemption. Ring 0 only. |
 | Preemptive scheduling (K4.8) | Complete and QEMU-verified | Timer interrupts switch two tasks. Eight switches in the order B A B A B A B A; both loops advanced; preemption is disabled after the test. |
-| Scheduler, processes and user mode | Scheduler policy, switching and preemption | Round-robin policy, kernel task records, a cooperative switch and timer-driven preemption exist. No syscall entry, user mode or process model exists. |
+| Scheduler, processes and user mode | Implemented and QEMU-verified | Round-robin policy, kernel task records, cooperative switching, timer preemption, ring 3, ELF64 loading, validated syscalls, process lifecycle, reclamation and isolation exist. User processes run sequentially on one processor; this is not concurrent multitasking. |
 | Desktop environment | Planned | No compositor, window manager or desktop shell. |
 | Physical hardware compatibility | Not verified | QEMU validation does not establish laptop hardware support. |
 
 ## Workspace maturity
 
-The repository contains a Rust workspace with 19 members. The kernel, boot-protocol, graphics and memory crates contain working code. The other subsystem crates are compile-only scaffolds unless their individual implementation and tests establish otherwise.
+The repository contains a Rust workspace with 23 members. The kernel, boot-protocol, graphics, memory, scheduler, syscall, ELF and process crates contain working, tested code. The other subsystem crates are compile-only scaffolds unless their individual implementation and tests establish otherwise.
 
 A workspace member or directory is not evidence that a subsystem is implemented.
 
-## Current verified baseline
+## K4 close-out
 
-The physical-memory milestone review recorded:
+K4.12, K4.13, K4.14 and K4.15 are complete and QEMU-verified on 2026-12-12.
+K4 is formally complete. The detailed record is
+[documentation/reports/K4-COMPLETION-REPORT.md](documentation/reports/K4-COMPLETION-REPORT.md).
+
+Current validation:
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 522 passed, 0 failed |
+| Host Clippy, all targets except the kernel, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova check` | Pass |
+| `nova verify` | Pass |
+| Normal QEMU boot | Pass |
+| Exception QEMU boot | Pass |
+| Page-fault QEMU boot | Pass |
+| ISO build and validation | Pass |
+
+QEMU evidence:
+
+- Four ELF images load at `0x6000000000`, `0x6001000000`, `0x6002000000`
+  and `0x6003000000`, with separate roots and stacks.
+- Process A exits with status 7. Process B faults on A's base with error `0x4`.
+  Two further processes fault when writing A's and B's bases with error `0x6`.
+  Process C faults on the kernel image with error `0x5`. Process D faults on a
+  write to its code with error `0x7`.
+- `UD2` and execution from the NX stack are contained.
+- The allocator is at 279 frames before and after all process tests. Each
+  process releases 10 frames; three repeated lifecycles also return to 279.
+- The malformed and oversized ELF images leave no frames behind.
+- Switch, preemption and tick tests still pass after the process tests.
+
+K4 close-out sizes:
+
+| Artifact | Size |
+| --- | --- |
+| `nova-kernel` | 3,165,200 bytes |
+| ISO staging root | 6,716,846 bytes |
+| Candidate ISO | 7,102,464 bytes |
+| K4.11 baseline kernel | 2,863,632 bytes |
+| K4.11 baseline ISO | 6,801,408 bytes |
+
+Limits: one processor, sequential user execution, kernel mapped in every user
+space (no KPTI), no filesystem, no dynamic linking, no process-creation
+syscall, no signals, no demand paging, no out-of-memory injection, no
+SMP and no physical-hardware verification.
+
+## Earlier verified baseline
+
+The K1 physical-memory milestone review recorded:
 
 - Rust formatting and the freestanding kernel check passed.
 - 159 unit tests passed: 106 graphics and 53 memory.

@@ -1,0 +1,260 @@
+//! Process records, executable loading and address-space ownership.
+//!
+//! `nova-process` owns the lifecycle table. `arch::x86_64::process` owns the
+//! page tables and user-memory checks. This module joins them: it creates a
+//! process, loads an in-memory ELF64 image, keeps the address space beside the
+//! record, and releases every owned frame after the CPU has left the space.
+//!
+//! The boot tests run processes one at a time. They create more than one live
+//! address space, but the scheduler executes them sequentially. NOVA does not
+//! claim concurrent multitasking.
+
+use core::sync::atomic::{AtomicU64, Ordering};
+
+use nova_process::ProcessTable;
+pub use nova_process::{MAX_PROCESSES, ProcessError, ProcessHandle, ProcessState};
+
+use crate::arch::x86_64::loader::{self, LoadError, LoadedProgram};
+use crate::arch::x86_64::process::{self, AddressSpace, SpaceError};
+
+/// Process table for the boot tests.
+static mut PROCESS_TABLE: ProcessTable = ProcessTable::new();
+
+/// Address spaces, indexed by table slot.
+static mut SPACES: [AddressSpace; MAX_PROCESSES] = [const { AddressSpace::EMPTY }; MAX_PROCESSES];
+
+/// Process that is currently in ring 3, or zero.
+static ACTIVE_PID: AtomicU64 = AtomicU64::new(0);
+
+/// Last fault vector recorded for a user process.
+static LAST_FAULT_VECTOR: AtomicU64 = AtomicU64::new(0);
+
+/// Last fault error code recorded for a user process.
+static LAST_FAULT_ERROR: AtomicU64 = AtomicU64::new(0);
+
+/// Last fault address recorded for a user process.
+static LAST_FAULT_ADDRESS: AtomicU64 = AtomicU64::new(0);
+
+/// A process could not be created or loaded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CreateError {
+    /// The lifecycle table rejected the process.
+    Table(ProcessError),
+    /// The address space could not be created.
+    Space(SpaceError),
+    /// The executable could not be loaded.
+    Load(LoadError),
+    /// The space did not keep its shared kernel mappings.
+    Verify(SpaceError),
+}
+
+impl CreateError {
+    /// Returns a short diagnostic for serial output.
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::Table(error) => error.description(),
+            Self::Space(error) => error.description(),
+            Self::Load(error) => error.description(),
+            Self::Verify(error) => error.description(),
+        }
+    }
+}
+
+/// Returns the process table.
+fn table() -> *mut ProcessTable {
+    core::ptr::addr_of_mut!(PROCESS_TABLE)
+}
+
+/// Creates and loads one process from an in-memory ELF64 image.
+///
+/// On failure the lifecycle record and every frame that the loader allocated
+/// are released before the error returns.
+pub fn create(image: &[u8]) -> Result<(ProcessHandle, LoadedProgram), CreateError> {
+    let handle = unsafe { (*table()).create() }.map_err(CreateError::Table)?;
+    let slot = handle.slot;
+
+    let mut space = match process::create() {
+        Ok(space) => space,
+        Err(error) => {
+            let _ = unsafe { (*table()).destroy(handle.pid) };
+            return Err(CreateError::Space(error));
+        }
+    };
+
+    let loaded = match loader::load(&mut space, image) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            let _ = space.destroy();
+            let _ = unsafe { (*table()).destroy(handle.pid) };
+            return Err(CreateError::Load(error));
+        }
+    };
+
+    if let Err(error) = space.verify() {
+        let _ = space.destroy();
+        let _ = unsafe { (*table()).destroy(handle.pid) };
+        return Err(CreateError::Verify(error));
+    }
+
+    // Safety: the slot is unique and the boot path is single-core.
+    unsafe {
+        let destination = core::ptr::addr_of_mut!(SPACES[slot]);
+        destination.write(space);
+    }
+
+    unsafe {
+        crate::serial::write_string("[PROCESS] Created PID ");
+        crate::write_number(handle.pid);
+        crate::serial::write_string(": entry ");
+        crate::write_hex_u64(loaded.entry);
+        crate::serial::write_string(", stack ");
+        crate::write_hex_u64(loaded.stack_top);
+        crate::serial::write_string(", segments ");
+        crate::write_number(loaded.segments as u64);
+        crate::serial::write_string(", pages ");
+        crate::write_number(loaded.pages);
+        crate::serial::write_line("");
+    }
+
+    Ok((handle, loaded))
+}
+
+/// Turns one process into a ready scheduler task.
+pub fn mark_ready(pid: u64, task_id: u8) -> Result<(), CreateError> {
+    unsafe { (*table()).mark_ready(pid, task_id) }.map_err(CreateError::Table)
+}
+
+/// Enters ring 3 and marks the process running.
+pub fn begin(pid: u64) -> Result<(), CreateError> {
+    unsafe { (*table()).start(pid) }.map_err(CreateError::Table)?;
+    ACTIVE_PID.store(pid, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Records a normal exit for the active process.
+pub fn record_exit(code: u64) {
+    let pid = ACTIVE_PID.swap(0, Ordering::SeqCst);
+
+    if pid != 0 {
+        let _ = unsafe { (*table()).exit(pid, code) };
+    }
+}
+
+/// Records a user fault and returns the exit status used by the boot test.
+pub fn record_fault(
+    vector: u64,
+    error: u64,
+    address: u64,
+    instruction_pointer: u64,
+) -> Option<u64> {
+    LAST_FAULT_VECTOR.store(vector, Ordering::SeqCst);
+    LAST_FAULT_ERROR.store(error, Ordering::SeqCst);
+    LAST_FAULT_ADDRESS.store(address, Ordering::SeqCst);
+    let _ = instruction_pointer;
+
+    let pid = ACTIVE_PID.swap(0, Ordering::SeqCst);
+
+    if pid == 0 {
+        return None;
+    }
+
+    let _ = unsafe { (*table()).fault(pid, vector) };
+
+    unsafe { (*table()).get(pid) }.map(|entry| entry.exit_code)
+}
+
+/// Returns the PID that is currently in ring 3, or zero.
+pub fn active_pid() -> u64 {
+    ACTIVE_PID.load(Ordering::SeqCst)
+}
+
+/// Returns true when a loaded process is in ring 3.
+pub fn is_active() -> bool {
+    active_pid() != 0
+}
+
+/// Returns the live address space of one process.
+pub fn space(pid: u64) -> Option<&'static AddressSpace> {
+    let slot = unsafe { (*table()).slot_of(pid) }?;
+
+    // Safety: the slot belongs to a live process and only this boot path
+    // changes the table.
+    let space = unsafe { &*core::ptr::addr_of!(SPACES[slot]) };
+
+    if space.is_empty() { None } else { Some(space) }
+}
+
+/// Returns the address space of the process that is in ring 3.
+pub fn active_space() -> Option<&'static AddressSpace> {
+    space(active_pid())
+}
+
+/// Returns the lifecycle state of one process.
+pub fn state(pid: u64) -> ProcessState {
+    unsafe { (*table()).state(pid) }
+}
+
+/// Returns the recorded fault vector.
+pub fn last_fault_vector() -> u64 {
+    LAST_FAULT_VECTOR.load(Ordering::SeqCst)
+}
+
+/// Returns the recorded fault error code.
+pub fn last_fault_error() -> u64 {
+    LAST_FAULT_ERROR.load(Ordering::SeqCst)
+}
+
+/// Returns the recorded fault address.
+pub fn last_fault_address() -> u64 {
+    LAST_FAULT_ADDRESS.load(Ordering::SeqCst)
+}
+
+/// Returns the number of live process records.
+pub fn live_count() -> usize {
+    unsafe { (*table()).live_count() }
+}
+
+/// Releases the address space and the process record.
+///
+/// The caller must first return to the kernel root. A running process cannot
+/// be destroyed by the lifecycle table.
+pub fn destroy(pid: u64) -> Result<(), SpaceError> {
+    if state(pid) == ProcessState::Running {
+        let _ = unsafe { (*table()).fault(pid, 0) };
+    }
+
+    let slot = unsafe { (*table()).slot_of(pid) }.ok_or(SpaceError::NotMapped)?;
+
+    // Safety: the slot belongs to this process and the CPU is not using it.
+    let space = unsafe { core::ptr::read(core::ptr::addr_of!(SPACES[slot])) };
+    let tables = space.table_frames();
+    let frames = space.user_frames();
+
+    space.destroy()?;
+
+    // Safety: the slot is no longer needed. Replace it with an empty space.
+    unsafe {
+        core::ptr::addr_of_mut!(SPACES[slot]).write(AddressSpace::EMPTY);
+    }
+
+    unsafe { (*table()).destroy(pid) }.map_err(|_| SpaceError::ReleaseFailed)?;
+
+    unsafe {
+        crate::serial::write_string("[PROCESS] Destroyed PID ");
+        crate::write_number(pid);
+        crate::serial::write_string(", released ");
+        crate::write_number(tables as u64 + frames as u64);
+        crate::serial::write_string(" frames.");
+        crate::serial::write_line("");
+    }
+
+    Ok(())
+}
+
+/// Returns the number of allocated physical frames.
+pub fn allocated_frames() -> usize {
+    // Safety: the allocator was initialized and this boot path owns it.
+    let allocator = unsafe { (&*core::ptr::addr_of!(crate::FRAME_ALLOCATOR)).assume_init_ref() };
+
+    allocator.allocated_frames()
+}

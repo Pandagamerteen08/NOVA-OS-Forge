@@ -31,6 +31,10 @@ name = "nova-drivers"
 version = "0.0.1"
 
 [[package]]
+name = "nova-elf"
+version = "0.0.1"
+
+[[package]]
 name = "nova-filesystem"
 version = "0.0.1"
 
@@ -61,9 +65,11 @@ dependencies = [
  "nova-apic",
  "nova-boot-protocol",
  "nova-cpu",
+ "nova-elf",
  "nova-graphics",
  "nova-irq",
  "nova-memory",
+ "nova-process",
  "nova-sched",
  "nova-syscall",
  "nova-time",

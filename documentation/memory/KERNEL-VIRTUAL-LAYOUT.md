@@ -36,9 +36,20 @@ order, a non-canonical address, or a heap that overlaps the image.
 | `0xffff9ffffffff000` | Low APIC guard page | Unmapped |
 | `0xffffa00000021000` | High APIC guard page | Unmapped |
 | Limine HHDM (`0xffff800000000000` in QEMU) | Direct map of physical memory | Limine policy, unchanged |
+| `0x0000_0060_0000_0000` to `+64 MiB` | User process window (not kernel) | Process-private leaves; kernel entries shared |
 
 The heap base is fixed, canonical and far above the kernel image and the HHDM.
 The heap window is one 1 MiB region: 256 4 KiB pages.
+
+### User process window
+
+K4.12 to K4.15 add a 64 MiB user window at `0x0000_0060_0000_0000`. Each
+process has a private low-half chain below it. The last four pages hold a
+16 KiB non-executable stack; the rest is mapped only for loaded ELF segments.
+The root copies the kernel and HHDM root entries, so the kernel image stays
+supervisor-only and reachable after a CR3 switch. Process teardown releases
+the private data and table frames and never the shared kernel frames. See
+[PROCESS-MODEL](../processes/PROCESS-MODEL.md).
 
 K4.3 adds the APIC window above the heap. Its first page is the local APIC.
 The next pages hold up to 32 I/O APICs in MADT order. All pages use PAT entry
@@ -125,13 +136,15 @@ K3.4 close-out QEMU boot on 2026-12-12:
 
 ## Limits
 
-- Permissions are verified by translation, not by deliberate protection
-  faults. A real write to read-only text would halt and was not attempted.
+- Kernel permissions are verified by translation; a deliberate write to
+  read-only kernel text would halt and was not attempted. K4.15 does provoke
+  real ring-3 protection faults on user code, data and stacks.
 - The heap is fixed at 1 MiB. Growing it needs new mapping work.
 - The heap needs the original size on free and has no `alloc` integration.
 - Guard pages exist around the heap only. Kernel stacks are not guarded.
 - The heap is single-core and has no lock.
-- User address spaces, demand paging and page-fault recovery remain later work.
+- User address spaces exist. Demand paging, copy-on-write, stack growth and
+  kernel page-fault recovery remain later work.
 - Physical hardware was not tested.
 
 ## Code

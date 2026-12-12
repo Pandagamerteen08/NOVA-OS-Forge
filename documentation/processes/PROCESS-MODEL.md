@@ -1,141 +1,266 @@
-# User process model (K4.11)
+# User process model (K4.11 to K4.15)
 
-**Status:** Complete and QEMU-verified on 2026-12-12.
+**Status:** K4.11 through K4.15 complete and QEMU-verified on 2026-12-12.
 
-K4.11 gives the ring-3 test its own page-table root and adds it to the
-scheduler as a user task. The kernel switches to the process root, runs the
-program, and returns to the kernel root on exit.
+NOVA moved from one hand-built ring-3 program to a tested user-process
+foundation:
 
-## Scope
+- K4.11 gave one process its own page-table root.
+- K4.12 added a validated ELF64 loader.
+- K4.13 added a documented syscall boundary and user-pointer checks.
+- K4.14 added reusable lifecycle, address-space and frame-reclamation code.
+- K4.15 added isolation, write-xor-execute and controlled user faults.
 
-- One process address space with a private root.
-- Shared kernel and HHDM mappings, so the kernel stays reachable after a CR3
-  switch.
-- Private user code and stack frames at the same virtual addresses that K4.10
-  uses.
-- A user task record in the scheduler.
-- A controlled exit back to the kernel root and to the boot context.
-- No loader, no file system, no more syscalls, no process teardown and no SMP.
+The boot tests still execute processes sequentially on one processor. NOVA
+does not claim concurrent multitasking.
 
-## Address space
+## Ownership boundary
 
-The process root is a new 4 KiB frame. It copies the kernel and HHDM root
-entries from the active kernel tree. It builds one low-half table chain for
-the two user pages:
-
-| Virtual address | Frame | Permissions |
+| Layer | Owner | Responsibility |
 | --- | --- | --- |
-| `0x0000_0060_0000_0000` | Private code | User, writable, executable |
-| `0x0000_0060_0000_1000` | Private stack | User, writable, no execute |
+| `nova-process` | Host-testable records | PIDs, states, exit status and legal transitions |
+| `nova-elf` | Host-testable parser | ELF64 header, segment, permission and address validation |
+| `kernel::arch::x86_64::process` | Kernel | Address-space roots, user mappings, pointer checks and frame release |
+| `kernel::arch::x86_64::loader` | Kernel | Maps a validated plan, copies bytes and creates the stack |
+| `kernel::process` | Kernel | Joins a process record, an ELF image and one address space |
+| `nova-sched` | Host-tested policy | Task kind, state and round-robin selection |
+| `kernel::sched` | Kernel | User task entry, context switch, exit and fault return path |
 
-QEMU evidence:
+A scheduler task is not a process. The task record controls selection. The
+process record controls lifecycle, PID and memory ownership. One user task is
+active for one process run.
 
-```text
-[PROCESS] Address space root: 0x178000
-[PROCESS] User code frame: 0x17c000, stack frame: 0x17d000
-[PROCESS] Kernel and HHDM mappings shared.
-```
+## User address space
 
-The kernel tree and the process tree map the same virtual addresses to
-different frames. The check walks the process chain and confirms the shared
-root entries, the two leaves and the stack NX bit.
+The approved user window is 64 MiB:
 
-The page walk uses these VA indices: PML4 0, PDPT 384, PD 0, PT 0 and 1. The
-kernel and HHDM root entries use the addresses of `_start` and the HHDM base,
-masked to nine bits.
+| Range | Contents | Permissions |
+| --- | --- | --- |
+| `0x0000_0060_0000_0000` to `+64 MiB` | ELF load segments | Per segment, user accessible |
+| Last 4 pages of the window | User stack | Read/write, no execute |
+| Everything else in the window | Unmapped unless loaded | Not present |
 
-## CR3 switch
+The stack top is `0x0000_0060_0400_0000`. The stack is 16 KiB, and the initial
+`rsp` is 16-byte aligned. The stack is not growable. An access beyond it faults.
 
-`process::enter` reads CR3, keeps the low 12 PCID bits, writes the process
-root, and returns the old value. The user entry runs with the process root
-active. On exit, the syscall path restores the saved kernel CR3 before it
-continues on the boot stack.
+Each process root copies the kernel and HHDM root entries from the active
+kernel tree. The process cannot change those entries because they need ring 0.
+Kernel code, kernel data, kernel stacks and the HHDM stay reachable after the
+CR3 switch. The kernel image remains supervisor-only in every user space.
 
-```text
-[PROCESS] CR3 switched: 0x164000 -> 0x178000
-```
+The root also owns every page-table frame below the user window. A destroyed
+space releases those tables and its data frames. Shared kernel table frames are
+never in the owned list and are never released.
 
-The kernel stack and code stay mapped in the process root through the shared
-kernel entry. Interrupts stay disabled for this test.
+## ELF64 loader
 
-## Scheduler task
+`nova-elf` accepts 64-bit, little-endian, `ET_EXEC`, x86-64 images with static
+`PT_LOAD` segments. It rejects:
 
-The scheduler crate now records a task kind:
+- Bad magic, class, encoding, identification version or header version.
+- A non-executable type, a non-x86-64 machine or a wrong header size.
+- A wrong program-header size, zero headers, too many headers or a table
+  outside the file.
+- File offsets or sizes outside the image, including checked-add overflow.
+- `p_memsz < p_filesz`, an empty segment or an invalid alignment.
+- A noncanonical address, an address outside the user window or a kernel-range
+  address.
+- A writable and executable segment.
+- Two segments that share a page, which would give one page conflicting
+  permissions.
+- A missing executable segment or an entry point outside an executable
+  segment.
+- `PT_INTERP` or `PT_DYNAMIC`, because interpreters and dynamic linking are not
+  supported.
 
-| Kind | Meaning |
-| --- | --- |
-| `Kernel` | Ring-0 task |
-| `User` | Ring-3 task with its own user stack |
+The loader maps one page at a time, copies only the file-backed bytes and keeps
+the rest of each page zero. The physical frame is zeroed when it is allocated,
+so bytes beyond `p_filesz` are zero even when a segment shares a page with file
+data. It creates the non-executable stack and requires the entry page to be
+non-writable and executable.
 
-The process test resets the scheduler, adds tasks A, B and C as kernel tasks,
-adds task D with `add_user`, and starts D. It checks that D is a running
-`User` task before the switch. After the exit, boot marks D finished and checks
-the state and kind.
+The executable source is an explicit in-memory `&[u8]`. The boot test builds
+small valid ELF images from machine-code blocks. NOVA has no filesystem. This
+is test support, not filesystem support.
 
-## Test flow
+## Lifecycle
 
-1. Create the process root, code frame and stack frame.
-2. Copy the user program into the private code frame through the HHDM.
-3. Reset the scheduler and add the user task D. Start D.
-4. Save the boot context and switch to a kernel entry context.
-5. The entry context loads the process root and executes `iretq` to ring 3.
-6. The user program checks `SYS_PING` and `SYS_ADD`, then calls `SYS_EXIT(7)`.
-7. The syscall handler restores the kernel root and switches to the boot
-   context.
-8. Boot checks exit code 7, task D state `Finished`, kind `User`, the active
-   kernel root and the process mapping.
+| State | Meaning | Allowed next state |
+| --- | --- | --- |
+| `Created` | Record exists, image not ready | `Ready`, `Empty` |
+| `Ready` | Image loaded, task assigned | `Running`, `Empty` |
+| `Running` | CPU is in ring 3 | `Exited`, `Faulted` |
+| `Exited` | Normal exit recorded | `Empty` |
+| `Faulted` | Controlled user fault recorded | `Empty` |
+| `Empty` | Slot is free | `Created` |
+
+`nova-process` implements and host-tests these rules. It rejects a duplicate
+destroy, a second start and destruction of a running process. PIDs increase
+monotonically and are not reused; a destroyed slot can hold a new PID.
+
+The kernel returns to the kernel root before it calls `destroy`. A tree that is
+still active is rejected. Every user frame and table frame is released, then
+the record is cleared. The allocator's `allocated_frames` count is checked
+before and after the tests.
+
+## Syscall boundary
+
+The ABI and call table are in
+[SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md). The process-relevant calls are
+`SYS_EXIT`, `SYS_GETPID` and `SYS_WRITE`.
+
+A user pointer is never used directly. `AddressSpace::validate_user_range`
+walks every page in the range and requires the user bit and, for a write, the
+writable bit. `copy_from_user` then copies through the HHDM. It rejects
+noncanonical addresses, addresses outside the window, unmapped pages and
+read-only pages. A buffer that crosses a page boundary is checked page by page.
+
+The current writer only reads user memory. No syscall writes to a user buffer
+yet. A pointer is checked immediately before the copy and the process cannot run
+concurrently on another processor, so no separate lock is used.
+
+## Fault policy
+
+A fault from ring 3 with a live loaded process is contained:
+
+1. The exception entry records the vector, error code, CR2 and RIP.
+2. The process becomes `Faulted` with status `0x8000_0000_0000_0000 | vector`.
+3. The kernel root returns and the saved boot context resumes.
+4. The boot test checks the fault and destroys the process.
+
+A fault from ring 0 keeps the fatal kernel path. The handler prints the full
+exception and halts. Kernel corruption is never reported as an ordinary user
+error.
+
+The isolation tests produce real faults:
+
+- A process reads another process's virtual base, which is unmapped in its own
+  tree. Error code `0x4` (user, not present).
+- A process writes another live process's virtual base, in both directions.
+  Error code `0x6` (user, write, not present).
+- A process reads the kernel image. Error code `0x5` (present, user).
+- A process writes its read-only code page. Error code `0x7` (present, write,
+  user).
+- A process executes `UD2`. Vector 6.
+- A process executes a byte on its non-executable stack. Error code `0x15`
+  (present, user, instruction fetch).
+
+## Write-xor-execute
+
+- ELF segments that request write and execute are rejected before mapping.
+- Loader code pages are read-only and executable.
+- Loader data pages are writable and non-executable.
+- The user stack is writable and non-executable.
+- The K4.10 fixed code page is copied while writable, then its writable bit is
+  cleared before ring 3.
+- The boot test checks the leaf permissions through the process tree.
+
+x86-64 has no execute-only page. A readable code page is the strongest
+available form of read/execute user memory.
+
+## Reusable address-space operations
+
+`AddressSpace` provides:
+
+- Create an empty space with shared kernel mappings.
+- Map a new zeroed user page with explicit permissions.
+- Query one translation and its permissions.
+- Change page permissions.
+- Unmap one page and release its data frame.
+- Validate a user range.
+- Copy from user memory.
+- Verify the shared root entries.
+- Destroy the space and release owned frames.
+
+The boot test maps, protects, unmaps and destroys a temporary space. It checks
+the translation before and after each step and checks that the allocator count
+returns to its starting value.
 
 ## Evidence
 
+K4 close-out QEMU boot:
+
+Selected QEMU lines. Frame and teardown lines are shown in their actual order;
+unrelated lines are omitted.
+
 ```text
-[PROCESS] Address space root: 0x178000
-[PROCESS] User code frame: 0x17c000, stack frame: 0x17d000
-[PROCESS] Kernel and HHDM mappings shared.
-[PROCESS] User task D started.
-[PROCESS] CR3 switched: 0x164000 -> 0x178000
-[PROCESS] User window: code and stack pages are private.
-[PROCESS] Exit code: 7
-[PROCESS] User task finished: D
-[PROCESS] Kernel root active: yes
-[PROCESS] Process test passed.
-[SCHED] Context switch test passed.
-[SCHED] Interrupt-driven preemption test passed.
-[SCHED] Scheduler self-test passed.
+[LOADER] Frames before processes: 279
+[PROCESS] Created PID 1: entry 0x6000000000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Created PID 2: entry 0x6001000000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Created PID 3: entry 0x6002000000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Created PID 4: entry 0x6003000000, stack 0x6004000000, segments 1, pages 5
+[LOADER] ELF64 images validated and mapped: 4.
+[PROCESS] Address-space map, protect and unmap passed.
+[ISOLATION] Private code frames differ and cross-process bases are unmapped.
+[ISOLATION] Code pages are read-only and executable; stacks are non-executable.
+[PROCESS] PID 1 status 7, state Exited
+[ISOLATION] Vector: 0xe, error: 0x4, address: 0x6000000000, RIP: 0x600100002e
+[PROCESS] PID 2 status 9223372036854775822, state Faulted
+[ISOLATION] PID 2 could not read PID 1's memory.
+[ISOLATION] Vector: 0xe, error: 0x5, address: 0xffffffff80000000, RIP: 0x6002000007
+[ISOLATION] User code cannot read the supervisor-only kernel image.
+[ISOLATION] Vector: 0xe, error: 0x7, address: 0x6003000000, RIP: 0x600300000a
+[ISOLATION] A write to the read-only code page was rejected.
+[ISOLATION] Vector: 0xe, error: 0x6, address: 0x6000000000, RIP: 0x600390300a
+[ISOLATION] Vector: 0xe, error: 0x6, address: 0x6001000000, RIP: 0x600390400a
+[PROCESS] Destroyed PID 1, released 10 frames.
+[PROCESS] Destroyed PID 2, released 10 frames.
+[ISOLATION] Cross-process writes were rejected.
+[ISOLATION] Invalid user instruction terminated the process.
+[ISOLATION] Execution from the non-executable stack was rejected.
+[LOADER] Malformed ELF64 image rejected; no frames remain.
+[PROCESS] Frames after processes: 279
+[PROCESS] All process frames were reclaimed.
+[PROCESS] Repeated lifecycle cycle 1 reclaimed all frames.
+[PROCESS] Repeated lifecycle cycle 2 reclaimed all frames.
+[PROCESS] Repeated lifecycle cycle 3 reclaimed all frames.
+[PROCESS] Repeated lifecycle cycles passed.
+[LOADER] Loader, syscall, lifecycle and isolation tests passed.
 ```
 
-The boot harness requires the address-space, user-task and pass markers.
+Status `9223372036854775822` is `0x8000_0000_0000_000e`, the fault status for
+vector 14.
+
+Each process with one code page and four stack pages released 5 data frames
+and 5 table frames. Four process images plus the temporary operations space,
+four further fault-only images, the malformed image and the oversized image all
+returned the allocator to 279 allocated frames. Three further create/run/destroy
+cycles did the same.
 
 ## Tests
 
-- `nova-sched` has 3 new host tests for user tasks: add, kind and the shared
-  add rules. The crate now has 22 tests.
-- The boot test checks the root entries, the user leaves, the CR3 value, the
-  scheduler kind, the exit code and the restored kernel root.
-- Workspace tests: 469 passed, 0 failed.
-- Normal, exception and page-fault ISO builds and boots pass.
-- QEMU: the process test passes, then the switch, preemption and tick tests
-  pass at 97 Hz.
+| Check | Result |
+| --- | --- |
+| `cargo test --workspace` | 522 passed, 0 failed |
+| `nova-elf` | 32 tests |
+| `nova-process` | 20 tests |
+| `nova-sched` | 22 tests |
+| `nova-syscall` | 9 tests |
+| Host Clippy, all targets except the kernel, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| Normal QEMU boot | Pass |
+| Exception QEMU boot | Pass |
+| Page-fault QEMU boot | Pass |
 
 ## Limits
 
-- One hand-built process tree. There is no general map API, no teardown and no
-  frame release.
-- The frames stay allocated for the rest of the boot.
-- The user code page is writable and executable.
-- The kernel shares its address space with the process. A separate kernel
-  address space and a loader are later work.
-- No process list, scheduling of several processes, signals or floating-point
-  state.
+- Four process slots, 40 table frames and 128 user data frames per space.
+  Limits fail with an explicit error.
+- One process runs at a time. The scheduler record and round-robin policy exist,
+  but the boot test does not run two user processes concurrently.
+- No loader from a filesystem; images are in-memory test data.
+- No dynamic linking, shared libraries, ASLR, demand paging or copy-on-write.
+- No process creation syscall, wait, signals, threads or floating-point state.
+- The kernel is mapped in every user space. KPTI is not implemented.
+- The heap is not used for process records.
+- Frame ownership is an owned list, not a reference count. User pages are not
+  shared between processes.
+- No out-of-memory injection. Capacity exhaustion during a partial load is
+  tested and cleaned up.
+- TLB invalidation flushes all contexts after every user/kernel root change.
+  This is safe but slower than a per-space flush.
 - One processor. Physical hardware was not tested.
 
-## Code
-
-- `crates/sched/src/lib.rs`: `TaskKind`, `add_user` and user-task tests.
-- `kernel/src/arch/x86_64/process.rs`: process root, shared entries, private
-  pages, CR3 switch and checks.
-- `kernel/src/arch/x86_64/paging/switch.rs`: active root and HHDM accessors.
-- `kernel/src/arch/x86_64/user.rs`: program copy to a chosen frame.
-- `kernel/src/sched.rs`: user task D, process entry context and boot checks.
-- `scripts/core/test_boot.py` and `scripts/Test-NOVA.ps1`: required markers.
-
 K4.10 record: [USER-MODE](../usermode/USER-MODE.md).
+K4.13 record: [SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md).
+K4 close-out: [K4-COMPLETION-REPORT](../reports/K4-COMPLETION-REPORT.md).

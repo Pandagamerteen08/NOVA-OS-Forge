@@ -929,6 +929,14 @@ pub extern "C" fn nova_exception_handler(
     processor_flags: u64,
     fault_address: u64,
 ) -> ! {
+    // A fault raised by a loaded ring-3 process is contained. It is recorded
+    // against that process and control returns to the boot test. A fault from
+    // ring 0 keeps the fatal path below, so kernel corruption is never
+    // mistaken for an ordinary user error.
+    if code_segment & 3 == 3 && crate::process::is_active() {
+        crate::sched::user_fault(vector, error_code, instruction_pointer, fault_address);
+    }
+
     unsafe {
         crate::serial::write_line("");
         crate::serial::write_line("========================================");

@@ -11,7 +11,10 @@
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use nova_syscall::{ERROR_INVALID, SYS_EXIT, dispatch};
+use nova_syscall::{
+    ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID, ERROR_STATE, MAX_WRITE_BYTES, SYS_EXIT, SYS_GETPID,
+    SYS_WRITE, dispatch, is_error,
+};
 
 use super::idt;
 
@@ -136,15 +139,19 @@ pub extern "C" fn nova_syscall_handler(number: u64, a: u64, b: u64, c: u64) -> u
         crate::sched::user_exit(a);
     }
 
-    let result = dispatch(number, a, b, c);
+    let result = match number {
+        SYS_GETPID => getpid(),
+        SYS_WRITE => write_user(a, b),
+        _ => dispatch(number, a, b, c),
+    };
 
     SYSCALL_CALLS.fetch_add(1, Ordering::SeqCst);
     SYSCALL_LAST_RESULT.store(result, Ordering::SeqCst);
 
-    if result == ERROR_INVALID {
+    if is_error(result) {
         let errors = SYSCALL_ERRORS.fetch_add(1, Ordering::SeqCst) + 1;
 
-        if errors == 1 {
+        if result == ERROR_INVALID && errors == 1 {
             unsafe {
                 crate::serial::write_string("[SYSCALL] Unknown syscall number: ");
                 crate::write_number(number);
@@ -154,4 +161,41 @@ pub extern "C" fn nova_syscall_handler(number: u64, a: u64, b: u64, c: u64) -> u
     }
 
     result
+}
+
+/// Returns the calling process identifier.
+fn getpid() -> u64 {
+    let pid = crate::process::active_pid();
+
+    if pid == 0 { ERROR_STATE } else { pid }
+}
+
+/// Copies one validated user buffer to the serial console.
+///
+/// The pointer is never dereferenced directly. The active process page tables
+/// must map every byte as user readable.
+fn write_user(address: u64, length: u64) -> u64 {
+    if length == 0 || length > MAX_WRITE_BYTES {
+        return ERROR_ARGUMENT;
+    }
+
+    let Some(space) = crate::process::active_space() else {
+        return ERROR_STATE;
+    };
+
+    let mut buffer = [0u8; MAX_WRITE_BYTES as usize];
+    let bytes = &mut buffer[..length as usize];
+
+    if space.copy_from_user(address, bytes).is_err() {
+        return ERROR_FAULT;
+    }
+
+    for byte in bytes {
+        // Safety: COM1 is initialized before the syscall gate is installed.
+        unsafe {
+            crate::serial::write_byte(*byte);
+        }
+    }
+
+    length
 }

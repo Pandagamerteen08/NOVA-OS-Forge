@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-12
-**Repository baseline:** `main` at the K4.11 close-out milestone.
+**Repository baseline:** `main` at the K4.15 close-out milestone. K4 is complete.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -20,19 +20,19 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 
 ## Phase overview
 
-| Phase | Scope                                                         | Status                    |
-| ----- | ------------------------------------------------------------- | ------------------------- |
-| 0     | Workspace, scripts, tracked boot inputs                       | Verified baseline         |
-| 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline         |
-| 2     | CPU foundations, memory management, exceptions and interrupts | In progress               |
-| 3     | ACPI, PCI, device resources and drivers                       | Partial: PCI and ACPI MADT |
-| 4     | Storage, filesystems and core services                        | Planned                   |
-| 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only |
-| 6     | Desktop environment                                           | Planned                   |
-| 7     | Applications, SDK and user-space runtimes                     | Planned                   |
-| 8     | Installer, updates and recovery                               | Planned                   |
-| 9     | Additional CPU architectures                                  | Deferred                  |
-| 10    | Foreign application compatibility                             | Deferred                  |
+| Phase | Scope                                                         | Status                                      |
+| ----- | ------------------------------------------------------------- | ------------------------------------------- |
+| 0     | Workspace, scripts, tracked boot inputs                       | Verified baseline                           |
+| 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline                           |
+| 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues  |
+| 3     | ACPI, PCI, device resources and drivers                       | Partial: PCI and ACPI MADT                  |
+| 4     | Storage, filesystems and core services                        | Planned                                     |
+| 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only                   |
+| 6     | Desktop environment                                           | Planned                                     |
+| 7     | Applications, SDK and user-space runtimes                     | Planned                                     |
+| 8     | Installer, updates and recovery                               | Planned                                     |
+| 9     | Additional CPU architectures                                  | Deferred                                    |
+| 10    | Foreign application compatibility                             | Deferred                                    |
 
 ## 1. Boot and kernel entry
 
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, and K4.11 user process model are complete and QEMU-verified. A user program loader and more syscalls are next.
+**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The next architectural work is the Phase 3 device-resource foundation.
 
 Dependencies:
 
@@ -337,8 +337,10 @@ Sequence:
 3. Timer source selection and interrupt delivery. Complete in K4.4.
 4. IRQ registration and acknowledgement. Complete in K4.5.
 5. Single-core scheduler and kernel threads. Complete in K4.6.
-6. Context switching, preemption, syscall entry, user mode and a process
-   model. Complete in K4.7 through K4.11. A loader and more syscalls are next.
+6. Context switching, preemption, syscall entry, user mode, ELF64 loading, a
+   syscall ABI, process lifecycle, reclamation and isolation. Complete in K4.7
+   through K4.15. K4 is complete. The Phase 3 device-resource foundation is
+   next.
 7. SMP only after per-CPU state and synchronization are designed.
 
 Keep IF disabled until all required interrupt gates and controller paths are installed and tested.
@@ -767,7 +769,146 @@ Limits: one hand-built process, no loader, no teardown or frame release, code
 page writable, kernel shared with the process, one processor, no
 physical-hardware test.
 
-Milestone complete. Next: a user program loader and more syscalls.
+Milestone complete. K4.12 followed.
+
+### K4.12 validated ELF64 loader (complete)
+
+K4.12 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- New host-testable `nova-elf` crate. It validates ELF magic, class, encoding,
+  identification and header version, `ET_EXEC`, x86-64, header and
+  program-header sizes, the table bounds and every `PT_LOAD` segment with
+  checked arithmetic.
+- It rejects a bad file range, `p_memsz < p_filesz`, a non-power-of-two or
+  misaligned segment, a noncanonical or out-of-window address, a kernel-range
+  address, write-plus-execute flags, overlapping pages, a missing executable
+  segment, a bad entry point, `PT_INTERP` and `PT_DYNAMIC`.
+- `kernel/src/arch/x86_64/loader.rs` maps each page into a process space,
+  copies the file bytes, relies on the zeroed frame for the remainder, creates
+  a 16 KiB non-executable stack and checks the entry page.
+- The user window is 64 MiB at `0x6000000000`; the stack occupies its last four
+  pages and starts 16-byte aligned.
+- The images come from an explicit in-memory `&[u8]`. They are test data, not
+  filesystem support.
+
+Validation:
+
+- `nova-elf`: 32 tests for valid and malformed images, including truncation,
+  overflow, alignment, kernel ranges, permissions, entry point and overlap.
+- QEMU: four ELF images loaded at four virtual bases, one segment and five
+  pages each, then executed. The boot harness requires the loader marker.
+- Malformed and oversized images are rejected with no remaining frames.
+
+Limits: static `ET_EXEC` only, one load view, no dynamic linker, no
+interpreter, no filesystem source, one processor.
+
+Milestone complete. K4.13 followed.
+
+### K4.13 secure syscall interface (complete)
+
+K4.13 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- Documented ABI: number in `rax`, arguments in `rdi`, `rsi` and `rdx`, result
+  in `rax`, `int 0x80`, callee-saved registers preserved, ABI version `0x040d`.
+- Six calls: ping, add, version, exit, get-PID and serial write.
+- Five distinct high-value errors: invalid number, invalid pointer, invalid
+  argument, invalid process state and permission. `is_error` classifies them.
+- `AddressSpace::validate_user_range` walks every page and requires user access
+  and, for writes, the writable bit. `copy_from_user` copies through the HHDM.
+- `SYS_WRITE` rejects kernel pointers, noncanonical pointers, zero length and a
+  buffer that crosses into an unmapped page. It writes at most 256 bytes.
+- Unknown numbers return `ERROR_INVALID` without a kernel panic.
+
+Validation:
+
+- Ring-3 program A calls get-PID, four rejected write requests, an unknown
+  number and one valid write of a read-only code-page buffer.
+- QEMU prints `NOVA-ELF-A` from ring 3 and the ABI version `0x40d`.
+- `nova-syscall`: 9 host tests. Full workspace: 522 tests pass.
+
+Limits: no copy-out syscall, no terminal object, no signals, no errno table,
+no per-process privileges, one processor.
+
+Milestone complete. K4.14 followed.
+
+### K4.14 process lifecycle and resource reclamation (complete)
+
+K4.14 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- `nova-process` owns a fixed process table, monotonic PIDs and the states
+  `Created`, `Ready`, `Running`, `Exited`, `Faulted` and `Empty`. It rejects
+  invalid transitions, a second destroy and destruction of a running process.
+  It has 20 host tests.
+- The kernel joins one process record, one ELF image and one address space.
+  Partial create, load and mapping failures release the record and every frame.
+- `AddressSpace` now maps, queries, protects, unmaps and destroys user pages.
+  It owns root and intermediate table frames separately from data frames.
+  Shared kernel and HHDM frames are never in the owned lists.
+- `destroy` refuses an active root, releases owned frames, clears the record and
+  reports the released count. The kernel root is restored before teardown.
+- Four processes are created and run with separate roots, stacks and PIDs. A
+  malformed image and an oversized partial load are rejected.
+- A temporary space exercises map, protect, unmap and destroy.
+
+Validation:
+
+- QEMU: four processes at `0x6000000000`, `0x6001000000`, `0x6002000000` and
+  `0x6003000000`; each released 10 frames (5 data and 5 table).
+- Allocator count stayed at 279 before and after the process tests.
+- Three further create, run and destroy cycles each returned to 279 frames.
+- QEMU: process A exited with 7; process B faulted; the kernel continued.
+
+Limits: four slots, 128 data frames per space, one process at a time, no
+process-creation syscall, no wait, no signals, no frame sharing or reference
+counts, no out-of-memory injection.
+
+Milestone complete. K4.15 followed.
+
+### K4.15 isolation, protection and failure handling (complete)
+
+K4.15 is complete and QEMU-verified on 2026-12-12.
+
+Implemented and verified:
+
+- Private code frames differ between processes; a process base is unmapped in
+  another process. A ring-3 read of that base faults with error `0x4`.
+- Two ring-3 processes attempt to write another live process's base. Both
+  writes fault with error `0x6`; neither target frame changes.
+- A ring-3 read of the kernel image faults with error `0x5`; the kernel mapping
+  is supervisor-only in every process.
+- ELF write-plus-execute segments are rejected. Code pages are read-only and
+  executable; stack and data pages are non-executable.
+- A ring-3 write to a code page faults with error `0x7`.
+- A ring-3 `UD2` raises vector 6 and terminates only that process.
+- A ring-3 call to a byte on the non-executable stack faults with error `0x15`.
+- A fault from ring 3 with a live process records the vector, error, CR2 and
+  RIP, marks the process `Faulted` and returns to the kernel context. A fault
+  from ring 0 keeps the fatal path.
+- The exit/fault path restores the kernel root and flushes all TLB contexts.
+- Scheduler state is checked after every run; finished tasks are not selected
+  and destroyed spaces are not active.
+- Three repeated lifecycles do not change the allocator count.
+
+Validation:
+
+- QEMU: read, write, kernel, code-write, invalid-opcode and NX-stack checks
+  passed, then the normal process, switch, preemption and tick tests
+  continued.
+- Normal, exception and page-fault QEMU boots pass.
+- Workspace: 522 tests, 0 failed. Host and freestanding Clippy pass with
+  `-D warnings`.
+
+Limits: one processor, sequential user execution, no KPTI, no concurrent
+process isolation test, no SMP, no physical-hardware test.
+
+K4 is complete. The completion record is
+[documentation/reports/K4-COMPLETION-REPORT.md](documentation/reports/K4-COMPLETION-REPORT.md).
 
 ## 5. ACPI and PCI device discovery
 
@@ -860,21 +1001,38 @@ These subsystems depend on device discovery, resource ownership, interrupts and 
 
 Prerequisites:
 
-- Stable memory management.
-- Scheduler, user/kernel boundary and syscalls.
-- Storage and filesystem interfaces.
-- Input and display abstractions.
-- Native executable format and ABI decisions.
+- Stable memory management. Exists through K4.
+- Scheduler, user/kernel boundary and syscalls. Exists through K4.
+- Storage and filesystem interfaces. Missing.
+- Input and display abstractions. Missing.
+- Native executable format and ABI decisions. The static ELF64 loader and
+  syscall ABI exist; a stable application ABI and dynamic linking do not.
 
 A multi-language application ecosystem is a long-term product goal, not a kernel prerequisite.
 
-## 11. Architecture portability
+## 11. Next milestone after K4
+
+**Status:** Planned, not started.
+
+The next architectural milestone is the Phase 3 device-resource and driver
+foundation: ACPI FADT/DSDT/MCFG parsing, PCI ECAM, validated BAR ownership, an
+interrupt-resource handoff to a minimal driver framework, and one read-only
+block-device path on a disposable QEMU disk.
+
+It depends on the completed K4 foundations: frame allocation, NOVA-owned page
+tables, kernel protection and heap, APIC/IOAPIC routing, the IRQ registry,
+timer and preemption, and the user-process boundary. It is the prerequisite for
+the Phase 4 storage and filesystem sequence.
+
+Do not start it as part of the K4 close-out.
+
+## 12. Architecture portability
 
 **Status:** x86-64 only. Other architectures deferred.
 
 Potential future ports include AArch64, ARMv7 and RISC-V. A port requires its own boot path, CPU setup, memory management, exception and timer handling, scheduler support, device discovery and tests. Directory names or documentation do not constitute support.
 
-## Language and toolchain work
+## 13. Language and toolchain work
 
 No standalone language-integration milestone is required before K2, memory management or PCI discovery. Keep Rust and architecture-specific assembly for kernel work. Keep PowerShell for the current Windows host workflow. Add C, C++, C#, GLSL, Lua, WebAssembly or other tooling only when a specific subsystem justifies the maintenance cost.
 

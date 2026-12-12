@@ -19,6 +19,30 @@ This document records engineering goals. It is not a security certification.
 - Require authorization for destructive storage operations.
 - Do not allow ordinary applications to terminate protected processes.
 
+### Implemented controls (K4.10 to K4.15)
+
+These controls are implemented and QEMU-tested against deterministic test
+processes. They are not a certification and do not cover general applications.
+
+- Ring 3 runs through a DPL 3 `int 0x80` gate. Kernel image and HHDM mappings
+  remain supervisor-only in every process root.
+- ELF64 input is validated with checked arithmetic and rejected before mapping
+  on bad identity, type, architecture, bounds, alignment, address, permission
+  or entry point.
+- User buffers are never dereferenced directly. Every page in the range must be
+  present, user-accessible and, for a write, writable. Kernel, noncanonical and
+  unmapped pointers return defined errors.
+- W^X is enforced per page: W+X ELF segments are rejected, code is read-only
+  and executable, and data and stacks are NX.
+- Ring-3 faults with a live loaded process are contained and recorded. Ring-0
+  faults remain fatal and are never reported as user errors.
+- Process teardown releases only owned user data and table frames. Shared
+  kernel frames are excluded by construction.
+
+Limits: one processor, sequential user execution, kernel mapped in every user
+space (no KPTI), no process-creation call, no signals, no filesystem loader,
+no MAC or capability model. Every process has the same syscall rights.
+
 ## Storage safety
 
 - Validate partition tables and filesystem metadata.

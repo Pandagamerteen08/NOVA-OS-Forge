@@ -1,7 +1,7 @@
 # NOVA OS Master Architecture and Roadmap
 
 **Status:** Canonical architecture direction
-**Last updated:** 2026-12-11
+**Last updated:** 2026-12-12
 
 This document defines NOVA OS architecture and long-term direction. `ROADMAP.md` owns detailed subsystem status, dependencies, risks, tests and exit criteria. `PROJECT-STATUS.md` is the concise implementation snapshot.
 
@@ -31,8 +31,8 @@ active paging state. NOVA now walks the tables, owns its page tables, applies a
 documented kernel layout and runs a bootstrap heap. Limine's tables stay
 allocated and unchanged.
 
-NOVA does not yet have an operational interrupt/timer subsystem, driver
-framework, scheduler, filesystem, user space or desktop.
+NOVA does not yet have a device-driver framework, filesystem, storage stack,
+network stack, SMP or desktop environment.
 
 GDT, TSS and IDT are implemented, activated, and validated by reading the live
 processor state back. A controlled `UD2` test produces a real invalid-opcode
@@ -49,8 +49,17 @@ context switch: two tasks alternate on reserved stacks and return to boot. K4.8
 adds timer-driven preemption, so the timer interrupt switches between the two
 running tasks. K4.9 adds an `int 0x80` syscall gate and a small kernel call
 table. K4.10 adds ring-3 execution on user-mapped pages. K4.11 adds a process
-root and a user task in the scheduler. A loader and more syscalls remain
-separate work.
+root and a user task in the scheduler. K4.12 adds a validated static ELF64
+loader and per-segment permissions. K4.13 defines the syscall ABI, adds
+get-PID and bounded serial write, and checks every user buffer page. K4.14
+adds a reusable process table, address-space map/protect/unmap/destroy and
+frame reclamation. K4.15 proves cross-process and kernel isolation, W^X and
+controlled user faults. K4 is complete.
+
+User processes run sequentially on one processor. There is no KPTI, demand
+paging, copy-on-write, process-creation syscall, signal, filesystem loader or
+POSIX environment. The kernel stays mapped, supervisor-only, in every user
+address space.
 
 PCI discovery through the legacy configuration mechanism is implemented and QEMU-verified. ACPI RSDP, XSDT and MADT discovery is implemented and QEMU-verified. PCI ECAM, BAR management and the ACPI namespace are not implemented.
 
@@ -119,7 +128,8 @@ Future memory work must establish:
 - MMIO mapping and device memory attributes.
 - A general kernel allocator with growth and locking.
 - Guarded kernel stacks.
-- User address spaces when process support is designed.
+- User address spaces exist (K4.11 to K4.15). Future work: per-space TLB
+  invalidation, copy-on-write, demand paging, guarded user stacks and KPTI.
 
 Do not assume the HHDM maps every physical address. Every physical-memory access must be checked against the memory map and actual mapping coverage. NOVA translates an address only through the K3.2 walker and its checked HHDM reader. That walk is read-only and is not page-table ownership, mapping or unmapping.
 
@@ -139,7 +149,16 @@ GPU implementation depends on memory management, PCI discovery, resource ownersh
 
 Storage work begins with safe block-device abstractions and disposable disk images. GPT parsing and read-only filesystem support precede write support. Power-loss and corruption behaviour must be tested before real-disk writes are considered.
 
-Processes, user mode, syscalls, scheduling, permissions, application loading and runtime support depend on stable memory and interrupt foundations. A broad application-language ecosystem is a product-layer concern, not a prerequisite for kernel development.
+Processes, user mode, syscalls, scheduling, enforcement and ELF loading now
+exist as a tested foundation. Application runtimes, libraries and a broad
+application-language ecosystem remain product-layer work. The next kernel
+prerequisite is the Phase 3 device-resource foundation: ACPI namespace, PCI
+ECAM, BAR ownership, DMA policy and a driver framework.
+
+Storage capacity must use decimal SI labels for decimal quantities and IEC
+labels for binary quantities, and must distinguish physical, partition,
+filesystem, reserved, used and available space. The policy is recorded in
+`storage/STORAGE-ARCHITECTURE.md`. No storage subsystem exists yet.
 
 ## 10. System phases
 
@@ -147,8 +166,8 @@ Processes, user mode, syscalls, scheduling, permissions, application loading and
 | ----- | --------------------------------------------------------- | ---------------------------------------------------------- |
 | 0     | Workspace and development foundation                      | Baseline complete                                          |
 | 1     | First boot and framebuffer                                | Baseline complete                                          |
-| 2     | CPU foundations, memory management, exceptions/interrupts | Current: K1 to K4.11 complete; loader and more syscalls next |
-| 3     | ACPI, PCI, device resources and drivers                   | Partial: PCI enumeration and ACPI MADT                     |
+| 2     | CPU foundations, memory management, exceptions/interrupts | Complete through K4; maintenance continues                 |
+| 3     | ACPI, PCI, device resources and drivers                   | Next: ACPI namespace, PCI ECAM, BAR ownership, driver core |
 | 4     | Storage and core services                                 | Planned                                                    |
 | 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                     |
 | 6     | Desktop environment                                       | Planned                                                    |

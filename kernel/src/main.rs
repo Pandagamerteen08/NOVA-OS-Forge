@@ -27,8 +27,10 @@ use nova_memory::{
 mod arch;
 mod drivers;
 mod heap;
+mod process;
 mod sched;
 mod serial;
+mod user_images;
 
 // ============================================================
 // LIMINE REQUEST REGION

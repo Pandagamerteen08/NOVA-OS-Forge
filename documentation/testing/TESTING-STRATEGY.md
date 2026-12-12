@@ -7,19 +7,23 @@ passing result means. A successful build is not proof of runtime correctness.
 
 ## Current automated checks
 
-As of 2026-12-11, after the physical-memory milestone:
+As of 2026-12-12, after K4 close-out:
 
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
 - Host and freestanding Clippy with `-D warnings`: available, run, and in CI.
-- Unit tests: 159 in total. 106 are in `nova-graphics` and 53 in
-  `nova-memory`. All pass.
+- Unit tests: 522 in total, 0 failed. Relevant suites: `nova-elf` 32,
+  `nova-process` 20, `nova-syscall` 9, `nova-sched` 22.
 - Structure verification: available and run.
-- ISO build and QEMU boot test: available and run. Two CI jobs run both, one
-  on Windows and one on Linux. The boot test checks the memory-map, frame
-  allocator and PCI markers in the serial log.
-- Integration tests, benchmarks, screenshot comparison and fuzzing: do not
-  exist.
+- Normal, exception-test and page-fault-test ISO builds and QEMU boots:
+  available and run locally. The normal boot checks the ELF loader, syscalls,
+  process lifecycle, isolation, reclamation and all earlier markers. Two CI
+  jobs build and boot, one on Windows and one on Linux; the current K4.12 to
+  K4.15 work was not pushed, so it has no CI result.
+- The last recorded CI result is run 132 at commit `3237c00`. It does not
+  cover uncommitted work.
+- Integration tests, benchmarks, screenshot comparison, fuzzing and
+  sanitizers: do not exist.
 
 ### The previously intermittent graphics failure
 
@@ -58,6 +62,44 @@ Re-read the run for the commit you are reviewing.
 - Fault-injection tests for failure handling.
 - Regression tests for previously fixed bugs.
 - Physical hardware tests for validated device combinations.
+
+## Process and isolation evidence
+
+A passing process test must show behavior, not just a success return:
+
+- A valid ELF image maps, copies its bytes, reaches ring 3 and exits with the
+  expected status.
+- Malformed ELF inputs are rejected before mapping. A malformed or oversized
+  image leaves the allocator count unchanged.
+- Every supported syscall is called from ring 3. Invalid pointer, kernel
+  pointer, noncanonical pointer, unmapped cross-page buffer, invalid length and
+  unknown number all return defined errors and the kernel continues.
+- A cross-process read and a cross-process write in both directions produce
+  the recorded error code despite both address spaces being live. A kernel
+  read, a write to read-only code, `UD2` and execution from the NX stack each
+  produce the recorded vector, error code and fault address, terminate only
+  that process, and leave the kernel running.
+- W^X is checked through the actual process page tables: code is
+  read-only/executable and stack/data are non-executable.
+- The allocator's `allocated_frames` is recorded before and after four
+  processes, partial loads and three repeated lifecycles. It must return to
+  the same value.
+- Ring-0 faults remain fatal and are not classified as user errors.
+- The switch, preemption and timer checks still pass after process teardown.
+
+These checks ran in the normal QEMU boot on 2026-12-12. The process path is
+single-core and sequential; the tests do not prove concurrent isolation.
+
+## Current test limits
+
+- No fuzzing or sanitizer run for the ELF parser. Malformed inputs are
+  hand-built unit tests.
+- No out-of-memory injection. Capacity limits and a partial-load cleanup path
+  are tested instead.
+- No physical-hardware run.
+- No concurrent two-process isolation test; user execution is sequential.
+- The exception and page-fault builds prove controlled fault entry, but NMI,
+  double-fault and machine-check delivery remain unverified.
 
 ## Storage test priorities
 

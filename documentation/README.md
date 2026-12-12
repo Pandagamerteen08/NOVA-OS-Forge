@@ -46,9 +46,9 @@ keeps them. A removed document is not current guidance.
 | [scheduling/SCHEDULER](scheduling/SCHEDULER.md) | Timer calibration, round-robin scheduler policy and boot evidence |
 | [scheduling/CONTEXT-SWITCH](scheduling/CONTEXT-SWITCH.md) | Kernel context switch, first frame and two-task test |
 | [scheduling/PREEMPTION](scheduling/PREEMPTION.md) | Timer-driven preemption and the two-task test |
-| [syscalls/SYSCALL-ENTRY](syscalls/SYSCALL-ENTRY.md) | `int 0x80` gate, call table and boot checks |
+| [syscalls/SYSCALL-ENTRY](syscalls/SYSCALL-ENTRY.md) | `int 0x80` gate, ABI, call table, pointer rules and boot checks |
 | [usermode/USER-MODE](usermode/USER-MODE.md) | Ring-3 segments, user pages, entry and exit |
-| [processes/PROCESS-MODEL](processes/PROCESS-MODEL.md) | Private address space and scheduler user task |
+| [processes/PROCESS-MODEL](processes/PROCESS-MODEL.md) | ELF64 loading, process lifecycle, address spaces, isolation and reclamation |
 | [interrupts/PAT-APIC-MMIO](interrupts/PAT-APIC-MMIO.md) | PAT/UC mapping, APIC virtual windows and controller register reads |
 | [interrupts/APIC-GROUNDWORK](interrupts/APIC-GROUNDWORK.md) | K4.2 APIC base validation record |
 | [graphics/GRAPHICS-ARCHITECTURE](graphics/GRAPHICS-ARCHITECTURE.md) | Framebuffer stack and the vendor-neutral GPU direction |
@@ -73,6 +73,7 @@ keeps them. A removed document is not current guidance.
 
 | Document | What it answers |
 | --- | --- |
+| [reports/K4-COMPLETION-REPORT](reports/K4-COMPLETION-REPORT.md) | K4.12 to K4.15 completion, evidence, limits and the next milestone |
 | [reports/ASSET-MEDIA-ORGANIZATION-REPORT](reports/ASSET-MEDIA-ORGANIZATION-REPORT.md) | Asset and media organization audit, path decisions and validation |
 
 ## What was removed

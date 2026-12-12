@@ -19,6 +19,7 @@ members = [
     "crates/security",
     "crates/time",
     "crates/syscall",
+    "crates/elf",
     "crates/networking",
     "crates/input",
     "crates/audio",

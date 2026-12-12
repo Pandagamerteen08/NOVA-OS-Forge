@@ -1,9 +1,85 @@
 # Changelog
 
+<!-- markdownlint-disable MD024 -->
+
 This is a rolling changelog. It describes the latest meaningful project state.
 When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
+
+## Unreleased - K4.12 to K4.15 and K4 close-out
+
+### Added in K4.12
+
+- New host-tested `nova-elf` crate with 32 tests. It validates ELF64 identity,
+  `ET_EXEC`, x86-64, header and program-header sizes, table bounds and every
+  `PT_LOAD` segment with checked arithmetic.
+- Validation rejects bad file ranges, `p_memsz < p_filesz`, bad alignment,
+  noncanonical and kernel-range addresses, overlapping pages, W+X segments,
+  unsupported interpreters and dynamic sections, and bad entry points.
+- `kernel/src/arch/x86_64/loader.rs` maps validated segments, copies file
+  bytes, zero-fills memory, creates a 16 KiB non-executable stack and enters
+  through a checked executable page.
+- Static user window of 64 MiB at `0x6000000000`; test images come from an
+  explicit in-memory `&[u8]`, not a filesystem.
+- Four deterministic ELF images load and run in QEMU at four bases.
+
+### Added in K4.13
+
+- Documented syscall ABI `0x040d`: number in `rax`, arguments in `rdi`, `rsi`
+  and `rdx`, result in `rax`, `int 0x80`, preserved callee-saved registers.
+- `SYS_GETPID` and `SYS_WRITE`, joining ping, add, version and exit. Five
+  distinct error values and `is_error`.
+- `validate_user_range` walks every page and requires user access and, for
+  writes, the writable bit. `copy_from_user` copies through the HHDM.
+- Ring-3 tests reject a kernel pointer, a noncanonical pointer, a zero length,
+  an unmapped cross-page buffer and an unknown number, and print `NOVA-ELF-A`
+  from a read-only code-page buffer.
+
+### Added in K4.14
+
+- `nova-process` now has a six-state process table, monotonic PIDs, legal
+  transitions, duplicate-destroy rejection and 20 tests.
+- The kernel joins one process record, one ELF image and one address space.
+  Create, load, run, exit and fault have explicit paths.
+- `AddressSpace` gains map, query, protect, unmap and destroy, with separate
+  owned table and data frame lists. Shared kernel and HHDM frames are never
+  released.
+- Normal exit and user faults restore the kernel root and release every
+  process-owned frame before the record is cleared.
+- Four processes and three repeated lifecycles return the allocator from 279
+  to 279 frames in QEMU.
+
+### Added in K4.15
+
+- Real ring-3 isolation tests: cross-process read and write in both
+  directions, kernel read, code write, `UD2` and execution from the
+  non-executable stack.
+- Controlled user-fault records include vector, error code, CR2, RIP and a
+  fault status. Ring-0 faults remain fatal.
+- Page-level W^X: code is read-only and executable, data and stacks are NX.
+- TLB flushes after user/kernel root changes.
+- Normal, exception and page-fault QEMU boots pass with all earlier checks.
+
+### Validation results
+
+- `cargo fmt --all -- --check`: pass.
+- `cargo test --workspace`: 522 passed, 0 failed.
+- Host Clippy (kernel excluded) and freestanding Clippy with `-D warnings`: pass.
+- `nova check`, `nova verify` and language checks: pass.
+- Normal QEMU boot: four ELF images, syscall checks, all isolation checks,
+  frame reclamation, then switch, preemption and tick tests pass.
+- Kernel 3,165,200 bytes; ISO staging 6,716,846 bytes; candidate ISO 7,102,464
+  bytes (K4.11: 6,801,408 bytes).
+
+### Known limitations
+
+- One process runs at a time on one processor. No SMP.
+- No filesystem, dynamic linking, process-creation syscall, signals, threads,
+  demand paging, copy-on-write or KPTI.
+- Kernel faults are fatal; only ring-3 faults with a live loaded process are
+  contained.
+- Physical hardware was not tested.
 
 ## Unreleased - K4.11 user process model
 

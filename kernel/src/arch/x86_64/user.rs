@@ -86,18 +86,18 @@ pub fn copy_program() -> Result<(), &'static str> {
     copy_program_to(USER_CODE_BASE)
 }
 
-/// Enters ring 3 at the copied program with a fresh user stack.
+/// Enters ring 3 at one entry point with one stack top.
 ///
-/// The function does not return. The user program ends with `SYS_EXIT`, which
-/// switches back to the kernel boot context.
+/// The function does not return. The user program ends with `SYS_EXIT` or a
+/// controlled user fault, which resumes a saved kernel context.
 ///
 /// # Safety
 ///
-/// The user code and stack pages must be mapped, the user segments must exist
-/// in the active GDT, and the TSS must hold a valid ring-0 stack.
-pub unsafe fn enter_user() -> ! {
-    // Safety: the frames are set up by the boot test. `iretq` consumes the
-    // five pushed values and enters ring 3.
+/// The entry and stack must be mapped with user permissions, the user segments
+/// must exist in the active GDT, and the TSS must hold a valid ring-0 stack.
+pub unsafe fn enter_user_at(entry: u64, stack_top: u64) -> ! {
+    // Safety: the caller checked the mappings. `iretq` consumes the five
+    // pushed values and enters ring 3.
     unsafe {
         core::arch::asm!(
             "push {ss}",
@@ -109,10 +109,19 @@ pub unsafe fn enter_user() -> ! {
             "push r11",
             "iretq",
             ss = const (USER_DATA_SELECTOR | 3) as u64,
-            rsp = const USER_STACK_TOP,
+            rsp = in(reg) stack_top,
             cs = const (USER_CODE_SELECTOR | 3) as u64,
-            rip = const USER_CODE_BASE,
+            rip = in(reg) entry,
             options(noreturn)
         );
     }
+}
+
+/// Enters ring 3 at the K4.10 fixed program and stack.
+///
+/// # Safety
+///
+/// The fixed user pages must be mapped with user permissions.
+pub unsafe fn enter_user() -> ! {
+    unsafe { enter_user_at(USER_CODE_BASE, USER_STACK_TOP) }
 }

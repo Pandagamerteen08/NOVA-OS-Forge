@@ -923,9 +923,17 @@ static mut PROCESS_RETURN_CONTEXT: Context = Context::new();
 /// Kernel context that enters the process address space.
 static mut PROCESS_ENTRY_CONTEXT: Context = Context::new();
 
-/// The process address space.
-static mut PROCESS_SPACE: crate::arch::x86_64::process::AddressSpace =
-    crate::arch::x86_64::process::AddressSpace::EMPTY;
+/// Root loaded for the current user run.
+static RUN_ROOT: AtomicU64 = AtomicU64::new(0);
+
+/// Entry point for the current user run.
+static RUN_ENTRY: AtomicU64 = AtomicU64::new(0);
+
+/// Initial stack pointer for the current user run.
+static RUN_STACK_TOP: AtomicU64 = AtomicU64::new(0);
+
+/// Number of loader and isolation checks that passed.
+static LOADER_CHECKS: AtomicU64 = AtomicU64::new(0);
 
 /// Resumes the saved boot context after a ring-3 exit.
 ///
@@ -934,19 +942,31 @@ static mut PROCESS_SPACE: crate::arch::x86_64::process::AddressSpace =
 /// [`run_user_test`].
 pub fn user_exit(code: u64) -> ! {
     USER_EXIT_CODE.store(code, Ordering::SeqCst);
+    crate::process::record_exit(code);
+    leave_user()
+}
 
+/// Kernel entry that drops to ring 3.
+extern "C" fn user_entry() -> ! {
+    // Safety: the user window is mapped and the GDT has ring-3 segments.
+    unsafe { crate::arch::x86_64::user::enter_user() }
+}
+
+/// Leaves ring 3 and resumes the saved kernel context.
+///
+/// Shared by the exit syscall and the controlled user-fault path. The caller
+/// runs on the TSS ring-0 stack; the switch abandons that stack.
+pub fn leave_user() -> ! {
     let target = USER_RETURN_TARGET.load(Ordering::SeqCst) as usize as *const Context;
 
     if target.is_null() {
         unsafe {
-            crate::serial::write_line("[USER] No kernel return target.");
+            crate::serial::write_line("[PROCESS] No kernel return target.");
         }
 
         crate::halt();
     }
 
-    // The process root shares the kernel mappings, but the boot stack belongs
-    // to the kernel root. Restore it before the switch.
     let kernel_cr3 = PROCESS_KERNEL_CR3.load(Ordering::SeqCst);
 
     if kernel_cr3 != 0 {
@@ -956,7 +976,7 @@ pub fn user_exit(code: u64) -> ! {
         }
     }
 
-    // Safety: the boot context is live and the syscall stack is abandoned.
+    // Safety: the boot context is live and the interrupted stack is abandoned.
     unsafe {
         context::switch(core::ptr::addr_of_mut!(USER_SYSCALL_CONTEXT), target);
     }
@@ -966,107 +986,137 @@ pub fn user_exit(code: u64) -> ! {
     }
 }
 
-/// Kernel entry that drops to ring 3.
-extern "C" fn user_entry() -> ! {
-    // Safety: the user window is mapped and the GDT has ring-3 segments.
-    unsafe { crate::arch::x86_64::user::enter_user() }
+/// Handles an exception raised by a loaded user process.
+///
+/// The fault is recorded against the process, the kernel root returns, and the
+/// boot test resumes. Kernel-originated faults never take this path.
+pub fn user_fault(vector: u64, error: u64, instruction_pointer: u64, address: u64) -> ! {
+    unsafe {
+        crate::serial::write_line("");
+        crate::serial::write_line("[ISOLATION] Controlled user fault.");
+    }
+
+    unsafe {
+        crate::serial::write_string("[ISOLATION] Vector: ");
+        crate::write_hex_u64(vector);
+        crate::serial::write_string(", error: ");
+        crate::write_hex_u64(error);
+        crate::serial::write_string(", address: ");
+        crate::write_hex_u64(address);
+        crate::serial::write_string(", RIP: ");
+        crate::write_hex_u64(instruction_pointer);
+        crate::serial::write_line("");
+    }
+
+    let status = crate::process::record_fault(vector, error, address, instruction_pointer)
+        .unwrap_or(u64::MAX);
+
+    USER_EXIT_CODE.store(status, Ordering::SeqCst);
+
+    leave_user()
 }
 
-/// Kernel entry that loads the process address space and drops to ring 3.
+/// Kernel entry that loads one process root and drops to ring 3.
 extern "C" fn process_entry() -> ! {
-    let space = unsafe { *core::ptr::addr_of!(PROCESS_SPACE) };
+    let root = RUN_ROOT.load(Ordering::SeqCst);
+    let entry = RUN_ENTRY.load(Ordering::SeqCst);
+    let stack_top = RUN_STACK_TOP.load(Ordering::SeqCst);
 
-    // Safety: the process root shares the kernel mappings and owns the user
-    // pages. Interrupts are disabled in the test.
-    let old = unsafe { crate::arch::x86_64::process::enter(space.root) };
+    if root == 0 || entry == 0 || stack_top == 0 {
+        unsafe {
+            crate::serial::write_line("[PROCESS] Run context is incomplete.");
+        }
+
+        crate::halt();
+    }
+
+    // Safety: the root shares the kernel mappings and owns the user pages.
+    let old = unsafe { crate::arch::x86_64::process::enter(root) };
 
     PROCESS_KERNEL_CR3.store(old, Ordering::SeqCst);
 
-    // Safety: the process root maps the same user virtual addresses.
-    unsafe { crate::arch::x86_64::user::enter_user() }
+    // Safety: the loader verified the entry mapping and the stack.
+    unsafe { crate::arch::x86_64::user::enter_user_at(entry, stack_top) }
 }
 
-/// Creates the user task and starts it in a fresh scheduler.
-fn setup_process_tasks() -> Result<(), &'static str> {
-    // Safety: the boot path has exclusive access while interrupts are off.
+/// Reports one failed loader or isolation check.
+fn loader_failure(reason: &'static str) -> bool {
+    unsafe {
+        crate::serial::write_string("[LOADER] Check FAILED: ");
+        crate::serial::write_line(reason);
+    }
+
+    false
+}
+
+/// Runs one loaded process as a fresh user task.
+///
+/// The scheduler holds one user task. The kernel switches to it, the entry
+/// code loads the process root, and ring-3 code runs on the private pages.
+/// `SYS_EXIT` or a controlled user fault restores the kernel root and returns
+/// to boot. The task and the process state are checked after the return.
+fn run_loaded_process(
+    pid: u64,
+    entry: u64,
+    user_stack_top: u64,
+    expected_status: u64,
+    expected_state: crate::process::ProcessState,
+) -> bool {
+    let Some(space) = crate::process::space(pid) else {
+        return loader_failure("a process has no address space");
+    };
+
+    // Safety: the boot path replaces the scheduler with interrupts off.
     unsafe {
         scheduler().write(Scheduler::new());
     }
 
-    let a = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_A.0).cast::<u8>()) };
-    let b = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_B.0).cast::<u8>()) };
-    let c = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_C.0).cast::<u8>()) };
+    if let Err(error) = crate::process::mark_ready(pid, PROCESS_TASK) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Mark ready failed: ");
+            crate::serial::write_line(error.description());
+        }
+
+        return false;
+    }
 
     // Safety: the pointer is valid and the boot path has exclusive access.
     let sched = unsafe { &mut *scheduler() };
 
-    sched.add(TASK_A, a).map_err(|error| error.description())?;
-    sched.add(TASK_B, b).map_err(|error| error.description())?;
-    sched.add(TASK_C, c).map_err(|error| error.description())?;
-    sched
-        .add_user(
-            PROCESS_TASK,
-            crate::arch::x86_64::paging::layout::USER_STACK_TOP,
-        )
-        .map_err(|error| error.description())?;
-    sched
-        .start(PROCESS_TASK)
-        .map_err(|error| error.description())?;
+    if let Err(error) = sched.add_user(PROCESS_TASK, user_stack_top) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Task add failed: ");
+            crate::serial::write_line(error.description());
+        }
+
+        return false;
+    }
+
+    if let Err(error) = sched.start(PROCESS_TASK) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Task start failed: ");
+            crate::serial::write_line(error.description());
+        }
+
+        return false;
+    }
 
     if task_kind(sched, PROCESS_TASK) != Some(TaskKind::User) {
-        return Err("the process task is not a user task");
+        return loader_failure("the process task is not a user task");
     }
 
-    if task_state(sched, PROCESS_TASK) != TaskState::Running {
-        return Err("the process task did not start");
-    }
-
-    Ok(())
-}
-
-/// Runs the user task in its own address space.
-///
-/// The scheduler holds task D as a user task. The kernel switches to D, the
-/// entry code loads the process root, and ring-3 code runs on the private
-/// pages. `SYS_EXIT` restores the kernel root and returns to boot.
-fn run_process_test() -> bool {
-    let space = match crate::arch::x86_64::process::create() {
-        Ok(space) => space,
-        Err(reason) => {
-            unsafe {
-                crate::serial::write_string("[PROCESS] Address space creation failed: ");
-                crate::serial::write_line(reason);
-            }
-
-            return false;
-        }
-    };
-
-    // Safety: this early boot path owns the static slot.
-    unsafe {
-        core::ptr::addr_of_mut!(PROCESS_SPACE).write(space);
-    }
-
-    let hhdm = crate::arch::x86_64::paging::switch::hhdm_offset();
-
-    if let Err(reason) = crate::arch::x86_64::user::copy_program_to(hhdm + space.code_frame) {
+    if let Err(error) = crate::process::begin(pid) {
         unsafe {
-            crate::serial::write_string("[PROCESS] User program copy failed: ");
-            crate::serial::write_line(reason);
+            crate::serial::write_string("[PROCESS] Begin failed: ");
+            crate::serial::write_line(error.description());
         }
 
         return false;
     }
 
-    if let Err(reason) = setup_process_tasks() {
-        unsafe {
-            crate::serial::write_string("[PROCESS] Task setup failed: ");
-            crate::serial::write_line(reason);
-        }
-
-        return false;
-    }
-
+    RUN_ROOT.store(space.root(), Ordering::SeqCst);
+    RUN_ENTRY.store(entry, Ordering::SeqCst);
+    RUN_STACK_TOP.store(user_stack_top, Ordering::SeqCst);
     USER_EXIT_CODE.store(u64::MAX, Ordering::SeqCst);
     USER_RETURN_TARGET.store(
         core::ptr::addr_of!(PROCESS_RETURN_CONTEXT) as usize as u64,
@@ -1074,11 +1124,11 @@ fn run_process_test() -> bool {
     );
     PROCESS_KERNEL_CR3.store(0, Ordering::SeqCst);
 
-    let stack_top = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_C.0).cast::<u8>()) };
+    let kernel_stack = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_C.0).cast::<u8>()) };
 
     if let Err(reason) = context::prepare(
         core::ptr::addr_of_mut!(PROCESS_ENTRY_CONTEXT),
-        stack_top,
+        kernel_stack,
         process_entry,
     ) {
         unsafe {
@@ -1090,9 +1140,13 @@ fn run_process_test() -> bool {
     }
 
     unsafe {
-        crate::serial::write_line("[PROCESS] User task D started.");
+        crate::serial::write_string("[PROCESS] PID ");
+        crate::write_number(pid);
+        crate::serial::write_string(" entered ring 3 at ");
+        crate::write_hex_u64(entry);
+        crate::serial::write_line("");
 
-        // Safety: the process space and entry context are ready.
+        // Safety: the process root and entry context are ready.
         context::switch(
             core::ptr::addr_of_mut!(PROCESS_RETURN_CONTEXT),
             core::ptr::addr_of!(PROCESS_ENTRY_CONTEXT),
@@ -1101,46 +1155,669 @@ fn run_process_test() -> bool {
 
     let code = USER_EXIT_CODE.load(Ordering::SeqCst);
     let finished = unsafe { (*scheduler()).finish(PROCESS_TASK) };
-    let state = unsafe { task_state(&*scheduler(), PROCESS_TASK) };
-    let kind = unsafe { task_kind(&*scheduler(), PROCESS_TASK) };
+    let task_finished = unsafe { task_state(&*scheduler(), PROCESS_TASK) } == TaskState::Finished;
+    let state = crate::process::state(pid);
     let kernel_active = crate::arch::x86_64::process::kernel_root_active();
 
-    crate::arch::x86_64::process::report_window();
-
     unsafe {
-        crate::serial::write_string("[PROCESS] Exit code: ");
+        crate::serial::write_string("[PROCESS] PID ");
+        crate::write_number(pid);
+        crate::serial::write_string(" status ");
         crate::write_number(code);
-        crate::serial::write_line("");
-
-        crate::serial::write_string("[PROCESS] User task finished: ");
-        crate::serial::write_string(if state == TaskState::Finished {
-            "D"
-        } else {
-            "not finished"
+        crate::serial::write_string(", state ");
+        crate::serial::write_line(match state {
+            crate::process::ProcessState::Exited => "Exited",
+            crate::process::ProcessState::Faulted => "Faulted",
+            _ => "other",
         });
-        crate::serial::write_line("");
 
         crate::serial::write_string("[PROCESS] Kernel root active: ");
         crate::serial::write_line(if kernel_active { "yes" } else { "no" });
     }
 
-    let ok = code == 7
-        && finished.is_ok()
-        && state == TaskState::Finished
-        && kind == Some(TaskKind::User)
-        && kernel_active
-        && crate::arch::x86_64::process::verify(&space);
+    if code != expected_status
+        || state != expected_state
+        || !task_finished
+        || finished.is_err()
+        || !kernel_active
+    {
+        return loader_failure("a process did not finish with the expected status");
+    }
 
-    if !ok {
+    LOADER_CHECKS.fetch_add(1, Ordering::SeqCst);
+
+    true
+}
+
+/// Creates four independent processes, runs them, and proves frame release.
+///
+/// The four images use different virtual bases. Two of them fault on purpose:
+/// one touches another process's base, one touches the kernel image, and one
+/// writes to its own read-only code page. The kernel must continue after each
+/// fault and must release every process-owned frame.
+fn run_loader_tests() -> bool {
+    let before = crate::process::allocated_frames();
+
+    // Exercise the reusable address-space operations on one temporary space.
+    // This space never runs a program.
+    let mut operations = match crate::arch::x86_64::process::create() {
+        Ok(space) => space,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[PROCESS] Operations space failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            return false;
+        }
+    };
+
+    let operations_address = crate::arch::x86_64::process::USER_WINDOW_BASE + 0x03f0_0000;
+    let operations_frame = match operations.map_new_page(
+        operations_address,
+        crate::arch::x86_64::process::UserPermissions::READ_WRITE,
+    ) {
+        Ok(frame) => frame,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[PROCESS] Operations map failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            let _ = operations.destroy();
+            return false;
+        }
+    };
+
+    let map_ok = operations
+        .translate(operations_address)
+        .is_some_and(|(frame, permissions)| {
+            frame == operations_frame && permissions.writable && !permissions.executable
+        });
+
+    let protect_ok = operations
+        .protect(
+            operations_address,
+            crate::arch::x86_64::process::UserPermissions {
+                writable: false,
+                executable: true,
+            },
+        )
+        .is_ok()
+        && operations
+            .translate(operations_address)
+            .is_some_and(|(_, permissions)| !permissions.writable && permissions.executable);
+
+    let unmap_ok = operations.unmap(operations_address).ok() == Some(operations_frame)
+        && operations.translate(operations_address).is_none();
+
+    let release_ok = operations.user_frames() == 0 && operations.destroy().is_ok();
+
+    if !map_ok || !protect_ok || !unmap_ok || !release_ok {
+        return loader_failure("the reusable address-space operations failed");
+    }
+
+    if crate::process::allocated_frames() != before {
+        return loader_failure("the address-space operation test leaked frames");
+    }
+
+    unsafe {
+        crate::serial::write_line("[PROCESS] Address-space map, protect and unmap passed.");
+    }
+    LOADER_CHECKS.fetch_add(1, Ordering::SeqCst);
+
+    unsafe {
+        crate::serial::write_string("[LOADER] Frames before processes: ");
+        crate::write_number(before as u64);
+        crate::serial::write_line("");
+    }
+
+    if let Err(reason) = crate::user_images::prepare() {
         unsafe {
-            crate::serial::write_line("[PROCESS] Process test FAILED.");
+            crate::serial::write_string("[LOADER] Image build failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    let Some(image_a) = crate::user_images::image(0) else {
+        return loader_failure("program A is missing");
+    };
+    let Some(image_b) = crate::user_images::image(1) else {
+        return loader_failure("program B is missing");
+    };
+    let Some(image_c) = crate::user_images::image(2) else {
+        return loader_failure("program C is missing");
+    };
+    let Some(image_d) = crate::user_images::image(3) else {
+        return loader_failure("program D is missing");
+    };
+
+    let (handle_a, loaded_a) = match crate::process::create(image_a) {
+        Ok(created) => created,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[LOADER] Program A load failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            return false;
+        }
+    };
+    let (handle_b, loaded_b) = match crate::process::create(image_b) {
+        Ok(created) => created,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[LOADER] Program B load failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            let _ = crate::process::destroy(handle_a.pid);
+            return false;
+        }
+    };
+    let (handle_c, loaded_c) = match crate::process::create(image_c) {
+        Ok(created) => created,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[LOADER] Program C load failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            let _ = crate::process::destroy(handle_a.pid);
+            let _ = crate::process::destroy(handle_b.pid);
+            return false;
+        }
+    };
+    let (handle_d, loaded_d) = match crate::process::create(image_d) {
+        Ok(created) => created,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[LOADER] Program D load failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            let _ = crate::process::destroy(handle_a.pid);
+            let _ = crate::process::destroy(handle_b.pid);
+            let _ = crate::process::destroy(handle_c.pid);
+            return false;
+        }
+    };
+
+    unsafe {
+        crate::serial::write_line("[LOADER] ELF64 images validated and mapped: 4.");
+    }
+    LOADER_CHECKS.fetch_add(1, Ordering::SeqCst);
+
+    // Permission and isolation checks before any program runs.
+    let Some(space_a) = crate::process::space(handle_a.pid) else {
+        return loader_failure("program A has no space");
+    };
+    let Some(space_b) = crate::process::space(handle_b.pid) else {
+        return loader_failure("program B has no space");
+    };
+
+    let Some((frame_a, perms_a)) = space_a.translate(loaded_a.entry & !0xfff) else {
+        return loader_failure("the program A entry is not mapped");
+    };
+    let Some((frame_b, perms_b)) = space_b.translate(loaded_b.entry & !0xfff) else {
+        return loader_failure("the program B entry is not mapped");
+    };
+
+    if frame_a == frame_b {
+        return loader_failure("two processes share one entry frame");
+    }
+
+    if !perms_a.executable || perms_a.writable || !perms_b.executable || perms_b.writable {
+        return loader_failure("a code page is not read-only and executable");
+    }
+
+    let Some((_, stack_perms)) = space_a.translate(
+        crate::arch::x86_64::process::USER_STACK_TOP - crate::arch::x86_64::process::PAGE_BYTES,
+    ) else {
+        return loader_failure("the user stack is not mapped");
+    };
+
+    if !stack_perms.writable || stack_perms.executable {
+        return loader_failure("the stack is not writable and non-executable");
+    }
+
+    if space_a
+        .translate(crate::user_images::PROGRAM_B_BASE & !0xfff)
+        .is_some()
+        || space_b
+            .translate(crate::user_images::PROGRAM_A_BASE & !0xfff)
+            .is_some()
+    {
+        return loader_failure("a process can translate another process's base");
+    }
+
+    unsafe {
+        crate::serial::write_line(
+            "[ISOLATION] Private code frames differ and cross-process bases are unmapped.",
+        );
+        crate::serial::write_line(
+            "[ISOLATION] Code pages are read-only and executable; stacks are non-executable.",
+        );
+    }
+    LOADER_CHECKS.fetch_add(1, Ordering::SeqCst);
+
+    if !run_loaded_process(
+        handle_a.pid,
+        loaded_a.entry,
+        loaded_a.stack_top,
+        7,
+        crate::process::ProcessState::Exited,
+    ) {
+        return false;
+    }
+
+    if !run_loaded_process(
+        handle_b.pid,
+        loaded_b.entry,
+        loaded_b.stack_top,
+        nova_process::FAULT_EXIT_BASE | 14,
+        crate::process::ProcessState::Faulted,
+    ) {
+        return false;
+    }
+
+    if crate::process::last_fault_vector() != 14
+        || crate::process::last_fault_address() != crate::user_images::PROGRAM_A_BASE
+    {
+        return loader_failure("program B did not fault on program A's base");
+    }
+
+    unsafe {
+        crate::serial::write_string("[ISOLATION] PID ");
+        crate::write_number(handle_b.pid);
+        crate::serial::write_string(" could not read PID ");
+        crate::write_number(handle_a.pid);
+        crate::serial::write_line("'s memory.");
+    }
+    LOADER_CHECKS.fetch_add(1, Ordering::SeqCst);
+
+    if !run_loaded_process(
+        handle_c.pid,
+        loaded_c.entry,
+        loaded_c.stack_top,
+        nova_process::FAULT_EXIT_BASE | 14,
+        crate::process::ProcessState::Faulted,
+    ) {
+        return false;
+    }
+
+    if crate::process::last_fault_address() != 0xffff_ffff_8000_0000
+        || crate::process::last_fault_error() & 4 == 0
+    {
+        return loader_failure("program C did not fault on the kernel image");
+    }
+
+    unsafe {
+        crate::serial::write_line(
+            "[ISOLATION] User code cannot read the supervisor-only kernel image.",
+        );
+    }
+    LOADER_CHECKS.fetch_add(1, Ordering::SeqCst);
+
+    if !run_loaded_process(
+        handle_d.pid,
+        loaded_d.entry,
+        loaded_d.stack_top,
+        nova_process::FAULT_EXIT_BASE | 14,
+        crate::process::ProcessState::Faulted,
+    ) {
+        return false;
+    }
+
+    if crate::process::last_fault_address() != crate::user_images::PROGRAM_D_BASE
+        || crate::process::last_fault_error() & 2 == 0
+    {
+        return loader_failure("program D did not fault on a code write");
+    }
+
+    unsafe {
+        crate::serial::write_line("[ISOLATION] A write to the read-only code page was rejected.");
+    }
+    LOADER_CHECKS.fetch_add(1, Ordering::SeqCst);
+
+    if let Err(error) = crate::process::destroy(handle_c.pid) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Destroy C failed: ");
+            crate::serial::write_line(error.description());
+        }
+
+        return false;
+    }
+
+    if let Err(error) = crate::process::destroy(handle_d.pid) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Destroy D failed: ");
+            crate::serial::write_line(error.description());
+        }
+
+        return false;
+    }
+
+    // Cross-process writes must fail even though both spaces are live.
+    // D is gone, so A, B and C leave one table slot for each write test.
+    let Some(image_w) = crate::user_images::image(8) else {
+        return loader_failure("the cross-process write program is missing");
+    };
+
+    let (handle_w, loaded_w) = match crate::process::create(image_w) {
+        Ok(created) => created,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[LOADER] Program W load failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            return false;
+        }
+    };
+
+    if !run_loaded_process(
+        handle_w.pid,
+        loaded_w.entry,
+        loaded_w.stack_top,
+        nova_process::FAULT_EXIT_BASE | 14,
+        crate::process::ProcessState::Faulted,
+    ) {
+        return false;
+    }
+
+    if crate::process::last_fault_address() != crate::user_images::PROGRAM_A_BASE
+        || crate::process::last_fault_error() & 2 == 0
+        || crate::process::last_fault_error() & 4 == 0
+    {
+        return loader_failure("a cross-process write to A was not rejected");
+    }
+
+    if let Err(error) = crate::process::destroy(handle_w.pid) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Destroy W failed: ");
+            crate::serial::write_line(error.description());
+        }
+
+        return false;
+    }
+
+    let Some(image_v) = crate::user_images::image(9) else {
+        return loader_failure("the second cross-process write program is missing");
+    };
+
+    let (handle_v, loaded_v) = match crate::process::create(image_v) {
+        Ok(created) => created,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[LOADER] Program V load failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            return false;
+        }
+    };
+
+    if !run_loaded_process(
+        handle_v.pid,
+        loaded_v.entry,
+        loaded_v.stack_top,
+        nova_process::FAULT_EXIT_BASE | 14,
+        crate::process::ProcessState::Faulted,
+    ) {
+        return false;
+    }
+
+    if crate::process::last_fault_address() != crate::user_images::PROGRAM_B_BASE
+        || crate::process::last_fault_error() & 2 == 0
+        || crate::process::last_fault_error() & 4 == 0
+    {
+        return loader_failure("a cross-process write to B was not rejected");
+    }
+
+    if let Err(error) = crate::process::destroy(handle_v.pid) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Destroy V failed: ");
+            crate::serial::write_line(error.description());
+        }
+
+        return false;
+    }
+
+    // A and B stayed loaded for the write attempts. They are destroyed only
+    // after both attempts are recorded.
+    if let Err(error) = crate::process::destroy(handle_a.pid) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Destroy A failed: ");
+            crate::serial::write_line(error.description());
+        }
+
+        return false;
+    }
+
+    if let Err(error) = crate::process::destroy(handle_b.pid) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Destroy B failed: ");
+            crate::serial::write_line(error.description());
         }
 
         return false;
     }
 
     unsafe {
-        crate::serial::write_line("[PROCESS] Process test passed.");
+        crate::serial::write_line("[ISOLATION] Cross-process writes were rejected.");
+    }
+    LOADER_CHECKS.fetch_add(2, Ordering::SeqCst);
+
+    // A user invalid opcode must be contained like a page fault.
+    let Some(image_g) = crate::user_images::image(6) else {
+        return loader_failure("the invalid-instruction program is missing");
+    };
+
+    let (handle_g, loaded_g) = match crate::process::create(image_g) {
+        Ok(created) => created,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[LOADER] Program G load failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            return false;
+        }
+    };
+
+    if !run_loaded_process(
+        handle_g.pid,
+        loaded_g.entry,
+        loaded_g.stack_top,
+        nova_process::FAULT_EXIT_BASE | 6,
+        crate::process::ProcessState::Faulted,
+    ) {
+        return false;
+    }
+
+    if crate::process::last_fault_vector() != 6 {
+        return loader_failure("the invalid instruction did not fault");
+    }
+
+    if let Err(error) = crate::process::destroy(handle_g.pid) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Destroy G failed: ");
+            crate::serial::write_line(error.description());
+        }
+
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_line("[ISOLATION] Invalid user instruction terminated the process.");
+    }
+    LOADER_CHECKS.fetch_add(1, Ordering::SeqCst);
+
+    // Execution from the non-executable stack must fault.
+    let Some(image_h) = crate::user_images::image(7) else {
+        return loader_failure("the stack-execution program is missing");
+    };
+
+    let (handle_h, loaded_h) = match crate::process::create(image_h) {
+        Ok(created) => created,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[LOADER] Program H load failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            return false;
+        }
+    };
+
+    if !run_loaded_process(
+        handle_h.pid,
+        loaded_h.entry,
+        loaded_h.stack_top,
+        nova_process::FAULT_EXIT_BASE | 14,
+        crate::process::ProcessState::Faulted,
+    ) {
+        return false;
+    }
+
+    if crate::process::last_fault_address() != crate::arch::x86_64::process::USER_STACK_TOP - 16
+        || crate::process::last_fault_error() & 16 == 0
+    {
+        return loader_failure("the non-executable stack did not reject execution");
+    }
+
+    if let Err(error) = crate::process::destroy(handle_h.pid) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Destroy H failed: ");
+            crate::serial::write_line(error.description());
+        }
+
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_line(
+            "[ISOLATION] Execution from the non-executable stack was rejected.",
+        );
+    }
+    LOADER_CHECKS.fetch_add(1, Ordering::SeqCst);
+
+    // A malformed image must fail before it runs and leave no frames behind.
+    let bad_image = [0u8; 128];
+    let before_bad = crate::process::allocated_frames();
+
+    let rejected = matches!(
+        crate::process::create(&bad_image),
+        Err(crate::process::CreateError::Load(
+            crate::arch::x86_64::loader::LoadError::Elf(nova_elf::ElfError::BadMagic)
+        ))
+    );
+
+    if !rejected || crate::process::allocated_frames() != before_bad {
+        return loader_failure("the malformed image was not rejected cleanly");
+    }
+
+    unsafe {
+        crate::serial::write_line("[LOADER] Malformed ELF64 image rejected; no frames remain.");
+    }
+    LOADER_CHECKS.fetch_add(1, Ordering::SeqCst);
+
+    // A valid image that is too large must fail during mapping and leave no
+    // frames behind. The loader tracks each page, so `create` can clean up a
+    // partial load.
+    let Some(image_e) = crate::user_images::image(4) else {
+        return loader_failure("the oversized image is missing");
+    };
+
+    let partial_clean = matches!(
+        crate::process::create(image_e),
+        Err(crate::process::CreateError::Load(
+            crate::arch::x86_64::loader::LoadError::Space(
+                crate::arch::x86_64::process::SpaceError::FrameCapacity
+            )
+        ))
+    );
+
+    if !partial_clean {
+        return loader_failure("the oversized image did not fail cleanly");
+    }
+
+    let after = crate::process::allocated_frames();
+
+    unsafe {
+        crate::serial::write_string("[PROCESS] Frames after processes: ");
+        crate::write_number(after as u64);
+        crate::serial::write_line("");
+    }
+
+    if after != before || crate::process::live_count() != 0 {
+        return loader_failure("process frames or records leaked");
+    }
+
+    unsafe {
+        crate::serial::write_line("[PROCESS] All process frames were reclaimed.");
+    }
+    LOADER_CHECKS.fetch_add(1, Ordering::SeqCst);
+
+    // Repeat a complete create, run and destroy cycle. The freed frames must
+    // come back on every cycle, so the allocator count returns to its start.
+    let Some(image_f) = crate::user_images::image(5) else {
+        return loader_failure("the repeated-cycle program is missing");
+    };
+
+    for cycle in 0..3u64 {
+        let (handle, loaded) = match crate::process::create(image_f) {
+            Ok(created) => created,
+            Err(error) => {
+                unsafe {
+                    crate::serial::write_string("[PROCESS] Cycle create failed: ");
+                    crate::serial::write_line(error.description());
+                }
+
+                return false;
+            }
+        };
+
+        if !run_loaded_process(
+            handle.pid,
+            loaded.entry,
+            loaded.stack_top,
+            7,
+            crate::process::ProcessState::Exited,
+        ) {
+            return false;
+        }
+
+        if let Err(error) = crate::process::destroy(handle.pid) {
+            unsafe {
+                crate::serial::write_string("[PROCESS] Cycle destroy failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            return false;
+        }
+
+        if crate::process::allocated_frames() != before {
+            return loader_failure("a repeated process cycle leaked frames");
+        }
+
+        unsafe {
+            crate::serial::write_string("[PROCESS] Repeated lifecycle cycle ");
+            crate::write_number(cycle + 1);
+            crate::serial::write_line(" reclaimed all frames.");
+        }
+    }
+
+    LOADER_CHECKS.fetch_add(1, Ordering::SeqCst);
+
+    unsafe {
+        crate::serial::write_line("[PROCESS] Repeated lifecycle cycles passed.");
+        crate::serial::write_line(
+            "[LOADER] Loader, syscall, lifecycle and isolation tests passed.",
+        );
     }
 
     true
@@ -1164,6 +1841,20 @@ fn run_user_test() -> bool {
         unsafe {
             crate::serial::write_string("[USER] User program copy failed: ");
             crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    // The K4.10 window starts writable so the kernel can copy the program.
+    // Make the code page read-only before ring 3, so the fixed program also
+    // obeys write-xor-execute.
+    if let Err(error) = crate::arch::x86_64::process::protect_active(
+        crate::arch::x86_64::paging::layout::USER_CODE_BASE,
+    ) {
+        unsafe {
+            crate::serial::write_string("[USER] Code protection failed: ");
+            crate::serial::write_line(error.description());
         }
 
         return false;
@@ -1312,7 +2003,7 @@ pub fn run() -> bool {
         return false;
     }
 
-    if !run_process_test() {
+    if !run_loader_tests() {
         return false;
     }
 

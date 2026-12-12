@@ -37,9 +37,11 @@ Report these layers separately:
 3. Binary representation, such as TiB.
 4. Partitioned capacity.
 5. Filesystem total capacity.
-6. Filesystem available capacity.
-7. System-owned files and allocations.
-8. User data and free user-available capacity.
+6. Reserved capacity, including metadata and recovery areas.
+7. Occupied capacity.
+8. Filesystem available capacity.
+9. System-owned files and allocations.
+10. User data and free user-available capacity.
 
 When the device reports remapped or inaccessible sectors, show the reported
 capacity and the addressable capacity separately.

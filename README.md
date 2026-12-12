@@ -24,11 +24,13 @@ based on Linux, Unix or Windows.
 
 ## Project status
 
-The repository contains a bootable x86-64 kernel baseline. It boots through
-Limine using UEFI, initializes COM1 serial output, requests and validates the
-Limine memory map and Higher Half Direct Map (HHDM), initializes a 4 KiB
-physical frame allocator, enumerates PCI devices, renders a boot screen through
-the firmware-provided framebuffer and halts.
+The repository contains a bootable x86-64 kernel. It boots through Limine using
+UEFI, initializes COM1 serial output, validates the memory map and Higher Half
+Direct Map (HHDM), initializes a 4 KiB physical frame allocator, enumerates PCI
+devices, loads and runs deterministic ELF64 test processes in ring 3, checks
+their isolation and resource reclamation, renders a boot screen through the
+firmware-provided framebuffer and halts. NOVA is not yet a general-purpose
+operating system.
 
 The memory-discovery milestone (K1) and the physical frame allocator are
 implemented, unit-tested and QEMU-verified. The allocator manages complete
@@ -116,11 +118,19 @@ was active.
 K4.10 user mode is complete and QEMU-verified. A ring-3 program runs on two
 user pages, checks two syscall results and exits with code 7.
 
-K4.11 user process model is complete and QEMU-verified. The program has its
-own page-table root with private code and stack frames, while the kernel and
-HHDM mappings stay shared. It is scheduler task D with kind `User`. On exit the
-kernel root and the boot context return, and the task is marked finished. A
-loader, teardown and more syscalls are later work.
+K4.12 to K4.15 are complete and QEMU-verified. NOVA now validates static
+ELF64 images, maps each segment with page permissions, creates a non-executable
+stack and checks the entry point. `SYS_GETPID` and a bounded `SYS_WRITE` join
+the earlier calls, and every user pointer is range- and page-checked before a
+copy. A reusable process table and address space provide create, load, run,
+exit, fault and destroy with frame reclamation. Isolation tests show that one
+process cannot read or write another, cannot read kernel memory, cannot write
+its read-only code, and is terminated safely on an invalid instruction or on
+execution from its NX stack. K4 is complete.
+
+User processes currently run one at a time on one processor. There is no
+filesystem, dynamic linking, process-creation syscall, signal, demand paging or
+concurrent multitasking, and the kernel is mapped into every user space.
 
 Legacy PCI Configuration Mechanism #1 enumeration is implemented and
 QEMU-verified. PCI ECAM, BAR resource management and driver binding are not
@@ -153,16 +163,26 @@ implemented.
 | Syscall entry | Implemented, host-tested, QEMU-verified | 3 calls through `int 0x80`; unknown number rejected; 1952 calls under preemption; 9 dispatch tests |
 | User mode | Implemented, QEMU-verified | 1 ring-3 program on 2 user pages; 2 syscalls; exit code 7; kernel returns safely |
 | User process model | Implemented, host-tested, QEMU-verified | Private root; shared kernel mappings; scheduler user task D; exit code 7; kernel root restored; 22 scheduler tests |
+| ELF64 program loader | Implemented, host-tested, QEMU-verified | 32 validator tests; four images loaded at distinct bases; 16 KiB NX stack; malformed image rejected with no leaked frames |
+| Syscall ABI and pointer checks | Implemented, host-tested, QEMU-verified | 6 calls; 5 error classes; ring-3 rejects kernel, noncanonical, unmapped and overlong buffers; ABI `0x040d`; 9 crate tests |
+| Process lifecycle and reclamation | Implemented, host-tested, QEMU-verified | 20 lifecycle tests; map/protect/unmap/destroy; 4 processes and 3 repeated cycles return 279 to 279 frames |
+| Isolation, W^X and user faults | Implemented, QEMU-verified | Cross-process reads and writes, kernel reads, code writes, `UD2` and NX-stack execution contained; code read-only/executable; ring-0 faults fatal |
 | PCI enumeration | Implemented, QEMU-verified | Five devices found and stored in QEMU |
 
 ## What does not exist
 
-NOVA OS is not yet a usable general-purpose operating system. It has no public
-mapping API, general-purpose kernel allocator, DMA support, operational
-interrupt/timer subsystem, native device-driver framework, storage stack,
-scheduler, user space or desktop environment. There is no page-fault recovery,
-no ACPI namespace, no program loader and no GPU driver. Device drivers do not
-register interrupt handlers yet. The framebuffer is firmware-provided.
+NOVA OS is not yet a usable general-purpose operating system. It has no
+general-purpose kernel allocator, DMA support, native device-driver framework,
+storage stack, filesystem, network stack or desktop environment. There is no
+ACPI namespace, no GPU driver and no general interrupt registration for device
+drivers. The framebuffer is firmware-provided.
+
+User-process support is a tested foundation, not a POSIX environment. There is
+no dynamic linker, libc, shell, process-creation syscall, signal, thread,
+demand paging, copy-on-write or concurrent multitasking. User processes run
+sequentially. A fault from ring 3 is contained only when a loaded process is
+active; a kernel fault remains fatal. KPTI is not implemented, so the kernel is
+mapped in every user address space.
 
 A directory, a crate or a design document is not evidence that a subsystem
 works. Capability labels used by this project are **implemented**,
@@ -187,9 +207,10 @@ documents to use now:
 | [SCHEDULER](documentation/scheduling/SCHEDULER.md) | Timer calibration, scheduler policy and boot evidence |
 | [CONTEXT-SWITCH](documentation/scheduling/CONTEXT-SWITCH.md) | Kernel context switch, first frame and two-task test |
 | [PREEMPTION](documentation/scheduling/PREEMPTION.md) | Timer-driven task switches and the two-task preemption test |
-| [SYSCALL-ENTRY](documentation/syscalls/SYSCALL-ENTRY.md) | `int 0x80` gate, call table and boot checks |
+| [SYSCALL-ENTRY](documentation/syscalls/SYSCALL-ENTRY.md) | `int 0x80` gate, ABI, call table, pointer rules and boot checks |
 | [USER-MODE](documentation/usermode/USER-MODE.md) | Ring-3 segments, user pages, entry and exit |
-| [PROCESS-MODEL](documentation/processes/PROCESS-MODEL.md) | Private address space and scheduler user task |
+| [PROCESS-MODEL](documentation/processes/PROCESS-MODEL.md) | ELF64 loading, process lifecycle, address spaces, isolation and reclamation |
+| [K4-COMPLETION-REPORT](documentation/reports/K4-COMPLETION-REPORT.md) | K4.12 to K4.15 evidence, limits and formal close-out |
 | [PAT-APIC-MMIO](documentation/interrupts/PAT-APIC-MMIO.md) | PAT/UC mapping and APIC register reads |
 | [APIC-GROUNDWORK](documentation/interrupts/APIC-GROUNDWORK.md) | K4.2 APIC base validation record |
 | [BOOT-PLAN](documentation/boot/BOOT-PLAN.md) | The Limine boot path and boot tests |
@@ -216,10 +237,10 @@ The block is generated by `sh scripts/nova languages` (or `scripts\nova.ps1 lang
 <!-- languages:start -->
 | Language | Files | Bytes |
 | --- | ---: | ---: |
-| Rust | 81 | 813,064 |
+| Rust | 81 | 870,379 |
 | Assembly | 0 | 0 |
-| PowerShell | 11 | 69,753 |
-| Python | 13 | 79,625 |
+| PowerShell | 11 | 71,096 |
+| Python | 13 | 80,586 |
 | Shell | 3 | 1,805 |
 | Makefile | 0 | 0 |
 | Linker Script | 1 | 2,735 |
@@ -307,16 +328,13 @@ Current verified limits:
 - QEMU only. Physical hardware was not validated.
 - PCID is not reported in QEMU, so the `INVLPCID` path and the PCID refusal
   path are host-tested only.
-- Only the not-present read path of the page-fault handler ran.
 - Real NMI, double-fault and machine-check delivery is not verified.
-- Permissions are verified by translation, not by a deliberate protection
-  fault.
 - The heap is a fixed 1 MiB bootstrap allocator with no lock and no `alloc`
   integration.
-- Interrupts are enabled only for the bounded timer and PIT test. They are
-  disabled again after it. No general IRQ registration or scheduler timer
-  exists.
-- No page-fault recovery, scheduler, user mode or storage stack.
+- User processes run sequentially on one processor. The scheduler and
+  preemption tests use kernel tasks; no two user processes run at once.
+- No KPTI, demand paging, copy-on-write, signals or filesystem loader.
+- No physical-hardware validation. No SMP.
 
 Do not report an unrun check as a pass.
 
