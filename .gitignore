@@ -2,10 +2,10 @@
 # NOVA OS - Git Ignore
 # ============================================================
 
-# NOVA temporary files
+# Ignore the freebuff file, which is used for temporary storage of free memory blocks.
 /.freebuff
 
-# Rust build output
+# Ignore the target directory, which is used for build artifacts.
 /target/
 **/target/
 *.rs.bk
@@ -21,7 +21,7 @@ __pycache__/
 # tools/ovmf payloads are required inputs for the build.
 /build/
 
-# Local editor files
+# Ignore IDE and editor directories and files
 .vs/
 .idea/
 *.swp
@@ -29,7 +29,7 @@ __pycache__/
 *~
 .vscode/.browse.VC.db
 
-# Operating system metadata
+# Ignore OS generated files
 Thumbs.db
 Thumbs.db:encryptable
 ehthumbs.db
@@ -38,7 +38,7 @@ ehthumbs.db
 .LSOverride
 ._*
 
-# Local secrets and credentials
+# Ignore environment files and keys
 .env
 .env.*
 !.env.example
@@ -46,7 +46,7 @@ ehthumbs.db
 *.p12
 *.pfx
 
-# Logs and crash reports
+# Ignore log files and crash dumps
 *.log
 *.dmp
 *.dump
