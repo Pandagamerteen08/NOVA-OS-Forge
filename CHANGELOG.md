@@ -83,7 +83,7 @@ date is not used as a cumulative release history.
   I/O APIC reads.
 - `documentation/interrupts/PAT-APIC-MMIO.md` records the mapping and reads.
 
-### Validation results
+### K4.3 validation results
 
 - `cargo test --workspace`: 410 passed, 0 failed. APIC: 14 tests; CPU: 32;
   memory: 238.
@@ -92,7 +92,7 @@ date is not used as a cumulative release history.
   entries.
 - Normal, exception and page-fault builds and boots pass.
 
-### Known limitations
+### K4.3 known limitations
 
 - No APIC interrupt or timer register is written.
 - No I/O APIC redirection entry is written and no IRQ is routed.
@@ -115,14 +115,14 @@ date is not used as a cumulative release history.
 - `documentation/interrupts/APIC-GROUNDWORK.md` records the scope, evidence
   and deferred register access.
 
-### Validation results
+### K4.2 validation results
 
 - `cargo test --workspace`: 399 passed, 0 failed. The APIC crate has 12 tests.
 - QEMU: APIC CPUID support present, x2APIC not reported, base
   `0xfee00900`, local window `0xfee00000`, I/O APIC window `0xfec00000`.
 - Normal, exception and page-fault builds and boots pass.
 
-### Known limitations
+### K4.2 known limitations
 
 - No APIC MMIO page is mapped, because PAT/UC mapping is not implemented.
 - No APIC register is read or written, no IRQ is routed and no timer runs.
@@ -145,7 +145,7 @@ date is not used as a cumulative release history.
 - `documentation/interrupts/ACPI-MADT.md` documents the discovery path, rules
   and limits.
 
-### Validation results
+### K4.1 validation results
 
 - `cargo test --workspace`: 387 passed, 0 failed. The ACPI crate has 20 tests.
 - QEMU: RSDP revision 2, XSDT with 6 tables, 120-byte MADT, local APIC base
@@ -153,7 +153,7 @@ date is not used as a cumulative release history.
   8259 flag.
 - Normal, exception and page-fault builds and boots pass.
 
-### Known limitations
+### K4.1 known limitations
 
 - No APIC register is read or written, no IRQ is routed, and interrupts remain
   disabled.
@@ -182,7 +182,7 @@ date is not used as a cumulative release history.
 - `documentation/memory/KERNEL-VIRTUAL-LAYOUT.md` documents the layout,
   policies, heap contract and limits.
 
-### Validation results
+### K3.4 validation results
 
 - `cargo test --workspace`: 367 passed, 0 failed. The memory crate has 236
   tests: 156 paging, 11 layout and 9 heap.
@@ -191,7 +191,7 @@ date is not used as a cumulative release history.
   devices and the framebuffer rendered.
 - Normal, exception and page-fault builds and boots pass.
 
-### Known limitations
+### K3.4 known limitations
 
 - Permissions are verified by translation, not by a deliberate fault.
 - The heap is fixed at 1 MiB, has no lock, no growth and no `alloc`
@@ -212,7 +212,7 @@ date is not used as a cumulative release history.
   limits: QEMU only, PCID untested, one fault path, no recovery and no public
   kernel mapping API.
 
-### Validation results
+### K3.3 validation results
 
 - `cargo test --workspace`: 347 passed, 0 failed. The memory crate has 216
   tests, including 145 paging tests; the CPU crate has 25.
@@ -220,7 +220,7 @@ date is not used as a cumulative release history.
 
 ## Unreleased - documentation cleanup
 
-### Changed
+### Documentation cleanup changes
 
 - The document set is reduced to 25 core pages. The root keeps the README,
   status, roadmap, changelog, contributing, security, code of conduct and
@@ -250,7 +250,7 @@ date is not used as a cumulative release history.
   boot never runs this code.
 - CI runs the controlled page-fault test on Windows and Linux.
 
-### Validation results
+### K3.3-F validation results
 
 - `cargo test --workspace`: 347 passed, 0 failed. The CPU crate has 25 tests.
 - Host and freestanding Clippy with `-D warnings`: pass.
@@ -276,7 +276,7 @@ date is not used as a cumulative release history.
 - A boot self-test invalidates the stack page and the kernel entry page, then
   flushes the whole address space. QEMU markers gate the result in CI.
 
-### Validation results
+### K3.3-E validation results
 
 - `cargo test --workspace`: 342 passed, 0 failed.
 - Host and freestanding Clippy with `-D warnings`: pass.
@@ -302,7 +302,7 @@ date is not used as a cumulative release history.
   failed check loads Limine's saved CR3 value again.
 - QEMU boot markers and `test_boot.py` gates for the switch.
 
-### Validation results
+### K3.3-D validation results
 
 - `cargo test --workspace`: 335 passed, 0 failed.
 - Host and freestanding Clippy with `-D warnings`: pass.
@@ -336,7 +336,7 @@ date is not used as a cumulative release history.
 - K3.2-A entry reader is committed at `07af373`.
 - K3.2-B read-only walker is committed at `d920f0a`.
 
-### Validation results
+### K3.2 validation results
 
 - `cargo fmt --all -- --check`: pass.
 - `cargo test --workspace`: 296 passed, 0 failed.
@@ -391,7 +391,7 @@ date is not used as a cumulative release history.
   graphics and shaders, firmware and platform description, future application
   languages and project formats.
 
-### Changed
+### K3.1 changes
 
 - The paging sequence is now split and consistent across the documents:
   K3.1 paging foundations complete; K3.2 read-only page-table walking and
@@ -427,7 +427,7 @@ date is not used as a cumulative release history.
 - This reconciliation is documentation and repository organization only. It
   did not change kernel source and did not build a new ISO or run QEMU.
 
-### Known limitations
+### K3.1 known limitations
 
 - No NOVA-owned page tables, allocation, mapping or unmapping (K3.3).
 - No kernel virtual address-space policy, protection boundaries or kernel heap
