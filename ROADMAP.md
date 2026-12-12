@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-12
-**Repository baseline:** `main` at the K4.2 close-out milestone.
+**Repository baseline:** `main` at the K4.3 close-out milestone.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery and K4.2 APIC base groundwork are complete and QEMU-verified. PAT/UC mapping, APIC register access, timers, IRQ routing and scheduling are next.
+**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, and K4.3 PAT/UC mapping and register access are complete and QEMU-verified. Timers, IRQ routing and scheduling are next.
 
 Dependencies:
 
@@ -333,7 +333,7 @@ Dependencies:
 Sequence:
 
 1. ACPI MADT discovery and controller topology. Complete in K4.1.
-2. Local APIC and I/O APIC support where required. Base and window validation is complete in K4.2.
+2. Local APIC and I/O APIC support where required. Base and window validation is complete in K4.2; uncacheable mapping and register reads are complete in K4.3.
 3. Timer source selection and interrupt delivery.
 4. IRQ registration and acknowledgement.
 5. Single-core scheduler and kernel threads.
@@ -380,7 +380,7 @@ Limits: no APIC programming, no IRQ routing, no timer, no DSDT/FADT/MCFG or
 ACPI namespace parsing, 64 KiB table copies and fixed entry capacities.
 Physical hardware was not tested.
 
-Milestone complete. Next: K4.3 PAT/UC mapping and APIC register access.
+Milestone complete. K4.2 APIC groundwork and K4.3 register access followed.
 
 ### K4.2 local APIC and I/O APIC groundwork (complete)
 
@@ -413,7 +413,52 @@ Exit criteria (all met):
 Limits: register access waits for PAT/UC mapping. No IRQ routing, timer or
 x2APIC MSR path exists. Physical hardware was not tested.
 
-Milestone complete. Next: K4.3 PAT/UC mapping and APIC register access.
+Milestone complete.
+
+### K4.3 PAT/UC mapping and APIC register access (complete)
+
+K4.3 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- `nova-cpu` decodes the eight 8-bit `IA32_PAT` entries, replaces one entry and
+  rejects reserved values. It has 7 host tests.
+- `nova-memory` adds `PageCacheMode::Uncacheable` and
+  `map_with_cache_mode`. A UC 4 KiB leaf sets the PAT bit and clears PWT and
+  PCD, so it selects PAT entry 4.
+- Early boot sets PAT entry 4 to UC, keeps every other entry and runs
+  `wbinvd`. It reads the entry back before any device page is mapped.
+- The kernel maps the local APIC at `0xffffa00000000000` and up to 32 I/O
+  APICs after it. All pages are 4 KiB, writable, non-executable and UC. Guard
+  pages below and above the 33-page window must stay unmapped.
+- The mapping is added to the NOVA-owned tree before the CR3 switch. Every
+  window checks its physical address, PAT bit, cache bits and permissions.
+- After the switch, the kernel reads local APIC ID, version, spurious vector
+  and task priority. It reads I/O APIC ID and version through `IOREGSEL` and
+  `IOWIN`. IDs must match the MADT.
+
+Validation:
+
+- QEMU PAT changed from `0x10500070406` to `0x10000070406`; entry 4 changed
+  from WP to UC.
+- Local APIC ID 0, version `0x14`, 5 LVT entries, spurious vector `0xff` and
+  task priority class 0.
+- One I/O APIC at `0xfec00000`: ID 0, version `0x20`, 24 redirection entries.
+- `cargo test --workspace`: 410 passed, 0 failed. The APIC crate has 14 tests.
+- Normal, exception and page-fault builds and boots pass.
+
+Exit criteria (all met):
+
+- Entry 4 is UC and read back successfully.
+- Every APIC page is UC with its expected physical address and permissions.
+- Guard pages are unmapped.
+- Controller registers are read and checked against the MADT.
+- Interrupts remain disabled.
+
+Limits: no interrupt or timer register is written, no IRQ is routed and no
+x2APIC path exists. Physical hardware was not tested.
+
+Milestone complete. Next: local APIC timer and IRQ routing.
 
 ## 5. ACPI and PCI device discovery
 

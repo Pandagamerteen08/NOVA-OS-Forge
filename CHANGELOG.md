@@ -5,6 +5,43 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K4.3 PAT/UC mapping and APIC register access
+
+### Added in K4.3
+
+- `nova-cpu` adds host-tested `IA32_PAT` decoding and single-entry updates.
+  Eight entries of eight bits are supported, with 7 tests.
+- `nova-memory` adds `PageCacheMode` and `map_with_cache_mode`. The existing
+  map API keeps write-back behaviour.
+- Early boot sets PAT entry 4 to uncacheable, keeps every other entry, runs
+  `wbinvd` and reads the entry back.
+- `nova-apic` defines the 33-page APIC virtual window and identifies local and
+  I/O APIC registers.
+- The kernel maps the local APIC and I/O APIC pages as writable, non-executable
+  4 KiB UC pages, with unmapped guard pages, before the CR3 switch.
+- After the switch, the kernel reads local APIC ID, version, spurious vector
+  and task priority, plus I/O APIC ID and version. IDs are checked against the
+  MADT.
+- Boot markers require PAT setup, both controller windows, local APIC state and
+  I/O APIC reads.
+- `documentation/interrupts/PAT-APIC-MMIO.md` records the mapping and reads.
+
+### Validation results
+
+- `cargo test --workspace`: 410 passed, 0 failed. APIC: 14 tests; CPU: 32;
+  memory: 238.
+- QEMU: PAT entry 4 changed from WP to UC; local APIC ID 0, version `0x14`,
+  spurious vector `0xff`; I/O APIC ID 0, version `0x20`, 24 redirection
+  entries.
+- Normal, exception and page-fault builds and boots pass.
+
+### Known limitations
+
+- No APIC interrupt or timer register is written.
+- No I/O APIC redirection entry is written and no IRQ is routed.
+- x2APIC mode is rejected.
+- Physical hardware was not tested.
+
 ## Unreleased - K4.2 APIC groundwork
 
 ### Added in K4.2

@@ -85,7 +85,8 @@ topology markers.
 
 ## Limits
 
-- No local APIC or I/O APIC register is read or written.
+- K4.1 read or wrote no local APIC or I/O APIC register. K4.3 reads the
+  identification registers; see [PAT-APIC-MMIO](PAT-APIC-MMIO.md).
 - No interrupt is routed or enabled. `IF` remains clear.
 - Only the RSDP, root table and MADT are parsed. The DSDT, FADT, MCFG and the
   ACPI namespace are later work.

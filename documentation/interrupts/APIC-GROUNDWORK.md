@@ -1,6 +1,8 @@
 # Local APIC and I/O APIC groundwork (K4.2)
 
-**Status:** Complete and QEMU-verified on 2026-12-12.
+**Status:** Complete and QEMU-verified on 2026-12-12. This is the K4.2 milestone
+record; [PAT-APIC-MMIO](PAT-APIC-MMIO.md) supersedes its deferred register
+access in K4.3.
 
 K4.2 adds the host-tested APIC model and checks the controller windows that the
 MADT reports. It reads no controller register and changes no interrupt state.

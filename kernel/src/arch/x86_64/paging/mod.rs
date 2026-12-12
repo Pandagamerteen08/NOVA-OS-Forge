@@ -11,6 +11,7 @@
 //! address against the cloned tree, switches, verifies, and restores Limine's
 //! tree on failure. No TLB operation is executed yet.
 
+pub mod apic_mmio;
 pub mod capabilities;
 pub mod clone;
 pub mod layout;

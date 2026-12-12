@@ -1,14 +1,14 @@
 #![no_std]
 
-//! Host-testable local APIC and I/O APIC groundwork.
+//! Host-testable local APIC and I/O APIC support.
 //!
-//! K4.2 scope: decode the APIC base MSR, decode controller version registers,
-//! define the register offsets, and validate controller MMIO windows. The crate
-//! executes no instruction and touches no register.
+//! This crate decodes the APIC base MSR, controller identification and version
+//! registers, defines the register offsets, and validates controller MMIO
+//! windows. It also defines the fixed kernel virtual windows for the local
+//! APIC and up to 32 I/O APICs.
 //!
-//! Register access is deliberately separate. NOVA does not yet have PAT/UC
-//! memory attributes, so mapping MMIO as normal cacheable memory would be
-//! wrong. The kernel validates the topology and defers register access.
+//! The crate executes no instruction and touches no register. The kernel maps
+//! the windows as uncacheable memory and performs every access.
 
 #[cfg(test)]
 extern crate std;
@@ -33,6 +33,31 @@ pub const X2APIC_SVR_MSR: u32 = 0x80f;
 
 /// Size of one APIC MMIO window.
 pub const MMIO_WINDOW_BYTES: u64 = 4096;
+
+/// Base of the fixed kernel virtual window for APIC registers.
+///
+/// The window is in an unused PML4 entry, above the heap and below the kernel
+/// image. The first page maps the local APIC. The next pages map I/O APICs in
+/// MADT order.
+pub const MMIO_VIRTUAL_BASE: u64 = 0xffff_a000_0000_0000;
+
+/// Maximum number of I/O APIC windows in the fixed virtual range.
+///
+/// This matches the MADT parser's capacity. A topology with more entries is
+/// rejected instead of silently dropping one.
+pub const MAX_IO_APIC_WINDOWS: usize = 32;
+
+/// Number of mapped pages in the APIC virtual window.
+pub const MMIO_VIRTUAL_PAGES: usize = 1 + MAX_IO_APIC_WINDOWS;
+
+/// Size of the APIC virtual window in bytes.
+pub const MMIO_VIRTUAL_BYTES: u64 = MMIO_VIRTUAL_PAGES as u64 * MMIO_WINDOW_BYTES;
+
+/// Unmapped guard page directly below the APIC virtual window.
+pub const MMIO_GUARD_LOW: u64 = MMIO_VIRTUAL_BASE - MMIO_WINDOW_BYTES;
+
+/// Unmapped guard page directly above the APIC virtual window.
+pub const MMIO_GUARD_HIGH: u64 = MMIO_VIRTUAL_BASE + MMIO_VIRTUAL_BYTES;
 
 /// Local APIC register offsets in the MMIO window.
 pub mod local {
@@ -147,6 +172,70 @@ pub fn decode_apic_base(msr: u64) -> Result<ApicBase, ApicError> {
     })
 }
 
+/// Returns the virtual window of the local APIC.
+pub const fn local_window() -> u64 {
+    MMIO_VIRTUAL_BASE
+}
+
+/// Returns the virtual window of one I/O APIC in MADT order.
+///
+/// Returns `None` when the index is at or above
+/// [`MAX_IO_APIC_WINDOWS`].
+pub const fn io_window(index: usize) -> Option<u64> {
+    if index >= MAX_IO_APIC_WINDOWS {
+        return None;
+    }
+
+    Some(MMIO_VIRTUAL_BASE + (index as u64 + 1) * MMIO_WINDOW_BYTES)
+}
+
+/// Decodes the local APIC ID register.
+pub const fn decode_local_id(value: u32) -> u8 {
+    (value >> 24) as u8
+}
+
+/// Decoded local APIC spurious-vector register.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SpuriousVector {
+    /// Vector used for spurious interrupts.
+    pub vector: u8,
+    /// True when the local APIC is software-enabled.
+    pub enabled: bool,
+}
+
+/// Decodes the local APIC spurious-vector register.
+pub const fn decode_spurious_vector(value: u32) -> SpuriousVector {
+    SpuriousVector {
+        vector: (value & 0xff) as u8,
+        enabled: value & (1 << 8) != 0,
+    }
+}
+
+/// Decoded local APIC task-priority register.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TaskPriority {
+    /// Priority class.
+    pub priority_class: u8,
+    /// Priority within the class.
+    pub subclass: u8,
+}
+
+/// Decodes the local APIC task-priority register.
+pub const fn decode_task_priority(value: u32) -> TaskPriority {
+    TaskPriority {
+        priority_class: ((value >> 4) & 0x0f) as u8,
+        subclass: (value & 0x0f) as u8,
+    }
+}
+
+/// Decodes the I/O APIC identification register.
+///
+/// Only bits 24 through 27 hold the ID. The other bits are reserved in the
+/// register and are not included in the result.
+pub const fn decode_io_id(value: u32) -> u8 {
+    ((value >> 24) & 0x0f) as u8
+}
+
 /// Decoded local APIC version register.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LocalApicVersion {
@@ -251,6 +340,36 @@ mod tests {
     #[test]
     fn rejects_reserved_apic_base_bits() {
         assert_eq!(decode_apic_base(1 << 36), Err(ApicError::ReservedBits));
+    }
+
+    #[test]
+    fn decodes_local_apic_identification_registers() {
+        assert_eq!(decode_local_id(0x0f00_0000), 0x0f);
+
+        let spurious = decode_spurious_vector(0x0000_01ff);
+        assert_eq!(spurious.vector, 0xff);
+        assert!(spurious.enabled);
+
+        let priority = decode_task_priority(0x0000_0032);
+        assert_eq!(priority.priority_class, 3);
+        assert_eq!(priority.subclass, 2);
+
+        assert_eq!(decode_io_id(0x0a00_0000), 0x0a);
+    }
+
+    #[test]
+    fn virtual_windows_are_distinct_and_guarded() {
+        assert_eq!(local_window(), MMIO_VIRTUAL_BASE);
+        assert_eq!(io_window(0), Some(MMIO_VIRTUAL_BASE + 4096));
+        assert_eq!(
+            io_window(MAX_IO_APIC_WINDOWS - 1),
+            Some(MMIO_VIRTUAL_BASE + MAX_IO_APIC_WINDOWS as u64 * 4096)
+        );
+        assert_eq!(io_window(MAX_IO_APIC_WINDOWS), None);
+
+        assert_eq!(MMIO_GUARD_LOW + 4096, MMIO_VIRTUAL_BASE);
+        assert_eq!(MMIO_GUARD_HIGH, MMIO_VIRTUAL_BASE + MMIO_VIRTUAL_BYTES);
+        assert!(MMIO_VIRTUAL_BYTES.is_multiple_of(4096));
     }
 
     #[test]

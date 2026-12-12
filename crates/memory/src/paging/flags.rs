@@ -140,6 +140,30 @@ impl PageFlagError {
     }
 }
 
+/// Cache behaviour selected for one leaf mapping.
+///
+/// The PAT bit in a page-table leaf selects a PAT entry together with PWT and
+/// PCD. NOVA keeps PWT and PCD clear, so [`Self::Uncacheable`] selects PAT
+/// entry 4. Early boot programs that entry to uncacheable before any device
+/// window is mapped.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PageCacheMode {
+    /// Normal write-back memory. This is PAT entry 0 with PWT and PCD clear.
+    WriteBack,
+    /// Device memory with caching disabled. This is PAT entry 4.
+    Uncacheable,
+}
+
+impl PageCacheMode {
+    /// Returns the extra page-table flags for this mode.
+    pub const fn to_flags(self) -> PageFlags {
+        match self {
+            Self::WriteBack => PageFlags::empty(),
+            Self::Uncacheable => PageFlags::PAT,
+        }
+    }
+}
+
 /// Logical access permissions for a page mapping.
 ///
 /// Read access is implicit for present mappings on x86-64. Execute permission
@@ -232,6 +256,12 @@ mod tests {
 
         assert_eq!(raw.bits(), 0x8000_0000_0000_0023);
         assert!(raw.is_no_execute());
+    }
+
+    #[test]
+    fn cache_modes_select_the_expected_extra_flags() {
+        assert_eq!(PageCacheMode::WriteBack.to_flags(), PageFlags::empty());
+        assert_eq!(PageCacheMode::Uncacheable.to_flags(), PageFlags::PAT);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` at the K4.2 close-out milestone.
+**Repository baseline:** `main` at the K4.3 close-out milestone.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -23,7 +23,8 @@ NOVA OS is an independent operating-system research and development project. It 
 | Kernel heap | Bootstrap allocator complete and QEMU-verified | 64-byte block bitmap over the fixed window. No `alloc` integration, no lock and no growth. |
 | Interrupt-controller discovery (K4.1) | Complete and QEMU-verified | ACPI RSDP, XSDT and MADT parsing reports the local APIC base, 1 local APIC, 1 I/O APIC and 5 interrupt overrides. No controller is programmed and interrupts stay disabled. |
 | APIC groundwork (K4.2) | Complete and QEMU-verified | `IA32_APIC_BASE` matches the MADT local APIC address. The local and I/O APIC one-page MMIO windows validate. No controller register is touched. |
-| IRQ controllers and timer | Partial: discovery and base validation only | The MADT topology and APIC windows are known. APIC register access needs PAT/UC mapping. Interrupt routing and timers are not implemented. |
+| PAT/UC mapping and APIC register access (K4.3) | Complete and QEMU-verified | PAT entry 4 is uncacheable. A 33-page APIC virtual window has unmapped guards. Local APIC ID, version, spurious vector and task priority are read. I/O APIC ID and version are read. |
+| IRQ controllers and timer | Partial: registers readable, no routing | APIC windows are mapped and identified. No redirection entry is programmed, no interrupt is enabled and no timer runs. |
 | PCI/ACPI discovery | Partial: PCI and ACPI MADT implemented; ACPI namespace not implemented | Legacy PCI Configuration Mechanism #1 enumeration reports 5 devices in QEMU. ACPI RSDP, XSDT and MADT discovery pass. No ECAM, BAR management, DSDT, FADT or MCFG parsing. |
 | Driver framework | Scaffold | Workspace crates exist, but this is not a functioning driver model. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
@@ -53,6 +54,67 @@ machine-check stacks.
 - A real NMI, double fault and machine check were not generated; only the
 stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
+
+## K4.3 PAT/UC mapping and APIC register access
+
+K4.3 is complete and QEMU-verified on 2026-12-12. NOVA maps the controller
+windows as uncacheable device memory and reads the identification registers.
+Interrupts remain disabled.
+
+New code:
+
+- `crates/cpu/src/pat.rs` decodes `IA32_PAT` entries and updates one entry. It
+  has 7 host tests.
+- `crates/memory` adds `PageCacheMode` and `map_with_cache_mode`.
+- `crates/apic` adds the fixed virtual window and identification decoders.
+- `kernel/src/arch/x86_64/pat.rs` programs entry 4 as uncacheable and verifies
+  it.
+- `kernel/src/arch/x86_64/paging/apic_mmio.rs` maps 33 pages with guard pages
+  before the CR3 switch.
+- `kernel/src/arch/x86_64/apic.rs` reads the controller registers after the
+  switch.
+
+QEMU evidence:
+
+- `IA32_PAT` changed from `0x10500070406` to `0x10000070406`. Entry 4 was
+  write-protected and is now uncacheable. Entry 5 stayed write-combining.
+- Local APIC ID 0, version `0x14`, 5 LVT entries and no EOI suppression.
+- Spurious vector `0xff`; the local APIC is software-enabled. Task priority is
+  class 0, subclass 0.
+- One I/O APIC at `0xfec00000`: ID 0, version `0x20`, 24 redirection entries
+  and GSI base 0.
+- The boot-test markers include the PAT setup and every register-read result.
+
+Validation:
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 410 passed, 0 failed |
+| APIC crate tests | 14 |
+| ACPI crate tests | 20 |
+| Memory crate tests | 238 |
+| CPU crate tests | 32 |
+| Host Clippy, all targets, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova verify` | Pass |
+| `nova languages --check` | Pass |
+| Normal, exception and page-fault ISO builds and boots | Pass |
+
+Exit criteria:
+
+- PAT entry 4 is uncacheable and read back successfully.
+- Every APIC window maps with the PAT bit and clear PWT and PCD.
+- Both guard pages stay unmapped.
+- Local and I/O APIC registers are read and checked against the MADT.
+- Interrupts remain disabled.
+
+Limits:
+
+- No APIC interrupt or timer register is written.
+- No I/O APIC redirection entry is written and no IRQ is routed.
+- x2APIC mode is rejected.
+- Physical hardware was not tested.
 
 ## K4.2 local APIC and I/O APIC groundwork
 
@@ -105,7 +167,7 @@ Limits:
 - No IRQ is routed and no timer runs.
 - Physical hardware was not tested.
 
-Next milestone: K4.3 PAT/UC mapping and APIC register access.
+K4.3 completed the PAT/UC mapping and register-access work described above.
 
 ## K4.1 ACPI MADT discovery and interrupt-controller groundwork
 
@@ -548,8 +610,9 @@ Preserve `build/` outputs between builds. Do not remove known-good images or fir
 
 ## Immediate engineering priorities
 
-1. Add PAT/UC mapping, then read and program the local APIC and I/O APIC.
-2. Add a timer source and interrupt routing, then extend ACPI beyond MADT.
+1. Program local APIC timer and I/O APIC redirection entries, then route a
+   controlled interrupt.
+2. Extend ACPI beyond MADT and add an interrupt-safe timer path.
 3. Establish a native driver/resource framework before attempting GPU initialization.
 4. Harden the heap: a general allocator interface, growth and guarded stacks.
 

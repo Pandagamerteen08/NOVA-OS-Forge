@@ -32,10 +32,18 @@ order, a non-canonical address, or a heap that overlaps the image.
 | `0xffff900000000000` to `+1 MiB` | Kernel heap | Read/write, no execute |
 | `0xffff8ffffffff000` | Low heap guard page | Unmapped |
 | `0xffff900000100000` | High heap guard page | Unmapped |
+| `0xffffa00000000000` to `+33 pages` | APIC MMIO window | Read/write, no execute, PAT entry 4 uncacheable |
+| `0xffff9ffffffff000` | Low APIC guard page | Unmapped |
+| `0xffffa00000021000` | High APIC guard page | Unmapped |
 | Limine HHDM (`0xffff800000000000` in QEMU) | Direct map of physical memory | Limine policy, unchanged |
 
 The heap base is fixed, canonical and far above the kernel image and the HHDM.
 The heap window is one 1 MiB region: 256 4 KiB pages.
+
+K4.3 adds the APIC window above the heap. Its first page is the local APIC.
+The next pages hold up to 32 I/O APICs in MADT order. All pages use PAT entry
+4 after early boot programs it as uncacheable. See
+[PAT-APIC-MMIO](../interrupts/PAT-APIC-MMIO.md).
 
 ## Protection boundaries
 
@@ -59,8 +67,9 @@ The order is:
 3. Set every kernel image page to its region policy.
 4. Translate each region start in the new tree and compare permissions.
 5. Allocate and zero 256 frames, then map the heap window.
-6. Confirm both guard pages do not translate.
-7. Load CR3.
+6. Confirm both heap guard pages do not translate.
+7. Map and verify the APIC windows and their guard pages (K4.3).
+8. Load CR3.
 
 The tree is not active during these changes, so no TLB invalidation is needed.
 Protection is enforced by page-table permissions, not by convention. The checks

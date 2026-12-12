@@ -20,10 +20,10 @@ vendored Limine C and Makefile files show zero.
 
 | Language | Files | Bytes |
 | --- | ---: | ---: |
-| Rust | 69 | 646,860 |
+| Rust | 69 | 659,819 |
 | Assembly | 0 | 0 |
-| PowerShell | 11 | 66,376 |
-| Python | 13 | 76,264 |
+| PowerShell | 11 | 66,818 |
+| Python | 13 | 76,586 |
 | Shell | 1 | 514 |
 | Makefile | 0 | 0 |
 | Linker Script | 1 | 1,559 |
@@ -34,13 +34,13 @@ vendored Limine C and Makefile files show zero.
 
 | Group | Files | Bytes | Share of tracked bytes | Main types |
 | --- | ---: | ---: | ---: | --- |
-| Kernel code | 69 | 646,860 | 5.4% | `.rs` |
-| Host tooling | 25 | 143,154 | 1.2% | `.py`, `.ps1`, `no extension` |
+| Kernel code | 69 | 659,819 | 5.5% | `.rs` |
+| Host tooling | 25 | 143,918 | 1.2% | `.py`, `.ps1`, `no extension` |
 | Build and configuration | 34 | 38,974 | 0.3% | `.toml`, `.json`, `no extension` |
-| Third-party payloads | 16 | 10,855,368 | 90.0% | `.efi`, `.bin`, `.fd` |
-| Documentation | 47 | 382,785 | 3.2% | `.md`, `.txt`, `no extension` |
+| Third-party payloads | 16 | 10,855,368 | 89.8% | `.efi`, `.bin`, `.fd` |
+| Documentation | 47 | 389,914 | 3.2% | `.md`, `.txt`, `no extension` |
 | Other | 2 | 832 | 0.0% | `.cff`, `no extension` |
-| **All counted files** | 193 | 12,067,973 | 100.0% | |
+| **All counted files** | 193 | 12,088,825 | 100.0% | |
 
 ## Without binary payloads
 
@@ -50,13 +50,13 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group | Files | Bytes | Share of tracked bytes |
 | --- | ---: | ---: | ---: |
-| Kernel code | 69 | 646,860 | 44.7% |
-| Host tooling | 25 | 143,154 | 9.9% |
+| Kernel code | 69 | 659,819 | 45.0% |
+| Host tooling | 25 | 143,918 | 9.8% |
 | Build and configuration | 34 | 38,974 | 2.7% |
-| Third-party payloads | 16 | 234,338 | 16.2% |
-| Documentation | 47 | 382,785 | 26.5% |
+| Third-party payloads | 16 | 234,338 | 16.0% |
+| Documentation | 47 | 389,914 | 26.6% |
 | Other | 2 | 832 | 0.1% |
-| **All text and source** | 193 | 1,446,943 | 100.0% |
+| **All text and source** | 193 | 1,467,795 | 100.0% |
 
 ## What each group holds
 

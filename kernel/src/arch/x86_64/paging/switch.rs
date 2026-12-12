@@ -13,6 +13,7 @@
 use core::arch::asm;
 use core::ptr;
 
+use nova_acpi::madt::Madt;
 use nova_boot_protocol::{FramebufferResponse, LimineFramebuffer, MemoryMapResponse};
 use nova_memory::HhdmSummary;
 use nova_memory::address::{PhysicalAddress, VirtualAddress, VirtualAddressWidth};
@@ -259,6 +260,7 @@ pub fn activate(
     memory_map: *mut MemoryMapResponse,
     hhdm: HhdmSummary,
     paging: PagingSnapshot,
+    topology: Option<&Madt>,
     framebuffer_response: *mut FramebufferResponse,
 ) -> bool {
     unsafe {
@@ -367,6 +369,21 @@ pub fn activate(
         paging.state,
         &heap_frames,
     ) {
+        return abort(destination, reason);
+    }
+
+    // APIC register windows are device memory. Map them with the uncacheable
+    // PAT entry after the heap and before the switch. A topology without an
+    // APIC is reported later and does not map the window.
+    if let Some(topology) = topology
+        && let Err(reason) = super::apic_mmio::install(
+            &mut destination,
+            topology,
+            width,
+            paging.capabilities,
+            paging.state,
+        )
+    {
         return abort(destination, reason);
     }
 

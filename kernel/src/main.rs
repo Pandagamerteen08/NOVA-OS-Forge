@@ -562,6 +562,9 @@ pub extern "C" fn _start() -> ! {
     // Discover and validate the bootloader memory map and HHDM.
     let discovery = report_memory_discovery();
 
+    // The MADT stays alive until the APIC registers are read after the switch.
+    let mut interrupt_topology = None;
+
     // Translate live addresses before the frame allocator can reclaim
     // bootloader memory. Limine keeps its page tables in
     // bootloader-reclaimable memory, so the tables must still belong to the
@@ -577,11 +580,22 @@ pub extern "C" fn _start() -> ! {
 
             // Parse ACPI tables before the frame allocator runs and before the
             // CR3 switch. Limine still owns the page tables and the HHDM.
-            let topology = arch::x86_64::acpi::report(memory_map, hhdm, paging);
+            interrupt_topology = arch::x86_64::acpi::report(memory_map, hhdm, paging);
 
-            // Validate the APIC windows and base MSR. No controller register
-            // is mapped or touched yet.
-            arch::x86_64::apic::report(paging, topology);
+            // Define PAT entry 4 as uncacheable before any device window is
+            // mapped. A CPU without PAT stops boot because APIC MMIO is unsafe
+            // without an uncacheable mapping.
+            if interrupt_topology.is_some()
+                && let Err(reason) = arch::x86_64::pat::initialize()
+            {
+                unsafe {
+                    serial::write_string("[BOOT] PAT initialization failed: ");
+                    serial::write_line(reason);
+                    serial::write_line("[BOOT] Kernel initialization halted.");
+                }
+
+                halt();
+            }
         }
 
         None => unsafe {
@@ -644,6 +658,7 @@ pub extern "C" fn _start() -> ! {
             memory_map,
             hhdm,
             paging,
+            interrupt_topology.as_ref(),
             framebuffer_response,
         ) {
             unsafe {
@@ -680,6 +695,20 @@ pub extern "C" fn _start() -> ! {
         if !heap::self_test() {
             unsafe {
                 serial::write_line("[BOOT] Heap self-test failed.");
+                serial::write_line("[BOOT] Kernel initialization halted.");
+            }
+
+            halt();
+        }
+
+        // The APIC windows are mapped and active now. Read the controller
+        // registers. A failure stops boot because later interrupt work depends
+        // on the same windows and attributes.
+        if let Some(topology) = interrupt_topology.as_ref()
+            && !arch::x86_64::apic::report(paging, Some(topology))
+        {
+            unsafe {
+                serial::write_line("[BOOT] APIC register access failed.");
                 serial::write_line("[BOOT] Kernel initialization halted.");
             }
 

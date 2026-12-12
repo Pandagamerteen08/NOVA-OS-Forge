@@ -41,7 +41,8 @@ keeps them. A removed document is not current guidance.
 | [architecture/DESIGN-PRINCIPLES](architecture/DESIGN-PRINCIPLES.md) | Rules that shape the kernel and the project |
 | [memory/KERNEL-VIRTUAL-LAYOUT](memory/KERNEL-VIRTUAL-LAYOUT.md) | Kernel virtual layout, protection boundaries and bootstrap heap |
 | [interrupts/ACPI-MADT](interrupts/ACPI-MADT.md) | ACPI RSDP, MADT parsing and interrupt-controller topology |
-| [interrupts/APIC-GROUNDWORK](interrupts/APIC-GROUNDWORK.md) | Local and I/O APIC base validation and deferred register access |
+| [interrupts/PAT-APIC-MMIO](interrupts/PAT-APIC-MMIO.md) | PAT/UC mapping, APIC virtual windows and controller register reads |
+| [interrupts/APIC-GROUNDWORK](interrupts/APIC-GROUNDWORK.md) | K4.2 APIC base validation record |
 | [graphics/GRAPHICS-ARCHITECTURE](graphics/GRAPHICS-ARCHITECTURE.md) | Framebuffer stack and the vendor-neutral GPU direction |
 | [storage/STORAGE-ARCHITECTURE](storage/STORAGE-ARCHITECTURE.md) | Storage layers, capacity reporting and filesystem plans |
 | [hardware/HARDWARE](hardware/HARDWARE.md) | Hardware matrix, development machine and driver order |

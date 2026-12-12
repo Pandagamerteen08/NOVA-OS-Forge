@@ -16,7 +16,7 @@ use crate::address::{AddressError, PhysicalAddress, VirtualAddress, VirtualAddre
 use crate::page::PageSize;
 use crate::paging::capabilities::PagingCapabilities;
 use crate::paging::entry::{PageTableEntry, PageTableEntryError};
-use crate::paging::flags::{PageFlagError, PageFlags, PagePermissions};
+use crate::paging::flags::{PageCacheMode, PageFlagError, PageFlags, PagePermissions};
 use crate::paging::levels::{PageTableLevel, PagingLevels};
 use crate::paging::reader::{PAGE_TABLE_ENTRY_COUNT, PageTableIndex, PageTableReader};
 
@@ -365,6 +365,27 @@ impl<S: PageTableStore> OwnedPageTable<S> {
         page_size: PageSize,
         permissions: PagePermissions,
     ) -> Result<(), PageTableError<S::Error>> {
+        self.map_with_cache_mode(
+            virtual_address,
+            physical_address,
+            page_size,
+            permissions,
+            PageCacheMode::WriteBack,
+        )
+    }
+
+    /// Creates a mapping for one page with an explicit cache mode.
+    ///
+    /// A caller that selects [`PageCacheMode::Uncacheable`] must program the
+    /// PAT entry that the mapping uses before it accesses the page.
+    pub fn map_with_cache_mode(
+        &mut self,
+        virtual_address: VirtualAddress,
+        physical_address: PhysicalAddress,
+        page_size: PageSize,
+        permissions: PagePermissions,
+        cache_mode: PageCacheMode,
+    ) -> Result<(), PageTableError<S::Error>> {
         let mut created: [Option<CreatedTable>; 4] = [None; 4];
 
         let result = self.map_inner(
@@ -372,6 +393,7 @@ impl<S: PageTableStore> OwnedPageTable<S> {
             physical_address,
             page_size,
             permissions,
+            cache_mode,
             &mut created,
         );
 
@@ -625,6 +647,7 @@ impl<S: PageTableStore> OwnedPageTable<S> {
         physical_address: PhysicalAddress,
         page_size: PageSize,
         permissions: PagePermissions,
+        cache_mode: PageCacheMode,
         created: &mut [Option<CreatedTable>; 4],
     ) -> Result<(), PageTableError<S::Error>> {
         let virtual_address = self.validate_virtual(virtual_address)?;
@@ -662,7 +685,8 @@ impl<S: PageTableStore> OwnedPageTable<S> {
 
         let flags = permissions
             .to_flags(self.capabilities.nx_supported)
-            .map_err(PageTableError::Permission)?;
+            .map_err(PageTableError::Permission)?
+            .union(cache_mode.to_flags());
 
         let leaf_level =
             level_for_page_size(page_size).ok_or(PageTableError::UnsupportedPageSize)?;
@@ -1249,6 +1273,31 @@ mod tests {
     fn state(root: u64) -> ActivePagingState {
         // CR0.PG, CR4.PAE, EFER.LME, EFER.LMA and EFER.NXE.
         ActivePagingState::from_registers(1 << 31, root, 1 << 5, (1 << 10) | (1 << 11))
+    }
+
+    #[test]
+    fn maps_an_uncacheable_4k_page() {
+        let page = virtual_address(0x0000_1234_5680_0000);
+        let mut table = table();
+
+        table
+            .map_with_cache_mode(
+                page,
+                physical(0xfee0_0000, PHYSICAL_BITS),
+                PageSize::Size4KiB,
+                PagePermissions::KERNEL_READ_WRITE,
+                PageCacheMode::Uncacheable,
+            )
+            .expect("the uncacheable mapping must succeed");
+
+        let root = table.root();
+        let mut reader = PageTableEntryReader::new(table.store_mut());
+        let translation = translate(root, page, capabilities(), state(root.get()), &mut reader)
+            .expect("the uncacheable mapping must translate");
+
+        assert!(translation.pat);
+        assert_eq!(translation.leaf_entry.raw() & 0x80, 0x80);
+        assert_eq!(translation.leaf_entry.raw() & 0x18, 0);
     }
 
     #[test]
