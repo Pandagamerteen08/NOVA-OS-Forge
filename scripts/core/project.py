@@ -141,19 +141,31 @@ def run(args, cwd=ROOT, check=True, capture=False):
     arguments = [str(item) for item in args]
     emit("> " + " ".join(arguments))
 
-    if capture:
-        completed = subprocess.run(
-            arguments,
-            cwd=str(cwd),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-        )
-        if completed.stdout:
-            emit(completed.stdout.rstrip("\n"))
-    else:
-        completed = subprocess.run(arguments, cwd=str(cwd))
+    try:
+        if capture:
+            completed = subprocess.run(
+                arguments,
+                cwd=str(cwd),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors="replace",
+            )
+            if completed.stdout:
+                emit(completed.stdout.rstrip("\n"))
+        else:
+            completed = subprocess.run(arguments, cwd=str(cwd))
+    except OSError as error:
+        # A tool that was found can still fail to start, for example when a
+        # shared library is missing. Report it as a checked failure, not as a
+        # Python traceback.
+        raise ToolError(
+            "Could not run '"
+            + arguments[0]
+            + "': "
+            + str(error)
+            + ". The file exists but did not start."
+        ) from error
 
     if check and completed.returncode != 0:
         raise ToolError(

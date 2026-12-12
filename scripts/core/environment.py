@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import subprocess
 
 import project as p
 
@@ -36,7 +37,10 @@ def _install_hint(package):
     """Return host-specific package guidance for one missing tool."""
     if p.IS_WINDOWS:
         if package == "xorriso":
-            return "On Windows, MSYS2 provides it with: pacman -S xorriso"
+            return (
+                "On Windows, MSYS2 provides it: "
+                "C:\\msys64\\usr\\bin\\pacman.exe -S xorriso"
+            )
         return "Install the QEMU project build and add qemu-system-x86_64 to PATH."
 
     if p.IS_MACOS:
@@ -53,6 +57,81 @@ def _install_hint(package):
 def _lines(completed):
     output = completed.stdout or ""
     return [line.strip() for line in output.splitlines() if line.strip()]
+
+
+def _msys2_registers(package):
+    """Return True when the MSYS2 package database lists the package.
+
+    A package stays registered after its files are deleted, so a missing
+    executable does not prove that the package was never installed. The
+    answer changes the repair advice. This runs only when the tool is
+    missing, and it changes nothing.
+    """
+    pacman = p.find_tool("pacman", ("C:/msys64/usr/bin/pacman.exe",))
+
+    if not pacman:
+        return False
+
+    try:
+        completed = subprocess.run(
+            [str(pacman), "-Q", package],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return False
+
+    return completed.returncode == 0
+
+
+def _missing_xorriso_message():
+    """Explain a missing xorriso, including a damaged MSYS2 package."""
+    # Only MSYS2 reports a damaged package this way. Another host's pacman
+    # must not be described as MSYS2.
+    if p.IS_WINDOWS and _msys2_registers("xorriso"):
+        return (
+            "xorriso was not found. MSYS2 still registers the package as "
+            "installed, so its files are missing or damaged. In an MSYS2 "
+            "shell, run: pacman -S xorriso"
+        )
+
+    return "xorriso was not found. " + _install_hint("xorriso")
+
+
+def _probe_tool(path, problems):
+    """Confirm that a found tool starts and reports its version.
+
+    A file can exist and still fail to start, for example when a library is
+    missing. Existence alone does not prove that the tool is usable.
+    """
+    try:
+        completed = subprocess.run(
+            [str(path), "--version"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+    except OSError as error:
+        problems.append(
+            "Found " + str(path) + " but it did not start: " + str(error)
+        )
+        return
+
+    if completed.returncode != 0:
+        problems.append(
+            "Found "
+            + str(path)
+            + " but it did not start correctly (exit code "
+            + str(completed.returncode)
+            + ")."
+        )
+        return
+
+    for line in (completed.stdout or "").splitlines():
+        if line.strip():
+            p.info("        " + line.strip())
+            break
 
 
 def main(argv=None):
@@ -125,15 +204,14 @@ def main(argv=None):
     xorriso = p.find_xorriso()
     if xorriso:
         p.ok("xorriso: " + str(xorriso))
+        _probe_tool(xorriso, problems)
     else:
-        problems.append(
-            "xorriso was not found. Install it or add it to PATH. "
-            + _install_hint("xorriso")
-        )
+        problems.append(_missing_xorriso_message())
 
     qemu = p.find_qemu()
     if qemu:
         p.ok("qemu-system-x86_64: " + str(qemu))
+        _probe_tool(qemu, problems)
     else:
         problems.append(
             "qemu-system-x86_64 was not found. Install QEMU. "

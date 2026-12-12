@@ -64,20 +64,37 @@ class _Output:
 
 
 def _tools():
+    """Find the host tools the build needs, before any compile work starts.
+
+    A missing tool stops the build with the tool name and every location that
+    was searched, so the failing stage and the missing dependency are both
+    identifiable from the message alone.
+    """
     cargo = p.find_tool("cargo")
     rustup = p.find_tool("rustup")
     xorriso = p.find_xorriso()
 
     missing = []
-    for name, path in (("cargo", cargo), ("rustup", rustup), ("xorriso", xorriso)):
-        if not path:
-            missing.append(name)
+    for name, path, fallbacks in (
+        ("cargo", cargo, ()),
+        ("rustup", rustup, ()),
+        ("xorriso", xorriso, p.xorriso_fallbacks()),
+    ):
+        if path:
+            continue
+
+        searched = "PATH"
+        if fallbacks:
+            searched += " and " + ", ".join(str(item) for item in fallbacks)
+
+        missing.append(name + " (searched " + searched + ")")
 
     if missing:
         raise p.ToolError(
-            "Required tools were not found: "
-            + ", ".join(missing)
-            + ". Run 'nova env' for details."
+            "Required host tools were not found:\n - "
+            + "\n - ".join(missing)
+            + "\nInstall or restore the missing tool, then confirm with "
+            "'nova env'."
         )
 
     return cargo, rustup, xorriso

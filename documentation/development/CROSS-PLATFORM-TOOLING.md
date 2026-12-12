@@ -85,8 +85,9 @@ default covers FreeBSD as well.
 
 ## 5. Platform differences
 
-The shared code contains no shell pipelines and no hardcoded Windows paths.
-The differences are limited to:
+The shared code contains no shell pipelines. Platform tool locations are
+documented fallbacks, not assumptions: a tool on `PATH` always wins. The
+differences are limited to:
 
 | Area | Windows | macOS | Linux | FreeBSD |
 | --- | --- | --- | --- | --- |
@@ -98,6 +99,11 @@ The differences are limited to:
 
 Every host uses the OVMF payloads that the repository tracks, so the firmware
 is the same everywhere.
+
+The table records fallbacks, not requirements. `nova env` prints the resolved
+path and the version each tool reports, so a tool that exists but cannot start
+is reported before a build. On Windows it also reports when MSYS2 still lists
+the xorriso package even though its files are missing.
 
 ## 6. FreeBSD
 

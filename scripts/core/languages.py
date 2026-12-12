@@ -195,20 +195,9 @@ def classify(path):
     if path.startswith(("tools/", "third-party/", "licenses/")):
         return "Third-party payloads"
 
-    # Repository-level configuration files have explicit names and types.
-    if path in (
-        "Cargo.toml",
-        "CITATION.cff",
-        ".editorconfig",
-        ".gitattributes",
-        ".gitignore",
-    ):
-        return "Build and configuration"
-
-    # The extensionless NOVA command is host tooling.
-    if path == "scripts/nova":
-        return "Host tooling"
-
+    # Everything that reaches this point is a source or payload file outside
+    # the known groups. Repository-level configuration files never reach it,
+    # because their exact names or suffixes are matched above.
     raise p.ToolError(
         "Cannot assign tracked file '{}' to a repository group. "
         "Add an explicit path classification rule in "
@@ -631,9 +620,9 @@ def render_readme_block(languages):
         "Only languages with tracked source files are listed. Markdown, README"
     )
     lines.append(
-        "and plain-text files are not counted, and so are vendored files marked"
+        "and plain-text files are not counted, and neither are vendored files"
     )
-    lines.append("in `.gitattributes`.")
+    lines.append("marked `linguist-detectable=false` in `.gitattributes`.")
     lines.append("")
     lines.append(
         "Full page: [documentation/LANGUAGES.md](documentation/LANGUAGES.md)."
