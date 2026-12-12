@@ -90,8 +90,14 @@ Record the exact model, revision and firmware.
 
 PCI devices below the host bridge are found by PCI enumeration, not by ACPI.
 Host bridges are the exception and come from ACPI. PCIe configuration space
-usually uses ECAM, whose base comes from the ACPI `MCFG` table. A GPU driver
-cannot start until the kernel can:
+usually uses ECAM, whose base comes from the ACPI `MCFG` table.
+
+D3.1 now validates the FADT, the MCFG and the DSDT, and reports the ECAM
+regions. ECAM is not mapped and no configuration space is read through it yet,
+so step 1 below is only partly done. See
+[acpi/ACPI-TABLES](../acpi/ACPI-TABLES.md).
+
+A GPU driver cannot start until the kernel can:
 
 1. Find the host bridge and its configuration-space method.
 2. Walk bus 0 and each subordinate bus.

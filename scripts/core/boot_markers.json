@@ -152,6 +152,22 @@
       "description": "ACPI root table"
     },
     {
+      "text": "[ACPI] FADT found:",
+      "description": "ACPI FADT discovery"
+    },
+    {
+      "text": "[ACPI] MCFG found:",
+      "description": "ACPI MCFG and ECAM validation"
+    },
+    {
+      "text": "[ACPI] DSDT found:",
+      "description": "ACPI DSDT validation"
+    },
+    {
+      "text": "[ACPI] AML evaluation is not implemented",
+      "description": "AML boundary"
+    },
+    {
       "text": "[ACPI] MADT found:",
       "description": "ACPI MADT discovery"
     },

@@ -19,15 +19,15 @@ data or vendored files marked `linguist-detectable=false` in
 
 | Language | Files | Bytes | Share of source bytes |
 | --- | ---: | ---: | ---: |
-| Rust | 85 | 927,065 | 85.7% |
-| PowerShell | 11 | 63,742 | 5.9% |
-| Python | 13 | 86,642 | 8.0% |
+| Rust | 89 | 968,838 | 86.2% |
+| PowerShell | 11 | 63,742 | 5.7% |
+| Python | 13 | 86,642 | 7.7% |
 | Shell | 3 | 1,838 | 0.2% |
-| Linker Script | 1 | 2,735 | 0.3% |
-| **All source languages** | 113 | 1,082,022 | 100.0% |
+| Linker Script | 1 | 2,735 | 0.2% |
+| **All source languages** | 117 | 1,123,795 | 100.0% |
 
 GitHub groups every language below 1% of counted bytes under
-the name "Other". That covers Shell (0.2%), Linker Script (0.3%) here. GitHub
+the name "Other". That covers Shell (0.2%), Linker Script (0.2%) here. GitHub
 counts and classifies each one correctly; this page is the
 accurate view.
 
@@ -35,12 +35,12 @@ accurate view.
 
 | Group | Files | Bytes | Share of tracked bytes | Main types |
 | --- | ---: | ---: | ---: | --- |
-| Kernel code | 85 | 927,065 | 7.4% | `.rs` |
+| Kernel code | 89 | 968,838 | 7.7% | `.rs` |
 | Host tooling | 27 | 152,222 | 1.2% | `.py`, `.ps1`, `.sh` |
-| Build and configuration | 41 | 55,770 | 0.4% | `.toml`, `.json`, `no extension` |
-| Third-party payloads | 16 | 10,855,368 | 86.4% | `.efi`, `.bin`, `.fd` |
-| Documentation | 60 | 566,537 | 4.5% | `.md`, `.txt`, `no extension` |
-| **All counted files** | 229 | 12,556,962 | 100.0% | |
+| Build and configuration | 41 | 56,164 | 0.4% | `.toml`, `.json`, `no extension` |
+| Third-party payloads | 16 | 10,855,368 | 86.1% | `.efi`, `.bin`, `.fd` |
+| Documentation | 61 | 575,071 | 4.6% | `.md`, `.txt`, `no extension` |
+| **All counted files** | 234 | 12,607,663 | 100.0% | |
 
 ## Without binary payloads
 
@@ -50,12 +50,12 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group | Files | Bytes | Share of tracked bytes |
 | --- | ---: | ---: | ---: |
-| Kernel code | 85 | 927,065 | 47.9% |
-| Host tooling | 27 | 152,222 | 7.9% |
-| Build and configuration | 41 | 55,770 | 2.9% |
-| Third-party payloads | 16 | 234,338 | 12.1% |
-| Documentation | 60 | 566,537 | 29.3% |
-| **All text and source** | 229 | 1,935,932 | 100.0% |
+| Kernel code | 89 | 968,838 | 48.8% |
+| Host tooling | 27 | 152,222 | 7.7% |
+| Build and configuration | 41 | 56,164 | 2.8% |
+| Third-party payloads | 16 | 234,338 | 11.8% |
+| Documentation | 61 | 575,071 | 28.9% |
+| **All text and source** | 234 | 1,986,633 | 100.0% |
 
 ## What each group holds
 

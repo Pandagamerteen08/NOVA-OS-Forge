@@ -912,35 +912,75 @@ K4 is complete. The completion record is
 
 ## 5. ACPI and PCI device discovery
 
-**Status:** Partial. Legacy PCI enumeration and ACPI RSDP/MADT discovery are implemented and QEMU-verified; PCI ECAM, BAR management and the ACPI namespace are planned.
+**Status:** Partial. Legacy PCI enumeration, ACPI RSDP/MADT discovery and the D3.1 FADT/MCFG/DSDT foundation are implemented and QEMU-verified; PCI ECAM, BAR management and the ACPI namespace are planned.
 
 Verified:
 
 - ACPI RSDP revision 2 is validated, the XSDT is walked, and the MADT reports 1 local APIC, 1 I/O APIC and 5 interrupt source overrides in QEMU.
+- D3.1 validates the FADT, the MCFG and the DSDT. QEMU reports a 244-byte FADT at revision 3, a 8428-byte DSDT, and one ECAM region for segment 0, buses 0 through 255 at `0xe0000000`.
 - PCI Configuration Mechanism #1 reads configuration space through ports 0xCF8 and 0xCFC.
 - Buses 0 through 255, devices 0 through 31 and multifunction functions 0 through 7 are enumerated.
 - Vendor, device, revision, class, subclass and programming interface are reported.
 - QEMU reports 5 PCI devices in the boot test.
+- The `nova-acpi` crate has 45 host tests.
 
 Not implemented:
 
-- ACPI DSDT, FADT and MCFG parsing, and the ACPI namespace (AML).
-- PCI ECAM access.
+- PCI ECAM access. The MCFG is validated, but no ECAM page is mapped or read.
+- The ACPI namespace (AML). The DSDT is validated and not interpreted.
 - BAR validation and resource assignment.
 - Driver binding and device initialization.
 
 Next work:
 
-1. Parse FADT, DSDT and MCFG for platform and PCI discovery.
-2. Add PCI ECAM where available.
-3. Validate BAR ranges and expose device resources.
-4. Bind devices through the driver framework.
+1. Add PCI ECAM from the validated MCFG (D3.2).
+2. Validate BAR ranges and expose owned device resources (D3.3).
+3. Hand an interrupt resource to a minimal driver framework (D3.4).
+4. Add one read-only block-device path on a disposable QEMU disk (D3.5).
 
 Exit criteria:
 
 - QEMU inventory matches configured virtual devices.
 - Unknown devices are reported safely.
 - BAR information is validated and not blindly reallocated.
+
+### D3.1 ACPI table foundation (complete)
+
+D3.1 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- `nova-acpi::table::Table` is one validated table view with checked
+  little-endian field reads.
+- The FADT parser decodes the DSDT address, the SCI interrupt and the general
+  flags. It reads the 64-bit `X_DSDT` field only when the revision and the
+  length define it, and it rejects a truncated extended table.
+- The MCFG parser validates every ECAM allocation entry: zero, unaligned and
+  wrapping bases, bus order, non-zero reserved fields, partial entries,
+  overlapping regions and the 16-region capacity. It computes checked
+  configuration offsets for a segment, bus, device, function and register.
+- The DSDT parser validates the header, the length and the checksum. The kernel
+  streams the checksum through the HHDM after checking every page, so a large
+  table is not copied.
+- ECAM bases are checked against the physical address width and must lie in
+  reserved memory.
+- The kernel reports every result and continues boot; only the MADT is required
+  for the APIC path.
+
+Evidence:
+
+- 45 ACPI crate tests pass, 25 of them new.
+- QEMU q35: FADT 244 bytes at revision 3, DSDT at `0x1f77a000` with 8428 bytes,
+  MCFG with one region for segment 0, buses 0 through 255 at `0xe0000000`.
+- Normal, exception and page-fault builds and boots pass. The boot harness
+  requires the FADT, MCFG, DSDT and AML-boundary markers.
+
+Limits: no ECAM access, no AML interpreter, no SSDT, no power-management
+registers, and no physical-hardware test. The MCFG keeps at most 16 regions and
+the DSDT path accepts at most 1 MiB. The record is
+[documentation/acpi/ACPI-TABLES.md](documentation/acpi/ACPI-TABLES.md).
+
+Milestone complete. Next: D3.2 PCI Express ECAM.
 
 ## 6. Driver framework
 
@@ -1012,12 +1052,12 @@ A multi-language application ecosystem is a long-term product goal, not a kernel
 
 ## 11. Next milestone after K4
 
-**Status:** Planned, not started.
+**Status:** In progress. D3.1 is complete; D3.2 is next.
 
-The next architectural milestone is the Phase 3 device-resource and driver
-foundation: ACPI FADT/DSDT/MCFG parsing, PCI ECAM, validated BAR ownership, an
+The Phase 3 device-resource and driver foundation started with D3.1, the
+validated ACPI FADT/MCFG/DSDT foundation. PCI ECAM, validated BAR ownership, an
 interrupt-resource handoff to a minimal driver framework, and one read-only
-block-device path on a disposable QEMU disk.
+block-device path on a disposable QEMU disk remain.
 
 It depends on the completed K4 foundations: frame allocation, NOVA-owned page
 tables, kernel protection and heap, APIC/IOAPIC routing, the IRQ registry,

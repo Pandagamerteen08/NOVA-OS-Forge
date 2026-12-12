@@ -12,7 +12,10 @@
 use core::ptr;
 
 use nova_acpi::AcpiError;
+use nova_acpi::dsdt::Dsdt;
+use nova_acpi::fadt::{Fadt, SIGNATURE as FADT_SIGNATURE};
 use nova_acpi::madt::{Madt, SIGNATURE as MADT_SIGNATURE};
+use nova_acpi::mcfg::{EcamRegion, Mcfg, SIGNATURE as MCFG_SIGNATURE};
 use nova_acpi::rsdp::Rsdp;
 use nova_acpi::sdt::{HEADER_BYTES, RootTable, SdtHeader};
 use nova_boot_protocol::{MemoryMapEntry, MemoryMapResponse};
@@ -38,11 +41,29 @@ const MAX_ROOT_BYTES: usize = 64 * 1024;
 /// Maximum MADT size copied into kernel storage.
 const MAX_MADT_BYTES: usize = 64 * 1024;
 
+/// Maximum FADT size copied into kernel storage.
+const MAX_FADT_BYTES: usize = 4 * 1024;
+
+/// Maximum MCFG size copied into kernel storage.
+const MAX_MCFG_BYTES: usize = 64 * 1024;
+
+/// Largest DSDT that the checksum pass accepts.
+///
+/// The DSDT is not copied. A larger table is reported as unsupported instead of
+/// being summed with an unbounded walk.
+const MAX_DSDT_BYTES: usize = 1024 * 1024;
+
 /// Storage for the copied RSDT or XSDT.
 static mut ROOT_TABLE_BYTES: [u8; MAX_ROOT_BYTES] = [0; MAX_ROOT_BYTES];
 
 /// Storage for the copied MADT.
 static mut MADT_BYTES: [u8; MAX_MADT_BYTES] = [0; MAX_MADT_BYTES];
+
+/// Storage for the copied FADT.
+static mut FADT_TABLE_BYTES: [u8; MAX_FADT_BYTES] = [0; MAX_FADT_BYTES];
+
+/// Storage for the copied MCFG.
+static mut MCFG_TABLE_BYTES: [u8; MAX_MCFG_BYTES] = [0; MAX_MCFG_BYTES];
 
 /// Discovers and reports the ACPI interrupt-controller topology.
 ///
@@ -97,6 +118,14 @@ fn discover(
     let reader = unsafe { HhdmPageTableReader::new(memory_map, hhdm.offset, capabilities, width) }
         .map_err(|error| error.description())?;
     let mut walker = PageTableEntryReader::new(reader);
+    let acpi = AcpiReader {
+        memory_map,
+        hhdm,
+        capabilities,
+        state,
+        root,
+        width,
+    };
 
     // Safety: Limine filled this request during boot.
     let response = unsafe { ptr::read_volatile(ptr::addr_of!(crate::RSDP_REQUEST.response)) };
@@ -281,6 +310,11 @@ fn discover(
         madt_length = length;
     }
 
+    // The FADT, MCFG and DSDT are informational in this milestone. A failure
+    // is reported and does not stop boot because only the MADT is needed for
+    // the APIC path.
+    report_platform_tables(acpi, &root_table, &mut walker);
+
     let madt = madt.ok_or("the ACPI tables contain no MADT")?;
     let summary = madt.summary();
 
@@ -363,6 +397,54 @@ fn read_acpi_bytes(
         return Err("the ACPI copy buffer is too small");
     }
 
+    validate_acpi_range(
+        physical,
+        length,
+        memory_map,
+        hhdm,
+        capabilities,
+        state,
+        root,
+        width,
+        walker,
+    )?;
+
+    if length == 0 {
+        return Ok(());
+    }
+
+    let base = hhdm
+        .offset
+        .checked_add(physical)
+        .ok_or("the ACPI table alias overflows the HHDM")?;
+
+    for (offset, slot) in out[..length].iter_mut().enumerate() {
+        // Safety: every page was checked against the memory map and the live
+        // page tables above, and the HHDM guarantees a direct mapping.
+        *slot = unsafe { ptr::read_volatile((base + offset as u64) as *const u8) };
+    }
+
+    Ok(())
+}
+
+/// Checks that every page of a physical range is ACPI memory and is mapped
+/// directly in the HHDM.
+///
+/// The page-table walk is read-only. A page outside ACPI reclaimable, ACPI NVS
+/// or reserved-mapped memory, or a page that the HHDM does not map directly,
+/// is rejected.
+#[allow(clippy::too_many_arguments)]
+fn validate_acpi_range(
+    physical: u64,
+    length: usize,
+    memory_map: *mut MemoryMapResponse,
+    hhdm: HhdmSummary,
+    capabilities: PagingCapabilities,
+    state: ActivePagingState,
+    root: PhysicalAddress,
+    width: VirtualAddressWidth,
+    walker: &mut PageTableEntryReader<HhdmPageTableReader>,
+) -> Result<(), &'static str> {
     if length == 0 {
         return Ok(());
     }
@@ -392,21 +474,379 @@ fn read_acpi_bytes(
             return Err("the HHDM does not map the ACPI page directly");
         }
 
-        page += PAGE_SIZE;
+        page = page
+            .checked_add(PAGE_SIZE)
+            .ok_or("the ACPI page walk overflows")?;
     }
 
+    Ok(())
+}
+
+// ============================================================
+// PLATFORM TABLES: FADT, MCFG AND DSDT
+// ============================================================
+
+/// The validated read path shared by the platform table helpers.
+#[derive(Clone, Copy)]
+struct AcpiReader {
+    memory_map: *mut MemoryMapResponse,
+    hhdm: HhdmSummary,
+    capabilities: PagingCapabilities,
+    state: ActivePagingState,
+    root: PhysicalAddress,
+    width: VirtualAddressWidth,
+}
+
+impl AcpiReader {
+    /// Copies table bytes after the page and HHDM checks.
+    fn read(
+        self,
+        physical: u64,
+        out: &mut [u8],
+        walker: &mut PageTableEntryReader<HhdmPageTableReader>,
+    ) -> Result<(), &'static str> {
+        read_acpi_bytes(
+            physical,
+            out.len(),
+            out,
+            self.memory_map,
+            self.hhdm,
+            self.capabilities,
+            self.state,
+            self.root,
+            self.width,
+            walker,
+        )
+    }
+}
+
+/// Reports FADT, MCFG and DSDT validation.
+///
+/// A failure is reported and does not stop boot. The tables are informational
+/// until ECAM mapping and AML evaluation exist.
+fn report_platform_tables(
+    reader: AcpiReader,
+    root_table: &RootTable<'_>,
+    walker: &mut PageTableEntryReader<HhdmPageTableReader>,
+) {
+    match report_fadt(reader, root_table, walker) {
+        Some(fadt) => report_dsdt(fadt.dsdt_address(), reader, walker),
+        None => unsafe {
+            crate::serial::write_line("[ACPI] DSDT not checked: no valid FADT.");
+        },
+    }
+
+    report_mcfg(reader, root_table, walker);
+}
+
+/// Finds the FADT, validates it and reports its fields.
+fn report_fadt(
+    reader: AcpiReader,
+    root_table: &RootTable<'_>,
+    walker: &mut PageTableEntryReader<HhdmPageTableReader>,
+) -> Option<Fadt> {
+    // Safety: early boot is single-core and this buffer is used only here.
+    let buffer = unsafe { &mut *ptr::addr_of_mut!(FADT_TABLE_BYTES) };
+
+    let length = match find_table(&FADT_SIGNATURE, buffer, reader, root_table, walker) {
+        Ok(Some(length)) => length,
+        Ok(None) => {
+            unsafe {
+                crate::serial::write_line("[ACPI] FADT not found.");
+            }
+
+            return None;
+        }
+        Err(reason) => {
+            report_failure("[ACPI] FADT not available: ", reason);
+            return None;
+        }
+    };
+
+    match Fadt::parse(&buffer[..length]) {
+        Ok(fadt) => {
+            unsafe {
+                crate::serial::write_string("[ACPI] FADT found: ");
+                crate::write_number(length as u64);
+                crate::serial::write_string(" bytes, revision ");
+                crate::write_number(fadt.revision() as u64);
+                crate::serial::write_line(".");
+
+                crate::serial::write_string("[ACPI] FADT DSDT address: ");
+                crate::write_hex_u64(fadt.dsdt_address());
+                crate::serial::write_line(".");
+
+                crate::serial::write_string("[ACPI] FADT SCI interrupt: ");
+                crate::write_number(fadt.sci_interrupt() as u64);
+                crate::serial::write_line(".");
+
+                crate::serial::write_string("[ACPI] FADT hardware-reduced mode: ");
+                crate::serial::write_line(if fadt.hardware_reduced_acpi() {
+                    "yes."
+                } else {
+                    "no."
+                });
+            }
+
+            Some(fadt)
+        }
+
+        Err(error) => {
+            report_failure("[ACPI] FADT invalid: ", error.description());
+            None
+        }
+    }
+}
+
+/// Validates the DSDT that the FADT names and reports its size.
+///
+/// The table is not copied. The header is read into a small buffer, every page
+/// of the declared length is checked, and the bytes are summed through the
+/// validated HHDM alias.
+fn report_dsdt(
+    address: u64,
+    reader: AcpiReader,
+    walker: &mut PageTableEntryReader<HhdmPageTableReader>,
+) {
+    let physical = match PhysicalAddress::new(address, reader.capabilities.physical_address_bits) {
+        Ok(physical) => physical.get(),
+        Err(_) => {
+            report_failure(
+                "[ACPI] DSDT not available: ",
+                "the address exceeds the physical width",
+            );
+            return;
+        }
+    };
+
+    let mut header_bytes = [0u8; HEADER_BYTES];
+
+    if let Err(reason) = reader.read(physical, &mut header_bytes, walker) {
+        report_failure("[ACPI] DSDT not available: ", reason);
+        return;
+    }
+
+    let dsdt = match Dsdt::parse_header(&header_bytes) {
+        Ok(dsdt) => dsdt,
+        Err(error) => {
+            report_failure("[ACPI] DSDT invalid: ", error.description());
+            return;
+        }
+    };
+
+    let length = dsdt.length() as usize;
+
+    if length > MAX_DSDT_BYTES {
+        report_failure("[ACPI] DSDT not available: ", "the table exceeds 1 MiB");
+        return;
+    }
+
+    if let Err(reason) = validate_acpi_range(
+        physical,
+        length,
+        reader.memory_map,
+        reader.hhdm,
+        reader.capabilities,
+        reader.state,
+        reader.root,
+        reader.width,
+        walker,
+    ) {
+        report_failure("[ACPI] DSDT not available: ", reason);
+        return;
+    }
+
+    match acpi_checksum(physical, length, reader.hhdm) {
+        Ok(0) => {}
+        Ok(_) => {
+            report_failure("[ACPI] DSDT invalid: ", "the checksum is wrong");
+            return;
+        }
+        Err(reason) => {
+            report_failure("[ACPI] DSDT not available: ", reason);
+            return;
+        }
+    }
+
+    unsafe {
+        crate::serial::write_string("[ACPI] DSDT found: ");
+        crate::write_number(length as u64);
+        crate::serial::write_string(" bytes, ");
+        crate::write_number(dsdt.aml_len() as u64);
+        crate::serial::write_line(" AML bytes.");
+
+        crate::serial::write_line(
+            "[ACPI] AML evaluation is not implemented; the namespace is not parsed.",
+        );
+    }
+}
+
+/// Sums the bytes of a validated ACPI range through the HHDM alias.
+fn acpi_checksum(physical: u64, length: usize, hhdm: HhdmSummary) -> Result<u8, &'static str> {
     let base = hhdm
         .offset
         .checked_add(physical)
         .ok_or("the ACPI table alias overflows the HHDM")?;
+    let mut sum = 0u8;
 
-    for (offset, slot) in out[..length].iter_mut().enumerate() {
-        // Safety: every page was checked against the memory map and the live
-        // page tables above, and the HHDM guarantees a direct mapping.
-        *slot = unsafe { ptr::read_volatile((base + offset as u64) as *const u8) };
+    for offset in 0..length {
+        // Safety: the caller checked every page of the range against the
+        // memory map and the live page tables.
+        sum = sum.wrapping_add(unsafe { ptr::read_volatile((base + offset as u64) as *const u8) });
+    }
+
+    Ok(sum)
+}
+
+/// Finds the MCFG, validates every ECAM region and reports the result.
+fn report_mcfg(
+    reader: AcpiReader,
+    root_table: &RootTable<'_>,
+    walker: &mut PageTableEntryReader<HhdmPageTableReader>,
+) {
+    // Safety: early boot is single-core and this buffer is used only here.
+    let buffer = unsafe { &mut *ptr::addr_of_mut!(MCFG_TABLE_BYTES) };
+
+    let length = match find_table(&MCFG_SIGNATURE, buffer, reader, root_table, walker) {
+        Ok(Some(length)) => length,
+        Ok(None) => {
+            unsafe {
+                crate::serial::write_line("[ACPI] MCFG not found.");
+            }
+
+            return;
+        }
+        Err(reason) => {
+            report_failure("[ACPI] MCFG not available: ", reason);
+            return;
+        }
+    };
+
+    let mcfg = match Mcfg::parse(&buffer[..length]) {
+        Ok(mcfg) => mcfg,
+        Err(error) => {
+            report_failure("[ACPI] MCFG invalid: ", error.description());
+            return;
+        }
+    };
+
+    for region in mcfg.regions() {
+        if let Err(reason) = validate_ecam_region(region, reader) {
+            report_failure("[ACPI] MCFG invalid: ", reason);
+            return;
+        }
+    }
+
+    unsafe {
+        crate::serial::write_string("[ACPI] MCFG found: ");
+        crate::write_number(length as u64);
+        crate::serial::write_string(" bytes, ");
+        crate::write_number(mcfg.regions().len() as u64);
+        crate::serial::write_line(if mcfg.regions().len() == 1 {
+            " ECAM region."
+        } else {
+            " ECAM regions."
+        });
+    }
+
+    for (index, region) in mcfg.regions().iter().enumerate() {
+        unsafe {
+            crate::serial::write_string("[ACPI] ECAM ");
+            crate::write_number(index as u64);
+            crate::serial::write_string(": segment ");
+            crate::write_number(region.segment() as u64);
+            crate::serial::write_string(" buses ");
+            crate::write_number(region.first_bus() as u64);
+            crate::serial::write_string("..");
+            crate::write_number(region.last_bus() as u64);
+            crate::serial::write_string(" base ");
+            crate::write_hex_u64(region.base());
+            crate::serial::write_line(".");
+        }
+    }
+}
+
+/// Checks one ECAM region against the physical width and the memory map.
+fn validate_ecam_region(region: &EcamRegion, reader: AcpiReader) -> Result<(), &'static str> {
+    let end = region.end().ok_or("an ECAM range overflows")?;
+
+    PhysicalAddress::new(region.base(), reader.capabilities.physical_address_bits)
+        .map_err(|_| "an ECAM base exceeds the physical address width")?;
+    PhysicalAddress::new(end - 1, reader.capabilities.physical_address_bits)
+        .map_err(|_| "an ECAM end exceeds the physical address width")?;
+
+    for address in [region.base(), end - 1] {
+        let page = address & !(PAGE_SIZE - 1);
+        let kind = page_kind(reader.memory_map, page)?;
+
+        if !is_mmio_memory(kind) {
+            return Err("an ECAM page is not reserved memory");
+        }
     }
 
     Ok(())
+}
+
+/// Copies the first table with the requested signature into `out`.
+///
+/// Returns `None` when no table has the signature and an error for a duplicate
+/// table, a bad header or a table that exceeds the copy limit.
+fn find_table(
+    signature: &[u8; 4],
+    out: &mut [u8],
+    reader: AcpiReader,
+    root_table: &RootTable<'_>,
+    walker: &mut PageTableEntryReader<HhdmPageTableReader>,
+) -> Result<Option<usize>, &'static str> {
+    let mut found = None;
+
+    for index in 0..root_table.count() {
+        let physical = root_table
+            .address(index)
+            .ok_or("a root table entry is missing")?;
+
+        if physical == 0 {
+            continue;
+        }
+
+        let mut header_bytes = [0u8; HEADER_BYTES];
+
+        reader.read(physical, &mut header_bytes, walker)?;
+
+        let header = SdtHeader::parse(&header_bytes).map_err(AcpiError::description)?;
+
+        if !header.has_signature(signature) {
+            continue;
+        }
+
+        if found.is_some() {
+            return Err("the ACPI tables contain more than one copy of a table");
+        }
+
+        let length = header.length as usize;
+
+        if length > out.len() {
+            return Err("an ACPI table exceeds its copy limit");
+        }
+
+        reader.read(physical, &mut out[..length], walker)?;
+        found = Some(length);
+    }
+
+    Ok(found)
+}
+
+/// Writes one failure line: a prefix and a reason.
+fn report_failure(prefix: &str, reason: &str) {
+    unsafe {
+        crate::serial::write_string(prefix);
+        crate::serial::write_line(reason);
+    }
+}
+
+/// Returns true for memory types that can hold an ECAM window.
+const fn is_mmio_memory(kind: MemoryType) -> bool {
+    matches!(kind, MemoryType::Reserved | MemoryType::ReservedMapped)
 }
 
 /// Returns the memory-map type of the page that contains the address.
