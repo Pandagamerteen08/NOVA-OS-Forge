@@ -11,7 +11,7 @@
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use nova_syscall::{ERROR_INVALID, dispatch};
+use nova_syscall::{ERROR_INVALID, SYS_EXIT, dispatch};
 
 use super::idt;
 
@@ -81,12 +81,13 @@ pub fn initialize() -> Result<(), &'static str> {
 
     // Safety: the IDT is active and the caller keeps interrupts disabled.
     unsafe {
-        idt::install_interrupt_gate(SYSCALL_VECTOR, stub, 0)?;
+        idt::install_user_interrupt_gate(SYSCALL_VECTOR, stub, 0)?;
     }
 
     let gate = idt::gate(SYSCALL_VECTOR as usize);
 
-    if !gate.is_present() || gate.handler() != stub {
+    // DPL 3 lets ring-3 code execute `int 0x80`.
+    if !gate.is_present() || gate.handler() != stub || gate.attributes() & 0x60 != 0x60 {
         return Err("the syscall gate did not install");
     }
 
@@ -128,6 +129,13 @@ pub unsafe fn invoke(number: u64, a: u64, b: u64, c: u64) -> u64 {
 /// Receives one syscall from assembly.
 #[unsafe(no_mangle)]
 pub extern "C" fn nova_syscall_handler(number: u64, a: u64, b: u64, c: u64) -> u64 {
+    // A ring-3 program cannot return through this handler. The kernel saves
+    // its own boot context and resumes it with this switch.
+    if number == SYS_EXIT {
+        SYSCALL_CALLS.fetch_add(1, Ordering::SeqCst);
+        crate::sched::user_exit(a);
+    }
+
     let result = dispatch(number, a, b, c);
 
     SYSCALL_CALLS.fetch_add(1, Ordering::SeqCst);

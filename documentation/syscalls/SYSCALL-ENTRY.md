@@ -26,7 +26,9 @@ calls from boot code and from the preemptive task loops.
 6. The result returns in `rax`. `iretq` restores `RIP`, `CS` and `RFLAGS`.
 
 The gate is an interrupt gate. A timer interrupt cannot preempt a syscall
-between entry and `iretq`. Interrupts run again after the return.
+between entry and `iretq`. Interrupts run again after the return. K4.10 makes
+the gate DPL 3, so ring-3 code can call it:
+[USER-MODE](../usermode/USER-MODE.md).
 
 ## Call table
 
@@ -35,6 +37,7 @@ between entry and `iretq`. Interrupts run again after the return.
 | 0 | `SYS_PING` | `0x41564f4e` (`NOVA` in little-endian bytes) |
 | 1 | `SYS_ADD` | First argument plus second, wrapping |
 | 2 | `SYS_VERSION` | `0x0409`, version 4.9 |
+| 3 | `SYS_EXIT` | Kernel intercepts; never returns to the caller |
 | other | None | `u64::MAX` and one error count |
 
 The kernel counts every call, every unknown call and the last result.
@@ -78,7 +81,8 @@ scheduler:
 
 ## Limits
 
-- Every call runs at ring 0. There is no user mode and no privilege check.
+- K4.9 ran every call at ring 0. K4.10 adds one ring-3 caller and the exit
+  path; general user processes are later work.
 - Arguments are plain integers. There is no pointer validation or copy-in and
   copy-out.
 - Three calls only. No file, memory, process or time service.
@@ -94,3 +98,4 @@ scheduler:
 - `scripts/core/test_boot.py` and `scripts/Test-NOVA.ps1`: required markers.
 
 K4.8 record: [PREEMPTION](../scheduling/PREEMPTION.md).
+K4.10 record: [USER-MODE](../usermode/USER-MODE.md).

@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` at the K4.9 close-out milestone.
+**Repository baseline:** `main` at the K4.10 close-out milestone.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -35,6 +35,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
 | Storage/filesystems | Scaffold / planned | No working native storage stack or filesystem. |
 | Context switching (K4.7) | Complete and QEMU-verified | A cooperative switch saves the callee-saved registers and changes the stack. Two tasks entered in the order `A B A B` with four switches and returned to boot. Preemption is not included. |
+| User mode (K4.10) | Complete and QEMU-verified | One ring-3 program on two user pages. It checked two syscall results and exited with code 7. No per-process address space or loader. |
 | Syscall entry (K4.9) | Complete and QEMU-verified | `int 0x80` gate with 3 calls. Ping, add and version returned the expected values; an unknown number was rejected; 1952 calls ran under preemption. Ring 0 only. |
 | Preemptive scheduling (K4.8) | Complete and QEMU-verified | Timer interrupts switch two tasks. Eight switches in the order B A B A B A B A; both loops advanced; preemption is disabled after the test. |
 | Scheduler, processes and user mode | Scheduler policy, switching and preemption | Round-robin policy, kernel task records, a cooperative switch and timer-driven preemption exist. No syscall entry, user mode or process model exists. |
@@ -62,6 +63,57 @@ machine-check stacks.
 - A real NMI, double fault and machine check were not generated; only the
 stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
+
+## K4.10 user mode
+
+K4.10 is complete and QEMU-verified on 2026-12-12. A ring-3 program calls
+syscalls and exits back to the kernel.
+
+New code:
+
+- GDT ring-3 segments at selectors `0x38` and `0x40`.
+- A DPL 3 syscall gate. The encoding lives in `nova-cpu` and has a host test.
+- `kernel/src/arch/x86_64/user.rs`: the user program, the copy into the code
+  page and the `iretq` entry.
+- Two user pages mapped before the CR3 switch: code at `0x6000000000`, stack
+  at `0x6000001000`. The layout verifies permissions and frames.
+- `SYS_EXIT` in `nova-syscall` and the kernel exit path in `sched.rs`.
+- The boot harness requires the ring-3 start and pass markers.
+
+QEMU evidence:
+
+- `[MEMORY] User window mapped: 2 pages at 0x6000000000.`
+- `[USER] Exit code: 7` and `[USER] Ring-3 test passed.`
+- The switch, preemption and tick tests still pass; 5 ticks at 96 Hz.
+
+Validation:
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 466 passed, 0 failed |
+| CPU crate tests | 33 |
+| Syscall crate tests | 9 |
+| Host Clippy, all targets, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova verify` | Pass |
+| `nova languages --check` | Pass |
+| Normal, exception and page-fault ISO builds and boots | Pass |
+
+Exit criteria:
+
+- User code runs with CPL 3.
+- Two syscalls return the expected results to user mode.
+- A syscall returns from ring 0 to ring 3.
+- `SYS_EXIT` returns control to the kernel with the right code.
+
+Limits:
+
+- One fixed program at one fixed address. No loader or per-process page table.
+- The kernel stays mapped in the same page table.
+- The code page is writable and executable.
+- No pointer validation, user scheduler task or floating-point state.
+- One processor. Physical hardware was not tested.
 
 ## K4.9 syscall entry
 

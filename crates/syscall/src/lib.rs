@@ -19,6 +19,9 @@ pub const SYS_ADD: u64 = 1;
 /// Returns the kernel call-table version.
 pub const SYS_VERSION: u64 = 2;
 
+/// Ends a ring-3 program. The kernel intercepts this number.
+pub const SYS_EXIT: u64 = 3;
+
 /// Result of [`SYS_PING`]. The bytes spell `NOVA` in little-endian order.
 pub const PING_VALUE: u64 = 0x4156_4f4e;
 
@@ -34,6 +37,9 @@ pub fn dispatch(number: u64, a: u64, b: u64, _c: u64) -> u64 {
         SYS_PING => PING_VALUE,
         SYS_ADD => a.wrapping_add(b),
         SYS_VERSION => VERSION_VALUE,
+        // The kernel intercepts exit to resume its own context. This value is
+        // only a table total for host tests.
+        SYS_EXIT => 0,
         _ => ERROR_INVALID,
     }
 }
@@ -84,8 +90,13 @@ mod tests {
     }
 
     #[test]
+    fn exit_stops_the_user_table() {
+        assert_eq!(dispatch(SYS_EXIT, 7, 0, 0), 0);
+    }
+
+    #[test]
     fn the_call_numbers_are_distinct() {
-        let numbers = [SYS_PING, SYS_ADD, SYS_VERSION];
+        let numbers = [SYS_PING, SYS_ADD, SYS_VERSION, SYS_EXIT];
 
         for (index, first) in numbers.iter().enumerate() {
             for second in &numbers[index + 1..] {

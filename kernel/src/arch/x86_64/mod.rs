@@ -12,4 +12,5 @@ pub mod pat;
 pub mod pci;
 pub mod syscall;
 pub mod tss;
+pub mod user;
 pub mod validation;

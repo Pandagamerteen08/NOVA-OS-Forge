@@ -548,6 +548,42 @@ pub unsafe fn install_interrupt_gate(
     Ok(())
 }
 
+/// Installs one present ring-3 interrupt gate.
+///
+/// A gate with DPL 3 can be called from user mode with the `int` instruction.
+///
+/// # Safety
+///
+/// The IDT must be initialized and active. The handler must use the same
+/// interrupt frame that [`nova_interrupt_handler`] expects.
+pub unsafe fn install_user_interrupt_gate(
+    vector: u8,
+    handler: u64,
+    ist_index: u8,
+) -> Result<(), &'static str> {
+    if (vector as usize) < EXCEPTION_COUNT {
+        return Err("an interrupt gate cannot replace an exception gate");
+    }
+
+    if handler == 0 {
+        return Err("the interrupt handler address is zero");
+    }
+
+    if ist_index as usize > 7 {
+        return Err("the interrupt IST index is invalid");
+    }
+
+    let entry = IdtEntry::new_user(handler, KERNEL_CODE_SELECTOR, ist_index);
+
+    // Safety: the IDT is active and the caller guarantees that interrupts are
+    // disabled. The entry is written with an unaligned pointer operation.
+    unsafe {
+        core::ptr::write_unaligned(core::ptr::addr_of_mut!(IDT[vector as usize]), entry);
+    }
+
+    Ok(())
+}
+
 /// Receives a device interrupt from assembly.
 ///
 /// Every interrupt gate clears `IF` on entry. The dispatch function acknowledges

@@ -896,6 +896,111 @@ fn run_preempt_test() -> bool {
     true
 }
 
+/// Saved boot context that `SYS_EXIT` resumes.
+static mut USER_RETURN_CONTEXT: Context = Context::new();
+
+/// Kernel context that enters ring 3.
+static mut USER_ENTRY_CONTEXT: Context = Context::new();
+
+/// Scratch context for the syscall stack that `SYS_EXIT` abandons.
+static mut USER_SYSCALL_CONTEXT: Context = Context::new();
+
+/// Exit code from the ring-3 program, or `u64::MAX` before the exit call.
+static USER_EXIT_CODE: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// Resumes the saved boot context after a ring-3 exit.
+///
+/// Called from the syscall handler. The handler runs on the TSS ring-0 stack;
+/// this switch abandons that stack and returns to the boot context saved by
+/// [`run_user_test`].
+pub fn user_exit(code: u64) -> ! {
+    USER_EXIT_CODE.store(code, Ordering::SeqCst);
+
+    // Safety: the boot context is live and the syscall stack is abandoned.
+    unsafe {
+        context::switch(
+            core::ptr::addr_of_mut!(USER_SYSCALL_CONTEXT),
+            core::ptr::addr_of!(USER_RETURN_CONTEXT),
+        );
+    }
+
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+/// Kernel entry that drops to ring 3.
+extern "C" fn user_entry() -> ! {
+    // Safety: the user window is mapped and the GDT has ring-3 segments.
+    unsafe { crate::arch::x86_64::user::enter_user() }
+}
+
+/// Runs the ring-3 test.
+///
+/// The kernel prepares a context that executes `iretq` into user mode, then
+/// switches to it. The user program checks two syscall results and exits with
+/// code 7. `SYS_EXIT` switches back to the boot context, which checks the
+/// code.
+fn run_user_test() -> bool {
+    USER_EXIT_CODE.store(u64::MAX, Ordering::SeqCst);
+
+    if let Err(reason) = crate::arch::x86_64::user::copy_program() {
+        unsafe {
+            crate::serial::write_string("[USER] User program copy failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    let stack_top = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_C.0).cast::<u8>()) };
+
+    if let Err(reason) = context::prepare(
+        core::ptr::addr_of_mut!(USER_ENTRY_CONTEXT),
+        stack_top,
+        user_entry,
+    ) {
+        unsafe {
+            crate::serial::write_string("[USER] User entry context failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_line("[USER] Ring-3 test started.");
+
+        // Safety: the user pages and segments are ready.
+        context::switch(
+            core::ptr::addr_of_mut!(USER_RETURN_CONTEXT),
+            core::ptr::addr_of!(USER_ENTRY_CONTEXT),
+        );
+    }
+
+    let code = USER_EXIT_CODE.load(Ordering::SeqCst);
+
+    unsafe {
+        crate::serial::write_string("[USER] Exit code: ");
+        crate::write_number(code);
+        crate::serial::write_line("");
+    }
+
+    if code != 7 {
+        unsafe {
+            crate::serial::write_line("[USER] Ring-3 test FAILED.");
+        }
+
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_line("[USER] Ring-3 test passed.");
+    }
+
+    true
+}
+
 /// Runs the direct syscall entry checks with interrupts disabled.
 fn run_syscall_test() -> bool {
     let calls_before = syscall::SYSCALL_CALLS.load(Ordering::SeqCst);
@@ -984,6 +1089,10 @@ pub fn run() -> bool {
     }
 
     if !run_syscall_test() {
+        return false;
+    }
+
+    if !run_user_test() {
         return false;
     }
 

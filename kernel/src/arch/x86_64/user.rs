@@ -1,0 +1,106 @@
+//! Ring-3 test program and the first entry into user mode.
+//!
+//! The page-table setup maps one code page and one stack page as user
+//! accessible. This module copies a small position-independent program into
+//! the code page and enters it with `iretq`.
+//!
+//! The program calls `SYS_PING`, checks the marker, calls `SYS_ADD` and checks
+//! the sum, then calls `SYS_EXIT` with code 7. A failed check exits with
+//! `0xff`. The kernel intercepts exit and resumes its own context.
+
+use core::ptr;
+
+use super::gdt::{USER_CODE_SELECTOR, USER_DATA_SELECTOR};
+use super::paging::layout::{USER_CODE_BASE, USER_STACK_TOP};
+
+/// Bytes available in the user code page.
+const USER_PAGE_BYTES: usize = 4096;
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_user_program_start
+    .global nova_user_program_end
+
+    nova_user_program_start:
+        mov eax, 0
+        int 0x80
+        cmp eax, 0x41564f4e
+        jne 1f
+
+        mov eax, 1
+        mov edi, 20
+        mov esi, 22
+        int 0x80
+        cmp eax, 42
+        jne 1f
+
+        mov eax, 3
+        mov edi, 7
+        int 0x80
+        ud2
+
+    1:
+        mov eax, 3
+        mov edi, 0xff
+        int 0x80
+        ud2
+
+    nova_user_program_end:
+"#
+);
+
+unsafe extern "C" {
+    static nova_user_program_start: u8;
+    static nova_user_program_end: u8;
+}
+
+/// Copies the user program into the mapped code page.
+pub fn copy_program() -> Result<(), &'static str> {
+    let start = ptr::addr_of!(nova_user_program_start) as usize;
+    let end = ptr::addr_of!(nova_user_program_end) as usize;
+    let length = end
+        .checked_sub(start)
+        .filter(|length| *length > 0 && *length <= USER_PAGE_BYTES)
+        .ok_or("the user program size is invalid")?;
+
+    // Safety: the destination page is mapped writable and user accessible,
+    // and the source is the linker-placed program inside the kernel image.
+    unsafe {
+        ptr::copy_nonoverlapping(start as *const u8, USER_CODE_BASE as *mut u8, length);
+    }
+
+    Ok(())
+}
+
+/// Enters ring 3 at the copied program with a fresh user stack.
+///
+/// The function does not return. The user program ends with `SYS_EXIT`, which
+/// switches back to the kernel boot context.
+///
+/// # Safety
+///
+/// The user code and stack pages must be mapped, the user segments must exist
+/// in the active GDT, and the TSS must hold a valid ring-0 stack.
+pub unsafe fn enter_user() -> ! {
+    // Safety: the frames are set up by the boot test. `iretq` consumes the
+    // five pushed values and enters ring 3.
+    unsafe {
+        core::arch::asm!(
+            "push {ss}",
+            "mov r11, {rsp}",
+            "push r11",
+            "push 0x2",
+            "push {cs}",
+            "mov r11, {rip}",
+            "push r11",
+            "iretq",
+            ss = const (USER_DATA_SELECTOR | 3) as u64,
+            rsp = const USER_STACK_TOP,
+            cs = const (USER_CODE_SELECTOR | 3) as u64,
+            rip = const USER_CODE_BASE,
+            options(noreturn)
+        );
+    }
+}

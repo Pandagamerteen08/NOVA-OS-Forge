@@ -98,6 +98,8 @@ REQUIRED_MARKERS = [
     ("[SCHED] Context switch test passed.", "context switch test"),
     ("[SYSCALL] Syscall entry test passed.", "syscall entry test"),
     ("[SYSCALL] Syscalls under preemption:", "syscalls under preemption"),
+    ("[USER] Ring-3 test started.", "ring-3 test start"),
+    ("[USER] Ring-3 test passed.", "ring-3 test"),
     ("[SCHED] Preemption order:", "preemption order"),
     ("[SCHED] Interrupt-driven preemption test passed.", "preemption test"),
     ("[SCHED] Scheduler tick observed:", "scheduler tick delivery"),

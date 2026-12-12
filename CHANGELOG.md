@@ -5,6 +5,39 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K4.10 user mode
+
+### Added in K4.10
+
+- Ring-3 code and data segments in the GDT at selectors `0x38` and `0x40`.
+- A DPL 3 syscall gate, so ring-3 code can execute `int 0x80`. The gate
+  encoding lives in `nova-cpu` and has a host test.
+- Two allocated frames mapped before the CR3 switch: a user code page at
+  `0x6000000000` and a user stack page at `0x6000001000`. The layout check
+  verifies permissions and frames.
+- `kernel/src/arch/x86_64/user.rs`: the user program, the copy into the code
+  page and the `iretq` entry.
+- `SYS_EXIT`: the kernel stores the exit code and switches to the saved boot
+  context.
+- A boot test that runs ring-3 code, checks two syscall results and expects
+  exit code 7.
+- `documentation/usermode/USER-MODE.md` records the design and evidence.
+- The boot harness requires the ring-3 start and pass markers.
+
+### Validation results
+
+- QEMU: user window mapped; exit code 7; ring-3 test passed; later switch,
+  preemption and tick tests pass.
+- `cargo test --workspace`: 466 passed, 0 failed.
+- Normal, exception and page-fault builds and boots pass.
+
+### Known limitations
+
+- One fixed program. No loader or per-process page table.
+- The kernel stays mapped in the same page table and the code page is
+  writable.
+- No pointer validation, user scheduler task or floating-point state.
+
 ## Unreleased - K4.9 syscall entry
 
 ### Added in K4.9

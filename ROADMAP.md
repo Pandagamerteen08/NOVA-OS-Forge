@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-12
-**Repository baseline:** `main` at the K4.9 close-out milestone.
+**Repository baseline:** `main` at the K4.10 close-out milestone.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, and K4.9 syscall entry are complete and QEMU-verified. User mode is next.
+**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, and K4.10 user mode are complete and QEMU-verified. A user process model is next.
 
 Dependencies:
 
@@ -337,8 +337,8 @@ Sequence:
 3. Timer source selection and interrupt delivery. Complete in K4.4.
 4. IRQ registration and acknowledgement. Complete in K4.5.
 5. Single-core scheduler and kernel threads. Complete in K4.6.
-6. Context switching, preemption and syscall entry. Complete in K4.7, K4.8
-   and K4.9. User mode is next.
+6. Context switching, preemption, syscall entry and user mode. Complete in
+   K4.7 through K4.10. A user process model is next.
 7. SMP only after per-CPU state and synchronization are designed.
 
 Keep IF disabled until all required interrupt gates and controller paths are installed and tested.
@@ -691,6 +691,43 @@ Limits: ring 0 only, no user mode, no pointer validation, three calls, one
 processor, no physical-hardware test.
 
 Milestone complete. Next: user mode.
+
+### K4.10 user mode (complete)
+
+K4.10 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- Ring-3 code and data segments in the GDT. The syscall gate now has DPL 3, so
+  ring-3 code can execute `int 0x80`.
+- Two allocated frames are mapped before the CR3 switch. The code page at
+  `0x6000000000` is user writable and executable; the stack page follows it and
+  is user writable with no execute.
+- The layout check verifies both user mappings and their permissions.
+- A small user program is copied into the code page and entered with `iretq`.
+  It checks `SYS_PING` and `SYS_ADD`, then calls `SYS_EXIT` with code 7.
+- The kernel intercepts `SYS_EXIT`, stores the exit code and switches to the
+  saved boot context.
+
+Validation:
+
+- QEMU: user window mapped, `[USER] Exit code: 7`, ring-3 test passed, then the
+  switch, preemption and tick tests pass.
+- `cargo test --workspace`: 466 passed, 0 failed. `nova-cpu` has 33 tests and
+  `nova-syscall` has 9.
+- Normal, exception and page-fault builds and boots pass.
+
+Exit criteria (all met):
+
+- User code runs with CPL 3.
+- Two syscalls return the expected results to user mode.
+- A syscall returns from ring 0 to ring 3 with `iretq`.
+- `SYS_EXIT` returns control to the kernel and the exit code is correct.
+
+Limits: one fixed program, no loader, no per-process page table, code page is
+writable, no pointer validation, one processor, no physical-hardware test.
+
+Milestone complete. Next: a user process model.
 
 ## 5. ACPI and PCI device discovery
 

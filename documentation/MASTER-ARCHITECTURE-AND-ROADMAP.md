@@ -48,7 +48,8 @@ scheduler policy with kernel task records. K4.7 adds a cooperative kernel
 context switch: two tasks alternate on reserved stacks and return to boot. K4.8
 adds timer-driven preemption, so the timer interrupt switches between the two
 running tasks. K4.9 adds an `int 0x80` syscall gate and a small kernel call
-table. User mode remains separate work.
+table. K4.10 adds ring-3 execution on user-mapped pages. A user process model
+remains separate work.
 
 PCI discovery through the legacy configuration mechanism is implemented and QEMU-verified. ACPI RSDP, XSDT and MADT discovery is implemented and QEMU-verified. PCI ECAM, BAR management and the ACPI namespace are not implemented.
 
@@ -145,7 +146,7 @@ Processes, user mode, syscalls, scheduling, permissions, application loading and
 | ----- | --------------------------------------------------------- | ---------------------------------------------------------- |
 | 0     | Workspace and development foundation                      | Baseline complete                                          |
 | 1     | First boot and framebuffer                                | Baseline complete                                          |
-| 2     | CPU foundations, memory management, exceptions/interrupts | Current: K1 to K4.9 complete; user mode next |
+| 2     | CPU foundations, memory management, exceptions/interrupts | Current: K1 to K4.10 complete; user process model next |
 | 3     | ACPI, PCI, device resources and drivers                   | Partial: PCI enumeration and ACPI MADT                     |
 | 4     | Storage and core services                                 | Planned                                                    |
 | 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                     |

@@ -13,6 +13,9 @@ pub const TSS_ACCESS_BUSY: u8 = 0x8b;
 /// Interrupt gate attributes: present, ring 0, 64-bit interrupt gate.
 pub const INTERRUPT_GATE_ATTRIBUTES: u8 = 0x8e;
 
+/// Interrupt gate attributes: present, ring 3, 64-bit interrupt gate.
+pub const USER_INTERRUPT_GATE_ATTRIBUTES: u8 = 0xee;
+
 /// A 64-bit task-state segment descriptor split across two GDT entries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TssDescriptor {
@@ -106,6 +109,19 @@ impl IdtGate {
             selector,
             ist: ist_index & 0x07,
             attributes: INTERRUPT_GATE_ATTRIBUTES,
+            offset_middle: (handler >> 16) as u16,
+            offset_high: (handler >> 32) as u32,
+            reserved: 0,
+        }
+    }
+
+    /// Builds a present ring-3 interrupt gate that software can call.
+    pub const fn new_user(handler: u64, selector: u16, ist_index: u8) -> Self {
+        Self {
+            offset_low: handler as u16,
+            selector,
+            ist: ist_index & 0x07,
+            attributes: USER_INTERRUPT_GATE_ATTRIBUTES,
             offset_middle: (handler >> 16) as u16,
             offset_high: (handler >> 32) as u32,
             reserved: 0,
@@ -221,5 +237,15 @@ mod tests {
     #[test]
     fn gate_is_sixteen_bytes() {
         assert_eq!(core::mem::size_of::<IdtGate>(), 16);
+    }
+
+    #[test]
+    fn user_gate_allows_ring_three_calls() {
+        let gate = IdtGate::new_user(0x1000, 0x08, 0);
+
+        assert!(gate.is_present());
+        assert!(gate.is_interrupt_gate());
+        assert_eq!(gate.attributes(), USER_INTERRUPT_GATE_ATTRIBUTES);
+        assert_eq!(gate.attributes() & 0x60, 0x60);
     }
 }

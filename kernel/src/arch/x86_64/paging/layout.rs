@@ -13,6 +13,7 @@ use core::ptr;
 use nova_memory::address::{PhysicalAddress, VirtualAddress, VirtualAddressWidth};
 use nova_memory::page::PageSize;
 use nova_memory::paging::capabilities::{ActivePagingState, PagingCapabilities};
+use nova_memory::paging::flags::PagePermissions;
 use nova_memory::paging::layout::{
     HEAP_BASE, HEAP_BYTES, KernelLayout, KernelRegionKind, KernelSections, PAGE_BYTES,
 };
@@ -32,6 +33,18 @@ unsafe extern "C" {
     static __kernel_end: u8;
 }
 
+/// Base of the ring-3 code page.
+pub const USER_CODE_BASE: u64 = 0x0000_0060_0000_0000;
+
+/// Base of the ring-3 stack page.
+pub const USER_STACK_BASE: u64 = USER_CODE_BASE + PAGE_BYTES;
+
+/// Top of the ring-3 stack.
+pub const USER_STACK_TOP: u64 = USER_STACK_BASE + PAGE_BYTES;
+
+/// Number of pages in the ring-3 test window.
+pub const USER_PAGES: usize = 2;
+
 /// Returns the linker-provided section starts.
 fn linker_sections() -> KernelSections {
     KernelSections {
@@ -50,6 +63,9 @@ fn linker_sections() -> KernelSections {
 ///
 /// The tree must not be active yet. All TLB entries are still empty, so no
 /// invalidation is needed.
+// The arguments describe one immutable snapshot of the boot configuration.
+// Splitting them into a struct would not make the call site clearer.
+#[allow(clippy::too_many_arguments)]
 pub fn install(
     table: &mut OwnedPageTable<PageTableFrameStore<'_>>,
     source_root: PhysicalAddress,
@@ -58,6 +74,7 @@ pub fn install(
     capabilities: PagingCapabilities,
     state: ActivePagingState,
     heap_frames: &[u64],
+    user_frames: &[u64; USER_PAGES],
 ) -> Result<(), &'static str> {
     let layout =
         KernelLayout::new(linker_sections(), width).map_err(|error| error.description())?;
@@ -143,6 +160,73 @@ pub fn install(
             .map_err(|error| describe_table_error(&error))?;
 
         heap_page += 1;
+    }
+
+    // Map the ring-3 test window. The code page is writable so the boot code
+    // can copy the program in, and executable. The stack page is writable and
+    // not executable. Both pages are user accessible.
+    let user_pages = [
+        (
+            USER_CODE_BASE,
+            user_frames[0],
+            PagePermissions {
+                writable: true,
+                user_accessible: true,
+                executable: true,
+            },
+        ),
+        (
+            USER_STACK_BASE,
+            user_frames[1],
+            PagePermissions {
+                writable: true,
+                user_accessible: true,
+                executable: false,
+            },
+        ),
+    ];
+
+    for (address, frame, permissions) in user_pages {
+        let virtual_address =
+            VirtualAddress::new(address, width).map_err(|_| "a user page is not canonical")?;
+        let physical_address = PhysicalAddress::new(frame, capabilities.physical_address_bits)
+            .map_err(|_| "a user frame is outside the physical address range")?;
+
+        table
+            .map(
+                virtual_address,
+                physical_address,
+                PageSize::Size4KiB,
+                permissions,
+            )
+            .map_err(|error| describe_table_error(&error))?;
+    }
+
+    // The code page must be user executable and the stack page must not be
+    // executable. Both must resolve to their allocated frames.
+    for (address, frame, permissions) in user_pages {
+        let virtual_address =
+            VirtualAddress::new(address, width).map_err(|_| "a user page is not canonical")?;
+        let root = table.root();
+        let mut reader = PageTableEntryReader::new(table.store_mut());
+        let translation = translate(root, virtual_address, capabilities, state, &mut reader)
+            .map_err(|_| "a user page does not translate")?;
+
+        if translation.permissions != permissions {
+            return Err("a user page has the wrong permissions");
+        }
+
+        if translation.physical_address.get() != frame {
+            return Err("a user page maps the wrong frame");
+        }
+    }
+
+    unsafe {
+        crate::serial::write_string("[MEMORY] User window mapped: ");
+        crate::write_number(USER_PAGES as u64);
+        crate::serial::write_string(" pages at ");
+        crate::write_hex_u64(USER_CODE_BASE);
+        crate::serial::write_line(".");
     }
 
     // The guard pages must stay absent. A failed walk is the expected result.

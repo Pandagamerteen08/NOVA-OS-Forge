@@ -10,10 +10,10 @@ use super::tss::{
 
 /// Number of 64-bit entries in the NOVA GDT.
 ///
-/// The TSS descriptor occupies two entries.
-/// Two additional entries preserve Limine's existing selectors
-/// during the descriptor-table transition.
-pub const GDT_ENTRY_COUNT: usize = 7;
+/// The TSS descriptor occupies two entries. Two entries preserve Limine's
+/// existing selectors during the descriptor-table transition. Two more
+/// describe the ring-3 code and data segments.
+pub const GDT_ENTRY_COUNT: usize = 9;
 
 /// Kernel code segment selector.
 pub const KERNEL_CODE_SELECTOR: u16 = 0x08;
@@ -27,9 +27,17 @@ pub const TSS_SELECTOR: u16 = 0x18;
 /// Limine's existing x86-64 code selector.
 pub const LIMINE_CODE_SELECTOR: u16 = 0x28;
 
+/// Ring-3 code selector.
+pub const USER_CODE_SELECTOR: u16 = 0x38;
+
+/// Ring-3 data selector.
+pub const USER_DATA_SELECTOR: u16 = 0x40;
+
 const NULL_DESCRIPTOR: u64 = 0;
 const KERNEL_CODE_DESCRIPTOR: u64 = 0x00AF_9A00_0000_FFFF;
 const KERNEL_DATA_DESCRIPTOR: u64 = 0x00CF_9200_0000_FFFF;
+const USER_CODE_DESCRIPTOR: u64 = 0x00AF_FA00_0000_FFFF;
+const USER_DATA_DESCRIPTOR: u64 = 0x00CF_F200_0000_FFFF;
 
 /// Constructs a 64-bit available TSS descriptor.
 ///
@@ -66,6 +74,8 @@ pub fn build(tss_base: u64) -> [u64; GDT_ENTRY_COUNT] {
         tss_high,
         KERNEL_CODE_DESCRIPTOR,
         KERNEL_DATA_DESCRIPTOR,
+        USER_CODE_DESCRIPTOR,
+        USER_DATA_DESCRIPTOR,
     ]
 }
 

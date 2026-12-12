@@ -314,6 +314,19 @@ pub fn activate(
         *slot = frame;
     }
 
+    // Back the ring-3 test window. The frames stay mapped for the rest of the
+    // boot; the user test copies its program into the code page.
+    let mut user_frames = [0u64; super::layout::USER_PAGES];
+
+    for slot in user_frames.iter_mut() {
+        let frame = match allocator.allocate_frame() {
+            Ok(frame) => frame,
+            Err(_) => return fail("the frame allocator cannot back the user test window"),
+        };
+
+        *slot = frame;
+    }
+
     let root_level = paging.state.levels().root();
     let kernel_entry = crate::_start as *const () as u64;
     let kernel_index = root_index(kernel_entry, root_level);
@@ -368,6 +381,7 @@ pub fn activate(
         paging.capabilities,
         paging.state,
         &heap_frames,
+        &user_frames,
     ) {
         return abort(destination, reason);
     }
