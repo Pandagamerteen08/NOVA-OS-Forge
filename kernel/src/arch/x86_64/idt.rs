@@ -668,6 +668,24 @@ pub extern "C" fn nova_ist_probe_handler(index: u64, stack_pointer: u64) {
 // RUST EXCEPTION HANDLER
 // ============================================================
 
+/// One canonical address that the NOVA page tables do not map.
+///
+/// PML4 entry 400 is unused: Limine maps the kernel at entry 511 and the
+/// HHDM at entry 256. A read of this address must raise a not-present page
+/// fault. The controlled fault test uses it.
+#[cfg(feature = "page-fault-test")]
+pub const CONTROLLED_FAULT_ADDRESS: u64 = 0xffff_c800_0000_0000;
+
+/// Writes one named page-fault error-code flag to the serial port.
+fn write_exception_flag(label: &str, set: bool) {
+    unsafe {
+        crate::serial::write_line("");
+        crate::serial::write_string("[EXCEPTION] ");
+        crate::serial::write_string(label);
+        crate::serial::write_string(if set { ": yes" } else { ": no" });
+    }
+}
+
 /// Returns a readable name for an x86-64 CPU exception.
 fn exception_name(vector: u64) -> &'static str {
     match vector {
@@ -781,6 +799,22 @@ pub extern "C" fn nova_exception_handler(
         }
 
         crate::write_hex_u64(fault_address);
+
+        let error = nova_cpu::page_fault::PageFaultError::decode(error_code);
+
+        unsafe {
+            crate::serial::write_line("");
+            crate::serial::write_string("[EXCEPTION] Page-fault error: ");
+        }
+
+        crate::write_hex_u64(error.raw);
+
+        write_exception_flag("Not present", error.not_present());
+        write_exception_flag("Write access", error.write);
+        write_exception_flag("User access", error.user);
+        write_exception_flag("Reserved bit violation", error.reserved_bit);
+        write_exception_flag("Instruction fetch", error.instruction_fetch);
+        write_exception_flag("Protection violation", error.protection_violation);
     }
 
     let ist_index = exception_ist_index(vector);

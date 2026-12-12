@@ -5,6 +5,31 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K3.3-F page-fault handler
+
+### Added in K3.3-F
+
+- `crates/cpu/src/page_fault.rs` decodes the page-fault error code into named
+  bits. It has 5 host tests and no privileged code.
+- The #PF path in `kernel/src/arch/x86_64/idt.rs` reports CR2, the raw error
+  code and one line per bit: not present, write, user, reserved bit,
+  instruction fetch and protection violation.
+- The `page-fault-test` kernel feature builds a separate ISO under
+  `build/page-fault-test/`. It reads an unmapped canonical address and proves
+  that CR2 and the decoded error code match the controlled fault. A normal
+  boot never runs this code.
+- CI runs the controlled page-fault test on Windows and Linux.
+
+### Validation results
+
+- `cargo test --workspace`: 347 passed, 0 failed. The CPU crate has 25 tests.
+- Host and freestanding Clippy with `-D warnings`: pass.
+- `python scripts/core/cli.py verify`: pass.
+- QEMU page-fault boot: pass. CR2 was `0xffffc80000000000`, the vector was 14
+  and the error code was `0x0`.
+- Normal boot: pass, with no exception or test line.
+- Controlled exception boot: pass.
+
 ## Unreleased - K3.3-E TLB invalidation
 
 ### Added in K3.3-E
@@ -29,6 +54,8 @@ date is not used as a cumulative release history.
 - QEMU boot: pass. `CR3 reload` was the full-flush method (PCID not reported,
   PCIDE disabled); CR3 stayed `0x1000`; the kernel stayed alive.
 - Controlled exception boot: pass, and it runs after the TLB self-test.
+- The page-fault handler (K3.3-F) and close-out (K3.3-G) remained at this
+  milestone.
 
 ## Unreleased - K3.3-D verified CR3 switch
 

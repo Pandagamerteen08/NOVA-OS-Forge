@@ -2,7 +2,8 @@
 param(
     [string]$IsoPath,
     [int]$TimeoutSeconds = 90,
-    [switch]$ExceptionTest
+    [switch]$ExceptionTest,
+    [switch]$PageFaultTest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,8 +25,12 @@ if (-not $IsoPath) {
     $CandidateIso = Join-Path $BuildRoot 'candidate\nova-os-uefi-candidate.iso'
     $WorkingIso = Join-Path $BuildRoot 'nova-os-uefi.iso'
     $ExceptionIso = Join-Path $BuildRoot 'exception-test\nova-os-uefi-exception-candidate.iso'
+    $PageFaultIso = Join-Path $BuildRoot 'page-fault-test\nova-os-uefi-page-fault-candidate.iso'
 
-    if ($ExceptionTest -and (Test-Path -LiteralPath $ExceptionIso -PathType Leaf)) {
+    if ($PageFaultTest -and (Test-Path -LiteralPath $PageFaultIso -PathType Leaf)) {
+        $IsoPath = $PageFaultIso
+    }
+    elseif ($ExceptionTest -and (Test-Path -LiteralPath $ExceptionIso -PathType Leaf)) {
         $IsoPath = $ExceptionIso
     }
     elseif (Test-Path -LiteralPath $CandidateIso -PathType Leaf) {
@@ -134,6 +139,10 @@ try {
         Write-Host 'Test mode: CPU exception (#UD, vector 6)' -ForegroundColor Yellow
     }
 
+    if ($PageFaultTest) {
+        Write-Host 'Test mode: page fault (#PF, vector 14)' -ForegroundColor Yellow
+    }
+
     Write-Host ''
     Write-Host 'Starting QEMU...' -ForegroundColor Cyan
 
@@ -173,6 +182,22 @@ try {
             '[EXCEPTION] Error code: 0x0',
             '[EXCEPTION] Code segment: 0x8',
             '[EXCEPTION] IST: none (kernel stack)',
+            '[EXCEPTION] System halted.'
+        )
+    }
+
+    if ($PageFaultTest) {
+        $Markers += @(
+            '[TEST] Controlled page-fault test build.',
+            '[TEST] Triggering page fault at 0xffffc800000000',
+            '[EXCEPTION] Type: PAGE FAULT',
+            '[EXCEPTION] Vector: 0xe',
+            '[EXCEPTION] Page fault address: 0xffffc800000000',
+            '[EXCEPTION] Page-fault error: 0x0',
+            '[EXCEPTION] Not present: yes',
+            '[EXCEPTION] Write access: no',
+            '[EXCEPTION] User access: no',
+            '[EXCEPTION] Instruction fetch: no',
             '[EXCEPTION] System halted.'
         )
     }
@@ -284,6 +309,22 @@ if ($ExceptionTest) {
         @{ Text = '[EXCEPTION] Type: INVALID OPCODE'; Description = 'invalid-opcode exception identified' },
         @{ Text = '[EXCEPTION] Vector: 0x6'; Description = 'exception vector 6' },
         @{ Text = '[EXCEPTION] System halted.'; Description = 'exception handler halted safely' }
+    )
+}
+
+if ($PageFaultTest) {
+    $RequiredMarkers += @(
+        @{ Text = '[TEST] Controlled page-fault test build.'; Description = 'page-fault test build identified' },
+        @{ Text = '[TEST] Triggering page fault at 0xffffc800000000'; Description = 'controlled page fault issued' },
+        @{ Text = '[EXCEPTION] Type: PAGE FAULT'; Description = 'page fault identified' },
+        @{ Text = '[EXCEPTION] Vector: 0xe'; Description = 'page-fault vector 14' },
+        @{ Text = '[EXCEPTION] Page fault address: 0xffffc800000000'; Description = 'CR2 reported the faulting address' },
+        @{ Text = '[EXCEPTION] Page-fault error: 0x0'; Description = 'error code decoded' },
+        @{ Text = '[EXCEPTION] Not present: yes'; Description = 'not-present cause reported' },
+        @{ Text = '[EXCEPTION] Write access: no'; Description = 'read access reported' },
+        @{ Text = '[EXCEPTION] User access: no'; Description = 'supervisor access reported' },
+        @{ Text = '[EXCEPTION] Instruction fetch: no'; Description = 'data access reported' },
+        @{ Text = '[EXCEPTION] System halted.'; Description = 'page-fault handler halted safely' }
     )
 }
 

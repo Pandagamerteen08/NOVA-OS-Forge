@@ -40,6 +40,15 @@ class _Output:
             self.building = p.EXCEPTION_BUILDING_ISO
             self.checksum = p.EXCEPTION_CHECKSUM_FILE
             self.features = ["--features", "exception-test"]
+        elif mode == "page-fault":
+            self.label = "controlled page-fault test"
+            self.root = p.PAGE_FAULT_DIR
+            self.iso_root = p.PAGE_FAULT_ISO_ROOT
+            self.iso = p.PAGE_FAULT_ISO
+            self.previous = p.PAGE_FAULT_PREVIOUS_ISO
+            self.building = p.PAGE_FAULT_BUILDING_ISO
+            self.checksum = p.PAGE_FAULT_CHECKSUM_FILE
+            self.features = ["--features", "page-fault-test"]
         else:
             self.label = "normal"
             self.root = p.CANDIDATE
@@ -224,10 +233,28 @@ def main(argv=None):
             "build/exception-test/ and never replaces the normal candidate"
         ),
     )
+    parser.add_argument(
+        "--page-fault-test",
+        action="store_true",
+        help=(
+            "build the controlled page-fault test ISO. It is written to "
+            "build/page-fault-test/ and never replaces the normal candidate"
+        ),
+    )
     args = parser.parse_args(argv)
 
+    if args.exception_test and args.page_fault_test:
+        parser.error("choose only one test build")
+
+    if args.page_fault_test:
+        mode = "page-fault"
+    elif args.exception_test:
+        mode = "exception"
+    else:
+        mode = "normal"
+
     stamp = _timestamp()
-    output = _Output("exception" if args.exception_test else "normal")
+    output = _Output(mode)
     p.clear_log()
 
     try:

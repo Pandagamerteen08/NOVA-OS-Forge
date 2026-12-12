@@ -78,6 +78,21 @@ candidate or the known-good image.
 These tests prove the IST stack-selection mechanism. They do not prove real
 NMI, double-fault or machine-check delivery.
 
+### Controlled page-fault test build
+
+A normal build never touches an unmapped address. The dedicated test build
+adds the `page-fault-test` Cargo feature and reads the canonical address
+`0xffffc80000000000`, whose PML4 entry 400 no active table uses. The page-fault
+handler must report CR2, the raw error code and every decoded bit: not present,
+write, user, reserved bit, instruction fetch and protection violation.
+
+Build and run it with `nova build --page-fault-test` and
+`nova boot-test --page-fault-test` on every host, or with
+`Build-NOVA.ps1 -PageFaultTest` and `Test-NOVA.ps1 -PageFaultTest` on Windows.
+The ISO is written to `build/page-fault-test/` and never replaces the normal
+candidate or the known-good image. The harness fails when the fault does not
+happen or when CR2 and the error code do not match.
+
 Required sequence:
 
 1. Disable maskable interrupts before descriptor-table changes.

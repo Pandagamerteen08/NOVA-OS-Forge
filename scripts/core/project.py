@@ -35,6 +35,17 @@ EXCEPTION_CHECKSUM_FILE = (
     EXCEPTION_DIR / "nova-os-uefi-exception-candidate.iso.sha256"
 )
 
+# Controlled page-fault test build. It is kept apart from the normal candidate,
+# the known-good ISO and the exception test build.
+PAGE_FAULT_DIR = BUILD / "page-fault-test"
+PAGE_FAULT_ISO_ROOT = PAGE_FAULT_DIR / "iso-root"
+PAGE_FAULT_ISO = PAGE_FAULT_DIR / "nova-os-uefi-page-fault-candidate.iso"
+PAGE_FAULT_PREVIOUS_ISO = PAGE_FAULT_DIR / "nova-os-uefi-page-fault-previous.iso"
+PAGE_FAULT_BUILDING_ISO = PAGE_FAULT_DIR / "nova-os-uefi-page-fault-building.iso"
+PAGE_FAULT_CHECKSUM_FILE = (
+    PAGE_FAULT_DIR / "nova-os-uefi-page-fault-candidate.iso.sha256"
+)
+
 LEGACY_ISO = BUILD / "nova-os-uefi.iso"
 KNOWN_GOOD_ISO = BUILD / "known-good" / "nova-os-uefi-working.iso"
 

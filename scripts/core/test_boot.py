@@ -85,19 +85,51 @@ EXCEPTION_MARKERS = [
     ("[EXCEPTION] System halted.", "exception handler halted safely"),
 ]
 
+PAGE_FAULT_MARKERS = [
+    ("[TEST] Controlled page-fault test build.", "test build identified"),
+    (
+        "[TEST] Triggering page fault at 0xffffc800000000",
+        "controlled page fault issued",
+    ),
+    ("[EXCEPTION] NOVA CPU EXCEPTION", "CPU exception handler entered"),
+    ("[EXCEPTION] Type: PAGE FAULT", "page fault identified"),
+    ("[EXCEPTION] Vector: 0xe", "page-fault vector 14"),
+    (
+        "[EXCEPTION] Page fault address: 0xffffc800000000",
+        "CR2 reported the faulting address",
+    ),
+    ("[EXCEPTION] Page-fault error: 0x0", "error code decoded"),
+    ("[EXCEPTION] Not present: yes", "not-present cause reported"),
+    ("[EXCEPTION] Write access: no", "read access reported"),
+    ("[EXCEPTION] User access: no", "supervisor access reported"),
+    (
+        "[EXCEPTION] Reserved bit violation: no",
+        "no reserved-bit violation reported",
+    ),
+    ("[EXCEPTION] Instruction fetch: no", "data access reported"),
+    ("[EXCEPTION] Protection violation: no", "no protection violation reported"),
+    ("[EXCEPTION] System halted.", "exception handler halted safely"),
+]
+
 PCI_DISCOVERED = re.compile(r"\[PCI\] Devices discovered:\s*(\d+)")
 PCI_STORED = re.compile(r"\[PCI\] Devices stored:\s*(\d+)")
 INSTRUCTION_POINTER = re.compile(r"\[EXCEPTION\] Instruction pointer: 0x([0-9a-f]+)")
 PROCESSOR_FLAGS = re.compile(r"\[EXCEPTION\] Processor flags: 0x([0-9a-f]+)")
+PAGE_FAULT_ADDRESS = re.compile(r"\[EXCEPTION\] Page fault address: 0x([0-9a-f]+)")
+PAGE_FAULT_ERROR = re.compile(r"\[EXCEPTION\] Page-fault error: 0x([0-9a-f]+)")
+
+PAGE_FAULT_ADDRESS_VALUE = 0xFFFFC80000000000
 
 
 def _timestamp():
     return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
-def _select_iso(argument, exception_test):
+def _select_iso(argument, exception_test, page_fault_test=False):
     if argument:
         iso = Path(argument)
+    elif page_fault_test and p.PAGE_FAULT_ISO.is_file():
+        iso = p.PAGE_FAULT_ISO
     elif exception_test and p.EXCEPTION_ISO.is_file():
         iso = p.EXCEPTION_ISO
     elif p.CANDIDATE_ISO.is_file():
@@ -193,6 +225,23 @@ def _check_exception_details(text, missing):
         p.ok("Exception processor flags: 0x" + flags.group(1))
 
 
+def _check_page_fault_details(text, missing):
+    address = PAGE_FAULT_ADDRESS.search(text)
+    error = PAGE_FAULT_ERROR.search(text)
+
+    if not address or int(address.group(1), 16) != PAGE_FAULT_ADDRESS_VALUE:
+        p.failed("The page-fault handler did not report the controlled address.")
+        missing.append("controlled fault address in CR2")
+    else:
+        p.ok("Page-fault address: 0x" + address.group(1))
+
+    if not error or int(error.group(1), 16) != 0:
+        p.failed("The page-fault handler did not report a not-present error code.")
+        missing.append("not-present error code")
+    else:
+        p.ok("Page-fault error code: 0x" + error.group(1))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova boot-test",
@@ -216,9 +265,20 @@ def main(argv=None):
             "IST stack and descriptor markers"
         ),
     )
+    parser.add_argument(
+        "--page-fault-test",
+        action="store_true",
+        help=(
+            "boot the controlled page-fault test ISO and require the CR2, "
+            "error-code and handler markers"
+        ),
+    )
     args = parser.parse_args(argv)
 
-    iso = _select_iso(args.iso, args.exception_test)
+    if args.exception_test and args.page_fault_test:
+        parser.error("choose only one test build")
+
+    iso = _select_iso(args.iso, args.exception_test, args.page_fault_test)
 
     qemu = p.find_qemu()
     if not qemu:
@@ -237,6 +297,8 @@ def main(argv=None):
     markers = list(REQUIRED_MARKERS)
     if args.exception_test:
         markers.extend(EXCEPTION_MARKERS)
+    if args.page_fault_test:
+        markers.extend(PAGE_FAULT_MARKERS)
 
     variables = _temporary_vars()
     process = None
@@ -252,6 +314,9 @@ def main(argv=None):
 
     if args.exception_test:
         p.info("Test mode: controlled CPU exception (#UD, vector 6) and IST stacks")
+
+    if args.page_fault_test:
+        p.info("Test mode: controlled page fault (#PF, vector 14)")
 
     try:
         command = _command(qemu, iso, serial_path, variables, "none")
@@ -329,6 +394,9 @@ def main(argv=None):
 
     if args.exception_test:
         _check_exception_details(serial, missing)
+
+    if args.page_fault_test:
+        _check_page_fault_details(serial, missing)
 
     p.info("")
     p.info("Serial output:")

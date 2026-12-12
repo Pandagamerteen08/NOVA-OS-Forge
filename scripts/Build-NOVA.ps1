@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [switch]$ExceptionTest
+    [switch]$ExceptionTest,
+    [switch]$PageFaultTest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,6 +32,14 @@ if ($ExceptionTest) {
     $PreviousIsoName = 'nova-os-uefi-exception-previous.iso'
     $TemporaryIsoName = 'nova-os-uefi-exception-building.iso'
     $KernelFeatures = @('--features', 'exception-test')
+}
+elseif ($PageFaultTest) {
+    $ModeName = 'controlled page-fault test'
+    $CandidateFolder = 'page-fault-test'
+    $CandidateIsoName = 'nova-os-uefi-page-fault-candidate.iso'
+    $PreviousIsoName = 'nova-os-uefi-page-fault-previous.iso'
+    $TemporaryIsoName = 'nova-os-uefi-page-fault-building.iso'
+    $KernelFeatures = @('--features', 'page-fault-test')
 }
 else {
     $ModeName = 'normal'

@@ -23,8 +23,9 @@ Current corrections:
 - Application names are working examples, not final names.
 - Paging milestones are now split. K3.1 paging foundations are complete, and
   K3.2 read-only page-table walking and translation is implemented. K3.3 is
-  page-table ownership, allocation, mapping and unmapping; K3.3-A to K3.3-E
-  are complete and NOVA runs on its own page tables. K3.4 is kernel virtual
-  address-space policy, protection boundaries and the heap.
+  page-table ownership, allocation, mapping and unmapping; K3.3-A to K3.3-F
+  are complete and NOVA runs on its own page tables and reports page faults.
+  K3.4 is kernel virtual address-space policy, protection boundaries and the
+  heap.
 
 Git history keeps the full earlier text.

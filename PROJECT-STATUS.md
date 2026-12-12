@@ -18,7 +18,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | Physical memory allocator (K1) | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests at the K1 review; QEMU allocation and release markers pass. |
 | Virtual memory foundations (K3.1) | Implemented, unit-tested, QEMU-verified; no page-table manager | Architecture-independent address and page-size types, x86-64 capability decoding, entry rules and NX-aware permission validation live in `crates/memory/src/paging/` and had 55 paging tests at the K3.1 review. The kernel reads CR0, CR3, CR4 and EFER and reports the live state without writes. Limine's page tables are untouched. |
 | Page-table reader, walk and live translation (K3.2) | Complete and QEMU-verified; read-only | K3.2-A validates PML5E, PML4E, PDPTE and PDE entries. K3.2-B adds the read-only walker for four- and five-level paging and 4 KiB, 2 MiB and 1 GiB leaves. K3.2-C reads Limine's live page tables through the checked HHDM reader. K3.2-D translates the kernel entry point, the HHDM root and the framebuffer in QEMU. No table, control register or TLB entry is changed. |
-| Page-table ownership, allocation and mapping API (K3.3) | K3.3-A to K3.3-E complete and QEMU-verified; page faults remain | The frame ownership registry, reservations, kernel store, mapping clone, verified CR3 switch and TLB invalidation are implemented. NOVA runs on its own page tables after boot. The page-fault handler (K3.3-F) and close-out (K3.3-G) remain. |
+| Page-table ownership, allocation and mapping API (K3.3) | K3.3-A to K3.3-F complete and QEMU-verified; close-out remains | The frame ownership registry, reservations, kernel store, mapping clone, verified CR3 switch, TLB invalidation and page-fault handler are implemented. NOVA runs on its own page tables after boot. The K3.3-G close-out remains. |
 | Kernel virtual address space, protection and heap (K3.4) | Not implemented | No kernel virtual layout policy, no protection boundaries and no kernel heap. |
 | Kernel heap | Not implemented | No general kernel allocator. |
 | IRQ controllers and timer | Not implemented | No operational interrupt-controller or timer subsystem. |
@@ -88,11 +88,55 @@ Current limitations:
   CR4 or EFER.
 - From K3.3-D NOVA runs on page tables that it owns. Limine's tables stay
   allocated and unchanged, so the saved CR3 value remains a valid fallback.
-- No public map or unmap API exists yet. TLB invalidation is implemented;
-  the page-fault handler is K3.3-F.
+- No public map or unmap API exists yet. TLB invalidation and the page-fault
+  handler are implemented, but no mapping API uses them yet.
 - No kernel virtual address-space policy or kernel heap exists. That is K3.4.
-- No page-fault handler exists for a NOVA-owned mapping.
+- The page-fault handler reports a fault and halts. It does not repair a
+  fault, load a missing page or resume the faulting instruction.
 - Physical hardware was not validated.
+
+## K3.3-F page-fault handler
+
+New code:
+
+- `crates/cpu/src/page_fault.rs` decodes the x86-64 page-fault error code and
+  has 5 host tests. It runs no privileged instruction.
+- The #PF path in `kernel/src/arch/x86_64/idt.rs` reports CR2, the raw error
+  code and one named line for each bit: not present, write access, user
+  access, reserved-bit violation, instruction fetch and protection violation.
+- The `page-fault-test` kernel feature builds a separate ISO. It reads the
+  canonical address `0xffffc80000000000`, whose PML4 entry 400 no active table
+  uses. The normal build contains no deliberate fault.
+
+The controlled fault proved:
+
+- CR2 held `0xffffc80000000000`.
+- The vector was 14 and the error code was `0x0`: not present, read access,
+  supervisor access, no reserved-bit violation and no instruction fetch.
+- The handler printed every decoded field and halted safely.
+
+QEMU serial output:
+
+```text
+[TEST] Controlled page-fault test build.
+[TEST] Triggering page fault at 0xffffc80000000000
+[EXCEPTION] Type: PAGE FAULT
+[EXCEPTION] Vector: 0xe
+[EXCEPTION] Page fault address: 0xffffc80000000000
+[EXCEPTION] Page-fault error: 0x0
+[EXCEPTION] Not present: yes
+[EXCEPTION] Instruction fetch: no
+[EXCEPTION] System halted.
+```
+
+- `cargo test --workspace`: 347 passed, 0 failed. The CPU crate has 25 tests,
+  including 5 for the decoder.
+- The normal boot produced no `[EXCEPTION]` or `[TEST]` line.
+- The controlled exception test (`UD2`) still passed.
+
+Limits: only the not-present read path ran in QEMU. A protection violation, a
+user access and an instruction fetch were not produced. A real fault halts;
+recovery is not implemented. The K3.3-G close-out remains.
 
 ## K3.3-E TLB invalidation
 
@@ -153,8 +197,8 @@ K3.3-A and K3.3-B are in `1e592b2`; K3.3-C is in `669bb4a`. K3.3-D adds
   review only; it was not triggered by a test.
 - `cargo test --workspace`: 335 passed, 0 failed. The memory crate ran 209
   tests; the frame allocator adds two page-zero tests.
-- TLB management (K3.3-E), the page-fault handler (K3.3-F) and close-out
-  (K3.3-G) remain.
+- TLB management (K3.3-E) and the page-fault handler (K3.3-F) are complete.
+  Close-out (K3.3-G) remains.
 
 ## K3.2 read-only page-table walking and translation
 

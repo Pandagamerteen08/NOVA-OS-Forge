@@ -19,6 +19,10 @@ bench = false
 # boot never runs this code.
 exception-test = []
 
+# Enables the controlled page-fault test. The kernel reads one canonical
+# address that the active tree does not map. A normal boot never faults.
+page-fault-test = []
+
 [dependencies]
 nova-boot-protocol = { path = "../crates/boot-protocol" }
 nova-cpu = { path = "../crates/cpu" }

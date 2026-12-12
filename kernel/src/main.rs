@@ -718,6 +718,27 @@ pub extern "C" fn _start() -> ! {
         serial::write_line("[BOOT] NOVA kernel is alive.");
     }
 
+    // The controlled page-fault test runs only in its dedicated build. It reads
+    // one canonical address that the active tree does not map. The page-fault
+    // handler must report that address from CR2 and decode the error code.
+    #[cfg(feature = "page-fault-test")]
+    #[allow(unreachable_code)]
+    unsafe {
+        use core::ptr::read_volatile;
+
+        serial::write_line("[TEST] Controlled page-fault test build.");
+        serial::write_string("[TEST] Triggering page fault at ");
+        write_hex_u64(arch::x86_64::idt::CONTROLLED_FAULT_ADDRESS);
+        serial::write_line("");
+
+        let address = arch::x86_64::idt::CONTROLLED_FAULT_ADDRESS as *const u64;
+        let value = read_volatile(address);
+
+        serial::write_string("[TEST] ERROR: the page fault did not happen. Value read: ");
+        write_hex_u64(value);
+        serial::write_line("");
+    }
+
     // The controlled exception test runs only in the dedicated build and only
     // after ordinary initialization and the liveness marker have completed.
     #[cfg(feature = "exception-test")]

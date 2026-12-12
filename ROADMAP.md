@@ -95,9 +95,9 @@ Exit criteria:
 
 Do not claim that exceptions or interrupts are fully operational merely because descriptor structures compile.
 
-## 3. Memory management (K1, K3.1 and K3.2 complete; K3.3 next)
+## 3. Memory management (K1, K3.1 and K3.2 complete; K3.3 in progress)
 
-**Status:** Partial. Physical frame allocation, K3.1 and K3.2 are complete. K3.3-A to K3.3-E are complete and QEMU-verified: NOVA builds its own page tables, runs on them and invalidates cached translations. The page-fault handler (K3.3-F) and close-out (K3.3-G) are next.
+**Status:** Partial. Physical frame allocation, K3.1 and K3.2 are complete. K3.3-A to K3.3-F are complete and QEMU-verified: NOVA builds its own page tables, runs on them, invalidates cached translations and reports page faults. The K3.3-G close-out is next.
 
 Verified baseline:
 
@@ -233,7 +233,7 @@ page-fault handling are K3.3.
 
 ### K3.3 page-table ownership, allocation, mapping and unmapping (in progress)
 
-K3.3-A to K3.3-D are complete and QEMU-verified:
+K3.3-A to K3.3-F are complete and QEMU-verified:
 
 - K3.3-A and K3.3-B add the frame ownership registry, the reservation set, the
   kernel `PageTableStore` over the HHDM and its boot self-test.
@@ -250,11 +250,15 @@ K3.3-A to K3.3-D are complete and QEMU-verified:
   a change requires; the kernel executes `invlpg`, a CR3 reload without PCID,
   or `INVLPCID` type 2 with PCID. A new mapping needs no flush, an unmap or
   protect needs a page flush before the call, and an inactive tree needs none.
+- K3.3-F adds the page-fault handler. It reports CR2, the raw error code and
+  one named line per bit, then halts. `crates/cpu/src/page_fault.rs` decodes
+  the code and has 5 host tests. A separate `page-fault-test` ISO reads an
+  unmapped canonical address and proves that CR2 and the error code match;
+  the normal ISO contains no deliberate fault.
 
 Remaining work:
 
-1. K3.3-F: page-fault handler with CR2 and error-code decoding and a controlled test fault.
-2. K3.3-G: documentation close-out and full validation.
+1. K3.3-G: documentation close-out and full validation.
 
 Exit criteria:
 

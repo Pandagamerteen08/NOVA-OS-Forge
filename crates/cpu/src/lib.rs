@@ -9,4 +9,5 @@
 
 pub mod cpuid;
 pub mod descriptor;
+pub mod page_fault;
 pub mod stack;

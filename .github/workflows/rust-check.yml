@@ -242,6 +242,79 @@ jobs:
         run: python3 scripts/core/cli.py boot-test --exception-test
 
   # ----------------------------------------------------------------
+  # Controlled page-fault validation. It builds a separate ISO with the
+  # `page-fault-test` kernel feature and boots it. The test reads one
+  # canonical address that the active tree does not map, so the ISO is
+  # written to build/page-fault-test/ and never replaces the candidate.
+  # The test fails if the deliberate #PF never fires or if CR2 and the
+  # decoded error code do not match the controlled fault.
+  # ----------------------------------------------------------------
+  page-fault-test-windows:
+    name: Controlled page-fault validation (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-none
+
+      - name: Install xorriso
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: xorriso
+          path-type: inherit
+
+      - name: Check xorriso
+        shell: pwsh
+        run: |
+          $MsysBin = Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'usr\bin'
+          $Xorriso = Join-Path $MsysBin 'xorriso.exe'
+          if (-not (Test-Path -LiteralPath $Xorriso -PathType Leaf)) {
+              throw "xorriso.exe was not found at $Xorriso"
+          }
+
+          $MsysBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install QEMU
+        run: choco install qemu --version=2026.8.11 --yes --no-progress
+
+      - name: Build controlled page-fault ISO
+        shell: pwsh
+        run: ./scripts/Build-NOVA.ps1 -PageFaultTest
+
+      - name: Run controlled page-fault test
+        shell: pwsh
+        run: ./scripts/Test-NOVA.ps1 -PageFaultTest
+
+  page-fault-test-linux:
+    name: Controlled page-fault validation (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install xorriso and QEMU
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xorriso qemu-system-x86
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-none
+
+      - name: Build controlled page-fault ISO
+        run: python3 scripts/core/cli.py build --page-fault-test
+
+      - name: Run controlled page-fault test
+        run: python3 scripts/core/cli.py boot-test --page-fault-test
+
+  # ----------------------------------------------------------------
   # FreeBSD has no native GitHub runner. This job runs the repository
   # verification and the Python tooling checks inside a FreeBSD VM. It
   # is advisory: it does not prove a Rust build or a QEMU boot on
