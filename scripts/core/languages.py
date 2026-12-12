@@ -1,3 +1,4 @@
+
 """Summarise the tracked files in the project's own groups.
 
 GitHub's language bar takes names from a fixed list, so a repository cannot add
@@ -7,6 +8,10 @@ chooses, and it keeps two places in step:
 
 - documentation/LANGUAGES.md, the full page.
 - the block between the markers in README.md.
+
+Every tracked file must match an explicit file-type and path rule. Unknown
+file types and unclassified repository locations fail instead of silently
+falling into an "Other" category.
 
 Run it with --check to confirm that both files match the tree. CI runs that
 form, so a stale page fails the build.
@@ -55,9 +60,60 @@ BUILD_NAMES = {
     "CODEOWNERS",
 }
 
+MAKEFILE_NAMES = {"Makefile", "makefile", "GNUmakefile"}
+
+SOURCE_SUFFIXES = {
+    ".rs",
+    ".s",
+    ".asm",
+    ".nasm",
+    ".ps1",
+    ".psm1",
+    ".psd1",
+    ".py",
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".mk",
+    ".mak",
+    ".c",
+    ".h",
+    ".cc",
+    ".cpp",
+    ".cxx",
+    ".hh",
+    ".hpp",
+    ".hxx",
+}
+
 # Payloads and images. They are counted, but they are left out of the second
 # table, because a firmware image would hide every line of source code.
-BINARY_SUFFIXES = {".efi", ".bin", ".fd", ".exe", ".sys", ".iso", ".img", ".elf"}
+BINARY_SUFFIXES = {
+    ".efi",
+    ".bin",
+    ".fd",
+    ".exe",
+    ".sys",
+    ".iso",
+    ".img",
+    ".elf",
+}
+
+# Every extension accepted by the repository accounting system must be
+# explicitly listed in one of these sets.
+KNOWN_SUFFIXES = (
+    DOC_SUFFIXES
+    | BUILD_SUFFIXES
+    | SOURCE_SUFFIXES
+    | BINARY_SUFFIXES
+)
+
+KNOWN_EXTENSIONLESS_NAMES = (
+    DOC_NAMES
+    | BUILD_NAMES
+    | MAKEFILE_NAMES
+    | {"nova"}
+)
 
 # Group order fixes the order of the tables.
 GROUPS = [
@@ -83,10 +139,6 @@ GROUPS = [
         "Documentation",
         "Markdown, plain text and licence text.",
     ),
-    (
-        "Other",
-        "Files that no rule above claims.",
-    ),
 ]
 
 
@@ -107,21 +159,61 @@ def _tracked_files():
 
 
 def classify(path):
-    """Return the group name for one tracked path."""
+    """Return the group name for one tracked path.
+
+    Classification is intentionally fail-closed. A file must have a known
+    extension or an explicitly recognized extensionless filename, and its
+    repository location must match a known group.
+    """
     name = path.rsplit("/", 1)[-1]
     suffix = os.path.splitext(name)[1].lower()
 
+    # Documentation is identified by its explicit suffix or known filename.
     if suffix in DOC_SUFFIXES or name in DOC_NAMES:
         return "Documentation"
-    if suffix in BUILD_SUFFIXES or name in BUILD_NAMES or name.startswith("."):
+
+    # Build and configuration files are identified by explicit rules.
+    if suffix in BUILD_SUFFIXES or name in BUILD_NAMES:
         return "Build and configuration"
+
+    # Reject unknown file types before using directory-based classification.
+    if suffix not in KNOWN_SUFFIXES and name not in KNOWN_EXTENSIONLESS_NAMES:
+        raise p.ToolError(
+            "Cannot classify tracked file '{}': unsupported file type. "
+            "Add its suffix or filename to the explicit classification "
+            "rules in scripts/core/languages.py.".format(path)
+        )
+
+    # Repository location determines the ownership group for recognized
+    # source files, payloads, and other supported file types.
     if path.startswith(("kernel/", "crates/")):
         return "Kernel code"
+
     if path.startswith("scripts/"):
         return "Host tooling"
+
     if path.startswith(("tools/", "third-party/", "licenses/")):
         return "Third-party payloads"
-    return "Other"
+
+    # Repository-level configuration files have explicit names and types.
+    if path in (
+        "Cargo.toml",
+        "CITATION.cff",
+        ".editorconfig",
+        ".gitattributes",
+        ".gitignore",
+    ):
+        return "Build and configuration"
+
+    # The extensionless NOVA command is host tooling.
+    if path == "scripts/nova":
+        return "Host tooling"
+
+    raise p.ToolError(
+        "Cannot assign tracked file '{}' to a repository group. "
+        "Add an explicit path classification rule in "
+        "scripts/core/languages.py.".format(path)
+    )
 
 
 def _suffix_of(path):
@@ -214,7 +306,7 @@ def _language_of(path):
 
     if lowered == ".rs":
         return "Rust"
-    if suffix in (".s", ".S") or lowered in (".asm", ".nasm"):
+    if lowered in (".s", ".asm", ".nasm"):
         return "Assembly"
     if lowered in (".ps1", ".psm1", ".psd1"):
         return "PowerShell"
@@ -498,20 +590,25 @@ def render_page(totals, languages, placeholders):
             "",
             "## How the groups are decided",
             "",
-            "The rule reads the name first, then the path:",
+            "Every tracked file must match an explicit classification rule.",
+            "The rules are applied in this order:",
             "",
-            "1. A documentation suffix (`.md`, `.txt`, `.rst`) or name",
-            "   (`LICENSE`, `NOTICE`, `COPYING`, `AUTHORS`, `CHANGELOG`) is",
-            "   **Documentation**.",
-            "2. A build suffix (`.toml`, `.json`, `.yml`, `.yaml`, `.cfg`,",
-            "   `.conf`, `.ini`, `.ld`, `.lds`, `.lock`), a known build file",
-            "   name, or a name that starts with a dot is **Build and",
-            "   configuration**.",
-            "3. `kernel/` and `crates/` are **Kernel code**.",
-            "4. `scripts/` is **Host tooling**.",
-            "5. `tools/`, `third-party/` and `licenses/` are **Third-party",
-            "   payloads**.",
-            "6. Anything else is **Other**.",
+            "1. Documentation suffixes (`.md`, `.txt`, `.rst`) and known",
+            "   documentation filenames are **Documentation**.",
+            "2. Explicit build/configuration suffixes and filenames are",
+            "   **Build and configuration**.",
+            "3. Other files must use a recognized suffix or known extensionless",
+            "   filename before directory-based classification is considered.",
+            "4. `kernel/` and `crates/` are **Kernel code**.",
+            "5. `scripts/` is **Host tooling**.",
+            "6. `tools/`, `third-party/` and `licenses/` are",
+            "   **Third-party payloads**.",
+            "7. An unknown file type or unmatched repository location causes",
+            "   generation to fail. There is no fallback `Other` group.",
+            "",
+            "New file types and new repository locations must therefore be",
+            "added deliberately to the classification rules in",
+            "`scripts/core/languages.py`.",
             "",
             "## Notes",
             "",

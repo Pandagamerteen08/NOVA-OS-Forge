@@ -19,12 +19,12 @@ data or vendored files marked `linguist-detectable=false` in
 
 | Language | Files | Bytes | Share of source bytes |
 | --- | ---: | ---: | ---: |
-| Rust | 85 | 927,065 | 86.1% |
+| Rust | 85 | 927,065 | 85.9% |
 | PowerShell | 11 | 63,742 | 5.9% |
-| Python | 13 | 80,776 | 7.5% |
+| Python | 13 | 83,319 | 7.7% |
 | Shell | 3 | 1,838 | 0.2% |
 | Linker Script | 1 | 2,735 | 0.3% |
-| **All source languages** | 113 | 1,076,156 | 100.0% |
+| **All source languages** | 113 | 1,078,699 | 100.0% |
 
 GitHub groups every language below 1% of counted bytes under
 the name "Other". That covers Shell (0.2%), Linker Script (0.3%) here. GitHub
@@ -36,11 +36,11 @@ accurate view.
 | Group | Files | Bytes | Share of tracked bytes | Main types |
 | --- | ---: | ---: | ---: | --- |
 | Kernel code | 85 | 927,065 | 7.4% | `.rs` |
-| Host tooling | 27 | 146,356 | 1.2% | `.py`, `.ps1`, `.sh` |
-| Build and configuration | 41 | 55,623 | 0.4% | `.toml`, `.json`, `no extension` |
+| Host tooling | 27 | 148,899 | 1.2% | `.py`, `.ps1`, `.sh` |
+| Build and configuration | 41 | 55,770 | 0.4% | `.toml`, `.json`, `no extension` |
 | Third-party payloads | 16 | 10,855,368 | 86.5% | `.efi`, `.bin`, `.fd` |
-| Documentation | 60 | 565,872 | 4.5% | `.md`, `.txt`, `no extension` |
-| **All counted files** | 229 | 12,550,284 | 100.0% | |
+| Documentation | 60 | 566,147 | 4.5% | `.md`, `.txt`, `no extension` |
+| **All counted files** | 229 | 12,553,249 | 100.0% | |
 
 ## Without binary payloads
 
@@ -50,12 +50,12 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group | Files | Bytes | Share of tracked bytes |
 | --- | ---: | ---: | ---: |
-| Kernel code | 85 | 927,065 | 48.1% |
-| Host tooling | 27 | 146,356 | 7.6% |
-| Build and configuration | 41 | 55,623 | 2.9% |
+| Kernel code | 85 | 927,065 | 48.0% |
+| Host tooling | 27 | 148,899 | 7.7% |
+| Build and configuration | 41 | 55,770 | 2.9% |
 | Third-party payloads | 16 | 234,338 | 12.1% |
-| Documentation | 60 | 565,872 | 29.3% |
-| **All text and source** | 229 | 1,929,254 | 100.0% |
+| Documentation | 60 | 566,147 | 29.3% |
+| **All text and source** | 229 | 1,932,219 | 100.0% |
 
 ## What each group holds
 
@@ -67,20 +67,25 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 ## How the groups are decided
 
-The rule reads the name first, then the path:
+Every tracked file must match an explicit classification rule.
+The rules are applied in this order:
 
-1. A documentation suffix (`.md`, `.txt`, `.rst`) or name
-   (`LICENSE`, `NOTICE`, `COPYING`, `AUTHORS`, `CHANGELOG`) is
-   **Documentation**.
-2. A build suffix (`.toml`, `.json`, `.yml`, `.yaml`, `.cfg`,
-   `.conf`, `.ini`, `.ld`, `.lds`, `.lock`), a known build file
-   name, or a name that starts with a dot is **Build and
-   configuration**.
-3. `kernel/` and `crates/` are **Kernel code**.
-4. `scripts/` is **Host tooling**.
-5. `tools/`, `third-party/` and `licenses/` are **Third-party
-   payloads**.
-6. Anything else is **Other**.
+1. Documentation suffixes (`.md`, `.txt`, `.rst`) and known
+   documentation filenames are **Documentation**.
+2. Explicit build/configuration suffixes and filenames are
+   **Build and configuration**.
+3. Other files must use a recognized suffix or known extensionless
+   filename before directory-based classification is considered.
+4. `kernel/` and `crates/` are **Kernel code**.
+5. `scripts/` is **Host tooling**.
+6. `tools/`, `third-party/` and `licenses/` are
+   **Third-party payloads**.
+7. An unknown file type or unmatched repository location causes
+   generation to fail. There is no fallback `Other` group.
+
+New file types and new repository locations must therefore be
+added deliberately to the classification rules in
+`scripts/core/languages.py`.
 
 ## Notes
 
