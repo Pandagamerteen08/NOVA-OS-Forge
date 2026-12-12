@@ -264,6 +264,30 @@ def _is_excluded(path, patterns):
     return False
 
 
+def untracked_source_files():
+    """Return untracked paths that the summary counts once they are staged.
+
+    ``git ls-files`` lists tracked files only. A new source file that has not
+    been staged is invisible to the count, so the generated page is stale the
+    moment the commit lands. Callers warn about it instead of hiding it.
+    """
+    try:
+        completed = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+            cwd=str(p.ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except OSError:
+        return []
+
+    if completed.returncode != 0:
+        return []
+
+    text = completed.stdout.decode("utf-8", "replace")
+    return [item for item in text.split("\0") if item and _language_of(item)]
+
+
 def gather_languages(overrides=None):
     """Count files and bytes for every fixed language row."""
     overrides = overrides or {}
@@ -518,6 +542,16 @@ def main(argv=None):
 
     page_ok = _read(REPORT_PATH) == page
     readme_ok = _read(README_PATH) == readme
+
+    # A new, unstaged source file is not in `git ls-files`, so the count would
+    # change when the commit lands and break the CI check. Say so now.
+    pending = untracked_source_files()
+    if pending:
+        p.warn(
+            str(len(pending))
+            + " untracked source file(s) are not counted until staged: "
+            + ", ".join(pending[:5])
+        )
 
     if arguments.check:
         p.info("NOVA OS language summary")
