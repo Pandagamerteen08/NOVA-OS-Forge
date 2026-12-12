@@ -5,6 +5,42 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K3.4 kernel layout, protection and heap
+
+### Added in K3.4
+
+- `crates/memory/src/paging/layout.rs` validates the kernel regions and assigns
+  text read-execute, rodata read-only, and data, bss, boot requests and heap
+  read-write no-execute permissions. It has 11 host tests.
+- `crates/memory/src/heap.rs` is a 64-byte block bitmap allocator over one
+  fixed window, with 9 host tests. Release requires the original size.
+- `kernel/linker.ld` exports the kernel, text, rodata, data and bss boundaries
+  and page-aligns the end of bss.
+- `kernel/src/arch/x86_64/paging/layout.rs` protects all kernel image pages,
+  maps 256 heap frames at `0xffff900000000000`, and checks both guard pages
+  before CR3 is loaded.
+- `kernel/src/heap.rs` initializes the heap and runs an allocation, write,
+  release and reuse self-test after the switch.
+- Boot markers gate the layout, heap and guard-page results in QEMU.
+- `documentation/memory/KERNEL-VIRTUAL-LAYOUT.md` documents the layout,
+  policies, heap contract and limits.
+
+### Validation results
+
+- `cargo test --workspace`: 367 passed, 0 failed. The memory crate has 236
+  tests: 156 paging, 11 layout and 9 heap.
+- QEMU: 617 image pages protected, 256 heap pages mapped, guard pages unmapped,
+  heap self-test passed, CR3 `0x162000`, 14 owned table frames, PCI found 5
+  devices and the framebuffer rendered.
+- Normal, exception and page-fault builds and boots pass.
+
+### Known limitations
+
+- Permissions are verified by translation, not by a deliberate fault.
+- The heap is fixed at 1 MiB, has no lock, no growth and no `alloc`
+  integration. Only the heap has guard pages.
+- Physical hardware was not tested.
+
 ## Unreleased - K3.3 paging milestone complete
 
 ### Closed out in K3.3-G

@@ -26,6 +26,7 @@ use nova_memory::{
 
 mod arch;
 mod drivers;
+mod heap;
 mod serial;
 
 // ============================================================
@@ -645,6 +646,27 @@ pub extern "C" fn _start() -> ! {
         if !arch::x86_64::paging::tlb::self_test(paging) {
             unsafe {
                 serial::write_line("[BOOT] TLB invalidation verification failed.");
+                serial::write_line("[BOOT] Kernel initialization halted.");
+            }
+
+            halt();
+        }
+
+        // The heap window is mapped and active now. Initialize the allocator
+        // and prove that allocation, writes and release work on real pages.
+        if let Err(reason) = heap::initialize() {
+            unsafe {
+                serial::write_string("[BOOT] Heap initialization failed: ");
+                serial::write_line(reason);
+                serial::write_line("[BOOT] Kernel initialization halted.");
+            }
+
+            halt();
+        }
+
+        if !heap::self_test() {
+            unsafe {
+                serial::write_line("[BOOT] Heap self-test failed.");
                 serial::write_line("[BOOT] Kernel initialization halted.");
             }
 

@@ -13,6 +13,7 @@
 
 pub mod capabilities;
 pub mod clone;
+pub mod layout;
 pub mod reader;
 pub mod store;
 pub mod switch;

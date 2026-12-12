@@ -24,6 +24,7 @@ extern crate std;
 
 pub mod address;
 pub mod frame;
+pub mod heap;
 pub mod page;
 pub mod paging;
 pub mod range;

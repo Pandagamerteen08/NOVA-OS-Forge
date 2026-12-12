@@ -11,6 +11,7 @@
 pub mod capabilities;
 pub mod entry;
 pub mod flags;
+pub mod layout;
 pub mod levels;
 pub mod ownership;
 pub mod reader;

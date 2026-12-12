@@ -298,6 +298,12 @@ $RequiredMarkers = @(
     @{ Text = '[MEMORY] Test frame allocated at:'; Description = 'physical frame allocation' },
     @{ Text = '[MEMORY] Test frame released successfully.'; Description = 'physical frame release' },
     @{ Text = '[MEMORY] Frame allocation verification passed.'; Description = 'frame allocation verification' },
+    @{ Text = '[MEMORY] TLB self-test passed.'; Description = 'TLB self-test' },
+    @{ Text = '[MEMORY] Kernel layout validated:'; Description = 'kernel layout validation' },
+    @{ Text = '[MEMORY] Heap mapped:'; Description = 'heap mapping' },
+    @{ Text = '[MEMORY] Heap guard pages are unmapped.'; Description = 'heap guard pages' },
+    @{ Text = '[MEMORY] Heap initialized:'; Description = 'heap initialization' },
+    @{ Text = '[MEMORY] Heap self-test passed:'; Description = 'heap self-test' },
     @{ Text = '[PCI] PCI configuration access initialized.'; Description = 'PCI configuration access' },
     @{ Text = '[PCI] Enumeration complete.'; Description = 'PCI enumeration completed' },
     @{ Text = 'NOVA kernel is alive.'; Description = 'kernel liveness' }

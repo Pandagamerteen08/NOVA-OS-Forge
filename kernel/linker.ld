@@ -16,6 +16,7 @@ SECTIONS
 {
     /* Higher-half kernel base address. */
     . = 0xffffffff80000000;
+    __kernel_start = .;
 
     /* Limine requests must be writable by the bootloader. */
     .limine_requests_start : ALIGN(8)
@@ -38,6 +39,7 @@ SECTIONS
 
     .text :
     {
+        __text_start = .;
         *(.text .text.*)
     } :text
 
@@ -46,6 +48,7 @@ SECTIONS
 
     .rodata :
     {
+        __rodata_start = .;
         *(.rodata .rodata.*)
         *(.srodata .srodata.*)
     } :rodata
@@ -55,6 +58,7 @@ SECTIONS
 
     .data :
     {
+        __data_start = .;
         *(.data .data.*)
         *(.sdata .sdata.*)
         *(.got .got.*)
@@ -65,10 +69,15 @@ SECTIONS
 
     .bss (NOLOAD) :
     {
+        __bss_start = .;
         *(COMMON)
         *(.bss .bss.*)
         *(.sbss .sbss.*)
+        . = ALIGN(0x1000);
+        __bss_end = .;
     } :data
+
+    __kernel_end = .;
 
     /DISCARD/ :
     {

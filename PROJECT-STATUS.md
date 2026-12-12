@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` at the K3.3 close-out milestone.
+**Repository baseline:** `main` at the K3.4 close-out milestone.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -19,8 +19,8 @@ NOVA OS is an independent operating-system research and development project. It 
 | Virtual memory foundations (K3.1) | Implemented, unit-tested, QEMU-verified; no page-table manager | Architecture-independent address and page-size types, x86-64 capability decoding, entry rules and NX-aware permission validation live in `crates/memory/src/paging/` and had 55 paging tests at the K3.1 review. The kernel reads CR0, CR3, CR4 and EFER and reports the live state without writes. Limine's page tables are untouched. |
 | Page-table reader, walk and live translation (K3.2) | Complete and QEMU-verified; read-only | K3.2-A validates PML5E, PML4E, PDPTE and PDE entries. K3.2-B adds the read-only walker for four- and five-level paging and 4 KiB, 2 MiB and 1 GiB leaves. K3.2-C reads Limine's live page tables through the checked HHDM reader. K3.2-D translates the kernel entry point, the HHDM root and the framebuffer in QEMU. No table, control register or TLB entry is changed. |
 | Page-table ownership, allocation and mapping API (K3.3) | Complete and QEMU-verified (K3.3-A to K3.3-G) | The frame ownership registry, reservations, kernel store, mapping clone, verified CR3 switch, TLB invalidation and page-fault reporting are implemented. NOVA runs on its own page tables after boot. Close-out validation passed: 347 tests, three ISO builds and three QEMU boots. |
-| Kernel virtual address space, protection and heap (K3.4) | Not implemented | No kernel virtual layout policy, no protection boundaries and no kernel heap. |
-| Kernel heap | Not implemented | No general kernel allocator. |
+| Kernel virtual address space, protection and heap (K3.4) | Complete and QEMU-verified | Documented kernel layout, per-section page permissions, 1 MiB heap with guard pages and a boot self-test. |
+| Kernel heap | Bootstrap allocator complete and QEMU-verified | 64-byte block bitmap over the fixed window. No `alloc` integration, no lock and no growth. |
 | IRQ controllers and timer | Not implemented | No operational interrupt-controller or timer subsystem. |
 | PCI/ACPI discovery | Partial: PCI implemented and QEMU-verified; ACPI not implemented | Legacy PCI Configuration Mechanism #1 enumeration reports 5 devices in QEMU. No ECAM, BAR management or ACPI table discovery. |
 | Driver framework | Scaffold | Workspace crates exist, but this is not a functioning driver model. |
@@ -51,6 +51,74 @@ machine-check stacks.
 - A real NMI, double fault and machine check were not generated; only the
 stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
+
+## K3.4 kernel layout, protection and heap
+
+K3.4 is complete and QEMU-verified on 2026-12-12. NOVA runs on its own page
+tables with a documented kernel virtual layout, permissions for each kernel
+section and a bootstrap heap.
+
+New code:
+
+- `crates/memory/src/paging/layout.rs` defines six regions, the permission
+  policy, the fixed heap window and 11 host tests. It touches no page table.
+- `crates/memory/src/heap.rs` is a 64-byte block bitmap allocator with 9 host
+  tests for allocation, alignment, exhaustion, reuse and invalid release.
+- `kernel/linker.ld` exports the image, text, rodata, data and bss boundaries
+  and aligns the end of bss to a page.
+- `kernel/src/arch/x86_64/paging/layout.rs` validates the layout, protects all
+  617 image pages, maps the heap and checks the guards before CR3 is loaded.
+- `kernel/src/heap.rs` initializes the heap and runs a write, read, release and
+  reuse self-test after the switch.
+
+QEMU evidence:
+
+- The layout validated with 6 regions: 53 text pages, 10 rodata pages, 1 boot
+  request page and 553 data and bss pages.
+- 256 heap pages were mapped at `0xffff900000000000`; both guard pages did not
+  translate.
+- The heap reported 1,048,576 bytes free, passed its self-test and restored
+  the free count.
+- The switch owned 14 page-table frames: 11 for the clone and 3 for the heap.
+  CR3 became `0x162000`.
+- PCI found 5 devices, the framebuffer rendered and the kernel stayed alive.
+
+Validation:
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 367 passed, 0 failed |
+| Memory crate tests | 236, including 156 paging, 11 layout and 9 heap tests |
+| CPU crate tests | 25 |
+| Host Clippy, all targets, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova verify` | Pass |
+| `nova languages --check` | Pass |
+| Normal, exception and page-fault ISO builds and boots | Pass |
+
+Exit criteria:
+
+- The kernel uses a documented virtual layout: the layout page records the
+  address map, policies, linker symbols and limits.
+- Heap allocation and release pass host tests and a QEMU boot test.
+- Protection boundaries are enforced by page permissions, not convention:
+  every image page is set and each region start is translated again and
+  compared with its policy.
+- The framebuffer fallback path still works: the framebuffer rendered after
+  the switch.
+
+Limits:
+
+- Permissions are checked by translation. A deliberate write to read-only
+  text or to a guard page was not attempted, because a real fault halts.
+- The heap is fixed at 1 MiB and has no growth path.
+- Release needs the original size; there is no `alloc` crate integration and
+  no lock. Early boot is single-core with interrupts disabled.
+- Only the heap has guard pages. Kernel stacks are not guarded.
+- Physical hardware was not tested.
+
+Next milestone: K4 interrupt-controller and timer work.
 
 ## K3.1 virtual memory foundations
 
@@ -90,7 +158,8 @@ Current limitations:
   allocated and unchanged, so the saved CR3 value remains a valid fallback.
 - The crate-level map, unmap and protect API exists. The kernel exposes no
   public mapping API yet, and no kernel mapping path calls TLB invalidation.
-- No kernel virtual address-space policy or kernel heap exists. That is K3.4.
+- K3.4 later added the kernel virtual layout, protection boundaries and a
+  bootstrap heap.
 - The page-fault handler reports a fault and halts. It does not repair a
   fault, load a missing page or resume the faulting instruction.
 - Physical hardware was not validated.
@@ -156,10 +225,10 @@ QEMU evidence:
 - Only the not-present read fault ran. Protection, user and instruction-fetch
   faults are decoded but were not produced.
 - The handler halts. There is no recovery, demand paging or user address space.
-- The kernel has no public mapping API. K3.4 defines the kernel layout,
-  protection boundaries and heap.
+- The kernel has no public mapping API. K3.4 builds the layout, protection
+  boundaries and bootstrap heap on top of this work.
 
-Next milestone: K3.4.
+Next milestone was K3.4; it is now complete.
 
 ## K3.3-F page-fault handler
 
@@ -366,10 +435,10 @@ Preserve `build/` outputs between builds. Do not remove known-good images or fir
 
 ## Immediate engineering priorities
 
-1. Implement K3.3: NOVA-owned page tables, allocation, map and unmap operations, explicit permissions and page-fault reporting.
-3. Add ACPI discovery and extend PCI discovery with ECAM and BAR validation.
-4. Establish a native driver/resource framework before attempting GPU initialization.
-5. Implement K3.4: kernel virtual address-space policy, protection boundaries and a kernel heap after mapping is stable.
+1. Add ACPI discovery and interrupt-controller groundwork for K4.
+2. Extend PCI discovery with ECAM and BAR validation.
+3. Establish a native driver/resource framework before attempting GPU initialization.
+4. Harden the heap: a general allocator interface, growth and guarded stacks.
 
 ## Language policy summary
 

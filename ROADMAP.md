@@ -1,8 +1,8 @@
 # NOVA OS Roadmap
 
 **Status:** Active development roadmap
-**Last reviewed:** 2026-12-11
-**Repository baseline:** `main` at the K3.3 close-out milestone.
+**Last reviewed:** 2026-12-12
+**Repository baseline:** `main` at the K3.4 close-out milestone.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -95,9 +95,9 @@ Exit criteria:
 
 Do not claim that exceptions or interrupts are fully operational merely because descriptor structures compile.
 
-## 3. Memory management (K1, K3.1, K3.2 and K3.3 complete)
+## 3. Memory management (K1, K3.1, K3.2, K3.3 and K3.4 complete)
 
-**Status:** K3.3 is complete. Physical frame allocation, K3.1 and K3.2 are complete. K3.3-A to K3.3-G are complete and QEMU-verified: NOVA builds its own page tables, runs on them, invalidates cached translations and reports page faults. K3.4 is next.
+**Status:** K3.4 is complete. Physical frame allocation, K3.1, K3.2 and K3.3 are complete. NOVA builds its own page tables, runs on them, invalidates cached translations, reports page faults, and applies a documented kernel layout with per-section permissions and a bootstrap heap.
 
 Verified baseline:
 
@@ -231,7 +231,7 @@ K3.2 checks (met):
 K3.2 is complete and read-only. Page-table ownership, mapping, unmapping and
 page-fault handling are K3.3.
 
-### K3.3 page-table ownership, allocation, mapping and unmapping (in progress)
+### K3.3 page-table ownership, allocation, mapping and unmapping (complete)
 
 K3.3-A to K3.3-F are complete and QEMU-verified:
 
@@ -272,24 +272,53 @@ Exit criteria (all met at close-out):
 - Existing framebuffer mapping remains valid: the framebuffer is one of the 11
   addresses verified before and after the switch.
 
-### K3.4 kernel virtual address-space policy, protection boundaries and heap (future)
+### K3.4 kernel virtual address-space policy, protection boundaries and heap (complete)
 
-K3.4 is not implemented. It will define the kernel virtual address-space policy,
-protection boundaries and a kernel heap on NOVA-owned mappings. User address
-spaces remain later work.
+K3.4 is complete and QEMU-verified on 2026-12-12. It defines the kernel virtual
+layout, the protection boundaries and a bootstrap heap on NOVA-owned mappings.
+User address spaces remain later work.
 
-1. Define the kernel virtual layout, including the direct map and device ranges.
-2. Define protection boundaries between kernel text, read-only data, writable data and the heap.
-3. Add a kernel heap only after mapping and unmapping are stable.
-4. Add allocator tests for exhaustion, fragmentation and invalid free.
-5. Add guard pages around guarded allocations and kernel stacks where the mapping controls allow them.
+Implemented:
 
-Exit criteria:
+- The linker script exports the image, text, rodata, data and bss boundaries
+  and aligns the end of bss to a page.
+- `crates/memory/src/paging/layout.rs` validates the ordered, aligned regions
+  and assigns read-execute, read-only or read-write permissions. It has 11
+  host tests.
+- The kernel installer protects all 617 image pages with 4 KiB leaves, checks
+  each region start through the walker, then maps the heap.
+- The heap is a fixed 1 MiB window at `0xffff900000000000` with an unmapped
+  guard page on each side. `crates/memory/src/heap.rs` is a 64-byte block
+  bitmap allocator with 9 host tests for allocation, alignment, exhaustion,
+  reuse and invalid release.
+- The kernel allocates and zeroes 256 frames, maps them, initializes the heap
+  after the CR3 switch and runs an allocation, write, release and reuse
+  self-test.
+
+Validation:
+
+- `cargo test --workspace`: 367 passed, 0 failed. The memory crate has 236
+  tests, including 156 paging tests.
+- QEMU: 6 regions, 53 text pages, 10 rodata pages, 1 boot-request page, 553
+  data and bss pages, 256 heap pages, both guards unmapped, heap self-test
+  passed, CR3 `0x162000`, 14 owned table frames, 5 PCI devices and a rendered
+  framebuffer.
+- The normal, exception and page-fault builds and boots pass.
+
+Exit criteria (all met):
 
 - The kernel uses a documented virtual layout.
 - Heap allocation and release pass host tests and a QEMU boot test.
-- Protection boundaries are enforced by page permissions, not only by convention.
+- Protection boundaries are enforced by page permissions, not only by
+  convention.
 - The framebuffer fallback path still works.
+
+Limits: permissions are verified by translation, not by a deliberate fault;
+`protect` faults are not produced. The heap has no `alloc` integration, no
+lock, no growth and no headers, so release needs the original size. Only the
+heap has guard pages. Physical hardware was not tested.
+
+Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 

@@ -18,6 +18,7 @@ use nova_memory::HhdmSummary;
 use nova_memory::address::{PhysicalAddress, VirtualAddress, VirtualAddressWidth};
 use nova_memory::frame::FrameAllocator;
 use nova_memory::paging::capabilities::{ActivePagingState, PagingCapabilities};
+use nova_memory::paging::layout::{HEAP_BYTES, PAGE_BYTES};
 use nova_memory::paging::levels::{PageTableLevel, PagingLevels};
 use nova_memory::paging::ownership::PageTableOwnership;
 use nova_memory::paging::reader::{PageTableEntryReader, PageTableReader};
@@ -45,6 +46,9 @@ static mut LIMINE_CR3: u64 = 0;
 
 /// Maximum number of addresses that the switch checks.
 const MAX_CHECKS: usize = 16;
+
+/// Number of 4 KiB frames that back the heap window.
+const HEAP_PAGES: usize = (HEAP_BYTES / PAGE_BYTES) as usize;
 
 /// One address that must stay mapped across the switch.
 #[derive(Clone, Copy)]
@@ -285,6 +289,29 @@ pub fn activate(
         Err(error) => return fail(error.description()),
     };
 
+    // Back the heap window before the store borrows the allocator. The frames
+    // are zeroed through the HHDM. A failure stops boot before the switch.
+    let mut heap_frames = [0u64; HEAP_PAGES];
+
+    for slot in heap_frames.iter_mut() {
+        let frame = match allocator.allocate_frame() {
+            Ok(frame) => frame,
+            Err(_) => return fail("the frame allocator cannot back the kernel heap"),
+        };
+
+        let alias = match hhdm.offset.checked_add(frame) {
+            Some(alias) => alias,
+            None => return fail("a heap frame alias overflows the HHDM"),
+        };
+
+        // Safety: the frame is allocated and the HHDM maps it for writing.
+        unsafe {
+            ptr::write_bytes(alias as *mut u8, 0, PAGE_BYTES as usize);
+        }
+
+        *slot = frame;
+    }
+
     let root_level = paging.state.levels().root();
     let kernel_entry = crate::_start as *const () as u64;
     let kernel_index = root_index(kernel_entry, root_level);
@@ -326,6 +353,22 @@ pub fn activate(
         Ok(summary) => summary,
         Err(error) => return abort(destination, error.description()),
     };
+
+    // Apply the kernel layout policy and map the heap before any control
+    // register changes. A failure releases the tree and stops boot.
+    let mut source_reader = PageTableEntryReader::new(source);
+
+    if let Err(reason) = super::layout::install(
+        &mut destination,
+        source_root,
+        &mut source_reader,
+        width,
+        paging.capabilities,
+        paging.state,
+        &heap_frames,
+    ) {
+        return abort(destination, reason);
+    }
 
     let destination_root = destination.root();
     let owned_frames = destination.store().owned_frames();
@@ -410,7 +453,6 @@ pub fn activate(
         }
     }
 
-    let mut source_reader = PageTableEntryReader::new(source);
     let mut destination_reader = PageTableEntryReader::new(destination.store_mut());
     let mut verified = 0u64;
 

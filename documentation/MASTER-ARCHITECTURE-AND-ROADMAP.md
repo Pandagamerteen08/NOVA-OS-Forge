@@ -95,22 +95,19 @@ Do not enable maskable interrupts before valid gates, controller setup and ackno
 
 ## 6. Memory architecture
 
-K1 validates the Limine memory map and HHDM information. K3.1 defines the paging model and reports the active state. K3.2 adds a read-only walker and a live translation diagnostic that checks every page-table page against the memory map before it reads it.
+K1 validates the Limine memory map and HHDM information. K3.1 defines the paging model and reports the active state. K3.2 adds a read-only walker and a live translation diagnostic that checks every page-table page against the memory map before it reads it. K3.4 applies the kernel virtual layout, protects each image section and maps a fixed bootstrap heap.
 
 The memory sequence is:
 
 1. K3.2: read the active page tables without changes and translate virtual to physical addresses.
 2. K3.3: own page tables, then add mapping and unmapping with explicit permissions.
-3. K3.4: define the kernel virtual address space, protection boundaries and a kernel heap.
+3. K3.4: define the kernel virtual address space, protection boundaries and a kernel heap. Complete.
 
 Future memory work must establish:
 
-- Physical frame ownership and reservations.
-- Page-table creation and controlled mappings.
-- Kernel virtual address-space policy.
 - MMIO mapping and device memory attributes.
-- Kernel heap and allocation interfaces.
-- Guard pages and protection boundaries.
+- A general kernel allocator with growth and locking.
+- Guarded kernel stacks.
 - User address spaces when process support is designed.
 
 Do not assume the HHDM maps every physical address. Every physical-memory access must be checked against the memory map and actual mapping coverage. NOVA translates an address only through the K3.2 walker and its checked HHDM reader. That walk is read-only and is not page-table ownership, mapping or unmapping.
@@ -139,7 +136,7 @@ Processes, user mode, syscalls, scheduling, permissions, application loading and
 | ----- | --------------------------------------------------------- | ---------------------------------------------------------- |
 | 0     | Workspace and development foundation                      | Baseline complete                                          |
 | 1     | First boot and framebuffer                                | Baseline complete                                          |
-| 2     | CPU foundations, memory management, exceptions/interrupts | Current: K1, K2, K3.1, K3.2 and K3.3 complete; K3.4 next |
+| 2     | CPU foundations, memory management, exceptions/interrupts | Current: K1, K2 and K3.1 to K3.4 complete; K4 next |
 | 3     | ACPI, PCI, device resources and drivers                   | Planned                                                    |
 | 4     | Storage and core services                                 | Planned                                                    |
 | 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                     |

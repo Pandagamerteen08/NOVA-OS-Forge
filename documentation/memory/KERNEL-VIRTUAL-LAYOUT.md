@@ -1,0 +1,133 @@
+# Kernel virtual layout, protection and heap (K3.4)
+
+**Status:** Complete and QEMU-verified on 2026-12-12.
+
+NOVA now gives each part of its kernel image its own page permissions, maps a
+fixed heap window with guard pages, and runs a bootstrap heap on those pages.
+This work builds on the NOVA-owned page tables from K3.3.
+
+## Layout
+
+The linker script exports these boundaries:
+
+| Symbol | Meaning |
+| --- | --- |
+| `__kernel_start` | First byte of the kernel image |
+| `__text_start` | Start of `.text` |
+| `__rodata_start` | Start of `.rodata` |
+| `__data_start` | Start of `.data` |
+| `__bss_start` | Start of `.bss` |
+| `__kernel_end` | End of the page-aligned `.bss` |
+
+The sections start in that order. A region ends where the next section starts,
+so alignment padding between sections belongs to the earlier region. The kernel
+rejects a layout with an unaligned boundary, an empty region, a boundary out of
+order, a non-canonical address, or a heap that overlaps the image.
+
+### Address map
+
+| Range | Contents | Policy |
+| --- | --- | --- |
+| `0xffffffff80000000` and up | Kernel image: boot requests, text, rodata, data, bss | Per section |
+| `0xffff900000000000` to `+1 MiB` | Kernel heap | Read/write, no execute |
+| `0xffff8ffffffff000` | Low heap guard page | Unmapped |
+| `0xffff900000100000` | High heap guard page | Unmapped |
+| Limine HHDM (`0xffff800000000000` in QEMU) | Direct map of physical memory | Limine policy, unchanged |
+
+The heap base is fixed, canonical and far above the kernel image and the HHDM.
+The heap window is one 1 MiB region: 256 4 KiB pages.
+
+## Protection boundaries
+
+| Region | Permissions | x86-64 effect |
+| --- | --- | --- |
+| Boot requests | Read/write, no execute | Writable, NX |
+| Text | Read/execute | Not writable, executable |
+| Read-only data | Read-only | Not writable, NX |
+| Data and bss | Read/write, no execute | Writable, NX |
+| Heap | Read/write, no execute | Writable, NX |
+| Guard pages | Not present | Any access faults |
+
+K3.3 cloned the kernel image with 4 KiB leaves, so each page can change without
+changing its neighbours. The installer refuses to continue if a page is not
+mapped with a 4 KiB leaf.
+
+The order is:
+
+1. Build the owned tree and clone the kernel and HHDM root entries.
+2. Validate the linker layout.
+3. Set every kernel image page to its region policy.
+4. Translate each region start in the new tree and compare permissions.
+5. Allocate and zero 256 frames, then map the heap window.
+6. Confirm both guard pages do not translate.
+7. Load CR3.
+
+The tree is not active during these changes, so no TLB invalidation is needed.
+Protection is enforced by page-table permissions, not by convention. The checks
+use the K3.2 walker; the kernel does not write to a read-only page to provoke a
+fault.
+
+## Heap
+
+The heap is a small bootstrap allocator, not a general-purpose kernel
+allocator:
+
+- 1 MiB window, 64-byte blocks, 16,384 blocks.
+- A 2,048-byte bitmap holds the block state; first-fit allocation.
+- Requested alignment must be a power of two and at most 64 bytes.
+- Allocation stores no header. The caller passes the original size when it
+  releases a block, and a release fails if any block in the run is not
+  allocated.
+- It does not use the Rust `alloc` crate and has no locking.
+- Boot is single-core with interrupts disabled.
+
+The frame allocator supplies 256 frames. The kernel zeroes each frame through
+the HHDM, maps it into the heap window, and then initializes the heap. The boot
+self-test allocates three blocks with different sizes, writes and reads back a
+pattern in each, releases them, checks that the free count is restored, and
+checks that the next allocation reuses the first free run.
+
+## Evidence
+
+QEMU boot on 2026-12-12:
+
+```text
+[MEMORY] Kernel layout validated: 6 regions.
+[MEMORY] Kernel text protected: 53 pages.
+[MEMORY] Kernel rodata protected: 10 pages.
+[MEMORY] Kernel boot data protected: 1 pages.
+[MEMORY] Kernel data protected: 553 pages.
+[MEMORY] Heap mapped: 256 pages at 0xffff900000000000.
+[MEMORY] Heap guard pages are unmapped.
+[MEMORY] Heap initialized: 1048576 bytes.
+[MEMORY] Heap self-test passed: 1048576 bytes free.
+```
+
+- The kernel image has 617 pages, all protected individually.
+- The CR3 switch owned 14 page-table frames: 11 for the clone and 3 for the
+  heap mapping.
+- CR3 became `0x162000`; the kernel stayed alive, PCI found 5 devices, and the
+  framebuffer rendered.
+- Workspace tests: 367 passed, 0 failed. The memory crate has 236 tests,
+  including 156 paging tests, 11 layout tests and 9 heap tests.
+
+## Limits
+
+- Permissions are verified by translation, not by deliberate protection
+  faults. A real write to read-only text would halt and was not attempted.
+- The heap is fixed at 1 MiB. Growing it needs new mapping work.
+- The heap needs the original size on free and has no `alloc` integration.
+- Guard pages exist around the heap only. Kernel stacks are not guarded.
+- The heap is single-core and has no lock.
+- User address spaces, demand paging and page-fault recovery remain later work.
+- Physical hardware was not tested.
+
+## Code
+
+- `crates/memory/src/paging/layout.rs`: layout model, permissions and 11 host
+  tests.
+- `crates/memory/src/heap.rs`: block heap and 9 host tests.
+- `kernel/src/arch/x86_64/paging/layout.rs`: linker symbols, page protection,
+  heap mapping and checks.
+- `kernel/src/heap.rs`: heap initialization and boot self-test.
+- `kernel/linker.ld`: section boundary symbols and page-aligned bss end.
