@@ -97,7 +97,7 @@ Do not claim that exceptions or interrupts are fully operational merely because 
 
 ## 3. Memory management (K1, K3.1 and K3.2 complete; K3.3 next)
 
-**Status:** Partial. Physical frame allocation, K3.1 and K3.2 are complete. K3.3-A to K3.3-D are complete and QEMU-verified: NOVA builds its own page tables and runs on them. TLB management (K3.3-E), the page-fault handler (K3.3-F) and close-out (K3.3-G) are next.
+**Status:** Partial. Physical frame allocation, K3.1 and K3.2 are complete. K3.3-A to K3.3-E are complete and QEMU-verified: NOVA builds its own page tables, runs on them and invalidates cached translations. The page-fault handler (K3.3-F) and close-out (K3.3-G) are next.
 
 Verified baseline:
 
@@ -246,12 +246,15 @@ K3.3-A to K3.3-D are complete and QEMU-verified:
   the HHDM base, the HHDM kernel alias and the framebuffer. Physical page zero
   is reserved, so a page table can never make CR3 read as zero. On failure the
   saved Limine CR3 is loaded again.
+- K3.3-E adds TLB invalidation. `crates/memory/src/paging/tlb.rs` decides what
+  a change requires; the kernel executes `invlpg`, a CR3 reload without PCID,
+  or `INVLPCID` type 2 with PCID. A new mapping needs no flush, an unmap or
+  protect needs a page flush before the call, and an inactive tree needs none.
 
 Remaining work:
 
-1. K3.3-E: single-page and full-address-space TLB invalidation, with and without PCID.
-2. K3.3-F: page-fault handler with CR2 and error-code decoding and a controlled test fault.
-3. K3.3-G: documentation close-out and full validation.
+1. K3.3-F: page-fault handler with CR2 and error-code decoding and a controlled test fault.
+2. K3.3-G: documentation close-out and full validation.
 
 Exit criteria:
 

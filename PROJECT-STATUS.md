@@ -18,7 +18,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | Physical memory allocator (K1) | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests at the K1 review; QEMU allocation and release markers pass. |
 | Virtual memory foundations (K3.1) | Implemented, unit-tested, QEMU-verified; no page-table manager | Architecture-independent address and page-size types, x86-64 capability decoding, entry rules and NX-aware permission validation live in `crates/memory/src/paging/` and had 55 paging tests at the K3.1 review. The kernel reads CR0, CR3, CR4 and EFER and reports the live state without writes. Limine's page tables are untouched. |
 | Page-table reader, walk and live translation (K3.2) | Complete and QEMU-verified; read-only | K3.2-A validates PML5E, PML4E, PDPTE and PDE entries. K3.2-B adds the read-only walker for four- and five-level paging and 4 KiB, 2 MiB and 1 GiB leaves. K3.2-C reads Limine's live page tables through the checked HHDM reader. K3.2-D translates the kernel entry point, the HHDM root and the framebuffer in QEMU. No table, control register or TLB entry is changed. |
-| Page-table ownership, allocation and mapping API (K3.3) | K3.3-A to K3.3-D complete and QEMU-verified; TLB and page-fault work remains | The frame ownership registry, reservations, kernel store, mapping clone and the verified CR3 switch are implemented. NOVA runs on its own page tables after boot. TLB helpers (K3.3-E), the page-fault handler (K3.3-F) and close-out (K3.3-G) remain. |
+| Page-table ownership, allocation and mapping API (K3.3) | K3.3-A to K3.3-E complete and QEMU-verified; page faults remain | The frame ownership registry, reservations, kernel store, mapping clone, verified CR3 switch and TLB invalidation are implemented. NOVA runs on its own page tables after boot. The page-fault handler (K3.3-F) and close-out (K3.3-G) remain. |
 | Kernel virtual address space, protection and heap (K3.4) | Not implemented | No kernel virtual layout policy, no protection boundaries and no kernel heap. |
 | Kernel heap | Not implemented | No general kernel allocator. |
 | IRQ controllers and timer | Not implemented | No operational interrupt-controller or timer subsystem. |
@@ -88,11 +88,46 @@ Current limitations:
   CR4 or EFER.
 - From K3.3-D NOVA runs on page tables that it owns. Limine's tables stay
   allocated and unchanged, so the saved CR3 value remains a valid fallback.
-- No public map or unmap API exists yet. TLB management and the page-fault
-  handler are K3.3-E and K3.3-F.
+- No public map or unmap API exists yet. TLB invalidation is implemented;
+  the page-fault handler is K3.3-F.
 - No kernel virtual address-space policy or kernel heap exists. That is K3.4.
 - No page-fault handler exists for a NOVA-owned mapping.
 - Physical hardware was not validated.
+
+## K3.3-E TLB invalidation
+
+New code: `crates/memory/src/paging/tlb.rs` holds the rules and the host
+tests; `kernel/src/arch/x86_64/paging/tlb.rs` executes the instructions.
+
+Which calls must invalidate, on an active tree:
+
+- `map`: no invalidation. The API only fills entries that were not present,
+  and the processor does not cache non-present entries.
+- `unmap`: invalidate the page before the call. `unmap` can release a table
+  that became empty, so a flush after the call would be too late.
+- `protect`: invalidate the page before the call. One rule covers every
+  change to a present entry.
+- A tree that is not active needs no invalidation.
+- The K3.3-D switch needs none: every leaf is an unchanged copy of Limine's
+  leaf.
+
+Methods:
+
+- One page, with or without PCID: `invlpg`.
+- Full address space without PCID: a CR3 reload, which discards every
+  non-global entry. Global entries survive it; NOVA marks none global yet.
+- Full address space with PCID: `INVLPCID` type 2, which discards every entry
+  for every PCID, including global entries. PCID with no `INVLPCID` support is
+  refused, because a CR3 reload would keep the current PCID's entries.
+
+QEMU (PCID not reported, PCIDE disabled): the test invalidated the stack page
+and the kernel entry page, then flushed with a CR3 reload. CR3 stayed
+`0x1000`, the stack probe matched and the kernel stayed alive. The `INVLPCID`
+path and the PCID refusal path did not run on this host.
+
+- `cargo test --workspace`: 342 passed, 0 failed. The memory crate has 216
+  tests, including 7 for the invalidation model.
+- The page-fault handler (K3.3-F) and close-out (K3.3-G) remain.
 
 ## K3.3-D verified CR3 switch
 

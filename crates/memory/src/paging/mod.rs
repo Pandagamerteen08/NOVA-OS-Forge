@@ -15,4 +15,5 @@ pub mod levels;
 pub mod ownership;
 pub mod reader;
 pub mod table;
+pub mod tlb;
 pub mod walker;

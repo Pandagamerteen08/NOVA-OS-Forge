@@ -639,6 +639,17 @@ pub extern "C" fn _start() -> ! {
 
             halt();
         }
+
+        // Exercise page and full-address-space invalidation on the live tree.
+        // A failure stops boot because the mapping API depends on it.
+        if !arch::x86_64::paging::tlb::self_test(paging) {
+            unsafe {
+                serial::write_line("[BOOT] TLB invalidation verification failed.");
+                serial::write_line("[BOOT] Kernel initialization halted.");
+            }
+
+            halt();
+        }
     } else {
         unsafe {
             serial::write_line("[MEMORY] Page-table store self-test skipped.");

@@ -59,6 +59,12 @@ REQUIRED_MARKERS = [
     ("[MEMORY] CR3 switch started.", "CR3 switch start"),
     ("[MEMORY] NOVA-owned page tables are active.", "owned page tables active"),
     ("[MEMORY] CR3 switch complete.", "CR3 switch complete"),
+    ("[MEMORY] TLB self-test started.", "TLB self-test start"),
+    (
+        "[MEMORY] Full address-space invalidation complete:",
+        "full address-space invalidation",
+    ),
+    ("[MEMORY] TLB self-test passed.", "TLB self-test"),
     ("[PCI] PCI configuration access initialized.", "PCI configuration access"),
     ("[PCI] Enumeration complete.", "PCI enumeration completed"),
     ("NOVA kernel is alive.", "kernel liveness"),

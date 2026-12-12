@@ -16,4 +16,5 @@ pub mod clone;
 pub mod reader;
 pub mod store;
 pub mod switch;
+pub mod tlb;
 pub mod translate;

@@ -5,6 +5,31 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K3.3-E TLB invalidation
+
+### Added in K3.3-E
+
+- `crates/memory/src/paging/tlb.rs` states which page-table change needs
+  which invalidation, plus the full-flush choice for PCID and `INVLPCID`. It
+  has 7 host tests and no privileged code.
+- `kernel/src/arch/x86_64/paging/tlb.rs` performs `invlpg`, a CR3 reload when
+  PCIDE is off, and `INVLPCID` type 2 when PCIDE is on. PCID without
+  `INVLPCID` is refused instead of silently keeping stale entries.
+- The contract is documented: `map` needs no flush, `unmap` and `protect`
+  need a page flush before the call, an inactive tree needs none, and the
+  K3.3-D switch needs none because every leaf is an unchanged copy.
+- A boot self-test invalidates the stack page and the kernel entry page, then
+  flushes the whole address space. QEMU markers gate the result in CI.
+
+### Validation results
+
+- `cargo test --workspace`: 342 passed, 0 failed.
+- Host and freestanding Clippy with `-D warnings`: pass.
+- `python scripts/core/cli.py verify`: pass.
+- QEMU boot: pass. `CR3 reload` was the full-flush method (PCID not reported,
+  PCIDE disabled); CR3 stayed `0x1000`; the kernel stayed alive.
+- Controlled exception boot: pass, and it runs after the TLB self-test.
+
 ## Unreleased - K3.3-D verified CR3 switch
 
 ### Added in K3.3-D
