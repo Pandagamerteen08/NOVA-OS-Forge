@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-12
-**Repository baseline:** `main` at the K4.4 close-out milestone.
+**Repository baseline:** `main` at the K4.5 close-out milestone.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, and K4.4 local APIC timer and controlled I/O APIC routing are complete and QEMU-verified. A general IRQ framework, scheduler timer and scheduling are next.
+**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, and K4.5 general IRQ registration and dispatch are complete and QEMU-verified. A calibrated scheduler timer and scheduling are next.
 
 Dependencies:
 
@@ -335,7 +335,7 @@ Sequence:
 1. ACPI MADT discovery and controller topology. Complete in K4.1.
 2. Local APIC and I/O APIC support where required. Base and window validation is complete in K4.2; uncacheable mapping and register reads are complete in K4.3.
 3. Timer source selection and interrupt delivery. Complete in K4.4.
-4. IRQ registration and acknowledgement. One controlled route is complete in K4.4; general registration is next.
+4. IRQ registration and acknowledgement. Complete in K4.5.
 5. Single-core scheduler and kernel threads.
 6. Context switching and syscall entry.
 7. SMP only after per-CPU state and synchronization are designed.
@@ -499,7 +499,47 @@ Exit criteria (all met):
 Limits: no general IRQ registration, no calibrated timer, no scheduler tick,
 no SMP and no physical-hardware test.
 
-Milestone complete. Next: general IRQ registration and a scheduler tick.
+Milestone complete. K4.5 general IRQ registration followed.
+
+### K4.5 general IRQ registration and dispatch (complete)
+
+K4.5 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- `nova-irq` is a `no_std` registry with one atomic handler slot per IDT
+  vector and 13 host tests. It rejects exception vectors `0x00` to `0x1f`, the
+  spurious vector `0xff` and duplicate registrations.
+- The kernel registers the local APIC timer handler at `0x50` and the PIT
+  handler at `0x51`. Dispatch goes through the registry instead of a hard-coded
+  match.
+- The kernel owns local APIC EOI. It acknowledges a handled or unhandled device
+  vector after dispatch. A spurious vector gets no EOI.
+- Boot checks prove the registry rules before interrupts are enabled. After the
+  bounded delivery test, the registry dispatch counters must equal the handler
+  counters.
+- The boot harness requires the registration and dispatch markers.
+
+Validation:
+
+- QEMU: 2 registered vectors, registration checks passed, timer 3 dispatches,
+  I/O APIC 10 dispatches, spurious 0, unhandled 0, dispatch checks passed.
+- `cargo test --workspace`: 430 passed, 0 failed. The IRQ crate has 13 tests.
+- Normal, exception and page-fault builds and boots pass.
+
+Exit criteria (all met):
+
+- A device vector can be registered, removed and reused.
+- Reserved and duplicate registrations are rejected without changing an
+  existing route.
+- Registered handlers run through the shared interrupt frame.
+- The kernel acknowledges the controller in one place.
+- Registry dispatch counters match the handlers in the boot test.
+
+Limits: one handler per vector, no shared lines, no driver users, no calibrated
+scheduler tick, no SMP and no physical-hardware test.
+
+Milestone complete. Next: a calibrated scheduler timer and scheduling.
 
 ## 5. ACPI and PCI device discovery
 

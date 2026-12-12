@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` at the K4.4 close-out milestone.
+**Repository baseline:** `main` at the K4.5 close-out milestone.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -27,7 +27,8 @@ NOVA OS is an independent operating-system research and development project. It 
 | APIC groundwork (K4.2) | Complete and QEMU-verified | `IA32_APIC_BASE` matches the MADT local APIC address. The local and I/O APIC one-page MMIO windows validate. No controller register is touched. |
 | PAT/UC mapping and APIC register access (K4.3) | Complete and QEMU-verified | PAT entry 4 is uncacheable. A 33-page APIC virtual window has unmapped guards. Local APIC ID, version, spurious vector and task priority are read. I/O APIC ID and version are read. |
 | Local APIC timer and controlled IRQ route (K4.4) | Complete and QEMU-verified | Three timer ticks and ten PIT interrupts were delivered through real gates and local APIC EOI. Sources are masked and interrupts are disabled after the test. |
-| IRQ controllers and timer | Partial: one tested timer and one tested route | The local APIC timer and one PIT I/O APIC route work. There is no general IRQ registration, no other device route and no scheduler timer. |
+| General IRQ registration and dispatch (K4.5) | Complete and QEMU-verified | `nova-irq` registers one handler per device vector, rejects reserved and duplicate vectors, and dispatches the K4.4 timer and PIT routes. The boot test matched registry counters to handler counts with 0 unhandled interrupts. |
+| IRQ controllers and timer | Partial: general registration; one tested route | The local APIC timer and one PIT I/O APIC route work through the registry. There is no other device route and no scheduler timer. |
 | PCI/ACPI discovery | Partial: PCI and ACPI MADT implemented; ACPI namespace not implemented | Legacy PCI Configuration Mechanism #1 enumeration reports 5 devices in QEMU. ACPI RSDP, XSDT and MADT discovery pass. No ECAM, BAR management, DSDT, FADT or MCFG parsing. |
 | Driver framework | Scaffold | Workspace crates exist, but this is not a functioning driver model. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
@@ -57,6 +58,63 @@ machine-check stacks.
 - A real NMI, double fault and machine check were not generated; only the
 stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
+
+## K4.5 general IRQ registration and dispatch
+
+K4.5 is complete and QEMU-verified on 2026-12-12. Device vectors now go
+through a registry instead of a hard-coded match.
+
+New code:
+
+- `crates/irq` is a `no_std` registry with one atomic handler slot per vector
+  and 13 host tests. It rejects exception vectors, the spurious vector and
+  duplicate registrations.
+- `kernel/src/arch/x86_64/interrupts.rs` registers the timer and PIT handlers,
+  proves the registry rules at boot, dispatches through the registry and
+  acknowledges the local APIC after a handled or unhandled vector.
+- The boot harness requires the registration and dispatch markers.
+
+QEMU evidence:
+
+- Registered vectors: 2 (`0x50` timer, `0x51` PIT).
+- Registration checks passed.
+- Registry dispatch counts matched the handlers: timer 3, I/O APIC 10.
+- Spurious 0, unhandled 0.
+- The test masked both sources and disabled interrupts before boot continued.
+
+Validation:
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 430 passed, 0 failed |
+| IRQ crate tests | 13 |
+| APIC crate tests | 16 |
+| ACPI crate tests | 20 |
+| Memory crate tests | 238 |
+| CPU crate tests | 32 |
+| Time crate tests | 5 |
+| Host Clippy, all targets, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova verify` | Pass |
+| `nova languages --check` | Pass |
+| Normal, exception and page-fault ISO builds and boots | Pass |
+
+Exit criteria:
+
+- A device vector can be registered, removed and reused.
+- Duplicate and reserved-vector registrations are rejected.
+- Registered handlers run through the shared entry frame.
+- The kernel owns local APIC EOI after dispatch.
+- Dispatch counters match handler counters in the boot test.
+
+Limits:
+
+- One handler per vector; there are no shared interrupt lines.
+- No device driver uses the registry yet.
+- Interrupts are disabled after the test; no scheduler tick exists.
+- The local APIC timer is not calibrated.
+- Only the bootstrap processor is tested. Physical hardware was not tested.
 
 ## K4.4 local APIC timer and controlled I/O APIC routing
 
@@ -109,7 +167,7 @@ Exit criteria:
 
 Limits:
 
-- No general IRQ registration or dispatch table exists.
+- K4.4 had no general IRQ registration; K4.5 adds the registry.
 - Only one PIT route and the local timer are tested. No other device route is
   configured.
 - The local APIC timer is not calibrated to a wall-clock rate.

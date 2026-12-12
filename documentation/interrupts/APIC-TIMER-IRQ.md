@@ -122,8 +122,9 @@ and cleanup marker.
 
 - Interrupts are disabled after the test. There is no running tick source for
   a scheduler.
-- There is no general IRQ registration or dispatch table. One PIT route and the
-  local timer are hard-coded for the controlled test.
+- K4.4 hard-coded one PIT route and the local timer for the controlled test.
+  K4.5 adds general registration and dispatch in
+  [IRQ-FRAMEWORK](IRQ-FRAMEWORK.md).
 - The local APIC timer frequency is not calibrated. The count is a test value,
   not a wall-clock interval.
 - Only the bootstrap processor is tested. No SMP startup exists.

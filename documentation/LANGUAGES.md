@@ -20,10 +20,10 @@ vendored Limine C and Makefile files show zero.
 
 | Language | Files | Bytes |
 | --- | ---: | ---: |
-| Rust | 73 | 699,095 |
+| Rust | 74 | 713,045 |
 | Assembly | 0 | 0 |
-| PowerShell | 11 | 67,860 |
-| Python | 13 | 78,123 |
+| PowerShell | 11 | 68,227 |
+| Python | 13 | 78,394 |
 | Shell | 1 | 1,240 |
 | Makefile | 0 | 0 |
 | Linker Script | 1 | 1,559 |
@@ -34,13 +34,13 @@ vendored Limine C and Makefile files show zero.
 
 | Group | Files | Bytes | Share of tracked bytes | Main types |
 | --- | ---: | ---: | ---: | --- |
-| Kernel code | 73 | 699,095 | 5.7% | `.rs` |
-| Host tooling | 25 | 147,223 | 1.2% | `.py`, `.ps1`, `no extension` |
-| Build and configuration | 34 | 39,028 | 0.3% | `.toml`, `.json`, `no extension` |
-| Third-party payloads | 16 | 10,855,368 | 89.1% | `.efi`, `.bin`, `.fd` |
-| Documentation | 51 | 435,017 | 3.6% | `.md`, `.txt`, `no extension` |
+| Kernel code | 74 | 713,045 | 5.8% | `.rs` |
+| Host tooling | 25 | 147,861 | 1.2% | `.py`, `.ps1`, `no extension` |
+| Build and configuration | 35 | 39,302 | 0.3% | `.toml`, `.json`, `no extension` |
+| Third-party payloads | 16 | 10,855,368 | 89.0% | `.efi`, `.bin`, `.fd` |
+| Documentation | 52 | 445,834 | 3.7% | `.md`, `.txt`, `no extension` |
 | Other | 2 | 832 | 0.0% | `.cff`, `no extension` |
-| **All counted files** | 201 | 12,176,563 | 100.0% | |
+| **All counted files** | 204 | 12,202,242 | 100.0% | |
 
 ## Without binary payloads
 
@@ -50,13 +50,13 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group | Files | Bytes | Share of tracked bytes |
 | --- | ---: | ---: | ---: |
-| Kernel code | 73 | 699,095 | 44.9% |
-| Host tooling | 25 | 147,223 | 9.5% |
-| Build and configuration | 34 | 39,028 | 2.5% |
-| Third-party payloads | 16 | 234,338 | 15.1% |
-| Documentation | 51 | 435,017 | 28.0% |
+| Kernel code | 74 | 713,045 | 45.1% |
+| Host tooling | 25 | 147,861 | 9.4% |
+| Build and configuration | 35 | 39,302 | 2.5% |
+| Third-party payloads | 16 | 234,338 | 14.8% |
+| Documentation | 52 | 445,834 | 28.2% |
 | Other | 2 | 832 | 0.1% |
-| **All text and source** | 201 | 1,555,533 | 100.0% |
+| **All text and source** | 204 | 1,581,212 | 100.0% |
 
 ## What each group holds
 

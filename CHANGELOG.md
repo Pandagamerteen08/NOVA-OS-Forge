@@ -5,6 +5,33 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K4.5 general IRQ registration and dispatch
+
+### Added in K4.5
+
+- `crates/irq`: a `no_std` registry with one atomic handler slot per device
+  vector and 13 host tests. Exception vectors, the spurious vector and
+  duplicate registrations are rejected.
+- The kernel registers the K4.4 timer and PIT handlers in the registry and
+  dispatches through it. The kernel sends local APIC EOI after a handled or
+  unhandled device vector; a spurious vector gets no EOI.
+- Boot checks prove the registration rules and compare registry dispatch
+  counters with handler counters.
+- `documentation/interrupts/IRQ-FRAMEWORK.md` records the design and evidence.
+- The boot harness requires the registration and dispatch markers.
+
+### Validation results
+
+- `cargo test --workspace`: 430 passed, 0 failed; `nova-irq` has 13 tests.
+- QEMU: 2 registered vectors, timer 3 dispatches, I/O APIC 10 dispatches,
+  spurious 0, unhandled 0, dispatch checks passed.
+- Normal, exception and page-fault builds and boots pass.
+
+### Known limitations
+
+- One handler per vector; no shared lines and no driver users yet.
+- Interrupts are disabled after the test, so there is no scheduler tick.
+
 ## Unreleased - linker visibility, host tooling and framebuffer validation
 
 ### Changed

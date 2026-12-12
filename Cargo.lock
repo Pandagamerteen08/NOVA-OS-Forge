@@ -50,6 +50,10 @@ name = "nova-input"
 version = "0.0.1"
 
 [[package]]
+name = "nova-irq"
+version = "0.0.1"
+
+[[package]]
 name = "nova-kernel"
 version = "0.0.1"
 dependencies = [
@@ -58,6 +62,7 @@ dependencies = [
  "nova-boot-protocol",
  "nova-cpu",
  "nova-graphics",
+ "nova-irq",
  "nova-memory",
  "nova-time",
 ]

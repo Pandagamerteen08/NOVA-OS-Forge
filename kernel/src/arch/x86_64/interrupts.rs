@@ -12,6 +12,10 @@
 //! It masks the legacy PIC, every local APIC LVT source and every I/O APIC
 //! redirection entry first. It masks the test sources again and disables
 //! interrupts before it returns.
+//!
+//! Device vectors are dispatched through the general IRQ registry in
+//! `nova-irq`. The kernel registers one handler per vector and owns the local
+//! APIC end-of-interrupt after a handled or unhandled device interrupt.
 
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -21,6 +25,7 @@ use nova_apic::{
     decode_io_version, decode_local_id, encode_redirection, encode_timer_lvt, io, io_window, local,
     local_window,
 };
+use nova_irq::{Dispatch, IrqError, Registry};
 use nova_time::{pit_divisor, pit_rate_generator_command};
 
 use super::idt;
@@ -73,6 +78,22 @@ pub static IOAPIC_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
 /// Spurious local APIC interrupts observed by the handler.
 pub static SPURIOUS_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
 
+/// Device interrupts that reached dispatch without a registered handler.
+pub static UNHANDLED_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
+
+/// General device-vector registry. The kernel owns the gates and the EOI.
+static IRQ_REGISTRY: Registry = Registry::new();
+
+/// Counts one local APIC timer interrupt.
+fn timer_handler() {
+    TIMER_TICKS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Counts one I/O APIC PIT interrupt.
+fn ioapic_handler() {
+    IOAPIC_INTERRUPTS.fetch_add(1, Ordering::SeqCst);
+}
+
 /// Configures the timer and the controlled I/O APIC route.
 ///
 /// Returns an error when the topology has no usable I/O APIC, when a vector
@@ -114,6 +135,25 @@ pub fn initialize(topology: &Madt) -> Result<(), &'static str> {
         if !gate.is_present() || gate.handler() != stub {
             return Err("a controlled interrupt gate did not install");
         }
+    }
+
+    IRQ_REGISTRY
+        .register(TIMER_VECTOR, timer_handler)
+        .map_err(|error| error.description())?;
+    IRQ_REGISTRY
+        .register(IOAPIC_VECTOR, ioapic_handler)
+        .map_err(|error| error.description())?;
+
+    // The registry must reject reserved vectors and duplicates without
+    // changing the two real routes.
+    let rules_hold = IRQ_REGISTRY.register(TIMER_VECTOR, timer_handler)
+        == Err(IrqError::AlreadyRegistered)
+        && IRQ_REGISTRY.register(0, timer_handler) == Err(IrqError::ExceptionVector)
+        && IRQ_REGISTRY.register(SPURIOUS_VECTOR, timer_handler) == Err(IrqError::SpuriousVector)
+        && IRQ_REGISTRY.registered_count() == 2;
+
+    if !rules_hold {
+        return Err("the interrupt registry rules did not hold");
     }
 
     let local_base = local_window();
@@ -197,6 +237,8 @@ pub fn initialize(topology: &Madt) -> Result<(), &'static str> {
         crate::write_number(TIMER_INITIAL_COUNT as u64);
         crate::serial::write_line("");
 
+        crate::serial::write_line("[IRQ] Registered interrupt vectors: 2");
+        crate::serial::write_line("[IRQ] Registration checks passed.");
         crate::serial::write_line("[IRQ] Controller initialization complete.");
         crate::serial::write_line("[IRQ] Interrupts remain disabled until the controlled test.");
     }
@@ -213,6 +255,8 @@ pub fn run_controlled_test() -> bool {
     TIMER_TICKS.store(0, Ordering::SeqCst);
     IOAPIC_INTERRUPTS.store(0, Ordering::SeqCst);
     SPURIOUS_INTERRUPTS.store(0, Ordering::SeqCst);
+    UNHANDLED_INTERRUPTS.store(0, Ordering::SeqCst);
+    IRQ_REGISTRY.clear_counts();
 
     unsafe {
         crate::serial::write_line("[IRQ] Controlled interrupt test started.");
@@ -245,6 +289,10 @@ pub fn run_controlled_test() -> bool {
     let timer_ticks = TIMER_TICKS.load(Ordering::SeqCst);
     let io_interrupts = IOAPIC_INTERRUPTS.load(Ordering::SeqCst);
     let spurious = SPURIOUS_INTERRUPTS.load(Ordering::SeqCst);
+    let unhandled = UNHANDLED_INTERRUPTS.load(Ordering::SeqCst);
+    let timer_dispatches = IRQ_REGISTRY.dispatch_count(TIMER_VECTOR);
+    let io_dispatches = IRQ_REGISTRY.dispatch_count(IOAPIC_VECTOR);
+    let registry_ok = timer_dispatches == timer_ticks && io_dispatches == io_interrupts;
 
     stop_sources();
 
@@ -260,6 +308,28 @@ pub fn run_controlled_test() -> bool {
         crate::serial::write_string("[IRQ] Spurious interrupts: ");
         crate::write_number(spurious);
         crate::serial::write_line("");
+
+        crate::serial::write_string("[IRQ] Unhandled interrupts: ");
+        crate::write_number(unhandled);
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[IRQ] Registry dispatch counts: timer ");
+        crate::write_number(timer_dispatches);
+        crate::serial::write_string(", I/O APIC ");
+        crate::write_number(io_dispatches);
+        crate::serial::write_line("");
+    }
+
+    if !registry_ok {
+        unsafe {
+            crate::serial::write_line("[IRQ] Dispatch checks FAILED.");
+        }
+
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_line("[IRQ] Dispatch checks passed.");
     }
 
     if timed_out || timer_ticks < REQUIRED_TIMER_TICKS || io_interrupts < REQUIRED_IOAPIC_INTERRUPTS
@@ -281,30 +351,28 @@ pub fn run_controlled_test() -> bool {
 
 /// Dispatches one interrupt from the assembly entry.
 ///
-/// The gate clears `IF` before this call. The timer and I/O APIC paths send an
-/// end-of-interrupt to the local APIC. A spurious vector does not use EOI.
+/// The gate clears `IF` before this call. The registry runs the handler for a
+/// device vector. The kernel then sends a local APIC end-of-interrupt for a
+/// handled or unhandled device vector. A spurious vector does not use EOI.
 pub fn dispatch(vector: u64) {
-    match vector as u8 {
-        TIMER_VECTOR => {
-            TIMER_TICKS.fetch_add(1, Ordering::SeqCst);
-            end_of_interrupt();
-        }
-        IOAPIC_VECTOR => {
-            IOAPIC_INTERRUPTS.fetch_add(1, Ordering::SeqCst);
-            end_of_interrupt();
-        }
-        SPURIOUS_VECTOR => {
+    match IRQ_REGISTRY.dispatch(vector as u8) {
+        Dispatch::Handled => end_of_interrupt(),
+        Dispatch::Spurious => {
             SPURIOUS_INTERRUPTS.fetch_add(1, Ordering::SeqCst);
         }
-        _ => {
-            unsafe {
-                crate::serial::write_string("[IRQ] Unexpected interrupt vector: ");
-                crate::write_hex_u64(vector);
-                crate::serial::write_line("");
-                crate::serial::write_line("[IRQ] System halted.");
+        Dispatch::Unregistered => {
+            let count = UNHANDLED_INTERRUPTS.fetch_add(1, Ordering::SeqCst) + 1;
+
+            // Report the first unhandled vector once, then keep dispatching.
+            if count == 1 {
+                unsafe {
+                    crate::serial::write_string("[IRQ] Unhandled interrupt vector: ");
+                    crate::write_hex_u64(vector);
+                    crate::serial::write_line("");
+                }
             }
 
-            crate::halt();
+            end_of_interrupt();
         }
     }
 }

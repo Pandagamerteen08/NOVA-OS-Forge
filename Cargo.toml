@@ -6,6 +6,7 @@ members = [
     "crates/boot-protocol",
     "crates/acpi",
     "crates/apic",
+    "crates/irq",
     "crates/cpu",
     "crates/hal",
     "crates/memory",
