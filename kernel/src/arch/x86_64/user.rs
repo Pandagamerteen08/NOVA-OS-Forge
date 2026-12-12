@@ -56,8 +56,8 @@ unsafe extern "C" {
     static nova_user_program_end: u8;
 }
 
-/// Copies the user program into the mapped code page.
-pub fn copy_program() -> Result<(), &'static str> {
+/// Returns the user program address and length.
+pub fn program_range() -> Result<(*const u8, usize), &'static str> {
     let start = ptr::addr_of!(nova_user_program_start) as usize;
     let end = ptr::addr_of!(nova_user_program_end) as usize;
     let length = end
@@ -65,13 +65,25 @@ pub fn copy_program() -> Result<(), &'static str> {
         .filter(|length| *length > 0 && *length <= USER_PAGE_BYTES)
         .ok_or("the user program size is invalid")?;
 
-    // Safety: the destination page is mapped writable and user accessible,
-    // and the source is the linker-placed program inside the kernel image.
+    Ok((start as *const u8, length))
+}
+
+/// Copies the user program into one writable page.
+pub fn copy_program_to(destination: u64) -> Result<(), &'static str> {
+    let (start, length) = program_range()?;
+
+    // Safety: the destination page is mapped writable and the source is the
+    // linker-placed program inside the kernel image.
     unsafe {
-        ptr::copy_nonoverlapping(start as *const u8, USER_CODE_BASE as *mut u8, length);
+        ptr::copy_nonoverlapping(start, destination as *mut u8, length);
     }
 
     Ok(())
+}
+
+/// Copies the user program into the mapped code page.
+pub fn copy_program() -> Result<(), &'static str> {
+    copy_program_to(USER_CODE_BASE)
 }
 
 /// Enters ring 3 at the copied program with a fresh user stack.

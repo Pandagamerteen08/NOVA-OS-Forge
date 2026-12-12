@@ -5,6 +5,41 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K4.11 user process model
+
+### Added in K4.11
+
+- `kernel/src/arch/x86_64/process.rs`: a private page-table root with shared
+  kernel and HHDM entries and a private low-half chain for the user code and
+  stack pages.
+- A CR3 switch that keeps the PCID bits and restores the kernel root on exit.
+- `nova-sched`: `TaskKind` (`Kernel` or `User`), `add_user` and 3 new tests.
+  The crate now has 22 tests.
+- The process test adds task D as a user task, loads the process root, runs the
+  ring-3 program and marks D finished on exit.
+- Checks for the shared root entries, the user leaves, the stack NX bit, the
+  exit code and the restored kernel root.
+- `documentation/processes/PROCESS-MODEL.md` records the design and evidence.
+- The boot harness requires the process markers.
+- POSIX check scripts: `scripts/check-all.sh` and `scripts/run-host-checks.sh`.
+- The linker script now documents its sections and exports the section end
+  symbols. The language page and attributes make Shell, Linker Script and
+  Makefile rows explicit; the Makefile row stays at zero until a file exists.
+
+### Validation results
+
+- QEMU: process root `0x178000`, exit code 7, user task D finished, kernel root
+  active again, process test passed, then the switch, preemption and tick tests
+  pass at 97 Hz.
+- `cargo test --workspace`: 469 passed, 0 failed.
+- Normal, exception and page-fault builds and boots pass.
+
+### Known limitations
+
+- One hand-built process. No loader, teardown or frame release.
+- The kernel is shared with the process and the code page is writable.
+- No process list, signals or floating-point state.
+
 ## Unreleased - K4.10 user mode
 
 ### Added in K4.10

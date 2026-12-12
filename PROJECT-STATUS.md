@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` at the K4.10 close-out milestone.
+**Repository baseline:** `main` at the K4.11 close-out milestone.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -35,6 +35,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
 | Storage/filesystems | Scaffold / planned | No working native storage stack or filesystem. |
 | Context switching (K4.7) | Complete and QEMU-verified | A cooperative switch saves the callee-saved registers and changes the stack. Two tasks entered in the order `A B A B` with four switches and returned to boot. Preemption is not included. |
+| User process model (K4.11) | Complete and QEMU-verified | Private page-table root with shared kernel mappings; user code and stack frames; scheduler task D of kind User; exit code 7; kernel root restored. No loader or teardown. |
 | User mode (K4.10) | Complete and QEMU-verified | One ring-3 program on two user pages. It checked two syscall results and exited with code 7. No per-process address space or loader. |
 | Syscall entry (K4.9) | Complete and QEMU-verified | `int 0x80` gate with 3 calls. Ping, add and version returned the expected values; an unknown number was rejected; 1952 calls ran under preemption. Ring 0 only. |
 | Preemptive scheduling (K4.8) | Complete and QEMU-verified | Timer interrupts switch two tasks. Eight switches in the order B A B A B A B A; both loops advanced; preemption is disabled after the test. |
@@ -63,6 +64,55 @@ machine-check stacks.
 - A real NMI, double fault and machine check were not generated; only the
 stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
+
+## K4.11 user process model
+
+K4.11 is complete and QEMU-verified on 2026-12-12. The ring-3 test runs in its
+own address space and as a scheduler user task.
+
+New code:
+
+- `kernel/src/arch/x86_64/process.rs`: private root, shared kernel and HHDM
+  entries, user leaves, CR3 switch and verification.
+- `paging::switch` accessors for the active root and HHDM offset.
+- `nova-sched`: `TaskKind`, `add_user` and 3 new tests.
+- `kernel/src/sched.rs`: process task D, process entry context and boot
+  checks.
+- The boot harness requires the process markers.
+
+QEMU evidence:
+
+- Root `0x178000`, code frame `0x17c000`, stack frame `0x17d000`.
+- CR3 switched from `0x164000` to `0x178000` and back.
+- Exit code 7, task D finished as a user task, process test passed.
+- Switch, preemption and tick tests still pass; 5 ticks at 97 Hz.
+
+Validation:
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 469 passed, 0 failed |
+| Scheduler crate tests | 22 |
+| Host Clippy, all targets, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova verify` | Pass |
+| `nova languages --check` | Pass |
+| Normal, exception and page-fault ISO builds and boots | Pass |
+
+Exit criteria:
+
+- The process has its own page-table root.
+- Kernel and HHDM mappings stay reachable after the switch.
+- The user task is a scheduler record with kind `User`.
+- The exit path returns to the kernel root and the boot context.
+
+Limits:
+
+- One hand-built process. No loader, teardown or frame release.
+- The kernel is shared with the process and the code page is writable.
+- No process list, signals or floating-point state.
+- One processor. Physical hardware was not tested.
 
 ## K4.10 user mode
 

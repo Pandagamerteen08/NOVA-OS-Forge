@@ -117,3 +117,5 @@ the kernel, not by the harness.
 - `kernel/src/sched.rs`: ring-3 boot test and saved return context.
 
 K4.9 record: [SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md).
+K4.11 adds the first process address space:
+[PROCESS-MODEL](../processes/PROCESS-MODEL.md).

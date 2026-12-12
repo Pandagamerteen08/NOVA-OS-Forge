@@ -48,6 +48,7 @@ keeps them. A removed document is not current guidance.
 | [scheduling/PREEMPTION](scheduling/PREEMPTION.md) | Timer-driven preemption and the two-task test |
 | [syscalls/SYSCALL-ENTRY](syscalls/SYSCALL-ENTRY.md) | `int 0x80` gate, call table and boot checks |
 | [usermode/USER-MODE](usermode/USER-MODE.md) | Ring-3 segments, user pages, entry and exit |
+| [processes/PROCESS-MODEL](processes/PROCESS-MODEL.md) | Private address space and scheduler user task |
 | [interrupts/PAT-APIC-MMIO](interrupts/PAT-APIC-MMIO.md) | PAT/UC mapping, APIC virtual windows and controller register reads |
 | [interrupts/APIC-GROUNDWORK](interrupts/APIC-GROUNDWORK.md) | K4.2 APIC base validation record |
 | [graphics/GRAPHICS-ARCHITECTURE](graphics/GRAPHICS-ARCHITECTURE.md) | Framebuffer stack and the vendor-neutral GPU direction |

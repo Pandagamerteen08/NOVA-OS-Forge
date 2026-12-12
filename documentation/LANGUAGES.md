@@ -9,7 +9,8 @@ python scripts/core/cli.py languages
 GitHub's language bar takes names from a fixed list, so a repository
 cannot add a group such as "Configuration files". This page uses the
 project's own groups and names instead. It counts every tracked file,
-whatever GitHub decides to count.
+whatever GitHub decides to count. GitHub hides a language below 1% of
+counted bytes; the fixed rows below keep small languages visible.
 
 ## Languages
 
@@ -20,13 +21,13 @@ vendored Limine C and Makefile files show zero.
 
 | Language | Files | Bytes |
 | --- | ---: | ---: |
-| Rust | 80 | 793,272 |
+| Rust | 81 | 813,064 |
 | Assembly | 0 | 0 |
-| PowerShell | 11 | 69,499 |
-| Python | 13 | 79,330 |
-| Shell | 1 | 1,240 |
+| PowerShell | 11 | 69,753 |
+| Python | 13 | 79,625 |
+| Shell | 3 | 1,805 |
 | Makefile | 0 | 0 |
-| Linker Script | 1 | 1,559 |
+| Linker Script | 1 | 2,735 |
 | C | 0 | 0 |
 | C++ | 0 | 0 |
 
@@ -34,13 +35,13 @@ vendored Limine C and Makefile files show zero.
 
 | Group | Files | Bytes | Share of tracked bytes | Main types |
 | --- | ---: | ---: | ---: | --- |
-| Kernel code | 80 | 793,272 | 6.4% | `.rs` |
-| Host tooling | 25 | 150,069 | 1.2% | `.py`, `.ps1`, `no extension` |
-| Build and configuration | 37 | 39,886 | 0.3% | `.toml`, `.json`, `no extension` |
-| Third-party payloads | 16 | 10,855,368 | 88.0% | `.efi`, `.bin`, `.fd` |
-| Documentation | 57 | 494,975 | 4.0% | `.md`, `.txt`, `no extension` |
+| Kernel code | 81 | 813,064 | 6.6% | `.rs` |
+| Host tooling | 27 | 151,183 | 1.2% | `.py`, `.ps1`, `.sh` |
+| Build and configuration | 37 | 41,438 | 0.3% | `.toml`, `.json`, `no extension` |
+| Third-party payloads | 16 | 10,855,368 | 87.8% | `.efi`, `.bin`, `.fd` |
+| Documentation | 58 | 506,465 | 4.1% | `.md`, `.txt`, `no extension` |
 | Other | 2 | 832 | 0.0% | `.cff`, `no extension` |
-| **All counted files** | 217 | 12,334,402 | 100.0% | |
+| **All counted files** | 221 | 12,368,350 | 100.0% | |
 
 ## Without binary payloads
 
@@ -50,13 +51,13 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group | Files | Bytes | Share of tracked bytes |
 | --- | ---: | ---: | ---: |
-| Kernel code | 80 | 793,272 | 46.3% |
-| Host tooling | 25 | 150,069 | 8.8% |
-| Build and configuration | 37 | 39,886 | 2.3% |
-| Third-party payloads | 16 | 234,338 | 13.7% |
-| Documentation | 57 | 494,975 | 28.9% |
+| Kernel code | 81 | 813,064 | 46.5% |
+| Host tooling | 27 | 151,183 | 8.7% |
+| Build and configuration | 37 | 41,438 | 2.4% |
+| Third-party payloads | 16 | 234,338 | 13.4% |
+| Documentation | 58 | 506,465 | 29.0% |
 | Other | 2 | 832 | 0.0% |
-| **All text and source** | 217 | 1,713,372 | 100.0% |
+| **All text and source** | 221 | 1,747,320 | 100.0% |
 
 ## What each group holds
 

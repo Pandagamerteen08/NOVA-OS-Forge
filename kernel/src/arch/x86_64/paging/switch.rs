@@ -42,6 +42,19 @@ static mut ACTIVE_OWNERSHIP: PageTableOwnership<MAX_OWNED_TABLES> = PageTableOwn
 /// Physical address of the active NOVA-owned root, or zero before the switch.
 static mut ACTIVE_ROOT: u64 = 0;
 
+/// HHDM offset of the active tree. Zero before the switch.
+static mut ACTIVE_HHDM: u64 = 0;
+
+/// Returns the active NOVA-owned root physical address.
+pub fn active_root_physical() -> u64 {
+    unsafe { ACTIVE_ROOT }
+}
+
+/// Returns the HHDM offset of the active tree.
+pub fn hhdm_offset() -> u64 {
+    unsafe { ACTIVE_HHDM }
+}
+
 /// CR3 value that Limine installed, kept for diagnostics and for recovery.
 static mut LIMINE_CR3: u64 = 0;
 
@@ -721,6 +734,7 @@ pub fn activate(
 
     unsafe {
         ACTIVE_ROOT = destination_root.get();
+        ACTIVE_HHDM = hhdm.offset;
     }
 
     // The tree is the active address space, so it must not be destroyed and

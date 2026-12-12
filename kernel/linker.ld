@@ -1,3 +1,16 @@
+/* NOVA kernel linker script.
+ *
+ * The kernel is linked for the higher half at 0xffffffff80000000. Every
+ * section starts on a 4 KiB boundary, because the paging code protects each
+ * section with its own permissions and requires 4 KiB leaves.
+ *
+ * PHDR flags:
+ *   requests  6 = read + write, the bootloader fills this region
+ *   text      5 = read + execute
+ *   rodata    4 = read only
+ *   data      6 = read + write
+ *   stack     6 = non-executable stack marker for linkers that read it
+ */
 
 OUTPUT_FORMAT(elf64-x86-64)
 OUTPUT_ARCH(i386:x86-64)
@@ -34,16 +47,19 @@ SECTIONS
         KEEP(*(.limine_requests_end))
     } :requests
 
-    /* Executable code begins on a separate page. */
+    /* Executable code begins on a separate page. The end symbol lets later
+     * code measure the text region for audit and permission checks. */
     . = ALIGN(0x1000);
 
     .text :
     {
         __text_start = .;
         *(.text .text.*)
+        __text_end = .;
     } :text
 
-    /* Read-only data. */
+    /* Read-only data. It must not share a page with writable data, because
+     * the page protection applies to the whole page. */
     . = ALIGN(0x1000);
 
     .rodata :
@@ -51,9 +67,11 @@ SECTIONS
         __rodata_start = .;
         *(.rodata .rodata.*)
         *(.srodata .srodata.*)
+        __rodata_end = .;
     } :rodata
 
-    /* Writable initialized data. */
+    /* Writable initialized data. The GOT lives here because the kernel uses
+     * position-independent references where the compiler requires them. */
     . = ALIGN(0x1000);
 
     .data :
@@ -62,9 +80,11 @@ SECTIONS
         *(.data .data.*)
         *(.sdata .sdata.*)
         *(.got .got.*)
+        __data_end = .;
     } :data
 
-    /* Writable uninitialized data. */
+    /* Writable uninitialized data. NOLOAD keeps it out of the image; the
+     * boot code relies on the zero fill that the loader provides. */
     . = ALIGN(0x1000);
 
     .bss (NOLOAD) :
@@ -79,9 +99,12 @@ SECTIONS
 
     __kernel_end = .;
 
+    /* Unwind tables, comments and notes are not part of the kernel image.
+     * The kernel does not unwind, and the section metadata is not mapped. */
     /DISCARD/ :
     {
         *(.eh_frame*)
         *(.comment)
+        *(.note .note.*)
     }
 }

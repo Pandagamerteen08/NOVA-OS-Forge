@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-12
-**Repository baseline:** `main` at the K4.10 close-out milestone.
+**Repository baseline:** `main` at the K4.11 close-out milestone.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, and K4.10 user mode are complete and QEMU-verified. A user process model is next.
+**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, and K4.11 user process model are complete and QEMU-verified. A user program loader and more syscalls are next.
 
 Dependencies:
 
@@ -337,8 +337,8 @@ Sequence:
 3. Timer source selection and interrupt delivery. Complete in K4.4.
 4. IRQ registration and acknowledgement. Complete in K4.5.
 5. Single-core scheduler and kernel threads. Complete in K4.6.
-6. Context switching, preemption, syscall entry and user mode. Complete in
-   K4.7 through K4.10. A user process model is next.
+6. Context switching, preemption, syscall entry, user mode and a process
+   model. Complete in K4.7 through K4.11. A loader and more syscalls are next.
 7. SMP only after per-CPU state and synchronization are designed.
 
 Keep IF disabled until all required interrupt gates and controller paths are installed and tested.
@@ -728,6 +728,46 @@ Limits: one fixed program, no loader, no per-process page table, code page is
 writable, no pointer validation, one processor, no physical-hardware test.
 
 Milestone complete. Next: a user process model.
+
+### K4.11 user process model (complete)
+
+K4.11 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- `kernel/src/arch/x86_64/process.rs` builds a private page-table root. It
+  copies the kernel and HHDM root entries from the active tree and builds one
+  low-half chain for the user code and stack pages.
+- The user pages use the same virtual addresses as K4.10 but their own frames:
+  code at `0x6000000000`, stack at `0x6000001000`.
+- `process::enter` saves the kernel CR3, keeps the PCID bits and loads the
+  process root. The syscall exit path restores the kernel root.
+- `nova-sched` records a task kind. The process test adds task D with
+  `add_user`, starts it, runs ring-3 code and marks it finished on exit.
+- The process checks the shared root entries, both user leaves and the stack
+  NX bit before it runs.
+
+Validation:
+
+- QEMU: address space root `0x178000`, private code frame `0x17c000` and stack
+  frame `0x17d000`; CR3 `0x164000` to `0x178000`; exit code 7; task D finished;
+  kernel root active again; process test passed.
+- `cargo test --workspace`: 469 passed, 0 failed. `nova-sched` has 22 tests.
+- Normal, exception and page-fault builds and boots pass.
+
+Exit criteria (all met):
+
+- The process has its own page-table root.
+- Kernel and HHDM mappings stay reachable after the switch.
+- The user task is a scheduler record with kind `User`.
+- The exit path returns to the kernel root and the boot context.
+- The mapping, exit code and task state all pass their checks.
+
+Limits: one hand-built process, no loader, no teardown or frame release, code
+page writable, kernel shared with the process, one processor, no
+physical-hardware test.
+
+Milestone complete. Next: a user program loader and more syscalls.
 
 ## 5. ACPI and PCI device discovery
 

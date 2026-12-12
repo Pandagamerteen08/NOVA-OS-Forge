@@ -39,7 +39,9 @@
 #   linguist-generated          mark generated content
 #
 # GitHub shows a language by name only when it reaches 1% of counted bytes.
-# Smaller languages are grouped as "Other".
+# Smaller languages are grouped as "Other". The generated language page keeps
+# fixed rows for Shell, Linker Script and Makefile, so those names stay
+# visible even when GitHub's bar hides them.
 
 # ------------------------------------------- 3. Kernel code: Rust and assembly
 # Rust: kernel, memory, drivers, system services, tests and macros.
@@ -76,18 +78,18 @@
 *.psd1 text eol=crlf linguist-language=PowerShell
 *.bat text eol=crlf linguist-language=Batchfile
 *.cmd text eol=crlf linguist-language=Batchfile
-*.sh text eol=lf linguist-language=Shell
-*.bash text eol=lf linguist-language=Shell
-*.zsh text eol=lf linguist-language=Shell
+*.sh text eol=lf linguist-language=Shell linguist-detectable=true
+*.bash text eol=lf linguist-language=Shell linguist-detectable=true
+*.zsh text eol=lf linguist-language=Shell linguist-detectable=true
 # The POSIX entry point has no extension, so no pattern above matches it.
-scripts/nova text eol=lf linguist-language=Shell
+scripts/nova text eol=lf linguist-language=Shell linguist-detectable=true
 
 # ---------------------------------------------------------- 6. Build inputs
-Makefile text eol=lf linguist-language=Makefile
-makefile text eol=lf linguist-language=Makefile
-GNUmakefile text eol=lf linguist-language=Makefile
-*.mk text eol=lf linguist-language=Makefile
-*.mak text eol=lf linguist-language=Makefile
+Makefile text eol=lf linguist-language=Makefile linguist-detectable=true
+makefile text eol=lf linguist-language=Makefile linguist-detectable=true
+GNUmakefile text eol=lf linguist-language=Makefile linguist-detectable=true
+*.mk text eol=lf linguist-language=Makefile linguist-detectable=true
+*.mak text eol=lf linguist-language=Makefile linguist-detectable=true
 *.ld text eol=lf linguist-language=Linker-Script linguist-detectable=true
 *.lds text eol=lf linguist-language=Linker-Script linguist-detectable=true
 

@@ -25,6 +25,15 @@ pub const STACK_ALIGNMENT: u64 = 16;
 /// bytes of padding that keep the entry stack aligned.
 pub const CONTEXT_FRAME_BYTES: u64 = 64;
 
+/// Privilege domain of one task.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TaskKind {
+    /// Kernel task that runs at ring 0.
+    Kernel,
+    /// User task that runs at ring 3 in its own address space.
+    User,
+}
+
 /// State of one kernel task.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TaskState {
@@ -43,6 +52,7 @@ pub enum TaskState {
 pub struct Task {
     id: TaskId,
     stack_top: u64,
+    kind: TaskKind,
     state: TaskState,
     slices: u64,
 }
@@ -84,6 +94,7 @@ impl SchedError {
 const EMPTY_TASK: Task = Task {
     id: IDLE_TASK,
     stack_top: 0,
+    kind: TaskKind::Kernel,
     state: TaskState::Empty,
     slices: 0,
 };
@@ -110,6 +121,23 @@ impl Scheduler {
     /// The stack top must be non-zero and 16-byte aligned. The slot is indexed
     /// by the identifier, so the identifier must be in `1..MAX_TASKS`.
     pub fn add(&mut self, id: TaskId, stack_top: u64) -> Result<(), SchedError> {
+        self.add_with_kind(id, stack_top, TaskKind::Kernel)
+    }
+
+    /// Adds one ready user task with a reserved user stack.
+    ///
+    /// User tasks follow the same identifier and stack rules as kernel tasks.
+    /// The kernel decides when the task needs its own address space.
+    pub fn add_user(&mut self, id: TaskId, stack_top: u64) -> Result<(), SchedError> {
+        self.add_with_kind(id, stack_top, TaskKind::User)
+    }
+
+    fn add_with_kind(
+        &mut self,
+        id: TaskId,
+        stack_top: u64,
+        kind: TaskKind,
+    ) -> Result<(), SchedError> {
         if id == IDLE_TASK {
             return Err(SchedError::ReservedId);
         }
@@ -131,6 +159,7 @@ impl Scheduler {
         *slot = Task {
             id,
             stack_top,
+            kind,
             state: TaskState::Ready,
             slices: 0,
         };
@@ -226,6 +255,11 @@ impl Scheduler {
         self.current
     }
 
+    /// Returns the privilege domain of one task.
+    pub fn kind(&self, id: TaskId) -> Option<TaskKind> {
+        self.task(id).map(|task| task.kind)
+    }
+
     /// Returns one task record.
     pub fn task(&self, id: TaskId) -> Option<&Task> {
         self.tasks
@@ -295,6 +329,11 @@ pub fn initial_stack_pointer(stack_top: u64) -> Result<u64, SchedError> {
     }
 
     Ok(stack_top - CONTEXT_FRAME_BYTES)
+}
+
+/// Returns the kind of one task, or `None` when the slot is unused.
+pub fn task_kind(scheduler: &Scheduler, id: TaskId) -> Option<TaskKind> {
+    scheduler.kind(id)
 }
 
 /// Returns the state of one task, or `Empty` when the slot is unused.
@@ -468,6 +507,36 @@ mod tests {
         let mut scheduler = Scheduler::new();
 
         assert_eq!(scheduler.finish(1), Err(SchedError::MissingTask));
+    }
+
+    #[test]
+    fn adds_a_user_task() {
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(scheduler.add_user(3, STACK_C), Ok(()));
+        assert_eq!(scheduler.kind(3), Some(TaskKind::User));
+        assert_eq!(scheduler.kind(1), None);
+        assert_eq!(task_kind(&scheduler, 3), Some(TaskKind::User));
+    }
+
+    #[test]
+    fn a_kernel_task_has_the_kernel_kind() {
+        let scheduler = three_tasks();
+
+        assert_eq!(scheduler.kind(1), Some(TaskKind::Kernel));
+    }
+
+    #[test]
+    fn user_tasks_follow_the_same_add_rules() {
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(scheduler.add_user(0, STACK_A), Err(SchedError::ReservedId));
+        assert_eq!(
+            scheduler.add_user(1, STACK_A + 8),
+            Err(SchedError::InvalidStack)
+        );
+        assert_eq!(scheduler.add(1, STACK_A), Ok(()));
+        assert_eq!(scheduler.add_user(1, STACK_B), Err(SchedError::DuplicateId));
     }
 
     #[test]

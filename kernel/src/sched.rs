@@ -12,7 +12,7 @@
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use nova_sched::{Scheduler, TaskId, TaskState, task_state};
+use nova_sched::{Scheduler, TaskId, TaskKind, TaskState, task_kind, task_state};
 use nova_syscall::{ERROR_INVALID, PING_VALUE, SYS_ADD, SYS_PING, SYS_VERSION, VERSION_VALUE};
 
 use super::arch::x86_64::context::{self, Context};
@@ -41,6 +41,9 @@ const TASK_B: TaskId = 2;
 
 /// Task identifier for the third test task.
 const TASK_C: TaskId = 3;
+
+/// Task identifier for the user process.
+const PROCESS_TASK: TaskId = 4;
 
 /// A 16-byte-aligned task stack.
 #[repr(align(16))]
@@ -908,6 +911,22 @@ static mut USER_SYSCALL_CONTEXT: Context = Context::new();
 /// Exit code from the ring-3 program, or `u64::MAX` before the exit call.
 static USER_EXIT_CODE: AtomicU64 = AtomicU64::new(u64::MAX);
 
+/// Context that `SYS_EXIT` resumes.
+static USER_RETURN_TARGET: AtomicU64 = AtomicU64::new(0);
+
+/// Kernel CR3 saved when the process address space is entered.
+static PROCESS_KERNEL_CR3: AtomicU64 = AtomicU64::new(0);
+
+/// Saved boot context for the process test.
+static mut PROCESS_RETURN_CONTEXT: Context = Context::new();
+
+/// Kernel context that enters the process address space.
+static mut PROCESS_ENTRY_CONTEXT: Context = Context::new();
+
+/// The process address space.
+static mut PROCESS_SPACE: crate::arch::x86_64::process::AddressSpace =
+    crate::arch::x86_64::process::AddressSpace::EMPTY;
+
 /// Resumes the saved boot context after a ring-3 exit.
 ///
 /// Called from the syscall handler. The handler runs on the TSS ring-0 stack;
@@ -916,12 +935,30 @@ static USER_EXIT_CODE: AtomicU64 = AtomicU64::new(u64::MAX);
 pub fn user_exit(code: u64) -> ! {
     USER_EXIT_CODE.store(code, Ordering::SeqCst);
 
+    let target = USER_RETURN_TARGET.load(Ordering::SeqCst) as usize as *const Context;
+
+    if target.is_null() {
+        unsafe {
+            crate::serial::write_line("[USER] No kernel return target.");
+        }
+
+        crate::halt();
+    }
+
+    // The process root shares the kernel mappings, but the boot stack belongs
+    // to the kernel root. Restore it before the switch.
+    let kernel_cr3 = PROCESS_KERNEL_CR3.load(Ordering::SeqCst);
+
+    if kernel_cr3 != 0 {
+        // Safety: the saved value was the active kernel root before entry.
+        unsafe {
+            crate::arch::x86_64::process::restore(kernel_cr3);
+        }
+    }
+
     // Safety: the boot context is live and the syscall stack is abandoned.
     unsafe {
-        context::switch(
-            core::ptr::addr_of_mut!(USER_SYSCALL_CONTEXT),
-            core::ptr::addr_of!(USER_RETURN_CONTEXT),
-        );
+        context::switch(core::ptr::addr_of_mut!(USER_SYSCALL_CONTEXT), target);
     }
 
     loop {
@@ -935,6 +972,180 @@ extern "C" fn user_entry() -> ! {
     unsafe { crate::arch::x86_64::user::enter_user() }
 }
 
+/// Kernel entry that loads the process address space and drops to ring 3.
+extern "C" fn process_entry() -> ! {
+    let space = unsafe { *core::ptr::addr_of!(PROCESS_SPACE) };
+
+    // Safety: the process root shares the kernel mappings and owns the user
+    // pages. Interrupts are disabled in the test.
+    let old = unsafe { crate::arch::x86_64::process::enter(space.root) };
+
+    PROCESS_KERNEL_CR3.store(old, Ordering::SeqCst);
+
+    // Safety: the process root maps the same user virtual addresses.
+    unsafe { crate::arch::x86_64::user::enter_user() }
+}
+
+/// Creates the user task and starts it in a fresh scheduler.
+fn setup_process_tasks() -> Result<(), &'static str> {
+    // Safety: the boot path has exclusive access while interrupts are off.
+    unsafe {
+        scheduler().write(Scheduler::new());
+    }
+
+    let a = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_A.0).cast::<u8>()) };
+    let b = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_B.0).cast::<u8>()) };
+    let c = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_C.0).cast::<u8>()) };
+
+    // Safety: the pointer is valid and the boot path has exclusive access.
+    let sched = unsafe { &mut *scheduler() };
+
+    sched.add(TASK_A, a).map_err(|error| error.description())?;
+    sched.add(TASK_B, b).map_err(|error| error.description())?;
+    sched.add(TASK_C, c).map_err(|error| error.description())?;
+    sched
+        .add_user(
+            PROCESS_TASK,
+            crate::arch::x86_64::paging::layout::USER_STACK_TOP,
+        )
+        .map_err(|error| error.description())?;
+    sched
+        .start(PROCESS_TASK)
+        .map_err(|error| error.description())?;
+
+    if task_kind(sched, PROCESS_TASK) != Some(TaskKind::User) {
+        return Err("the process task is not a user task");
+    }
+
+    if task_state(sched, PROCESS_TASK) != TaskState::Running {
+        return Err("the process task did not start");
+    }
+
+    Ok(())
+}
+
+/// Runs the user task in its own address space.
+///
+/// The scheduler holds task D as a user task. The kernel switches to D, the
+/// entry code loads the process root, and ring-3 code runs on the private
+/// pages. `SYS_EXIT` restores the kernel root and returns to boot.
+fn run_process_test() -> bool {
+    let space = match crate::arch::x86_64::process::create() {
+        Ok(space) => space,
+        Err(reason) => {
+            unsafe {
+                crate::serial::write_string("[PROCESS] Address space creation failed: ");
+                crate::serial::write_line(reason);
+            }
+
+            return false;
+        }
+    };
+
+    // Safety: this early boot path owns the static slot.
+    unsafe {
+        core::ptr::addr_of_mut!(PROCESS_SPACE).write(space);
+    }
+
+    let hhdm = crate::arch::x86_64::paging::switch::hhdm_offset();
+
+    if let Err(reason) = crate::arch::x86_64::user::copy_program_to(hhdm + space.code_frame) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] User program copy failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    if let Err(reason) = setup_process_tasks() {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Task setup failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    USER_EXIT_CODE.store(u64::MAX, Ordering::SeqCst);
+    USER_RETURN_TARGET.store(
+        core::ptr::addr_of!(PROCESS_RETURN_CONTEXT) as usize as u64,
+        Ordering::SeqCst,
+    );
+    PROCESS_KERNEL_CR3.store(0, Ordering::SeqCst);
+
+    let stack_top = unsafe { stack_top(core::ptr::addr_of_mut!(STACK_C.0).cast::<u8>()) };
+
+    if let Err(reason) = context::prepare(
+        core::ptr::addr_of_mut!(PROCESS_ENTRY_CONTEXT),
+        stack_top,
+        process_entry,
+    ) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Entry context failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_line("[PROCESS] User task D started.");
+
+        // Safety: the process space and entry context are ready.
+        context::switch(
+            core::ptr::addr_of_mut!(PROCESS_RETURN_CONTEXT),
+            core::ptr::addr_of!(PROCESS_ENTRY_CONTEXT),
+        );
+    }
+
+    let code = USER_EXIT_CODE.load(Ordering::SeqCst);
+    let finished = unsafe { (*scheduler()).finish(PROCESS_TASK) };
+    let state = unsafe { task_state(&*scheduler(), PROCESS_TASK) };
+    let kind = unsafe { task_kind(&*scheduler(), PROCESS_TASK) };
+    let kernel_active = crate::arch::x86_64::process::kernel_root_active();
+
+    crate::arch::x86_64::process::report_window();
+
+    unsafe {
+        crate::serial::write_string("[PROCESS] Exit code: ");
+        crate::write_number(code);
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[PROCESS] User task finished: ");
+        crate::serial::write_string(if state == TaskState::Finished {
+            "D"
+        } else {
+            "not finished"
+        });
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[PROCESS] Kernel root active: ");
+        crate::serial::write_line(if kernel_active { "yes" } else { "no" });
+    }
+
+    let ok = code == 7
+        && finished.is_ok()
+        && state == TaskState::Finished
+        && kind == Some(TaskKind::User)
+        && kernel_active
+        && crate::arch::x86_64::process::verify(&space);
+
+    if !ok {
+        unsafe {
+            crate::serial::write_line("[PROCESS] Process test FAILED.");
+        }
+
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_line("[PROCESS] Process test passed.");
+    }
+
+    true
+}
+
 /// Runs the ring-3 test.
 ///
 /// The kernel prepares a context that executes `iretq` into user mode, then
@@ -943,6 +1154,11 @@ extern "C" fn user_entry() -> ! {
 /// code.
 fn run_user_test() -> bool {
     USER_EXIT_CODE.store(u64::MAX, Ordering::SeqCst);
+    USER_RETURN_TARGET.store(
+        core::ptr::addr_of!(USER_RETURN_CONTEXT) as usize as u64,
+        Ordering::SeqCst,
+    );
+    PROCESS_KERNEL_CR3.store(0, Ordering::SeqCst);
 
     if let Err(reason) = crate::arch::x86_64::user::copy_program() {
         unsafe {
@@ -1093,6 +1309,10 @@ pub fn run() -> bool {
     }
 
     if !run_user_test() {
+        return false;
+    }
+
+    if !run_process_test() {
         return false;
     }
 
