@@ -3,8 +3,24 @@
 An experimental, independent x86-64 operating system written in Rust, booting
 through UEFI and Limine. Not usable yet.
 
-NOVA OS is an operating-system research and development project. It is not based
-on Linux, Unix or Windows.
+NOVA OS is an operating-system research and development project. It is not
+based on Linux, Unix or Windows.
+
+## Table of contents
+
+- [Project status](#project-status)
+- [What works today](#what-works-today)
+- [What does not exist](#what-does-not-exist)
+- [Documentation](#documentation)
+- [Languages](#languages)
+- [Build and test](#build-and-test)
+- [Controlled test builds](#controlled-test-builds)
+- [Repository layout](#repository-layout)
+- [Verification and limits](#verification-and-limits)
+- [Target platform](#target-platform)
+- [Contributing](#contributing)
+- [Security](#security)
+- [Licence](#licence)
 
 ## Project status
 
@@ -19,18 +35,15 @@ implemented, unit-tested and QEMU-verified. The allocator manages complete
 4 KiB frames from usable memory regions. It supports up to 64 GiB with a 2 MiB
 static bitmap. If a machine reports more usable memory than the bitmap can
 track, initialization fails with an explicit error and the kernel halts; the
-allocator does not silently ignore memory. This is not a page-table manager,
-virtual memory system or kernel heap.
+allocator does not silently ignore memory.
 
 K2 CPU descriptor work is implemented and QEMU-verified. NOVA identifies the
 processor through CPUID, loads its own GDT, TSS and IDT, reads back the live
 GDTR, IDTR, segment and task registers, validates them, and proves IST stack
 selection with three controlled test gates. A dedicated exception-test build
 executes `UD2` and reports the real invalid-opcode exception: vector 6, error
-code zero, kernel code segment, instruction pointer and processor flags.
-
-Real NMI, double-fault and machine-check delivery is not verified. Interrupt
-controllers, external IRQ routing, timers and scheduling are still missing.
+code zero, kernel code segment, instruction pointer and processor flags. Real
+NMI, double-fault and machine-check delivery is not verified.
 
 K3.1 paging foundations and K3.2 read-only page-table walking are implemented,
 unit-tested and QEMU-verified. NOVA decodes x86-64 paging capabilities,
@@ -38,8 +51,8 @@ validates page-table entries, flags and permissions, and reports the active
 paging state at boot. The live diagnostic reads Limine's page tables through
 the HHDM, derives the root from CR3, translates the kernel entry point, the
 CR3 root address and the framebuffer, and reports the results. Every
-page-table page is checked against the memory map first. That walk is
-read-only and changes no Limine entry.
+page-table page is checked against the memory map first. That walk is read-only
+and changes no Limine entry.
 
 K3.3 paging ownership is implemented and QEMU-verified. NOVA clones the kernel
 image and HHDM root entries into tables that it owns, proves 11 live addresses
@@ -52,14 +65,60 @@ Legacy PCI Configuration Mechanism #1 enumeration is implemented and
 QEMU-verified. ACPI discovery, PCI ECAM, BAR resource management and driver
 binding are not implemented.
 
+## What works today
+
+| Area | Status | Evidence |
+| --- | --- | --- |
+| UEFI boot through Limine | Verified baseline | QEMU and OVMF boot on Windows and Linux CI |
+| Serial diagnostics | Verified baseline | COM1 output checked by the boot harness |
+| Framebuffer display | Verified baseline | The kernel renders through the Limine framebuffer |
+| Memory discovery and HHDM | Verified baseline | Validated memory map and HHDM markers |
+| Physical frame allocator | Implemented, unit-tested, QEMU-verified | Allocation, release and page-zero reservation tests |
+| CPUID, GDT, TSS and IDT | Implemented, unit-tested, QEMU-verified | Live descriptor read-back and three IST gates |
+| Controlled invalid-opcode exception | Implemented, QEMU-verified | `UD2` reports vector 6 and halts safely |
+| Page-table walking and translation | Implemented, QEMU-verified | Kernel entry, HHDM root and framebuffer translated |
+| NOVA-owned page tables and CR3 switch | Implemented, QEMU-verified | 11 addresses checked in both trees before and after |
+| TLB invalidation | Implemented, host-tested, QEMU-verified | `invlpg`, CR3 reload; PCID paths host-tested only |
+| Page-fault reporting | Implemented, host-tested, QEMU-verified | Controlled #PF reports CR2 and decoded bits |
+| PCI enumeration | Implemented, QEMU-verified | Five devices found and stored in QEMU |
+
+## What does not exist
+
 NOVA OS is not yet a usable general-purpose operating system. It has no public
 mapping API, kernel heap, DMA support, operational interrupt/timer subsystem,
 native device-driver framework, storage stack, scheduler, user space or
-desktop environment.
+desktop environment. There is no page-fault recovery, no ACPI discovery and no
+GPU driver. The framebuffer is firmware-provided.
 
-Capability labels used by this project: **implemented**, **unit-tested**,
-**build-verified**, **QEMU-verified**, **tested on physical hardware**, and
-**planned**. A planned feature is not a working feature.
+A directory, a crate or a design document is not evidence that a subsystem
+works. Capability labels used by this project are **implemented**,
+**unit-tested**, **build-verified**, **QEMU-verified**, **tested on physical
+hardware** and **planned**.
+
+## Documentation
+
+Start at the [documentation index](documentation/README.md). These are the
+documents to use now:
+
+| Document | Read it for |
+| --- | --- |
+| [PROJECT-STATUS.md](PROJECT-STATUS.md) | Current evidence, limits and recent milestones |
+| [ROADMAP.md](ROADMAP.md) | Detailed milestones, dependencies and exit criteria |
+| [CHANGELOG.md](CHANGELOG.md) | The latest rolling update |
+| [MASTER-ARCHITECTURE-AND-ROADMAP](documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md) | Operating model, phases, HAL and driver boundaries |
+| [BOOT-PLAN](documentation/boot/BOOT-PLAN.md) | The Limine boot path and boot tests |
+| [TESTING-STRATEGY](documentation/testing/TESTING-STRATEGY.md) | Test levels, evidence and QEMU policy |
+| [DEVELOPMENT-WORKFLOW](documentation/development/DEVELOPMENT-WORKFLOW.md) | Commands, review flow and host support |
+| [PROJECT-DECISIONS](documentation/development/NOVA-OS-PROJECT-DECISIONS.md) | Settled decisions and open questions |
+| [FUTURE-DIRECTIONS](documentation/FUTURE-DIRECTIONS.md) | Format levels, compatibility and ports |
+| [HARDWARE](documentation/hardware/HARDWARE.md) | Hardware matrix, laptop record and driver order |
+| [STORAGE-ARCHITECTURE](documentation/storage/STORAGE-ARCHITECTURE.md) | Storage layers and capacity reporting |
+| [DESKTOP](documentation/desktop/DESKTOP.md) | Desktop and application plans |
+| [SECURITY-BASELINE](documentation/security/SECURITY-BASELINE.md) | The security model |
+
+The repository keeps one index, not one README per folder. The only other
+README is [tools/README.md](tools/README.md), which records boot payload
+provenance.
 
 ## Languages
 
@@ -73,7 +132,7 @@ The block is generated by `python scripts/core/cli.py languages`.
 | Rust | 57 | 547,558 |
 | Assembly | 0 | 0 |
 | PowerShell | 11 | 65,185 |
-| Python | 13 | 75,544 |
+| Python | 13 | 75,466 |
 | Shell | 1 | 514 |
 | Makefile | 0 | 0 |
 | Linker Script | 1 | 1,357 |
@@ -86,16 +145,83 @@ files marked in `.gitattributes` are not counted.
 Full page: [documentation/LANGUAGES.md](documentation/LANGUAGES.md).
 <!-- languages:end -->
 
-## Documentation
+## Build and test
 
-The [`documentation/README.md`](documentation/README.md) index lists every
-document in the repository. Start there.
+The development host is not the target. Every host builds the kernel for
+`x86_64-unknown-none`.
 
-- To build NOVA or send a change: [`CONTRIBUTING.md`](CONTRIBUTING.md).
-- To report a security problem: [`SECURITY.md`](SECURITY.md). Use the private
-  channel. Do not open a public issue.
-- Media of NOVA itself, such as screenshots, diagrams and video, belongs in
-  [`media/`](media/).
+| Host | Status |
+| --- | --- |
+| Windows 10 and 11 | Primary host |
+| macOS on Apple silicon and Intel | Supported; host checks pass in CI |
+| Linux | Supported; host checks pass in CI |
+| FreeBSD | Shared tooling; advisory CI only |
+
+Required tools: Python 3 (standard library only), Rust with `rustup`,
+`xorriso` and QEMU with OVMF. The OVMF and Limine payloads are tracked in
+`tools/`. Do not download replacements.
+
+One implementation runs on every host:
+
+| Task | macOS, Linux, FreeBSD | Windows |
+| --- | --- | --- |
+| Check the environment | `sh scripts/nova env` | `.\\scripts\\nova.ps1 env` |
+| Check the workspace | `sh scripts/nova check` | `.\\scripts\\nova.ps1 check` |
+| Run workspace tests | `sh scripts/nova test` | `.\\scripts\\nova.ps1 test` |
+| Build the ISO | `sh scripts/nova build` | `.\\scripts\\nova.ps1 build` |
+| Run the QEMU boot test | `sh scripts/nova boot-test` | `.\\scripts\\nova.ps1 boot-test` |
+| Verify the repository | `sh scripts/nova verify` | `.\\scripts\\nova.ps1 verify` |
+| Open the graphical VM | `sh scripts/nova vm` | `.\\scripts\\nova.ps1 vm` |
+
+The build writes `build/candidate/nova-os-uefi-candidate.iso` and its SHA-256
+file. A failed build never replaces the previous candidate. The boot test
+checks the serial markers and the PCI inventory.
+
+## Controlled test builds
+
+A normal build never raises an exception and never touches an unmapped
+address. Two separate builds prove the fault paths:
+
+| Build | Purpose | Command |
+| --- | --- | --- |
+| Exception test | Runs `UD2` and the three IST stack gates | `nova build --exception-test` then `nova boot-test --exception-test` |
+| Page-fault test | Reads one unmapped canonical address and checks CR2 and the error code | `nova build --page-fault-test` then `nova boot-test --page-fault-test` |
+
+On Windows use `Build-NOVA.ps1 -ExceptionTest` or `-PageFaultTest`, then
+`Test-NOVA.ps1` with the same switch. Each ISO has its own `build/` folder and
+never replaces the normal candidate.
+
+## Repository layout
+
+```text
+.github/          Workflows and issue templates
+crates/           Host-testable libraries (memory, cpu, graphics, ...)
+kernel/           The freestanding x86-64 kernel
+boot/             Limine configuration
+tools/            Limine, OVMF and tool provenance
+scripts/          Shared Python tooling and PowerShell entry points
+documentation/    Current technical documents
+media/            Diagrams, screenshots and recordings (placeholders only)
+third-party/      Third-party inventory and notices
+```
+
+## Verification and limits
+
+The local gate is `nova check`, `nova test`, `nova verify`,
+`nova languages --check`, the ISO build and the QEMU boot test. CI also runs
+the host checks on Windows, Ubuntu and macOS, the normal and controlled boots
+on Windows and Linux, and an advisory FreeBSD tooling check.
+
+Current verified limits:
+
+- QEMU only. Physical hardware was not validated.
+- PCID is not reported in QEMU, so the `INVLPCID` path and the PCID refusal
+  path are host-tested only.
+- Only the not-present read path of the page-fault handler ran.
+- Real NMI, double-fault and machine-check delivery is not verified.
+- No page-fault recovery, kernel heap, scheduler, user mode or storage stack.
+
+Do not report an unrun check as a pass.
 
 ## Target platform
 
@@ -105,121 +231,25 @@ document in the repository. Start there.
 - Virtual test platform: QEMU with OVMF.
 - Kernel direction: modular monolithic.
 - Kernel implementation: Rust `no_std` where appropriate.
-- Architecture-specific operations: x86-64 assembly, including assembly
-  embedded through Rust where suitable.
 - Initial display: Limine-provided framebuffer through `nova-graphics`.
 - Validation order: virtual machines first, physical hardware later.
 
-Other CPU architectures, including ARM64, are future ports and not current
-compatibility claims. See
-[`documentation/development/ARM64-PORTABILITY-NOTES.md`](documentation/development/ARM64-PORTABILITY-NOTES.md).
+Other CPU architectures are future ports, not compatibility claims. See
+[FUTURE-DIRECTIONS](documentation/FUTURE-DIRECTIONS.md).
 
-The development host is not the target. Building on Windows, macOS, Linux or
-FreeBSD always compiles the kernel for `x86_64-unknown-none`. NOVA OS is not a
-Windows, macOS, Linux or FreeBSD application, and it is not a Linux
-distribution.
+## Contributing
 
-## Development hosts
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[repository standards](documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md).
+Run the smallest check that covers your change, and state what you could not
+test.
 
-| Host | Entry point | Status |
-| --- | --- | --- |
-| Windows 10 and 11 | `scripts/nova.ps1` and the original `.ps1` scripts | Primary host. |
-| macOS (Apple silicon and Intel) | `scripts/nova` | Shared tooling and CI host checks. |
-| Linux (Ubuntu, Debian, Fedora, Arch and others) | `scripts/nova` | Shared tooling and CI host checks. |
-| FreeBSD | `scripts/nova` | Tooling provided. Not yet confirmed on a native FreeBSD host. |
+## Security
 
-FreeBSD is a separate operating system, not a Linux distribution. CI provides
-only an advisory FreeBSD check because GitHub has no native FreeBSD runner. Do
-not read that job as proof of a FreeBSD Rust build or QEMU boot.
+Report a problem through GitHub private vulnerability reporting as described
+in [SECURITY.md](SECURITY.md). Do not open a public issue.
 
-The shared tooling is Python 3 with the standard library only. No Python
-package is required. The implementation is in `scripts/core/`.
+## Licence
 
-## Build and verification
-
-Every host runs the same commands. On Windows, use `scripts/nova.ps1` instead
-of `sh scripts/nova`.
-
-| Task | Command |
-| --- | --- |
-| Check the environment | `sh scripts/nova env` |
-| Check the workspace | `sh scripts/nova check` |
-| Check formatting | `sh scripts/nova format` |
-| Build the ISO | `sh scripts/nova build` |
-| Run the QEMU boot test | `sh scripts/nova boot-test` |
-| Run workspace tests | `sh scripts/nova test` |
-| Verify the repository | `sh scripts/nova verify` |
-| Open the graphical VM | `sh scripts/nova vm` |
-| Report installed tools | `sh scripts/nova report` |
-| Clean staging safely | `sh scripts/nova clean` |
-
-A build writes `build/candidate/nova-os-uefi-candidate.iso` and a SHA-256 file.
-A failed build keeps the previous candidate, and the known-good ISO in
-`build/known-good/` is never written by a build. The QEMU test uses a temporary
-OVMF variable store and leaves the tracked firmware files unchanged.
-
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) for host prerequisites and the review
-workflow, and
-[`documentation/development/CROSS-PLATFORM-TOOLING.md`](documentation/development/CROSS-PLATFORM-TOOLING.md)
-for the tooling design.
-
-## Repository documents
-
-- [`PROJECT-STATUS.md`](PROJECT-STATUS.md): current implementation snapshot.
-- [`ROADMAP.md`](ROADMAP.md): subsystem milestones, dependencies and tests.
-- [`documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`](documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md):
-  canonical architecture and long-term direction.
-- [`documentation/boot/BOOT-PLAN.md`](documentation/boot/BOOT-PLAN.md): boot
-  workflow and boot milestones.
-- [`documentation/development/DEVELOPMENT-WORKFLOW.md`](documentation/development/DEVELOPMENT-WORKFLOW.md):
-  day-to-day commands.
-- [`documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md`](documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md):
-  enforced repository rules.
-- [`documentation/development/NOVA-OS-PROJECT-DECISIONS.md`](documentation/development/NOVA-OS-PROJECT-DECISIONS.md):
-  settled decisions and open questions.
-- [`USER-GUIDE.md`](USER-GUIDE.md): current user-facing scope and limitations.
-- [`DEPLOYMENT.md`](DEPLOYMENT.md): current build and QEMU deployment workflow.
-- [`API-REFERENCE.md`](API-REFERENCE.md): public and documented interfaces.
-
-## Graphics direction
-
-The only implemented display path is the firmware-provided framebuffer. There
-is no native GPU driver or hardware acceleration. The long-term GPU
-architecture is vendor-neutral, with NVIDIA as the first research target and
-AMD and Intel considered through the same abstractions. The framebuffer remains
-the fallback display path.
-
-## Hardware compatibility
-
-No universal hardware compatibility claim is made. QEMU success does not
-establish physical-device support. Each device and configuration must be
-identified and tested independently. Use QEMU before physical hardware. Do not
-write experimental boot images, partition tables or filesystems to the disk
-that hosts your development environment.
-
-## Project governance
-
-- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md): expected behaviour and reporting.
-- [`TERMS_OF_SERVICE.md`](TERMS_OF_SERVICE.md): draft terms, not in force.
-- [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md): draft policy, not in force.
-- [`MAINTAINERS.md`](MAINTAINERS.md): project maintenance roles.
-- [`COPYRIGHT.md`](COPYRIGHT.md): copyright ownership and attribution practice.
-- [`TRADEMARKS.md`](TRADEMARKS.md): NOVA name and branding policy.
-- [`ACKNOWLEDGMENTS.md`](ACKNOWLEDGMENTS.md): contributors and third-party
-  projects.
-- [`NOTICE`](NOTICE): third-party notices and provenance summary.
-- [`CITATION.cff`](CITATION.cff): citation metadata for the project.
-- [`HARDWARE-SECURITY.md`](HARDWARE-SECURITY.md): hardware and firmware
-  security scope.
-- [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md): reproducible-build commitments.
-- [`SUPPORT.md`](SUPPORT.md): where to ask, and what is not supported.
-
-## Licensing
-
-NOVA-authored software is licensed under GPL-3.0-or-later, and NOVA-authored
-documentation under CC BY 4.0, subject to the notices in the repository.
-Third-party code, firmware, assets and other materials retain their own terms.
-See [`LICENSES.md`](LICENSES.md) for the component map and
-[`third-party/INVENTORY.md`](third-party/INVENTORY.md) for third-party
-components. Do not change licence files or legal notices without explicit
-approval.
+Software is licensed under GPL-3.0-or-later. Documentation is licensed under
+CC BY 4.0. See [LICENSES.md](LICENSES.md) and [LICENSE](LICENSE).

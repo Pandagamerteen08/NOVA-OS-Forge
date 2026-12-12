@@ -23,7 +23,7 @@ vendored Limine C and Makefile files show zero.
 | Rust | 57 | 547,558 |
 | Assembly | 0 | 0 |
 | PowerShell | 11 | 65,185 |
-| Python | 13 | 75,544 |
+| Python | 13 | 75,466 |
 | Shell | 1 | 514 |
 | Makefile | 0 | 0 |
 | Linker Script | 1 | 1,357 |
@@ -34,13 +34,13 @@ vendored Limine C and Makefile files show zero.
 
 | Group | Files | Bytes | Share of tracked bytes | Main types |
 | --- | ---: | ---: | ---: | --- |
-| Kernel code | 57 | 547,558 | 4.5% | `.rs` |
-| Host tooling | 25 | 141,243 | 1.2% | `.py`, `.ps1`, `no extension` |
+| Kernel code | 57 | 547,558 | 4.6% | `.rs` |
+| Host tooling | 25 | 141,165 | 1.2% | `.py`, `.ps1`, `no extension` |
 | Build and configuration | 32 | 38,006 | 0.3% | `.toml`, `.json`, `no extension` |
-| Third-party payloads | 16 | 10,855,368 | 88.7% | `.efi`, `.bin`, `.fd` |
-| Documentation | 79 | 660,042 | 5.4% | `.md`, `.txt`, `no extension` |
-| Other | 2 | 1,006 | 0.0% | `.cff`, `no extension` |
-| **All counted files** | 211 | 12,243,223 | 100.0% | |
+| Third-party payloads | 16 | 10,855,368 | 91.1% | `.efi`, `.bin`, `.fd` |
+| Documentation | 43 | 333,876 | 2.8% | `.md`, `.txt`, `no extension` |
+| Other | 2 | 832 | 0.0% | `.cff`, `no extension` |
+| **All counted files** | 175 | 11,916,805 | 100.0% | |
 
 ## Without binary payloads
 
@@ -50,13 +50,13 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group | Files | Bytes | Share of tracked bytes |
 | --- | ---: | ---: | ---: |
-| Kernel code | 57 | 547,558 | 33.8% |
-| Host tooling | 25 | 141,243 | 8.7% |
-| Build and configuration | 32 | 38,006 | 2.3% |
-| Third-party payloads | 16 | 234,338 | 14.4% |
-| Documentation | 79 | 660,042 | 40.7% |
-| Other | 2 | 1,006 | 0.1% |
-| **All text and source** | 211 | 1,622,193 | 100.0% |
+| Kernel code | 57 | 547,558 | 42.3% |
+| Host tooling | 25 | 141,165 | 10.9% |
+| Build and configuration | 32 | 38,006 | 2.9% |
+| Third-party payloads | 16 | 234,338 | 18.1% |
+| Documentation | 43 | 333,876 | 25.8% |
+| Other | 2 | 832 | 0.1% |
+| **All text and source** | 175 | 1,295,775 | 100.0% |
 
 ## What each group holds
 

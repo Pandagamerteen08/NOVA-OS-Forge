@@ -91,8 +91,7 @@ redistributed.
 
 **Origin:** prebuilt `edk2-stable202605-r1` release from
 <https://github.com/rust-osdev/ovmf-prebuilt/releases/tag/edk2-stable202605-r1>
-**Referenced from:** [`../tools/README.md`](../tools/README.md) and
-[`../tools/ovmf/README.md`](../tools/ovmf/README.md)
+**Referenced from:** [`../tools/README.md`](../tools/README.md)
 
 | Path | SHA-256 |
 | --- | --- |
@@ -140,10 +139,9 @@ the project relies on and must not modify.
 For clarity, these NOVA-authored paths are not in this inventory:
 
 - `kernel/`, `crates/`, `scripts/`, `boot/limine/limine.conf`.
-- `README.md`, `PROJECT-STATUS.md`, `LICENSES.md`, `documentation/`,
-  `architecture/README.md`.
-- `tools/README.md` and `tools/ovmf/README.md` are NOVA-written notes that
-  describe third-party payloads.
+- `README.md`, `PROJECT-STATUS.md`, `LICENSES.md`, `documentation/`.
+- `tools/README.md` is a NOVA-written note that describes third-party
+  payloads.
 
 ---
 

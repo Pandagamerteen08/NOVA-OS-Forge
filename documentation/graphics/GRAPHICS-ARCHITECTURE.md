@@ -22,9 +22,8 @@ What does not exist: surfaces, back buffers, alpha blending, damage tracking,
 multiple displays, rotation handling, a compositor, a window manager, any GPU
 driver, and any graphics API backend. No Vulkan, OpenGL or OpenCL code exists.
 
-Details and limits:
-[`../audit/SUBSYSTEM-AUDIT-2026-12-10.md`](../audit/SUBSYSTEM-AUDIT-2026-12-10.md)
-section 6, and [`../../crates/graphics/README.md`](../../crates/graphics/README.md).
+Details and limits: [`../../PROJECT-STATUS.md`](../../PROJECT-STATUS.md) and
+the `nova-graphics` public API.
 
 ## Planned technologies
 

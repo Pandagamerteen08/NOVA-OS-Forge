@@ -169,4 +169,5 @@ Processes, user mode, syscalls, scheduling, permissions, application loading and
 - `boot/BOOT-PLAN.md`: boot workflow.
 - `development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`: language policy and toolchain stages.
 - `development/NOVA-OS-PROJECT-DECISIONS.md`: decision record.
-- `hardware/NOVA-OS-Hardware-and-Driver-Research.md`: hardware and driver research.
+- `hardware/HARDWARE.md`: hardware matrix, development machine and driver order.
+- `FUTURE-DIRECTIONS.md`: compatibility, format levels and architecture ports.

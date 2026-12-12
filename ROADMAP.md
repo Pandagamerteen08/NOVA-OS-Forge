@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-11
-**Repository baseline:** `main` at `2babb50`; the K3.2-C and K3.2-D changes are in the K3.2 commit on top of it.
+**Repository baseline:** `main` at the K3.3-F milestone (`f0b332b`). A docs-only cleanup follows.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 

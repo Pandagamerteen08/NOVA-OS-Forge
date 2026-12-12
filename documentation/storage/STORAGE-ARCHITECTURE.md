@@ -1,52 +1,38 @@
 # NOVA OS Storage Architecture
 
-## Goals
+**Status:** Design only. No storage driver or filesystem exists.
+**Last reviewed:** 2026-12-12
 
 NOVA OS should use storage efficiently and explain where every meaningful
-category of consumed space goes. The operating system should not hide arbitrary
-or unexplained fixed reservations.
+category of space goes. It must not hide arbitrary or unexplained fixed
+reservations. This page includes the former capacity reporting specification.
 
-Storage policies must account for reliability, filesystem metadata, recovery,
-updates, security, and performance. Avoiding arbitrary reservations does not
-mean eliminating necessary metadata or safety mechanisms.
-
-## Capacity units
+## 1. Capacity units
 
 Use decimal SI units:
 
-- 1 kB = 1,000 bytes.
-- 1 MB = 1,000,000 bytes.
-- 1 GB = 1,000,000,000 bytes.
-- 1 TB = 1,000,000,000,000 bytes.
+- 1 kB = 1,000 bytes
+- 1 MB = 1,000,000 bytes
+- 1 GB = 1,000,000,000 bytes
+- 1 TB = 1,000,000,000,000 bytes
 
 Use binary IEC units:
 
-- 1 KiB = 1,024 bytes.
-- 1 MiB = 1,048,576 bytes.
-- 1 GiB = 1,073,741,824 bytes.
-- 1 TiB = 1,099,511,627,776 bytes.
+- 1 KiB = 1,024 bytes
+- 1 MiB = 1,048,576 bytes
+- 1 GiB = 1,073,741,824 bytes
+- 1 TiB = 1,099,511,627,776 bytes
 
 Never label a binary quantity as decimal TB. Always show the unit.
 
-## Four-terabyte example
+## 2. Source value and reporting layers
 
-A drive marketed as 4 TB contains 4,000,000,000,000 bytes when its full
-advertised capacity is present.
+The canonical value is an unsigned 64-bit or wider byte count from the device
+or storage stack. Do not use floating point as the canonical capacity.
 
-That is:
+Report these layers separately:
 
-- 4.00 TB in decimal units.
-- Approximately 3.64 TiB in binary units.
-
-The drive does not contain 4 TiB. Formatting does not create additional bytes.
-Partition tables, filesystem metadata, reserved filesystem structures, and
-other explicitly allocated data affect formatted and user-available capacity.
-
-## Required reporting layers
-
-Storage interfaces should distinguish:
-
-1. Device-reported physical capacity in bytes.
+1. Device-reported physical capacity.
 2. Decimal representation, such as TB.
 3. Binary representation, such as TiB.
 4. Partitioned capacity.
@@ -55,65 +41,71 @@ Storage interfaces should distinguish:
 7. System-owned files and allocations.
 8. User data and free user-available capacity.
 
-Where the device reports inaccessible or remapped sectors, report the device's
-reported capacity and the operating system's addressable capacity separately
-when that information is available.
+When the device reports remapped or inaccessible sectors, show the reported
+capacity and the addressable capacity separately.
 
-## Storage hardware roadmap
+### Four-terabyte example
+
+A drive marketed as 4 TB holds 4,000,000,000,000 bytes:
+
+- 4.00 TB in decimal units.
+- Approximately 3.64 TiB in binary units.
+
+The drive does not contain 4 TiB. Formatting creates no bytes. Partition
+tables, filesystem metadata and recovery structures reduce formatted and
+user-available capacity.
+
+### Rounding and overhead
+
+Keep the original byte count for calculations. Round only for display. Do not
+compute free space by subtracting rounded display values.
+
+Show filesystem and partition overhead separately when it can be measured. If
+a category cannot be measured reliably, label it unknown or estimated. Do not
+invent a number.
+
+## 3. Storage hardware
 
 Potential interfaces and device classes:
 
 - SATA HDD and SSD through a supported host controller.
 - NVMe over PCIe.
-- USB mass-storage devices, including USB 2.0 and later.
-- External HDDs and SSDs.
-- M.2 devices using supported SATA or NVMe interfaces.
+- USB mass storage, USB 2.0 and later.
+- External HDD and SSD.
+- M.2 devices using SATA or NVMe.
 
 M.2 is a form factor and connector family, not a storage protocol. The device
 may use SATA or PCIe/NVMe.
 
-## Partitioning
+## 4. Partitioning
 
 - GPT is the preferred modern partition table.
 - MBR may be supported for legacy interoperability where practical.
-- The installer must explain partition changes before applying them.
-- Never silently repartition a disk.
+- The installer must explain every partition change before it applies.
+- Never repartition a disk silently.
 
-## Filesystem roadmap
+## 5. Filesystems
 
 Potential read/write support:
 
 - FAT variants, including FAT32.
 - exFAT.
-- NTFS, subject to implementation and compatibility constraints.
+- NTFS, subject to implementation and compatibility limits.
 - NOVA filesystem, developed independently.
 
 Filesystem support must be tested for correctness, recovery, permissions,
-large-volume behavior, and power-loss handling. Read-only support must be
-clearly distinguished from full read/write support.
+large volumes and power loss. Read-only support must be labelled separately
+from full read/write support.
 
-## NOVA filesystem research
+NOVA filesystem research topics: crash consistency or journaling, metadata and
+data checksums, permissions and ownership, compression, snapshots, encryption,
+copy-on-write, allocation strategy, repair tools, and large-volume limits.
+These are topics, not features.
 
-Potential design topics:
-
-- Journaling or another crash-consistency strategy.
-- Metadata and data checksums.
-- Permissions and ownership.
-- Compression.
-- Snapshots.
-- Encryption.
-- Copy-on-write.
-- Allocation strategy.
-- Defragmentation policy where relevant.
-- Recovery and repair tools.
-- Large-volume and large-file limits.
-
-These are research topics, not existing features.
-
-## Storage allocation policy
+## 6. Allocation policy
 
 Any reserved space must have a documented purpose and a visible size. Users
-should be able to inspect:
+must be able to inspect:
 
 - Operating-system files.
 - Installed applications.
@@ -124,21 +116,19 @@ should be able to inspect:
 - Caches.
 - User files.
 
-Avoid duplicate update packages and uncontrolled cache growth. Make optional
-indexing, snapshots, and other storage-intensive features configurable.
+Avoid duplicate update packages and uncontrolled cache growth. Make indexing,
+snapshots and other storage-heavy features optional.
 
-## Testing
+## 7. Testing
 
-Test:
-
-- Large drives beyond 2 TB.
-- GPT partitioning.
-- MBR compatibility where implemented.
-- Interrupted writes.
+- Drives larger than 2 TB.
+- GPT, and MBR where implemented.
+- Interrupted writes and power loss.
 - Unexpected removal of external devices.
 - Read-only media.
 - Filesystem corruption and repair.
-- Decimal and binary unit conversions.
-- Capacity values beyond 32-bit integer ranges.
+- Decimal and binary conversion, rounding boundaries, zero and large values.
+- Capacity beyond 32-bit ranges.
 
-Use 64-bit or wider byte counters and checked arithmetic.
+Use 64-bit or wider counters and checked arithmetic. Include host tests for
+unit conversion and overflow protection before any driver exists.

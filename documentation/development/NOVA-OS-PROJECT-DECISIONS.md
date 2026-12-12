@@ -150,7 +150,7 @@ Supersedes the README's use of "NOVA Explorer", "NOVA Task Monitor" and
 | D-061 | AMD and Intel are evaluated later through the same vendor-neutral interface. | accepted |
 
 Full detail:
-[`../hardware/NOVA-OS-Hardware-and-Driver-Research.md`](../hardware/NOVA-OS-Hardware-and-Driver-Research.md).
+[`../hardware/HARDWARE.md`](../hardware/HARDWARE.md).
 
 ---
 

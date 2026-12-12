@@ -5,6 +5,23 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - documentation cleanup
+
+### Changed
+
+- The document set is reduced to 25 core pages. The root keeps the README,
+  status, roadmap, changelog, contributing, security, code of conduct and
+  licence files.
+- The README now has a table of contents, a document map and build, test and
+  layout sections.
+- Dated audits, the superseded roadmap pointer, the long file-format catalogue
+  and the separate application, desktop, hardware and compatibility plans are
+  removed. Git history keeps them.
+- Live rules from those plans are merged into `documentation/DESKTOP.md`,
+  `documentation/FUTURE-DIRECTIONS.md`,
+  `documentation/hardware/HARDWARE.md` and the storage architecture page.
+- `scripts/core/verify.py` checks the new required set.
+
 ## Unreleased - K3.3-F page-fault handler
 
 ### Added in K3.3-F
@@ -178,8 +195,7 @@ date is not used as a cumulative release history.
   statistics, and `tools/limine/limine-bios-hdd.h` stays generated and not
   counted. `boot/limine/limine.conf` keeps its INI classification but is
   excluded from statistics by an exact-path rule. Other INI files stay counted.
-- The documentation index now lists every retained document and labels
-  `documentation/PROJECT-ROADMAP.md` as a superseded pointer.
+- The documentation index now lists every retained document.
 - `REPOSITORY-AND-ENGINEERING-STANDARDS.md` states the current workspace count:
   17 members, three with working code and the rest scaffolds.
 - The top-level image directory is replaced by `media/`. Links in the README
