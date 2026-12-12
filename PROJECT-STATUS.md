@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
-**Status date:** 2026-12-11
-**Repository baseline:** `main` at `2babb50`; the K3.2-C and K3.2-D changes are in the K3.2 commit on top of it.
+**Status date:** 2026-12-12
+**Repository baseline:** `main` at the K3.3 close-out milestone.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -18,7 +18,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | Physical memory allocator (K1) | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests at the K1 review; QEMU allocation and release markers pass. |
 | Virtual memory foundations (K3.1) | Implemented, unit-tested, QEMU-verified; no page-table manager | Architecture-independent address and page-size types, x86-64 capability decoding, entry rules and NX-aware permission validation live in `crates/memory/src/paging/` and had 55 paging tests at the K3.1 review. The kernel reads CR0, CR3, CR4 and EFER and reports the live state without writes. Limine's page tables are untouched. |
 | Page-table reader, walk and live translation (K3.2) | Complete and QEMU-verified; read-only | K3.2-A validates PML5E, PML4E, PDPTE and PDE entries. K3.2-B adds the read-only walker for four- and five-level paging and 4 KiB, 2 MiB and 1 GiB leaves. K3.2-C reads Limine's live page tables through the checked HHDM reader. K3.2-D translates the kernel entry point, the HHDM root and the framebuffer in QEMU. No table, control register or TLB entry is changed. |
-| Page-table ownership, allocation and mapping API (K3.3) | K3.3-A to K3.3-F complete and QEMU-verified; close-out remains | The frame ownership registry, reservations, kernel store, mapping clone, verified CR3 switch, TLB invalidation and page-fault handler are implemented. NOVA runs on its own page tables after boot. The K3.3-G close-out remains. |
+| Page-table ownership, allocation and mapping API (K3.3) | Complete and QEMU-verified (K3.3-A to K3.3-G) | The frame ownership registry, reservations, kernel store, mapping clone, verified CR3 switch, TLB invalidation and page-fault reporting are implemented. NOVA runs on its own page tables after boot. Close-out validation passed: 347 tests, three ISO builds and three QEMU boots. |
 | Kernel virtual address space, protection and heap (K3.4) | Not implemented | No kernel virtual layout policy, no protection boundaries and no kernel heap. |
 | Kernel heap | Not implemented | No general kernel allocator. |
 | IRQ controllers and timer | Not implemented | No operational interrupt-controller or timer subsystem. |
@@ -88,12 +88,78 @@ Current limitations:
   CR4 or EFER.
 - From K3.3-D NOVA runs on page tables that it owns. Limine's tables stay
   allocated and unchanged, so the saved CR3 value remains a valid fallback.
-- No public map or unmap API exists yet. TLB invalidation and the page-fault
-  handler are implemented, but no mapping API uses them yet.
+- The crate-level map, unmap and protect API exists. The kernel exposes no
+  public mapping API yet, and no kernel mapping path calls TLB invalidation.
 - No kernel virtual address-space policy or kernel heap exists. That is K3.4.
 - The page-fault handler reports a fault and halts. It does not repair a
   fault, load a missing page or resume the faulting instruction.
 - Physical hardware was not validated.
+
+## K3.3 paging milestone close-out
+
+K3.3 is complete. NOVA owns its page tables, runs on them, invalidates cached
+translations and reports page faults. Full validation passed on 2026-12-12.
+
+### Sub-milestones
+
+| Step | Result | Commit |
+| --- | --- | --- |
+| K3.3-A and K3.3-B: ownership registry, reservations, kernel store, self-test | Complete | `1e592b2` |
+| K3.3-C: clone of the kernel image and HHDM root entries | Complete | `669bb4a` |
+| K3.3-D: verified CR3 switch with fallback | Complete | `06d1d6a` |
+| K3.3-E: TLB invalidation, page and full address space | Complete | `6ab410a` |
+| K3.3-F: page-fault handler and controlled fault | Complete | `35f448c` |
+| K3.3-G: full validation and close-out | Complete | close-out commit |
+
+### Validation
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 347 passed, 0 failed |
+| Memory crate tests | 216, of which 145 are paging tests |
+| CPU crate tests | 25, including 5 page-fault decoder tests |
+| Host Clippy, all targets, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova verify` | Pass |
+| `nova languages --check` | Pass |
+| Normal ISO build and QEMU boot | Pass, with no `[EXCEPTION]` or `[TEST]` line |
+| Exception-test ISO build and boot | Pass |
+| Page-fault-test ISO build and boot | Pass |
+
+QEMU evidence:
+
+- The clone owns 11 frames. 11 live addresses were verified before and after
+  the CR3 switch.
+- CR3 moved to the NOVA-owned root at `0x1000` and stayed there.
+- The controlled fault reported CR2 `0xffffc80000000000`, vector `0xe` and
+  error code `0x0`.
+- PCI enumeration found 5 devices, the framebuffer rendered, and the kernel
+  stayed alive.
+
+### Exit criteria
+
+- Page-table tests cover map, unmap, protect, permissions and conflicts: 145
+  paging tests pass.
+- QEMU demonstrates page-fault handling: the controlled #PF build reports CR2
+  and every decoded error-code field.
+- NOVA-owned tables are active after the switch. Limine's tables stay
+  allocated and unchanged, so the saved CR3 value remains a valid fallback.
+- The framebuffer is one of the 11 checked addresses and stays valid across
+  the switch.
+
+### Limits at close-out
+
+- Physical hardware was not tested.
+- QEMU reports no PCID, so the `INVLPCID` path and the PCID refusal path are
+  host-tested only.
+- Only the not-present read fault ran. Protection, user and instruction-fetch
+  faults are decoded but were not produced.
+- The handler halts. There is no recovery, demand paging or user address space.
+- The kernel has no public mapping API. K3.4 defines the kernel layout,
+  protection boundaries and heap.
+
+Next milestone: K3.4.
 
 ## K3.3-F page-fault handler
 
@@ -136,7 +202,7 @@ QEMU serial output:
 
 Limits: only the not-present read path ran in QEMU. A protection violation, a
 user access and an instruction fetch were not produced. A real fault halts;
-recovery is not implemented. The K3.3-G close-out remains.
+recovery is not implemented. Close-out evidence is in the section above.
 
 ## K3.3-E TLB invalidation
 
@@ -171,7 +237,8 @@ path and the PCID refusal path did not run on this host.
 
 - `cargo test --workspace`: 342 passed, 0 failed. The memory crate has 216
   tests, including 7 for the invalidation model.
-- The page-fault handler (K3.3-F) and close-out (K3.3-G) remain.
+- The page-fault handler (K3.3-F) and close-out (K3.3-G) remained at this
+  milestone. Both are now complete.
 
 ## K3.3-D verified CR3 switch
 
@@ -198,7 +265,7 @@ K3.3-A and K3.3-B are in `1e592b2`; K3.3-C is in `669bb4a`. K3.3-D adds
 - `cargo test --workspace`: 335 passed, 0 failed. The memory crate ran 209
   tests; the frame allocator adds two page-zero tests.
 - TLB management (K3.3-E) and the page-fault handler (K3.3-F) are complete.
-  Close-out (K3.3-G) remains.
+  Close-out (K3.3-G) remained at this milestone and is now complete.
 
 ## K3.2 read-only page-table walking and translation
 

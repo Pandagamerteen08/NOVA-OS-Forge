@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-11
-**Repository baseline:** `main` at the K3.3-F milestone (`f0b332b`). A docs-only cleanup follows.
+**Repository baseline:** `main` at the K3.3 close-out milestone.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -95,9 +95,9 @@ Exit criteria:
 
 Do not claim that exceptions or interrupts are fully operational merely because descriptor structures compile.
 
-## 3. Memory management (K1, K3.1 and K3.2 complete; K3.3 in progress)
+## 3. Memory management (K1, K3.1, K3.2 and K3.3 complete)
 
-**Status:** Partial. Physical frame allocation, K3.1 and K3.2 are complete. K3.3-A to K3.3-F are complete and QEMU-verified: NOVA builds its own page tables, runs on them, invalidates cached translations and reports page faults. The K3.3-G close-out is next.
+**Status:** K3.3 is complete. Physical frame allocation, K3.1 and K3.2 are complete. K3.3-A to K3.3-G are complete and QEMU-verified: NOVA builds its own page tables, runs on them, invalidates cached translations and reports page faults. K3.4 is next.
 
 Verified baseline:
 
@@ -255,17 +255,22 @@ K3.3-A to K3.3-F are complete and QEMU-verified:
   the code and has 5 host tests. A separate `page-fault-test` ISO reads an
   unmapped canonical address and proves that CR2 and the error code match;
   the normal ISO contains no deliberate fault.
+- K3.3-G closes the milestone. Full local validation passed on 2026-12-12:
+  347 workspace tests, both Clippy passes, formatting, `verify`, the language
+  check, and three ISO builds and boots. `PROJECT-STATUS.md` has the evidence.
 
-Remaining work:
+Milestone complete. Next: K3.4.
 
-1. K3.3-G: documentation close-out and full validation.
+Exit criteria (all met at close-out):
 
-Exit criteria:
-
-- Page-table tests cover mapping, unmapping, permissions and conflicts.
-- QEMU tests demonstrate expected page-fault handling.
-- The kernel owns its page tables clearly, and no Limine table is changed by accident.
-- Existing framebuffer mapping remains valid across any mapping changes.
+- Page-table tests cover mapping, unmapping, permissions and conflicts: 145
+  paging tests pass.
+- QEMU tests demonstrate expected page-fault handling: the controlled #PF
+  build reports CR2 and every decoded error-code field.
+- The kernel owns its page tables clearly, and no Limine table is changed: the
+  clone copies entries; Limine's tables stay allocated and unchanged.
+- Existing framebuffer mapping remains valid: the framebuffer is one of the 11
+  addresses verified before and after the switch.
 
 ### K3.4 kernel virtual address-space policy, protection boundaries and heap (future)
 

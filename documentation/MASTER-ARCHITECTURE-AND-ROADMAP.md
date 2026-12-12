@@ -139,7 +139,7 @@ Processes, user mode, syscalls, scheduling, permissions, application loading and
 | ----- | --------------------------------------------------------- | ---------------------------------------------------------- |
 | 0     | Workspace and development foundation                      | Baseline complete                                          |
 | 1     | First boot and framebuffer                                | Baseline complete                                          |
-| 2     | CPU foundations, memory management, exceptions/interrupts | Current: K1, K2, K3.1, K3.2 and K3.3-F; K3.3-G to K3.4 next |
+| 2     | CPU foundations, memory management, exceptions/interrupts | Current: K1, K2, K3.1, K3.2 and K3.3 complete; K3.4 next |
 | 3     | ACPI, PCI, device resources and drivers                   | Planned                                                    |
 | 4     | Storage and core services                                 | Planned                                                    |
 | 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                     |

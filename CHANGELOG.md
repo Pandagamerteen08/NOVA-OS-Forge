@@ -5,6 +5,26 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K3.3 paging milestone complete
+
+### Closed out in K3.3-G
+
+- Full local validation passed: 347 workspace tests, formatting, both Clippy
+  passes, `verify`, the language check, and three ISO builds and boots.
+- The normal boot has no exception or test line. The exception build and the
+  page-fault build still pass.
+- K3.3 covers ownership, reservations, the kernel store, the mapping clone,
+  the verified CR3 switch, TLB invalidation and page-fault reporting.
+- The exit criteria are met. `PROJECT-STATUS.md` records the evidence and the
+  limits: QEMU only, PCID untested, one fault path, no recovery and no public
+  kernel mapping API.
+
+### Validation results
+
+- `cargo test --workspace`: 347 passed, 0 failed. The memory crate has 216
+  tests, including 145 paging tests; the CPU crate has 25.
+- Normal boot, exception boot and page-fault boot: pass.
+
 ## Unreleased - documentation cleanup
 
 ### Changed

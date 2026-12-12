@@ -54,12 +54,13 @@ CR3 root address and the framebuffer, and reports the results. Every
 page-table page is checked against the memory map first. That walk is read-only
 and changes no Limine entry.
 
-K3.3 paging ownership is implemented and QEMU-verified. NOVA clones the kernel
+K3.3 paging ownership is complete and QEMU-verified. NOVA clones the kernel
 image and HHDM root entries into tables that it owns, proves 11 live addresses
 in both trees, loads its own root into CR3 and invalidates cached translations.
 The page-fault handler reports CR2 and every decoded error-code bit. A separate
 test build proves that path with one controlled fault; a normal boot never
 faults. The handler reports a fault and halts; recovery is not implemented.
+K3.4, the kernel virtual layout, protection boundaries and heap, is next.
 
 Legacy PCI Configuration Mechanism #1 enumeration is implemented and
 QEMU-verified. ACPI discovery, PCI ECAM, BAR resource management and driver
