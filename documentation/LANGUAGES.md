@@ -37,10 +37,10 @@ vendored Limine C and Makefile files show zero.
 | Kernel code | 73 | 699,095 | 5.7% | `.rs` |
 | Host tooling | 25 | 147,223 | 1.2% | `.py`, `.ps1`, `no extension` |
 | Build and configuration | 34 | 39,028 | 0.3% | `.toml`, `.json`, `no extension` |
-| Third-party payloads | 16 | 10,855,368 | 89.2% | `.efi`, `.bin`, `.fd` |
-| Documentation | 51 | 434,914 | 3.6% | `.md`, `.txt`, `no extension` |
+| Third-party payloads | 16 | 10,855,368 | 89.1% | `.efi`, `.bin`, `.fd` |
+| Documentation | 51 | 435,017 | 3.6% | `.md`, `.txt`, `no extension` |
 | Other | 2 | 832 | 0.0% | `.cff`, `no extension` |
-| **All counted files** | 201 | 12,176,460 | 100.0% | |
+| **All counted files** | 201 | 12,176,563 | 100.0% | |
 
 ## Without binary payloads
 
@@ -54,9 +54,9 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 | Host tooling | 25 | 147,223 | 9.5% |
 | Build and configuration | 34 | 39,028 | 2.5% |
 | Third-party payloads | 16 | 234,338 | 15.1% |
-| Documentation | 51 | 434,914 | 28.0% |
+| Documentation | 51 | 435,017 | 28.0% |
 | Other | 2 | 832 | 0.1% |
-| **All text and source** | 201 | 1,555,430 | 100.0% |
+| **All text and source** | 201 | 1,555,533 | 100.0% |
 
 ## What each group holds
 
