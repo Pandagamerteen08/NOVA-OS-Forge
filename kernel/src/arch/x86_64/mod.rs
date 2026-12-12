@@ -1,5 +1,6 @@
 //! Native x86-64 processor infrastructure.
 
+pub mod acpi;
 pub mod cpuid;
 pub mod gdt;
 pub mod idt;

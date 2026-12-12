@@ -13,7 +13,7 @@ use core::panic::PanicInfo;
 
 use nova_boot_protocol::{
     BaseRevisionTag, BootloaderInfoRequest, FramebufferRequest, HhdmRequest, LIMINE_BASE_REVISION,
-    MemoryMapRequest, MemoryMapResponse, REQUESTS_END_MARKER, REQUESTS_START_MARKER,
+    MemoryMapRequest, MemoryMapResponse, REQUESTS_END_MARKER, REQUESTS_START_MARKER, RsdpRequest,
 };
 
 use nova_graphics::{CHARACTER_ADVANCE, Color, Display, GLYPH_HEIGHT, GraphicsError};
@@ -62,6 +62,11 @@ static mut MEMORY_MAP_REQUEST: MemoryMapRequest = MemoryMapRequest::new();
 #[used]
 #[unsafe(link_section = ".limine_requests")]
 static mut HHDM_REQUEST: HhdmRequest = HhdmRequest::new();
+
+/// Requests the ACPI RSDP address.
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static mut RSDP_REQUEST: RsdpRequest = RsdpRequest::new();
 
 /// Marks the end of the Limine request region.
 #[used]
@@ -569,6 +574,10 @@ pub extern "C" fn _start() -> ! {
             };
 
             arch::x86_64::paging::translate::report(memory_map, hhdm, paging, framebuffer_response);
+
+            // Parse ACPI tables before the frame allocator runs and before the
+            // CR3 switch. Limine still owns the page tables and the HHDM.
+            arch::x86_64::acpi::report(memory_map, hhdm, paging);
         }
 
         None => unsafe {

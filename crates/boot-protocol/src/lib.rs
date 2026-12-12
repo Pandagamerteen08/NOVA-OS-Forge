@@ -299,3 +299,49 @@ impl Default for HhdmRequest {
         Self::new()
     }
 }
+
+// ============================================================
+// ACPI RSDP
+// ============================================================
+
+/// RSDP request identifier.
+pub const RSDP_REQUEST_ID: [u64; 4] = [
+    COMMON_MAGIC[0],
+    COMMON_MAGIC[1],
+    0xc5e7_7b6b_397e_7b43,
+    0x2763_7845_accd_cf3c,
+];
+
+/// Limine RSDP response.
+///
+/// For base revision 6, the address is the HHDM virtual address of the RSDP.
+/// The kernel converts it back to a physical address with the HHDM offset.
+#[repr(C)]
+pub struct RsdpResponse {
+    pub revision: u64,
+    pub address: u64,
+}
+
+/// Limine RSDP request.
+#[repr(C)]
+pub struct RsdpRequest {
+    pub id: [u64; 4],
+    pub revision: u64,
+    pub response: *mut RsdpResponse,
+}
+
+impl RsdpRequest {
+    pub const fn new() -> Self {
+        Self {
+            id: RSDP_REQUEST_ID,
+            revision: 0,
+            response: core::ptr::null_mut(),
+        }
+    }
+}
+
+impl Default for RsdpRequest {
+    fn default() -> Self {
+        Self::new()
+    }
+}

@@ -304,6 +304,11 @@ $RequiredMarkers = @(
     @{ Text = '[MEMORY] Heap guard pages are unmapped.'; Description = 'heap guard pages' },
     @{ Text = '[MEMORY] Heap initialized:'; Description = 'heap initialization' },
     @{ Text = '[MEMORY] Heap self-test passed:'; Description = 'heap self-test' },
+    @{ Text = '[ACPI] RSDP validated:'; Description = 'ACPI RSDP validation' },
+    @{ Text = '[ACPI] Root table:'; Description = 'ACPI root table' },
+    @{ Text = '[ACPI] MADT found:'; Description = 'ACPI MADT discovery' },
+    @{ Text = '[ACPI] Local APIC base:'; Description = 'local APIC base' },
+    @{ Text = '[ACPI] Interrupt topology validated.'; Description = 'interrupt topology validation' },
     @{ Text = '[PCI] PCI configuration access initialized.'; Description = 'PCI configuration access' },
     @{ Text = '[PCI] Enumeration complete.'; Description = 'PCI enumeration completed' },
     @{ Text = 'NOVA kernel is alive.'; Description = 'kernel liveness' }

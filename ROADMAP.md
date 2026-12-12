@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-12
-**Repository baseline:** `main` at the K3.4 close-out milestone.
+**Repository baseline:** `main` at the K4.1 close-out milestone.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -25,7 +25,7 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 0     | Workspace, scripts, tracked boot inputs                       | Verified baseline         |
 | 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline         |
 | 2     | CPU foundations, memory management, exceptions and interrupts | In progress               |
-| 3     | ACPI, PCI, device resources and drivers                       | Partial: PCI enumeration  |
+| 3     | ACPI, PCI, device resources and drivers                       | Partial: PCI and ACPI MADT |
 | 4     | Storage, filesystems and core services                        | Planned                   |
 | 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only |
 | 6     | Desktop environment                                           | Planned                   |
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** Planned; exception foundation is part of K2.
+**Status:** K4.1 ACPI MADT discovery and controller topology is complete and QEMU-verified. Local APIC and I/O APIC programming, timers, IRQ routing and scheduling are next.
 
 Dependencies:
 
@@ -332,7 +332,7 @@ Dependencies:
 
 Sequence:
 
-1. ACPI MADT discovery and controller topology.
+1. ACPI MADT discovery and controller topology. Complete in K4.1.
 2. Local APIC and I/O APIC support where required.
 3. Timer source selection and interrupt delivery.
 4. IRQ registration and acknowledgement.
@@ -342,12 +342,53 @@ Sequence:
 
 Keep IF disabled until all required interrupt gates and controller paths are installed and tested.
 
+### K4.1 ACPI MADT discovery and controller topology (complete)
+
+K4.1 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- The Limine RSDP request returns the RSDP as an HHDM virtual address at base
+  revision 6. The kernel derives the physical address and checks it.
+- `nova-acpi` validates the RSDP checksum, walks the RSDT or XSDT, and parses
+  the MADT. It has 20 host tests.
+- Every ACPI page must be in ACPI reclaimable, ACPI NVS or reserved-mapped
+  memory, and must be mapped directly in the HHDM through the live page tables.
+- The MADT parser reads the local APIC base, processor entries, I/O APIC
+  entries, interrupt source overrides and x2APIC entries. NMI and ARM entries
+  are skipped.
+- The kernel reports the topology and keeps interrupts disabled. It writes no
+  controller register.
+
+Validation:
+
+- QEMU: RSDP revision 2, XSDT with 6 tables, 120-byte MADT, local APIC base
+  `0xfee00000`, 1 local APIC, 1 I/O APIC at `0xfec00000`, 5 interrupt source
+  overrides and the legacy 8259 flag.
+- `cargo test --workspace`: 387 passed, 0 failed. The new ACPI crate has 20
+  tests.
+- The normal, exception and page-fault builds and boots pass.
+
+Exit criteria (all met):
+
+- The RSDP and root table are validated, not trusted.
+- The MADT describes the controller topology.
+- No controller register is read or written and no interrupt is enabled.
+- The boot harness requires the ACPI topology markers.
+
+Limits: no APIC programming, no IRQ routing, no timer, no DSDT/FADT/MCFG or
+ACPI namespace parsing, 64 KiB table copies and fixed entry capacities.
+Physical hardware was not tested.
+
+Milestone complete. Next: K4.2 local APIC and I/O APIC groundwork.
+
 ## 5. ACPI and PCI device discovery
 
-**Status:** Partial. Legacy PCI enumeration is implemented and QEMU-verified; ACPI and PCI ECAM are planned.
+**Status:** Partial. Legacy PCI enumeration and ACPI RSDP/MADT discovery are implemented and QEMU-verified; PCI ECAM, BAR management and the ACPI namespace are planned.
 
 Verified:
 
+- ACPI RSDP revision 2 is validated, the XSDT is walked, and the MADT reports 1 local APIC, 1 I/O APIC and 5 interrupt source overrides in QEMU.
 - PCI Configuration Mechanism #1 reads configuration space through ports 0xCF8 and 0xCFC.
 - Buses 0 through 255, devices 0 through 31 and multifunction functions 0 through 7 are enumerated.
 - Vendor, device, revision, class, subclass and programming interface are reported.
@@ -355,18 +396,17 @@ Verified:
 
 Not implemented:
 
-- ACPI RSDP and table discovery.
+- ACPI DSDT, FADT and MCFG parsing, and the ACPI namespace (AML).
 - PCI ECAM access.
 - BAR validation and resource assignment.
 - Driver binding and device initialization.
 
 Next work:
 
-1. Locate and validate ACPI RSDP and root tables.
-2. Parse the tables needed for platform and PCI discovery.
-3. Add PCI ECAM where available.
-4. Validate BAR ranges and expose device resources.
-5. Bind devices through the driver framework.
+1. Parse FADT, DSDT and MCFG for platform and PCI discovery.
+2. Add PCI ECAM where available.
+3. Validate BAR ranges and expose device resources.
+4. Bind devices through the driver framework.
 
 Exit criteria:
 

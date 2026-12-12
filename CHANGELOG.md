@@ -5,6 +5,40 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K4.1 ACPI MADT discovery
+
+### Added in K4.1
+
+- `crates/acpi` is a new workspace member. It validates the RSDP, walks the
+  RSDT or XSDT, and parses the MADT, with 20 host tests.
+- `crates/boot-protocol` adds the Limine RSDP request and response.
+- `kernel/src/arch/x86_64/acpi.rs` checks every ACPI page against the memory
+  map and the live page tables, copies the tables through the HHDM, and
+  reports the controller topology.
+- The MADT parser reads the local APIC base, local and x2APIC entries, I/O APIC
+  entries and interrupt source overrides.
+- Boot markers require the RSDP, root table, MADT, local APIC base and
+  topology results.
+- `documentation/interrupts/ACPI-MADT.md` documents the discovery path, rules
+  and limits.
+
+### Validation results
+
+- `cargo test --workspace`: 387 passed, 0 failed. The ACPI crate has 20 tests.
+- QEMU: RSDP revision 2, XSDT with 6 tables, 120-byte MADT, local APIC base
+  `0xfee00000`, 1 local APIC, 1 I/O APIC, 5 interrupt overrides and the legacy
+  8259 flag.
+- Normal, exception and page-fault builds and boots pass.
+
+### Known limitations
+
+- No APIC register is read or written, no IRQ is routed, and interrupts remain
+  disabled.
+- Only RSDP, root tables and MADT are parsed. The DSDT, FADT, MCFG and ACPI
+  namespace are later work.
+- Root table and MADT copies are limited to 64 KiB each.
+- Physical hardware was not tested.
+
 ## Unreleased - K3.4 kernel layout, protection and heap
 
 ### Added in K3.4

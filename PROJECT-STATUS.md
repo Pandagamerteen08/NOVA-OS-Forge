@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` at the K3.4 close-out milestone.
+**Repository baseline:** `main` at the K4.1 close-out milestone.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -21,8 +21,9 @@ NOVA OS is an independent operating-system research and development project. It 
 | Page-table ownership, allocation and mapping API (K3.3) | Complete and QEMU-verified (K3.3-A to K3.3-G) | The frame ownership registry, reservations, kernel store, mapping clone, verified CR3 switch, TLB invalidation and page-fault reporting are implemented. NOVA runs on its own page tables after boot. Close-out validation passed: 347 tests, three ISO builds and three QEMU boots. |
 | Kernel virtual address space, protection and heap (K3.4) | Complete and QEMU-verified | Documented kernel layout, per-section page permissions, 1 MiB heap with guard pages and a boot self-test. |
 | Kernel heap | Bootstrap allocator complete and QEMU-verified | 64-byte block bitmap over the fixed window. No `alloc` integration, no lock and no growth. |
-| IRQ controllers and timer | Not implemented | No operational interrupt-controller or timer subsystem. |
-| PCI/ACPI discovery | Partial: PCI implemented and QEMU-verified; ACPI not implemented | Legacy PCI Configuration Mechanism #1 enumeration reports 5 devices in QEMU. No ECAM, BAR management or ACPI table discovery. |
+| Interrupt-controller discovery (K4.1) | Complete and QEMU-verified | ACPI RSDP, XSDT and MADT parsing reports the local APIC base, 1 local APIC, 1 I/O APIC and 5 interrupt overrides. No controller is programmed and interrupts stay disabled. |
+| IRQ controllers and timer | Partial: discovery only | The MADT topology is known. Local APIC and I/O APIC programming, interrupt routing and timers are not implemented. |
+| PCI/ACPI discovery | Partial: PCI and ACPI MADT implemented; ACPI namespace not implemented | Legacy PCI Configuration Mechanism #1 enumeration reports 5 devices in QEMU. ACPI RSDP, XSDT and MADT discovery pass. No ECAM, BAR management, DSDT, FADT or MCFG parsing. |
 | Driver framework | Scaffold | Workspace crates exist, but this is not a functioning driver model. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
 | Storage/filesystems | Scaffold / planned | No working native storage stack or filesystem. |
@@ -32,7 +33,7 @@ NOVA OS is an independent operating-system research and development project. It 
 
 ## Workspace maturity
 
-The repository contains a Rust workspace with 17 members. The kernel, boot-protocol, graphics and memory crates contain working code. The other subsystem crates are compile-only scaffolds unless their individual implementation and tests establish otherwise.
+The repository contains a Rust workspace with 18 members. The kernel, boot-protocol, graphics and memory crates contain working code. The other subsystem crates are compile-only scaffolds unless their individual implementation and tests establish otherwise.
 
 A workspace member or directory is not evidence that a subsystem is implemented.
 
@@ -51,6 +52,64 @@ machine-check stacks.
 - A real NMI, double fault and machine check were not generated; only the
 stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
+
+## K4.1 ACPI MADT discovery and interrupt-controller groundwork
+
+K4.1 is complete and QEMU-verified on 2026-12-12. NOVA validates the ACPI
+RSDP, walks the XSDT and reports the interrupt-controller topology from the
+MADT. It does not program a controller and does not enable interrupts.
+
+New code:
+
+- `crates/acpi` is a new 18th workspace member. It has 20 host tests for
+  RSDP, RSDT, XSDT and MADT validation.
+- `crates/boot-protocol` adds the Limine RSDP request and response.
+- `kernel/src/arch/x86_64/acpi.rs` converts the RSDP HHDM address to physical,
+  checks every ACPI page against the memory map and live page tables, copies
+  the tables into 128 KiB of static storage, and parses them.
+
+QEMU evidence:
+
+- RSDP revision 2 with a valid checksum; root table is the XSDT.
+- The XSDT lists 6 tables; the MADT is 120 bytes.
+- Local APIC base `0xfee00000`, 1 local APIC entry, 1 enabled local APIC.
+- 1 I/O APIC at `0xfec00000` with GSI base 0.
+- 5 interrupt source overrides and a legacy 8259 pair flag.
+- The topology marker passes, and interrupts remain disabled.
+
+Validation:
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 387 passed, 0 failed |
+| ACPI crate tests | 20 |
+| Memory crate tests | 236 |
+| CPU crate tests | 25 |
+| Host Clippy, all targets, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova verify` | Pass |
+| `nova languages --check` | Pass |
+| Normal, exception and page-fault ISO builds and boots | Pass |
+
+Exit criteria:
+
+- The RSDP and root table are validated, not trusted.
+- The MADT describes the controller topology with local and I/O APIC data.
+- The kernel reads no controller register and changes no interrupt state.
+- The boot harness requires the ACPI markers.
+
+Limits:
+
+- The local APIC and I/O APIC are not initialized.
+- No IRQ is routed, no timer is selected and `IF` remains clear.
+- Only RSDP, root tables and MADT are parsed. The DSDT, FADT, MCFG and ACPI
+  namespace are later work.
+- NMI, SAPIC and ARM GICC entries are skipped.
+- Root table and MADT copies are limited to 64 KiB each.
+- Physical hardware was not tested.
+
+Next milestone: K4.2 local APIC and I/O APIC groundwork.
 
 ## K3.4 kernel layout, protection and heap
 
@@ -118,7 +177,7 @@ Limits:
 - Only the heap has guard pages. Kernel stacks are not guarded.
 - Physical hardware was not tested.
 
-Next milestone: K4 interrupt-controller and timer work.
+Next milestone was K4.1; it is now complete.
 
 ## K3.1 virtual memory foundations
 
@@ -435,8 +494,8 @@ Preserve `build/` outputs between builds. Do not remove known-good images or fir
 
 ## Immediate engineering priorities
 
-1. Add ACPI discovery and interrupt-controller groundwork for K4.
-2. Extend PCI discovery with ECAM and BAR validation.
+1. Program the local APIC and I/O APIC, then add a timer source.
+2. Extend ACPI beyond MADT and add PCI ECAM and BAR validation.
 3. Establish a native driver/resource framework before attempting GPU initialization.
 4. Harden the heap: a general allocator interface, growth and guarded stacks.
 

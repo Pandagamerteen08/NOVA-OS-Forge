@@ -40,6 +40,7 @@ keeps them. A removed document is not current guidance.
 | [MASTER-ARCHITECTURE-AND-ROADMAP](MASTER-ARCHITECTURE-AND-ROADMAP.md) | Operating model, phases, ports, HAL and driver boundaries |
 | [architecture/DESIGN-PRINCIPLES](architecture/DESIGN-PRINCIPLES.md) | Rules that shape the kernel and the project |
 | [memory/KERNEL-VIRTUAL-LAYOUT](memory/KERNEL-VIRTUAL-LAYOUT.md) | Kernel virtual layout, protection boundaries and bootstrap heap |
+| [interrupts/ACPI-MADT](interrupts/ACPI-MADT.md) | ACPI RSDP, MADT parsing and interrupt-controller topology |
 | [graphics/GRAPHICS-ARCHITECTURE](graphics/GRAPHICS-ARCHITECTURE.md) | Framebuffer stack and the vendor-neutral GPU direction |
 | [storage/STORAGE-ARCHITECTURE](storage/STORAGE-ARCHITECTURE.md) | Storage layers, capacity reporting and filesystem plans |
 | [hardware/HARDWARE](hardware/HARDWARE.md) | Hardware matrix, development machine and driver order |
