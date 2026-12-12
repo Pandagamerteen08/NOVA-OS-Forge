@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` plus the uncommitted K4.12 to K4.15 close-out work. K4 is complete.
+**Repository baseline:** `main` at the K4 close-out commit `865b2b0`. K4 is complete.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state

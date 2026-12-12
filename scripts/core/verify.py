@@ -44,6 +44,7 @@ REQUIRED_FILES = [
     "scripts/nova",
     "scripts/nova.ps1",
     "scripts/core/cli.py",
+    "scripts/core/boot_markers.json",
     "CONTRIBUTING.md",
     "CODE_OF_CONDUCT.md",
     "SECURITY.md",
@@ -66,6 +67,7 @@ SKIPPED_DIRECTORIES = {".git", "target", ".freebuff", "build", "__pycache__"}
 ALLOWED_UPPERCASE_DIRECTORIES = {".github/ISSUE_TEMPLATE"}
 PAYLOAD_IGNORE_RULE = re.compile(r"^!?\*\.(efi|fd|bin)$")
 LINKER_ATTRIBUTE = "*.ld text eol=lf linguist-language=Linker-Script linguist-detectable=true"
+SHELL_ATTRIBUTE = "*.sh text eol=lf linguist-language=Shell linguist-detectable=true"
 SCRIPT_REFERENCE = re.compile(r"scripts[\\/]([A-Za-z0-9_\-]+\.ps1)")
 WORKSPACE_PREFIX = "${workspaceFolder}"
 
@@ -123,6 +125,72 @@ def _broken_task_paths(tasks_text):
         if not (p.ROOT / relative).exists():
             broken.append(relative)
     return broken
+
+
+MARKER_MANIFEST = p.ROOT / "scripts" / "core" / "boot_markers.json"
+MARKER_SECTIONS = ("normal", "exception", "page_fault")
+MARKER_HARNESSES = ("scripts/core/test_boot.py", "scripts/Test-NOVA.ps1")
+
+
+def _marker_manifest_problems():
+    """Check the shared boot-marker manifest and its two readers.
+
+    The Windows and Python harnesses once kept separate marker lists. They
+    drifted, and three Windows jobs failed on markers the kernel had
+    renamed even though the ISO built. The manifest is now the only place a
+    marker is written, so a stale copy cannot come back.
+    """
+    try:
+        data = json.loads(MARKER_MANIFEST.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ["scripts/core/boot_markers.json is missing"]
+    except ValueError:
+        return ["scripts/core/boot_markers.json is not valid JSON"]
+
+    problems = []
+
+    for name in MARKER_SECTIONS:
+        entries = data.get(name)
+
+        if not isinstance(entries, list) or not entries:
+            problems.append("boot_markers.json has no '" + name + "' list")
+            continue
+
+        seen = set()
+
+        for entry in entries:
+            text = entry.get("text") if isinstance(entry, dict) else None
+            label = entry.get("description") if isinstance(entry, dict) else None
+
+            if not isinstance(text, str) or not text:
+                problems.append(
+                    "boot_markers.json has a '" + name + "' entry without text"
+                )
+                continue
+
+            if not isinstance(label, str) or not label:
+                problems.append(
+                    "boot_markers.json has an entry without a description: " + text
+                )
+
+            if text in seen:
+                problems.append("boot_markers.json repeats a marker: " + text)
+
+            seen.add(text)
+
+    for harness in MARKER_HARNESSES:
+        path = p.ROOT / harness
+
+        if not path.is_file():
+            problems.append(harness + " is missing")
+            continue
+
+        if "boot_markers.json" not in path.read_text(encoding="utf-8"):
+            problems.append(
+                harness + " does not read scripts/core/boot_markers.json"
+            )
+
+    return problems
 
 
 def main(argv=None):
@@ -191,6 +259,22 @@ def main(argv=None):
         problems.append("linker script visibility")
     else:
         p.ok("Linker script is explicitly classified and visible to Git.")
+
+    if SHELL_ATTRIBUTE not in attributes:
+        p.failed("The shell-script language attribute is missing or unquoted.")
+        p.failed("Use: " + SHELL_ATTRIBUTE)
+        problems.append("shell script visibility")
+    else:
+        p.ok("Shell scripts are explicitly classified and counted.")
+
+    manifest_problems = _marker_manifest_problems()
+    if manifest_problems:
+        p.failed("The boot marker manifest is not usable:")
+        for problem in manifest_problems:
+            p.failed(" - " + problem)
+        problems.append("boot marker manifest")
+    else:
+        p.ok("The boot marker manifest is valid and both harnesses read it.")
 
     if denied:
         p.failed("The .gitignore file hides boot payloads that the build needs:")

@@ -25,6 +25,7 @@ scripts/
     report_toolchains.py
     test.py         host-side workspace tests
     test_boot.py    QEMU boot test and serial marker checks
+    boot_markers.json  the required serial markers, shared by both harnesses
     verify.py       repository structure and reference checks
     vm.py           graphical QEMU session
 ```
@@ -116,9 +117,10 @@ those before this document claims support.
 
 1. **Host checks** on Windows, Ubuntu and macOS: tooling syntax, formatting,
    host compilation, freestanding compilation, Clippy on both, workspace
-   tests and `nova verify`.
+   tests, `nova verify` and `nova languages --check`.
 2. **QEMU boot validation (Windows)**: the original `Build-NOVA.ps1` and
-   `Test-NOVA.ps1` path, unchanged.
+   `Test-NOVA.ps1` path. `Test-NOVA.ps1` reads the same marker file as the
+   Python harness, `scripts/core/boot_markers.json`.
 3. **QEMU boot validation (Linux)**: the shared tooling with `xorriso` and
    QEMU installed.
 4. **FreeBSD tooling check (advisory)**: structure and syntax only.
@@ -137,3 +139,6 @@ Host compilation is not a substitute for that check.
   Windows. The `.ps1` files remain to protect existing behaviour. A later
   change can reduce them to wrappers once the shared tooling has a stable
   history on Windows.
+- Two implementations of one test can drift. The boot markers no longer can:
+  both harnesses read `scripts/core/boot_markers.json`, and `nova verify`
+  rejects a manifest that is missing, malformed or ignored by a harness.

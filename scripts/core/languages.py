@@ -43,6 +43,7 @@ BUILD_SUFFIXES = {
     ".ld",
     ".lds",
     ".lock",
+    ".cff",
 }
 BUILD_NAMES = {
     ".editorconfig",
@@ -51,6 +52,7 @@ BUILD_NAMES = {
     "Cargo.lock",
     "rust-toolchain.toml",
     "rustfmt.toml",
+    "CODEOWNERS",
 }
 
 # Payloads and images. They are counted, but they are left out of the second
@@ -185,9 +187,8 @@ def _main_types(entry):
     return ", ".join("`" + suffix + "`" for suffix, _count in ordered[:3])
 
 
-# Fixed language rows. A row stays in the table even when no file of that
-# language is counted, so Makefile and Linker Script are visible at zero and
-# appear automatically when a file is added.
+# The language rows and their order. A row is printed only when a tracked
+# file of that language exists, so the table never invents an entry.
 LANGUAGE_NAMES = [
     "Rust",
     "Assembly",
@@ -308,21 +309,69 @@ def gather_languages(overrides=None):
     return totals
 
 
+def _source_total(languages):
+    return sum(entry["bytes"] for entry in languages.values())
+
+
 def render_languages(languages):
+    total = _source_total(languages)
+    total_files = sum(entry["files"] for entry in languages.values())
+
     lines = [
-        "| Language | Files | Bytes |",
-        "| --- | ---: | ---: |",
+        "| Language | Files | Bytes | Share of source bytes |",
+        "| --- | ---: | ---: | ---: |",
     ]
+
     for name in LANGUAGE_NAMES:
         entry = languages[name]
+
+        # A language with no tracked file is not a language of this
+        # repository. Listing it at zero would invent an entry.
+        if entry["files"] == 0:
+            continue
+
         lines.append(
-            "| {} | {} | {} |".format(
+            "| {} | {} | {} | {} |".format(
                 name,
                 format(entry["files"], ","),
                 format(entry["bytes"], ","),
+                _share(entry["bytes"], total),
             )
         )
+
+    lines.append(
+        "| **All source languages** | {} | {} | 100.0% |".format(
+            format(total_files, ","), format(total, ",")
+        )
+    )
     return lines
+
+
+def _below_github_threshold(languages):
+    """Return the languages GitHub's bar groups as "Other".
+
+    GitHub shows a language only above 1% of counted bytes and groups the
+    rest as "Other". Naming the affected languages here keeps the page
+    accurate when the numbers move.
+    """
+    total = _source_total(languages)
+    hidden = []
+
+    for name in LANGUAGE_NAMES:
+        entry = languages[name]
+
+        if entry["files"] == 0 or total == 0:
+            continue
+
+        if entry["bytes"] * 100 < total:
+            hidden.append(
+                name
+                + " ("
+                + _share(entry["bytes"], total)
+                + ")"
+            )
+
+    return hidden
 
 
 def render_page(totals, languages, placeholders):
@@ -341,19 +390,33 @@ def render_page(totals, languages, placeholders):
         "",
         "GitHub's language bar takes names from a fixed list, so a repository",
         "cannot add a group such as \"Configuration files\". This page uses the",
-        "project's own groups and names instead. It counts every tracked file,",
-        "whatever GitHub decides to count. GitHub hides a language below 1% of",
-        "counted bytes; the fixed rows below keep small languages visible.",
+        "project's own groups and names instead.",
         "",
         "## Languages",
         "",
-        "These rows are fixed. A language stays in the table at zero, and the",
-        "numbers update when a file of that type is added. Paths marked",
-        "`linguist-detectable=false` in `.gitattributes` are not counted, so the",
-        "vendored Limine C and Makefile files show zero.",
+        "Only a language with tracked source files is listed. Markdown, README",
+        "and plain-text files are not counted, and neither are configuration,",
+        "data or vendored files marked `linguist-detectable=false` in",
+        "`.gitattributes`.",
         "",
     ]
     lines.extend(render_languages(languages))
+
+    hidden = _below_github_threshold(languages)
+
+    if hidden:
+        lines.extend(
+            [
+                "",
+                "GitHub groups every language below 1% of counted bytes under",
+                "the name \"Other\". That covers "
+                + ", ".join(hidden)
+                + " here. GitHub",
+                "counts and classifies each one correctly; this page is the",
+                "accurate view.",
+            ]
+        )
+
     lines.extend(
         [
             "",
@@ -457,9 +520,12 @@ def render_readme_block(languages):
     lines.extend(render_languages(languages))
     lines.append("")
     lines.append(
-        "A row stays at zero until a file of that type is tracked. Vendored"
+        "Only languages with tracked source files are listed. Markdown, README"
     )
-    lines.append("files marked in `.gitattributes` are not counted.")
+    lines.append(
+        "and plain-text files are not counted, and so are vendored files marked"
+    )
+    lines.append("in `.gitattributes`.")
     lines.append("")
     lines.append(
         "Full page: [documentation/LANGUAGES.md](documentation/LANGUAGES.md)."

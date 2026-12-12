@@ -1,0 +1,459 @@
+{
+  "_comment": [
+    "Required QEMU serial markers for the NOVA boot tests.",
+    "This file is the single source for both harnesses:",
+    "scripts/core/test_boot.py (Windows, Linux, macOS) and",
+    "scripts/Test-NOVA.ps1 (Windows PowerShell).",
+    "Change a marker here only; the two harnesses then agree."
+  ],
+  "normal": [
+    {
+      "text": "NOVA OS",
+      "description": "kernel banner"
+    },
+    {
+      "text": "Kernel entry point reached.",
+      "description": "kernel entry point"
+    },
+    {
+      "text": "[CPU] Vendor: ",
+      "description": "CPUID vendor detection"
+    },
+    {
+      "text": "[CPU] Features detected: ",
+      "description": "CPUID feature detection"
+    },
+    {
+      "text": "[CPU] Runtime descriptor validation passed.",
+      "description": "descriptor validation"
+    },
+    {
+      "text": "[MEMORY] Paging capability detection complete.",
+      "description": "paging capability detection"
+    },
+    {
+      "text": "[MEMORY] Physical address width: ",
+      "description": "physical address width"
+    },
+    {
+      "text": "[MEMORY] Active paging validation passed.",
+      "description": "active paging validation"
+    },
+    {
+      "text": "[MEMORY] Live page-table walking started.",
+      "description": "live page-table walk started"
+    },
+    {
+      "text": "[MEMORY] Kernel entry physical address: ",
+      "description": "kernel entry translation"
+    },
+    {
+      "text": "[MEMORY] HHDM self-translation verified.",
+      "description": "HHDM self-translation verified"
+    },
+    {
+      "text": "[MEMORY] Framebuffer physical address: ",
+      "description": "framebuffer translation"
+    },
+    {
+      "text": "[MEMORY] Live page-table walking complete.",
+      "description": "live page-table walk completed"
+    },
+    {
+      "text": "[MEMORY] Limine memory map discovered.",
+      "description": "memory map discovery"
+    },
+    {
+      "text": "[MEMORY] Memory map validation successful.",
+      "description": "memory map validation"
+    },
+    {
+      "text": "[MEMORY] Physical frame allocator initialized.",
+      "description": "physical frame allocator initialization"
+    },
+    {
+      "text": "[MEMORY] Test frame allocated at:",
+      "description": "physical frame allocation"
+    },
+    {
+      "text": "[MEMORY] Test frame released successfully.",
+      "description": "physical frame release"
+    },
+    {
+      "text": "[MEMORY] Frame allocation verification passed.",
+      "description": "frame allocation verification"
+    },
+    {
+      "text": "[MEMORY] Page-table store self-test started.",
+      "description": "page-table store self-test start"
+    },
+    {
+      "text": "[MEMORY] Page-table store self-test passed.",
+      "description": "page-table store self-test"
+    },
+    {
+      "text": "[MEMORY] Mapping clone started.",
+      "description": "mapping clone start"
+    },
+    {
+      "text": "[MEMORY] Mapping clone complete.",
+      "description": "mapping clone complete"
+    },
+    {
+      "text": "[MEMORY] CR3 switch started.",
+      "description": "CR3 switch start"
+    },
+    {
+      "text": "[MEMORY] NOVA-owned page tables are active.",
+      "description": "owned page tables active"
+    },
+    {
+      "text": "[MEMORY] CR3 switch complete.",
+      "description": "CR3 switch complete"
+    },
+    {
+      "text": "[MEMORY] TLB self-test started.",
+      "description": "TLB self-test start"
+    },
+    {
+      "text": "[MEMORY] Full address-space invalidation complete:",
+      "description": "full address-space invalidation"
+    },
+    {
+      "text": "[MEMORY] TLB self-test passed.",
+      "description": "TLB self-test"
+    },
+    {
+      "text": "[MEMORY] Kernel layout validated:",
+      "description": "kernel layout validation"
+    },
+    {
+      "text": "[MEMORY] Heap mapped:",
+      "description": "heap mapping"
+    },
+    {
+      "text": "[MEMORY] Heap guard pages are unmapped.",
+      "description": "heap guard pages"
+    },
+    {
+      "text": "[MEMORY] Heap initialized:",
+      "description": "heap initialization"
+    },
+    {
+      "text": "[MEMORY] Heap self-test passed:",
+      "description": "heap self-test"
+    },
+    {
+      "text": "[ACPI] RSDP validated:",
+      "description": "ACPI RSDP validation"
+    },
+    {
+      "text": "[ACPI] Root table:",
+      "description": "ACPI root table"
+    },
+    {
+      "text": "[ACPI] MADT found:",
+      "description": "ACPI MADT discovery"
+    },
+    {
+      "text": "[ACPI] Local APIC base:",
+      "description": "local APIC base"
+    },
+    {
+      "text": "[ACPI] Interrupt topology validated.",
+      "description": "interrupt topology validation"
+    },
+    {
+      "text": "[PAT] Uncacheable device mapping support ready.",
+      "description": "PAT uncacheable mapping"
+    },
+    {
+      "text": "[APIC] CPUID APIC support:",
+      "description": "APIC CPUID support"
+    },
+    {
+      "text": "[APIC] Local APIC physical window:",
+      "description": "local APIC window mapping"
+    },
+    {
+      "text": "[APIC] Local APIC ID:",
+      "description": "local APIC identification"
+    },
+    {
+      "text": "[APIC] Local APIC version:",
+      "description": "local APIC version"
+    },
+    {
+      "text": "[APIC] Spurious vector:",
+      "description": "local APIC spurious vector"
+    },
+    {
+      "text": "[APIC] I/O APIC registers read:",
+      "description": "I/O APIC register reads"
+    },
+    {
+      "text": "[APIC] Register access complete.",
+      "description": "APIC register access"
+    },
+    {
+      "text": "[TIME] Local APIC timer calibrated:",
+      "description": "local APIC timer calibration"
+    },
+    {
+      "text": "[IRQ] Registered interrupt vectors: 2",
+      "description": "IRQ registration"
+    },
+    {
+      "text": "[IRQ] Registration checks passed.",
+      "description": "IRQ registration checks"
+    },
+    {
+      "text": "[IRQ] Local APIC timer ticks:",
+      "description": "local APIC timer delivery"
+    },
+    {
+      "text": "[IRQ] I/O APIC interrupts:",
+      "description": "I/O APIC interrupt delivery"
+    },
+    {
+      "text": "[IRQ] Unhandled interrupts: 0",
+      "description": "no unhandled interrupt vector"
+    },
+    {
+      "text": "[IRQ] Dispatch checks passed.",
+      "description": "IRQ dispatch checks"
+    },
+    {
+      "text": "[IRQ] Controlled interrupt test passed.",
+      "description": "controlled interrupt test"
+    },
+    {
+      "text": "[IRQ] Test sources masked; interrupts disabled.",
+      "description": "interrupt test cleanup"
+    },
+    {
+      "text": "[SCHED] Tasks created: 3",
+      "description": "scheduler task creation"
+    },
+    {
+      "text": "[SCHED] Round-robin policy passed.",
+      "description": "scheduler round-robin policy"
+    },
+    {
+      "text": "[SCHED] Switch order:",
+      "description": "context switch order"
+    },
+    {
+      "text": "[SCHED] Context switch test passed.",
+      "description": "context switch test"
+    },
+    {
+      "text": "[SYSCALL] Syscall entry test passed.",
+      "description": "syscall entry test"
+    },
+    {
+      "text": "[SYSCALL] Syscalls under preemption:",
+      "description": "syscalls under preemption"
+    },
+    {
+      "text": "[USER] Ring-3 test started.",
+      "description": "ring-3 test start"
+    },
+    {
+      "text": "[USER] Ring-3 test passed.",
+      "description": "ring-3 test"
+    },
+    {
+      "text": "[LOADER] ELF64 images validated and mapped: 4.",
+      "description": "ELF64 validation and mapping"
+    },
+    {
+      "text": "[PROCESS] Address-space map, protect and unmap passed.",
+      "description": "reusable address-space operations"
+    },
+    {
+      "text": "[LOADER] Loader, syscall, lifecycle and isolation tests passed.",
+      "description": "loader and isolation tests"
+    },
+    {
+      "text": "[PROCESS] All process frames were reclaimed.",
+      "description": "process frame reclamation"
+    },
+    {
+      "text": "[PROCESS] Kernel root active: yes",
+      "description": "kernel root restored after each user process"
+    },
+    {
+      "text": "[LOADER] Malformed ELF64 image rejected; no frames remain.",
+      "description": "malformed image rejection"
+    },
+    {
+      "text": "[PROCESS] Repeated lifecycle cycles passed.",
+      "description": "repeated process lifecycle"
+    },
+    {
+      "text": "[ISOLATION] Private code frames differ",
+      "description": "process address-space isolation"
+    },
+    {
+      "text": "[ISOLATION] Code pages are read-only and executable",
+      "description": "user write-xor-execute policy"
+    },
+    {
+      "text": "[ISOLATION] Cross-process writes were rejected.",
+      "description": "cross-process write protection"
+    },
+    {
+      "text": "[ISOLATION] User code cannot read the supervisor-only kernel image.",
+      "description": "kernel mapping protection"
+    },
+    {
+      "text": "[ISOLATION] Invalid user instruction terminated the process.",
+      "description": "invalid user instruction handling"
+    },
+    {
+      "text": "[ISOLATION] Execution from the non-executable stack was rejected.",
+      "description": "stack no-execute enforcement"
+    },
+    {
+      "text": "[SCHED] Preemption order:",
+      "description": "preemption order"
+    },
+    {
+      "text": "[SCHED] Interrupt-driven preemption test passed.",
+      "description": "preemption test"
+    },
+    {
+      "text": "[SCHED] Scheduler tick observed:",
+      "description": "scheduler tick delivery"
+    },
+    {
+      "text": "[SCHED] Scheduler self-test passed.",
+      "description": "scheduler self-test"
+    },
+    {
+      "text": "[SCHED] Tick stopped; interrupts disabled.",
+      "description": "scheduler test cleanup"
+    },
+    {
+      "text": "[PCI] PCI configuration access initialized.",
+      "description": "PCI configuration access"
+    },
+    {
+      "text": "[PCI] Enumeration complete.",
+      "description": "PCI enumeration completed"
+    },
+    {
+      "text": "NOVA kernel is alive.",
+      "description": "kernel liveness"
+    }
+  ],
+  "exception": [
+    {
+      "text": "[TEST] Controlled CPU exception test build.",
+      "description": "test build identified"
+    },
+    {
+      "text": "[TEST] IST 1 stack check: PASS",
+      "description": "IST 1 stack switch verified"
+    },
+    {
+      "text": "[TEST] IST 2 stack check: PASS",
+      "description": "IST 2 stack switch verified"
+    },
+    {
+      "text": "[TEST] IST 3 stack check: PASS",
+      "description": "IST 3 stack switch verified"
+    },
+    {
+      "text": "[TEST] Triggering invalid opcode (UD2).",
+      "description": "controlled UD2 issued"
+    },
+    {
+      "text": "[EXCEPTION] NOVA CPU EXCEPTION",
+      "description": "CPU exception handler entered"
+    },
+    {
+      "text": "[EXCEPTION] Type: INVALID OPCODE",
+      "description": "invalid-opcode exception identified"
+    },
+    {
+      "text": "[EXCEPTION] Vector: 0x6",
+      "description": "exception vector 6"
+    },
+    {
+      "text": "[EXCEPTION] Error code: 0x0",
+      "description": "zero error code for invalid opcode"
+    },
+    {
+      "text": "[EXCEPTION] Code segment: 0x8",
+      "description": "kernel code segment in the frame"
+    },
+    {
+      "text": "[EXCEPTION] IST: none (kernel stack)",
+      "description": "invalid opcode used no IST stack"
+    },
+    {
+      "text": "[EXCEPTION] System halted.",
+      "description": "exception handler halted safely"
+    }
+  ],
+  "page_fault": [
+    {
+      "text": "[TEST] Controlled page-fault test build.",
+      "description": "test build identified"
+    },
+    {
+      "text": "[TEST] Triggering page fault at 0xffffc800000000",
+      "description": "controlled page fault issued"
+    },
+    {
+      "text": "[EXCEPTION] NOVA CPU EXCEPTION",
+      "description": "CPU exception handler entered"
+    },
+    {
+      "text": "[EXCEPTION] Type: PAGE FAULT",
+      "description": "page fault identified"
+    },
+    {
+      "text": "[EXCEPTION] Vector: 0xe",
+      "description": "page-fault vector 14"
+    },
+    {
+      "text": "[EXCEPTION] Page fault address: 0xffffc800000000",
+      "description": "CR2 reported the faulting address"
+    },
+    {
+      "text": "[EXCEPTION] Page-fault error: 0x0",
+      "description": "error code decoded"
+    },
+    {
+      "text": "[EXCEPTION] Not present: yes",
+      "description": "not-present cause reported"
+    },
+    {
+      "text": "[EXCEPTION] Write access: no",
+      "description": "read access reported"
+    },
+    {
+      "text": "[EXCEPTION] User access: no",
+      "description": "supervisor access reported"
+    },
+    {
+      "text": "[EXCEPTION] Reserved bit violation: no",
+      "description": "no reserved-bit violation reported"
+    },
+    {
+      "text": "[EXCEPTION] Instruction fetch: no",
+      "description": "data access reported"
+    },
+    {
+      "text": "[EXCEPTION] Protection violation: no",
+      "description": "no protection violation reported"
+    },
+    {
+      "text": "[EXCEPTION] System halted.",
+      "description": "exception handler halted safely"
+    }
+  ]
+}

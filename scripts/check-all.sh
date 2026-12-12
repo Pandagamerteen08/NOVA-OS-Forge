@@ -7,3 +7,4 @@ cd "$(dirname "$0")/.."
 
 ./scripts/nova check
 ./scripts/nova verify
+./scripts/nova languages --check

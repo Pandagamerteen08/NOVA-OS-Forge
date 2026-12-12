@@ -7,6 +7,34 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - CI repair and language accounting
+
+### Fixed
+
+- Three Windows boot jobs failed on two serial markers that K4.12 to K4.14
+  removed: `[PROCESS] User task finished: D` and `[PROCESS] Process test
+  passed.`. `scripts/Test-NOVA.ps1` kept its own copy of the marker list, and
+  only the Python harness had been updated.
+- All three host jobs failed the language summary check. Four K4 source files
+  were tracked after the last generation, and no local gate ran
+  `nova languages --check`.
+
+### Changed
+
+- `scripts/core/boot_markers.json` is now the only copy of the required
+  serial markers. `scripts/core/test_boot.py` and `scripts/Test-NOVA.ps1`
+  both read it, and `nova verify` rejects a manifest that is malformed or
+  ignored by a harness.
+- Both boot harnesses require the free-frame count before and after the
+  process tests to be equal, so a process leak fails the boot instead of
+  passing quietly.
+- The language table lists only languages with tracked source files, shows
+  each share of the counted bytes, and no longer has an `Other` group.
+  `CITATION.cff` and `.github/CODEOWNERS` are classified as build and
+  configuration.
+- `scripts/check-all.sh` runs `nova languages --check`, so the local gate
+  covers the check that CI enforces.
+
 ## Unreleased - K4.12 to K4.15 and K4 close-out
 
 ### Added in K4.12

@@ -74,6 +74,7 @@ keeps them. A removed document is not current guidance.
 | Document | What it answers |
 | --- | --- |
 | [reports/K4-COMPLETION-REPORT](reports/K4-COMPLETION-REPORT.md) | K4.12 to K4.15 completion, evidence, limits and the next milestone |
+| [reports/CI-REPAIR-REPORT](reports/CI-REPAIR-REPORT.md) | The six failing CI checks, the root causes, the fixes, the regression guards and the GitHub language rules |
 | [reports/ASSET-MEDIA-ORGANIZATION-REPORT](reports/ASSET-MEDIA-ORGANIZATION-REPORT.md) | Asset and media organization audit, path decisions and validation |
 
 ## What was removed

@@ -8,40 +8,39 @@ python scripts/core/cli.py languages
 
 GitHub's language bar takes names from a fixed list, so a repository
 cannot add a group such as "Configuration files". This page uses the
-project's own groups and names instead. It counts every tracked file,
-whatever GitHub decides to count. GitHub hides a language below 1% of
-counted bytes; the fixed rows below keep small languages visible.
+project's own groups and names instead.
 
 ## Languages
 
-These rows are fixed. A language stays in the table at zero, and the
-numbers update when a file of that type is added. Paths marked
-`linguist-detectable=false` in `.gitattributes` are not counted, so the
-vendored Limine C and Makefile files show zero.
+Only a language with tracked source files is listed. Markdown, README
+and plain-text files are not counted, and neither are configuration,
+data or vendored files marked `linguist-detectable=false` in
+`.gitattributes`.
 
-| Language | Files | Bytes |
-| --- | ---: | ---: |
-| Rust | 81 | 870,379 |
-| Assembly | 0 | 0 |
-| PowerShell | 11 | 71,096 |
-| Python | 13 | 80,586 |
-| Shell | 3 | 1,805 |
-| Makefile | 0 | 0 |
-| Linker Script | 1 | 2,735 |
-| C | 0 | 0 |
-| C++ | 0 | 0 |
+| Language | Files | Bytes | Share of source bytes |
+| --- | ---: | ---: | ---: |
+| Rust | 85 | 927,065 | 86.2% |
+| PowerShell | 11 | 63,742 | 5.9% |
+| Python | 13 | 79,917 | 7.4% |
+| Shell | 3 | 1,838 | 0.2% |
+| Linker Script | 1 | 2,735 | 0.3% |
+| **All source languages** | 113 | 1,075,297 | 100.0% |
+
+GitHub groups every language below 1% of counted bytes under
+the name "Other". That covers Shell (0.2%), Linker Script (0.3%) here. GitHub
+counts and classifies each one correctly; this page is the
+accurate view.
 
 ## Summary
 
 | Group | Files | Bytes | Share of tracked bytes | Main types |
 | --- | ---: | ---: | ---: | --- |
-| Kernel code | 81 | 870,379 | 7.0% | `.rs` |
-| Host tooling | 27 | 153,487 | 1.2% | `.py`, `.ps1`, `.sh` |
-| Build and configuration | 37 | 41,619 | 0.3% | `.toml`, `.json`, `no extension` |
-| Third-party payloads | 16 | 10,855,368 | 87.1% | `.efi`, `.bin`, `.fd` |
-| Documentation | 58 | 538,070 | 4.3% | `.md`, `.txt`, `no extension` |
-| Other | 2 | 832 | 0.0% | `.cff`, `no extension` |
-| **All counted files** | 221 | 12,459,755 | 100.0% | |
+| Kernel code | 85 | 927,065 | 7.4% | `.rs` |
+| Host tooling | 27 | 145,497 | 1.2% | `.py`, `.ps1`, `.sh` |
+| Build and configuration | 40 | 42,607 | 0.3% | `.toml`, `no extension`, `.json` |
+| Third-party payloads | 16 | 10,855,368 | 86.6% | `.efi`, `.bin`, `.fd` |
+| Documentation | 59 | 557,472 | 4.4% | `.md`, `.txt`, `no extension` |
+| **All counted files** | 227 | 12,528,009 | 100.0% | |
 
 ## Without binary payloads
 
@@ -51,13 +50,12 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group | Files | Bytes | Share of tracked bytes |
 | --- | ---: | ---: | ---: |
-| Kernel code | 81 | 870,379 | 47.3% |
-| Host tooling | 27 | 153,487 | 8.3% |
-| Build and configuration | 37 | 41,619 | 2.3% |
-| Third-party payloads | 16 | 234,338 | 12.7% |
-| Documentation | 58 | 538,070 | 29.3% |
-| Other | 2 | 832 | 0.0% |
-| **All text and source** | 221 | 1,838,725 | 100.0% |
+| Kernel code | 85 | 927,065 | 48.6% |
+| Host tooling | 27 | 145,497 | 7.6% |
+| Build and configuration | 40 | 42,607 | 2.2% |
+| Third-party payloads | 16 | 234,338 | 12.3% |
+| Documentation | 59 | 557,472 | 29.2% |
+| **All text and source** | 227 | 1,906,979 | 100.0% |
 
 ## What each group holds
 
@@ -66,7 +64,6 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 - **Build and configuration**: Cargo files, workflow files, linker scripts and repository settings.
 - **Third-party payloads**: Upstream files that NOVA did not write. Paths: `tools/`, `third-party/`, `licenses/`.
 - **Documentation**: Markdown, plain text and licence text.
-- **Other**: Files that no rule above claims.
 
 ## How the groups are decided
 

@@ -17,11 +17,18 @@ As of 2026-12-12, after K4 close-out:
 - Structure verification: available and run.
 - Normal, exception-test and page-fault-test ISO builds and QEMU boots:
   available and run locally. The normal boot checks the ELF loader, syscalls,
-  process lifecycle, isolation, reclamation and all earlier markers. Two CI
-  jobs build and boot, one on Windows and one on Linux; the current K4.12 to
-  K4.15 work was not pushed, so it has no CI result.
-- The last recorded CI result is run 132 at commit `3237c00`. It does not
-  cover uncommitted work.
+  process lifecycle, isolation, reclamation and all earlier markers. CI
+  builds and boots all three images on Windows and on Linux.
+- The required serial markers live in `scripts/core/boot_markers.json`, and
+  both the PowerShell and the Python harness read that one file. `nova verify`
+  checks the file and both readers, so a marker cannot exist in one harness
+  only. The two copies drifted once; see
+  `documentation/reports/CI-REPAIR-REPORT.md`.
+- The free-frame count before and after the process tests must be equal. A
+  leak now fails the boot test instead of passing quietly.
+- The last recorded CI result before this repair is run `48996266479` at
+  `865b2b0`: 4 of 10 checks passed. The three Windows boot jobs and the three
+  language-summary checks failed there.
 - Integration tests, benchmarks, screenshot comparison, fuzzing and
   sanitizers: do not exist.
 

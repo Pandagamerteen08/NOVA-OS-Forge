@@ -67,7 +67,8 @@ A normal build never raises an exception. The dedicated test build adds the
    exception, and the handler reports vector 6, error code 0, the code segment,
    the instruction pointer and the flags, then halts.
 3. The build harness requires every one of those markers and fails when any is
-   missing.
+   missing. The list is `scripts/core/boot_markers.json`; both the PowerShell
+   and the Python harness read that one file.
 
 Build and run it with `nova build --exception-test` and
 `nova boot-test --exception-test` on every host, or with

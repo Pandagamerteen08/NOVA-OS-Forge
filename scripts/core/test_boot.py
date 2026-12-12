@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import json
 import os
 import re
 import shutil
@@ -14,154 +15,63 @@ from pathlib import Path
 
 import project as p
 
-REQUIRED_MARKERS = [
-    ("NOVA OS", "kernel banner"),
-    ("Kernel entry point reached.", "kernel entry point"),
-    ("[CPU] Vendor: ", "CPUID vendor detection"),
-    ("[CPU] Features detected: ", "CPUID feature detection"),
-    ("[CPU] Runtime descriptor validation passed.", "descriptor validation"),
-    (
-        "[MEMORY] Paging capability detection complete.",
-        "paging capability detection",
-    ),
-    ("[MEMORY] Physical address width: ", "physical address width"),
-    ("[MEMORY] Active paging validation passed.", "active paging validation"),
-    ("[MEMORY] Live page-table walking started.", "live page-table walk started"),
-    ("[MEMORY] Kernel entry physical address: ", "kernel entry translation"),
-    (
-        "[MEMORY] HHDM self-translation verified.",
-        "HHDM self-translation verified",
-    ),
-    ("[MEMORY] Framebuffer physical address: ", "framebuffer translation"),
-    ("[MEMORY] Live page-table walking complete.", "live page-table walk completed"),
-    ("[MEMORY] Limine memory map discovered.", "memory map discovery"),
-    ("[MEMORY] Memory map validation successful.", "memory map validation"),
-    (
-        "[MEMORY] Physical frame allocator initialized.",
-        "physical frame allocator initialization",
-    ),
-    ("[MEMORY] Test frame allocated at:", "physical frame allocation"),
-    ("[MEMORY] Test frame released successfully.", "physical frame release"),
-    (
-        "[MEMORY] Frame allocation verification passed.",
-        "frame allocation verification",
-    ),
-    (
-        "[MEMORY] Page-table store self-test started.",
-        "page-table store self-test start",
-    ),
-    (
-        "[MEMORY] Page-table store self-test passed.",
-        "page-table store self-test",
-    ),
-    ("[MEMORY] Mapping clone started.", "mapping clone start"),
-    ("[MEMORY] Mapping clone complete.", "mapping clone complete"),
-    ("[MEMORY] CR3 switch started.", "CR3 switch start"),
-    ("[MEMORY] NOVA-owned page tables are active.", "owned page tables active"),
-    ("[MEMORY] CR3 switch complete.", "CR3 switch complete"),
-    ("[MEMORY] TLB self-test started.", "TLB self-test start"),
-    (
-        "[MEMORY] Full address-space invalidation complete:",
-        "full address-space invalidation",
-    ),
-    ("[MEMORY] TLB self-test passed.", "TLB self-test"),
-    ("[MEMORY] Kernel layout validated:", "kernel layout validation"),
-    ("[MEMORY] Heap mapped:", "heap mapping"),
-    ("[MEMORY] Heap guard pages are unmapped.", "heap guard pages"),
-    ("[MEMORY] Heap initialized:", "heap initialization"),
-    ("[MEMORY] Heap self-test passed:", "heap self-test"),
-    ("[ACPI] RSDP validated:", "ACPI RSDP validation"),
-    ("[ACPI] Root table:", "ACPI root table"),
-    ("[ACPI] MADT found:", "ACPI MADT discovery"),
-    ("[ACPI] Local APIC base:", "local APIC base"),
-    ("[ACPI] Interrupt topology validated.", "interrupt topology validation"),
-    ("[PAT] Uncacheable device mapping support ready.", "PAT uncacheable mapping"),
-    ("[APIC] CPUID APIC support:", "APIC CPUID support"),
-    ("[APIC] Local APIC physical window:", "local APIC window mapping"),
-    ("[APIC] Local APIC ID:", "local APIC identification"),
-    ("[APIC] Local APIC version:", "local APIC version"),
-    ("[APIC] Spurious vector:", "local APIC spurious vector"),
-    ("[APIC] I/O APIC registers read:", "I/O APIC register reads"),
-    ("[APIC] Register access complete.", "APIC register access"),
-    ("[TIME] Local APIC timer calibrated:", "local APIC timer calibration"),
-    ("[IRQ] Registered interrupt vectors: 2", "IRQ registration"),
-    ("[IRQ] Registration checks passed.", "IRQ registration checks"),
-    ("[IRQ] Local APIC timer ticks:", "local APIC timer delivery"),
-    ("[IRQ] I/O APIC interrupts:", "I/O APIC interrupt delivery"),
-    ("[IRQ] Unhandled interrupts: 0", "no unhandled interrupt vector"),
-    ("[IRQ] Dispatch checks passed.", "IRQ dispatch checks"),
-    ("[IRQ] Controlled interrupt test passed.", "controlled interrupt test"),
-    ("[IRQ] Test sources masked; interrupts disabled.", "interrupt test cleanup"),
-    ("[SCHED] Tasks created: 3", "scheduler task creation"),
-    ("[SCHED] Round-robin policy passed.", "scheduler round-robin policy"),
-    ("[SCHED] Switch order:", "context switch order"),
-    ("[SCHED] Context switch test passed.", "context switch test"),
-    ("[SYSCALL] Syscall entry test passed.", "syscall entry test"),
-    ("[SYSCALL] Syscalls under preemption:", "syscalls under preemption"),
-    ("[USER] Ring-3 test started.", "ring-3 test start"),
-    ("[USER] Ring-3 test passed.", "ring-3 test"),
-    ("[LOADER] ELF64 images validated and mapped: 4.", "ELF64 validation and mapping"),
-    ("[PROCESS] Address-space map, protect and unmap passed.", "reusable address-space operations"),
-    ("[LOADER] Loader, syscall, lifecycle and isolation tests passed.", "loader and isolation tests"),
-    ("[PROCESS] All process frames were reclaimed.", "process frame reclamation"),
-    ("[LOADER] Malformed ELF64 image rejected; no frames remain.", "malformed image rejection"),
-    ("[PROCESS] Repeated lifecycle cycles passed.", "repeated process lifecycle"),
-    ("[ISOLATION] Private code frames differ", "process address-space isolation"),
-    ("[ISOLATION] Code pages are read-only and executable", "user write-xor-execute policy"),
-    ("[ISOLATION] Cross-process writes were rejected.", "cross-process write protection"),
-    ("[ISOLATION] User code cannot read the supervisor-only kernel image.", "kernel mapping protection"),
-    ("[ISOLATION] Invalid user instruction terminated the process.", "invalid user instruction handling"),
-    ("[ISOLATION] Execution from the non-executable stack was rejected.", "stack no-execute enforcement"),
-    ("[SCHED] Preemption order:", "preemption order"),
-    ("[SCHED] Interrupt-driven preemption test passed.", "preemption test"),
-    ("[SCHED] Scheduler tick observed:", "scheduler tick delivery"),
-    ("[SCHED] Scheduler self-test passed.", "scheduler self-test"),
-    ("[SCHED] Tick stopped; interrupts disabled.", "scheduler test cleanup"),
-    ("[PCI] PCI configuration access initialized.", "PCI configuration access"),
-    ("[PCI] Enumeration complete.", "PCI enumeration completed"),
-    ("NOVA kernel is alive.", "kernel liveness"),
-]
+MARKER_MANIFEST = p.ROOT / "scripts" / "core" / "boot_markers.json"
+MARKER_SECTIONS = ("normal", "exception", "page_fault")
 
-EXCEPTION_MARKERS = [
-    ("[TEST] Controlled CPU exception test build.", "test build identified"),
-    ("[TEST] IST 1 stack check: PASS", "IST 1 stack switch verified"),
-    ("[TEST] IST 2 stack check: PASS", "IST 2 stack switch verified"),
-    ("[TEST] IST 3 stack check: PASS", "IST 3 stack switch verified"),
-    ("[TEST] Triggering invalid opcode (UD2).", "controlled UD2 issued"),
-    ("[EXCEPTION] NOVA CPU EXCEPTION", "CPU exception handler entered"),
-    ("[EXCEPTION] Type: INVALID OPCODE", "invalid-opcode exception identified"),
-    ("[EXCEPTION] Vector: 0x6", "exception vector 6"),
-    ("[EXCEPTION] Error code: 0x0", "zero error code for invalid opcode"),
-    ("[EXCEPTION] Code segment: 0x8", "kernel code segment in the frame"),
-    ("[EXCEPTION] IST: none (kernel stack)", "invalid opcode used no IST stack"),
-    ("[EXCEPTION] System halted.", "exception handler halted safely"),
-]
 
-PAGE_FAULT_MARKERS = [
-    ("[TEST] Controlled page-fault test build.", "test build identified"),
-    (
-        "[TEST] Triggering page fault at 0xffffc800000000",
-        "controlled page fault issued",
-    ),
-    ("[EXCEPTION] NOVA CPU EXCEPTION", "CPU exception handler entered"),
-    ("[EXCEPTION] Type: PAGE FAULT", "page fault identified"),
-    ("[EXCEPTION] Vector: 0xe", "page-fault vector 14"),
-    (
-        "[EXCEPTION] Page fault address: 0xffffc800000000",
-        "CR2 reported the faulting address",
-    ),
-    ("[EXCEPTION] Page-fault error: 0x0", "error code decoded"),
-    ("[EXCEPTION] Not present: yes", "not-present cause reported"),
-    ("[EXCEPTION] Write access: no", "read access reported"),
-    ("[EXCEPTION] User access: no", "supervisor access reported"),
-    (
-        "[EXCEPTION] Reserved bit violation: no",
-        "no reserved-bit violation reported",
-    ),
-    ("[EXCEPTION] Instruction fetch: no", "data access reported"),
-    ("[EXCEPTION] Protection violation: no", "no protection violation reported"),
-    ("[EXCEPTION] System halted.", "exception handler halted safely"),
-]
+def load_markers():
+    """Read the shared serial-marker manifest.
+
+    ``scripts/Test-NOVA.ps1`` reads the same file. Two hand-kept lists drifted
+    once and the Windows boot jobs demanded markers the kernel no longer
+    prints, so the manifest is now the only place a marker is written.
+    """
+    try:
+        data = json.loads(MARKER_MANIFEST.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise p.ToolError("The boot marker manifest is missing: " + str(MARKER_MANIFEST))
+    except ValueError as error:
+        raise p.ToolError(
+            "The boot marker manifest is not valid JSON: " + str(error)
+        )
+
+    sections = {}
+
+    for name in MARKER_SECTIONS:
+        entries = data.get(name)
+
+        if not isinstance(entries, list) or not entries:
+            raise p.ToolError(
+                "boot_markers.json has no non-empty '" + name + "' list."
+            )
+
+        pairs = []
+
+        for entry in entries:
+            text = entry.get("text") if isinstance(entry, dict) else None
+            label = entry.get("description") if isinstance(entry, dict) else None
+
+            if not isinstance(text, str) or not text:
+                raise p.ToolError(
+                    "boot_markers.json entry without text in '" + name + "'."
+                )
+
+            if not isinstance(label, str) or not label:
+                raise p.ToolError(
+                    "boot_markers.json entry without a description: " + text
+                )
+
+            pairs.append((text, label))
+
+        sections[name] = pairs
+
+    return sections
+
+
+MARKERS = load_markers()
+REQUIRED_MARKERS = MARKERS["normal"]
+EXCEPTION_MARKERS = MARKERS["exception"]
+PAGE_FAULT_MARKERS = MARKERS["page_fault"]
 
 PCI_DISCOVERED = re.compile(r"\[PCI\] Devices discovered:\s*(\d+)")
 PCI_STORED = re.compile(r"\[PCI\] Devices stored:\s*(\d+)")
@@ -171,6 +81,37 @@ PAGE_FAULT_ADDRESS = re.compile(r"\[EXCEPTION\] Page fault address: 0x([0-9a-f]+
 PAGE_FAULT_ERROR = re.compile(r"\[EXCEPTION\] Page-fault error: 0x([0-9a-f]+)")
 
 PAGE_FAULT_ADDRESS_VALUE = 0xFFFFC80000000000
+
+FRAMES_BEFORE = re.compile(r"\[LOADER\] Frames before processes:\s*(\d+)")
+FRAMES_AFTER = re.compile(r"\[PROCESS\] Frames after processes:\s*(\d+)")
+
+
+def _check_frame_reclamation(text, missing):
+    """Require the free-frame count to survive the whole process test.
+
+    The process tests create, fault and destroy processes. A leak shows up as
+    a smaller count afterwards, so the two printed numbers must be equal.
+    """
+    before = FRAMES_BEFORE.search(text)
+    after = FRAMES_AFTER.search(text)
+
+    if not before or not after:
+        p.failed("The boot log does not report frames before and after the process tests.")
+        missing.append("frame count around the process tests")
+        return
+
+    if before.group(1) != after.group(1):
+        p.failed(
+            "Process tests leaked frames: "
+            + before.group(1)
+            + " before, "
+            + after.group(1)
+            + " after."
+        )
+        missing.append("equal frame counts around the process tests")
+        return
+
+    p.ok("Free frames before and after the process tests: " + before.group(1))
 
 
 def _timestamp():
@@ -443,6 +384,7 @@ def main(argv=None):
             missing.append(text)
 
     _check_pci(serial, missing)
+    _check_frame_reclamation(serial, missing)
 
     if args.exception_test:
         _check_exception_details(serial, missing)
