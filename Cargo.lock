@@ -7,6 +7,10 @@ name = "nova-acpi"
 version = "0.0.1"
 
 [[package]]
+name = "nova-apic"
+version = "0.0.1"
+
+[[package]]
 name = "nova-audio"
 version = "0.0.1"
 
@@ -50,6 +54,7 @@ name = "nova-kernel"
 version = "0.0.1"
 dependencies = [
  "nova-acpi",
+ "nova-apic",
  "nova-boot-protocol",
  "nova-cpu",
  "nova-graphics",

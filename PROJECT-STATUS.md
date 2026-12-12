@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` at the K4.1 close-out milestone.
+**Repository baseline:** `main` at the K4.2 close-out milestone.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -22,7 +22,8 @@ NOVA OS is an independent operating-system research and development project. It 
 | Kernel virtual address space, protection and heap (K3.4) | Complete and QEMU-verified | Documented kernel layout, per-section page permissions, 1 MiB heap with guard pages and a boot self-test. |
 | Kernel heap | Bootstrap allocator complete and QEMU-verified | 64-byte block bitmap over the fixed window. No `alloc` integration, no lock and no growth. |
 | Interrupt-controller discovery (K4.1) | Complete and QEMU-verified | ACPI RSDP, XSDT and MADT parsing reports the local APIC base, 1 local APIC, 1 I/O APIC and 5 interrupt overrides. No controller is programmed and interrupts stay disabled. |
-| IRQ controllers and timer | Partial: discovery only | The MADT topology is known. Local APIC and I/O APIC programming, interrupt routing and timers are not implemented. |
+| APIC groundwork (K4.2) | Complete and QEMU-verified | `IA32_APIC_BASE` matches the MADT local APIC address. The local and I/O APIC one-page MMIO windows validate. No controller register is touched. |
+| IRQ controllers and timer | Partial: discovery and base validation only | The MADT topology and APIC windows are known. APIC register access needs PAT/UC mapping. Interrupt routing and timers are not implemented. |
 | PCI/ACPI discovery | Partial: PCI and ACPI MADT implemented; ACPI namespace not implemented | Legacy PCI Configuration Mechanism #1 enumeration reports 5 devices in QEMU. ACPI RSDP, XSDT and MADT discovery pass. No ECAM, BAR management, DSDT, FADT or MCFG parsing. |
 | Driver framework | Scaffold | Workspace crates exist, but this is not a functioning driver model. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
@@ -33,7 +34,7 @@ NOVA OS is an independent operating-system research and development project. It 
 
 ## Workspace maturity
 
-The repository contains a Rust workspace with 18 members. The kernel, boot-protocol, graphics and memory crates contain working code. The other subsystem crates are compile-only scaffolds unless their individual implementation and tests establish otherwise.
+The repository contains a Rust workspace with 19 members. The kernel, boot-protocol, graphics and memory crates contain working code. The other subsystem crates are compile-only scaffolds unless their individual implementation and tests establish otherwise.
 
 A workspace member or directory is not evidence that a subsystem is implemented.
 
@@ -52,6 +53,59 @@ machine-check stacks.
 - A real NMI, double fault and machine check were not generated; only the
 stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
+
+## K4.2 local APIC and I/O APIC groundwork
+
+K4.2 is complete and QEMU-verified on 2026-12-12. NOVA validates the APIC base
+MSR and the controller MMIO windows that the MADT reports.
+
+New code:
+
+- `crates/apic` is a new 19th workspace member. It decodes
+  `IA32_APIC_BASE`, local and I/O APIC version formats, and validates one-page
+  MMIO windows. It has 12 host tests.
+- `kernel/src/arch/x86_64/apic.rs` reads CPUID, reads `IA32_APIC_BASE`, compares
+  it with the MADT address and checks every I/O APIC window.
+
+QEMU evidence:
+
+- CPUID APIC support is present; x2APIC is not reported.
+- `IA32_APIC_BASE` is `0xfee00900`: bootstrap processor, enabled, no x2APIC.
+- Local APIC window `0xfee00000`, 4096 bytes.
+- 1 I/O APIC window at `0xfec00000` with GSI base 0.
+- The groundwork marker passes and interrupts remain disabled.
+
+Validation:
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 399 passed, 0 failed |
+| APIC crate tests | 12 |
+| ACPI crate tests | 20 |
+| Memory crate tests | 236 |
+| CPU crate tests | 25 |
+| Host Clippy, all targets, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova verify` | Pass |
+| `nova languages --check` | Pass |
+| Normal, exception and page-fault ISO builds and boots | Pass |
+
+Exit criteria:
+
+- APIC register formats and base decoding are host-tested.
+- The local APIC base matches the MADT and the base MSR.
+- Every APIC MMIO window validates.
+- No controller register is touched and interrupts remain disabled.
+
+Limits:
+
+- No APIC MMIO page is mapped, because PAT/UC mapping is not implemented.
+- No APIC register is read or written, and no x2APIC MSR path exists.
+- No IRQ is routed and no timer runs.
+- Physical hardware was not tested.
+
+Next milestone: K4.3 PAT/UC mapping and APIC register access.
 
 ## K4.1 ACPI MADT discovery and interrupt-controller groundwork
 
@@ -109,7 +163,7 @@ Limits:
 - Root table and MADT copies are limited to 64 KiB each.
 - Physical hardware was not tested.
 
-Next milestone: K4.2 local APIC and I/O APIC groundwork.
+Next milestone was K4.2; it is now complete.
 
 ## K3.4 kernel layout, protection and heap
 
@@ -494,8 +548,8 @@ Preserve `build/` outputs between builds. Do not remove known-good images or fir
 
 ## Immediate engineering priorities
 
-1. Program the local APIC and I/O APIC, then add a timer source.
-2. Extend ACPI beyond MADT and add PCI ECAM and BAR validation.
+1. Add PAT/UC mapping, then read and program the local APIC and I/O APIC.
+2. Add a timer source and interrupt routing, then extend ACPI beyond MADT.
 3. Establish a native driver/resource framework before attempting GPU initialization.
 4. Harden the heap: a general allocator interface, growth and guarded stacks.
 

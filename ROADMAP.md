@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-12
-**Repository baseline:** `main` at the K4.1 close-out milestone.
+**Repository baseline:** `main` at the K4.2 close-out milestone.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery and controller topology is complete and QEMU-verified. Local APIC and I/O APIC programming, timers, IRQ routing and scheduling are next.
+**Status:** K4.1 ACPI MADT discovery and K4.2 APIC base groundwork are complete and QEMU-verified. PAT/UC mapping, APIC register access, timers, IRQ routing and scheduling are next.
 
 Dependencies:
 
@@ -333,7 +333,7 @@ Dependencies:
 Sequence:
 
 1. ACPI MADT discovery and controller topology. Complete in K4.1.
-2. Local APIC and I/O APIC support where required.
+2. Local APIC and I/O APIC support where required. Base and window validation is complete in K4.2.
 3. Timer source selection and interrupt delivery.
 4. IRQ registration and acknowledgement.
 5. Single-core scheduler and kernel threads.
@@ -380,7 +380,40 @@ Limits: no APIC programming, no IRQ routing, no timer, no DSDT/FADT/MCFG or
 ACPI namespace parsing, 64 KiB table copies and fixed entry capacities.
 Physical hardware was not tested.
 
-Milestone complete. Next: K4.2 local APIC and I/O APIC groundwork.
+Milestone complete. Next: K4.3 PAT/UC mapping and APIC register access.
+
+### K4.2 local APIC and I/O APIC groundwork (complete)
+
+K4.2 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- `nova-apic` defines the APIC base MSR, x2APIC MSR numbers, local and I/O
+  APIC register offsets, version decoders and one-page MMIO window validation.
+  It has 12 host tests.
+- The kernel reads CPUID, reads `IA32_APIC_BASE`, compares it with the MADT
+  local APIC address and validates every I/O APIC window.
+- No APIC MMIO page is mapped and no controller register is touched.
+
+Validation:
+
+- QEMU: CPUID APIC support is present, x2APIC is not reported, and
+  `IA32_APIC_BASE` is `0xfee00900` with the bootstrap and enabled bits set.
+- Local APIC window `0xfee00000`; I/O APIC window `0xfec00000` with GSI base 0.
+- `cargo test --workspace`: 399 passed, 0 failed. The APIC crate has 12 tests.
+- Normal, exception and page-fault builds and boots pass.
+
+Exit criteria (all met):
+
+- APIC base and register formats are host-tested.
+- The MADT and base MSR agree.
+- Every APIC window validates.
+- Interrupts remain disabled.
+
+Limits: register access waits for PAT/UC mapping. No IRQ routing, timer or
+x2APIC MSR path exists. Physical hardware was not tested.
+
+Milestone complete. Next: K4.3 PAT/UC mapping and APIC register access.
 
 ## 5. ACPI and PCI device discovery
 

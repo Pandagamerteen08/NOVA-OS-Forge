@@ -1,0 +1,330 @@
+#![no_std]
+
+//! Host-testable local APIC and I/O APIC groundwork.
+//!
+//! K4.2 scope: decode the APIC base MSR, decode controller version registers,
+//! define the register offsets, and validate controller MMIO windows. The crate
+//! executes no instruction and touches no register.
+//!
+//! Register access is deliberately separate. NOVA does not yet have PAT/UC
+//! memory attributes, so mapping MMIO as normal cacheable memory would be
+//! wrong. The kernel validates the topology and defers register access.
+
+#[cfg(test)]
+extern crate std;
+
+/// Model-specific register that holds the local APIC base.
+pub const IA32_APIC_BASE_MSR: u32 = 0x01b;
+
+/// x2APIC MSR for the local APIC ID.
+pub const X2APIC_ID_MSR: u32 = 0x802;
+
+/// x2APIC MSR for the local APIC version.
+pub const X2APIC_VERSION_MSR: u32 = 0x803;
+
+/// x2APIC MSR for the task priority register.
+pub const X2APIC_TPR_MSR: u32 = 0x808;
+
+/// x2APIC MSR for the end-of-interrupt register.
+pub const X2APIC_EOI_MSR: u32 = 0x80b;
+
+/// x2APIC MSR for the spurious-interrupt vector register.
+pub const X2APIC_SVR_MSR: u32 = 0x80f;
+
+/// Size of one APIC MMIO window.
+pub const MMIO_WINDOW_BYTES: u64 = 4096;
+
+/// Local APIC register offsets in the MMIO window.
+pub mod local {
+    /// Local APIC ID.
+    pub const ID: u32 = 0x020;
+    /// Local APIC version.
+    pub const VERSION: u32 = 0x030;
+    /// Task priority register.
+    pub const TASK_PRIORITY: u32 = 0x080;
+    /// End-of-interrupt register.
+    pub const END_OF_INTERRUPT: u32 = 0x0b0;
+    /// Spurious-interrupt vector register.
+    pub const SPURIOUS_VECTOR: u32 = 0x0f0;
+    /// Error-status register.
+    pub const ERROR_STATUS: u32 = 0x280;
+    /// Interrupt command register, low half.
+    pub const INTERRUPT_COMMAND_LOW: u32 = 0x300;
+    /// Interrupt command register, high half.
+    pub const INTERRUPT_COMMAND_HIGH: u32 = 0x310;
+    /// LVT timer register.
+    pub const LVT_TIMER: u32 = 0x320;
+    /// LVT thermal-sensor register.
+    pub const LVT_THERMAL: u32 = 0x330;
+    /// LVT performance-counter register.
+    pub const LVT_PERFORMANCE: u32 = 0x340;
+    /// LVT LINT0 register.
+    pub const LVT_LINT0: u32 = 0x350;
+    /// LVT LINT1 register.
+    pub const LVT_LINT1: u32 = 0x360;
+    /// LVT error register.
+    pub const LVT_ERROR: u32 = 0x370;
+    /// Timer initial-count register.
+    pub const TIMER_INITIAL_COUNT: u32 = 0x380;
+    /// Timer current-count register.
+    pub const TIMER_CURRENT_COUNT: u32 = 0x390;
+    /// Timer divide-configuration register.
+    pub const TIMER_DIVIDE: u32 = 0x3e0;
+}
+
+/// I/O APIC register offsets in the MMIO window.
+pub mod io {
+    /// Register-select register.
+    pub const REGISTER_SELECT: u32 = 0x00;
+    /// Data-window register.
+    pub const DATA_WINDOW: u32 = 0x10;
+    /// Identification register index.
+    pub const ID_REGISTER: u8 = 0x00;
+    /// Version register index.
+    pub const VERSION_REGISTER: u8 = 0x01;
+}
+
+/// A rejected APIC value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApicError {
+    /// The APIC base is zero.
+    ZeroBase,
+    /// The APIC base is not page aligned.
+    UnalignedBase,
+    /// The base or window end does not fit the physical address width.
+    OutOfRange,
+    /// The window length is not one page.
+    InvalidWindow,
+    /// The APIC base MSR has reserved bits set.
+    ReservedBits,
+}
+
+impl ApicError {
+    /// Returns a short reason for serial output.
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::ZeroBase => "the APIC base is zero",
+            Self::UnalignedBase => "the APIC base is not page aligned",
+            Self::OutOfRange => "the APIC window exceeds the physical width",
+            Self::InvalidWindow => "the APIC MMIO window is not one page",
+            Self::ReservedBits => "the APIC base MSR has reserved bits set",
+        }
+    }
+}
+
+/// Decoded `IA32_APIC_BASE` value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ApicBase {
+    /// Physical base address, masked to bits 12 through 35.
+    pub address: u64,
+    /// True when this processor is the bootstrap processor.
+    pub bootstrap: bool,
+    /// True when x2APIC mode is enabled.
+    pub x2apic: bool,
+    /// True when the local APIC is enabled.
+    pub enabled: bool,
+}
+
+/// Decodes the APIC base MSR.
+///
+/// Bits 12 through 35 hold the base. Reserved bits above 35 must be zero.
+pub fn decode_apic_base(msr: u64) -> Result<ApicBase, ApicError> {
+    if msr >> 36 != 0 {
+        return Err(ApicError::ReservedBits);
+    }
+
+    let address = msr & 0x000f_ffff_f000;
+
+    if address == 0 {
+        return Err(ApicError::ZeroBase);
+    }
+
+    Ok(ApicBase {
+        address,
+        bootstrap: msr & (1 << 8) != 0,
+        x2apic: msr & (1 << 10) != 0,
+        enabled: msr & (1 << 11) != 0,
+    })
+}
+
+/// Decoded local APIC version register.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LocalApicVersion {
+    /// Version number.
+    pub version: u8,
+    /// Highest LVT entry number that the controller supports.
+    pub max_lvt_entries: u8,
+    /// True when EOI broadcast suppression is supported.
+    pub eoi_suppression: bool,
+}
+
+/// Decodes the local APIC version register.
+pub const fn decode_local_version(value: u32) -> LocalApicVersion {
+    LocalApicVersion {
+        version: (value & 0xff) as u8,
+        max_lvt_entries: ((value >> 16) & 0xff) as u8,
+        eoi_suppression: value & (1 << 24) != 0,
+    }
+}
+
+/// Decoded I/O APIC version register.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IoApicVersion {
+    /// Version number.
+    pub version: u8,
+    /// Number of redirection entries minus one.
+    pub max_redirection_index: u8,
+}
+
+impl IoApicVersion {
+    /// Returns the number of redirection entries.
+    pub const fn redirection_entries(self) -> u16 {
+        self.max_redirection_index as u16 + 1
+    }
+}
+
+/// Decodes the I/O APIC version register.
+pub const fn decode_io_version(value: u32) -> IoApicVersion {
+    IoApicVersion {
+        version: (value & 0xff) as u8,
+        max_redirection_index: ((value >> 16) & 0xff) as u8,
+    }
+}
+
+/// Validates one APIC MMIO window.
+///
+/// The base must be nonzero and page aligned. The full one-page window must
+/// fit inside the physical address width.
+pub fn validate_mmio_window(base: u64, physical_bits: u8) -> Result<(), ApicError> {
+    if base == 0 {
+        return Err(ApicError::ZeroBase);
+    }
+
+    if !base.is_multiple_of(MMIO_WINDOW_BYTES) {
+        return Err(ApicError::UnalignedBase);
+    }
+
+    if physical_bits == 0 || physical_bits > 64 {
+        return Err(ApicError::OutOfRange);
+    }
+
+    let end = base
+        .checked_add(MMIO_WINDOW_BYTES)
+        .ok_or(ApicError::OutOfRange)?;
+
+    if physical_bits < 64 && end > (1u64 << physical_bits) {
+        return Err(ApicError::OutOfRange);
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_a_default_apic_base() {
+        let base = decode_apic_base(0x0000_0000_fee0_0900).expect("valid base");
+
+        assert_eq!(base.address, 0xfee0_0000);
+        assert!(base.bootstrap);
+        assert!(base.enabled);
+        assert!(!base.x2apic);
+    }
+
+    #[test]
+    fn decodes_an_x2apic_base() {
+        let base = decode_apic_base(0x0000_0000_fee0_0400).expect("valid base");
+
+        assert_eq!(base.address, 0xfee0_0000);
+        assert!(base.x2apic);
+        assert!(!base.enabled);
+        assert!(!base.bootstrap);
+    }
+
+    #[test]
+    fn rejects_a_zero_apic_base() {
+        assert_eq!(decode_apic_base(0), Err(ApicError::ZeroBase));
+    }
+
+    #[test]
+    fn rejects_reserved_apic_base_bits() {
+        assert_eq!(decode_apic_base(1 << 36), Err(ApicError::ReservedBits));
+    }
+
+    #[test]
+    fn decodes_a_local_apic_version() {
+        let version = decode_local_version(0x0105_0004);
+
+        assert_eq!(version.version, 0x04);
+        assert_eq!(version.max_lvt_entries, 0x05);
+        assert!(version.eoi_suppression);
+    }
+
+    #[test]
+    fn decodes_an_io_apic_version() {
+        let version = decode_io_version(0x0017_0011);
+
+        assert_eq!(version.version, 0x11);
+        assert_eq!(version.max_redirection_index, 0x17);
+        assert_eq!(version.redirection_entries(), 24);
+    }
+
+    #[test]
+    fn accepts_a_page_aligned_window() {
+        assert_eq!(validate_mmio_window(0xfee0_0000, 40), Ok(()));
+        assert_eq!(validate_mmio_window(0xfec0_0000, 40), Ok(()));
+    }
+
+    #[test]
+    fn rejects_a_zero_window() {
+        assert_eq!(validate_mmio_window(0, 40), Err(ApicError::ZeroBase));
+    }
+
+    #[test]
+    fn rejects_an_unaligned_window() {
+        assert_eq!(
+            validate_mmio_window(0xfee0_0800, 40),
+            Err(ApicError::UnalignedBase)
+        );
+    }
+
+    #[test]
+    fn rejects_a_window_above_the_physical_width() {
+        assert_eq!(
+            validate_mmio_window(0x0000_00ff_ffff_f000, 32),
+            Err(ApicError::OutOfRange)
+        );
+    }
+
+    #[test]
+    fn rejects_an_invalid_physical_width() {
+        assert_eq!(
+            validate_mmio_window(0xfee0_0000, 0),
+            Err(ApicError::OutOfRange)
+        );
+    }
+
+    #[test]
+    fn register_offsets_are_inside_the_window() {
+        for offset in [
+            local::ID,
+            local::VERSION,
+            local::TASK_PRIORITY,
+            local::END_OF_INTERRUPT,
+            local::SPURIOUS_VECTOR,
+            local::ERROR_STATUS,
+            local::INTERRUPT_COMMAND_LOW,
+            local::INTERRUPT_COMMAND_HIGH,
+            local::LVT_TIMER,
+            local::TIMER_INITIAL_COUNT,
+            local::TIMER_CURRENT_COUNT,
+            local::TIMER_DIVIDE,
+            io::REGISTER_SELECT,
+            io::DATA_WINDOW,
+        ] {
+            assert!(u64::from(offset) + 4 <= MMIO_WINDOW_BYTES);
+        }
+    }
+}

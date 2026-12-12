@@ -577,7 +577,11 @@ pub extern "C" fn _start() -> ! {
 
             // Parse ACPI tables before the frame allocator runs and before the
             // CR3 switch. Limine still owns the page tables and the HHDM.
-            arch::x86_64::acpi::report(memory_map, hhdm, paging);
+            let topology = arch::x86_64::acpi::report(memory_map, hhdm, paging);
+
+            // Validate the APIC windows and base MSR. No controller register
+            // is mapped or touched yet.
+            arch::x86_64::apic::report(paging, topology);
         }
 
         None => unsafe {

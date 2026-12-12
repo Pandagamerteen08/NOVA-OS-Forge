@@ -38,8 +38,9 @@ GDT, TSS and IDT are implemented, activated, and validated by reading the live
 processor state back. A controlled `UD2` test produces a real invalid-opcode
 exception, and three test gates prove IST stack selection. Real NMI,
 double-fault and machine-check delivery is not verified. K4.1 discovers the
-ACPI MADT topology. Controller programming, timers and scheduling remain
-separate work.
+ACPI MADT topology. K4.2 validates the APIC base and MMIO windows. Controller
+register access needs PAT/UC mapping. Timers and scheduling remain separate
+work.
 
 PCI discovery through the legacy configuration mechanism is implemented and QEMU-verified. ACPI RSDP, XSDT and MADT discovery is implemented and QEMU-verified. PCI ECAM, BAR management and the ACPI namespace are not implemented.
 
@@ -136,7 +137,7 @@ Processes, user mode, syscalls, scheduling, permissions, application loading and
 | ----- | --------------------------------------------------------- | ---------------------------------------------------------- |
 | 0     | Workspace and development foundation                      | Baseline complete                                          |
 | 1     | First boot and framebuffer                                | Baseline complete                                          |
-| 2     | CPU foundations, memory management, exceptions/interrupts | Current: K1 to K3.4 and K4.1 complete; K4.2 next |
+| 2     | CPU foundations, memory management, exceptions/interrupts | Current: K1 to K4.2 complete; K4.3 next |
 | 3     | ACPI, PCI, device resources and drivers                   | Partial: PCI enumeration and ACPI MADT                     |
 | 4     | Storage and core services                                 | Planned                                                    |
 | 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                     |

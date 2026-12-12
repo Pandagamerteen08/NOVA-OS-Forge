@@ -25,6 +25,7 @@ page-fault-test = []
 
 [dependencies]
 nova-acpi = { path = "../crates/acpi" }
+nova-apic = { path = "../crates/apic" }
 nova-boot-protocol = { path = "../crates/boot-protocol" }
 nova-cpu = { path = "../crates/cpu" }
 nova-graphics = { path = "../crates/graphics" }

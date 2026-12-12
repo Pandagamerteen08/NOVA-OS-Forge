@@ -52,22 +52,25 @@ pub fn report(
     memory_map: *mut MemoryMapResponse,
     hhdm: HhdmSummary,
     paging: PagingSnapshot,
-) -> bool {
+) -> Option<Madt> {
     unsafe {
         crate::serial::write_line("[ACPI] Discovery started.");
     }
 
     match discover(memory_map, hhdm, paging) {
-        Ok(()) => {
+        Ok(madt) => {
             unsafe {
                 crate::serial::write_line("[ACPI] Interrupt topology validated.");
                 crate::serial::write_line("[ACPI] Interrupt controllers are not initialized.");
             }
 
-            true
+            Some(madt)
         }
 
-        Err(reason) => fail(reason),
+        Err(reason) => {
+            fail(reason);
+            None
+        }
     }
 }
 
@@ -76,7 +79,7 @@ fn discover(
     memory_map: *mut MemoryMapResponse,
     hhdm: HhdmSummary,
     paging: PagingSnapshot,
-) -> Result<(), &'static str> {
+) -> Result<Madt, &'static str> {
     let capabilities = paging.capabilities;
     let state = paging.state;
 
@@ -336,7 +339,7 @@ fn discover(
         crate::serial::write_line(".");
     }
 
-    Ok(())
+    Ok(madt)
 }
 
 /// Copies ACPI table bytes from the HHDM after validation.
@@ -460,12 +463,10 @@ const fn is_acpi_memory(kind: MemoryType) -> bool {
     )
 }
 
-/// Reports a discovery failure and returns false.
-fn fail(reason: &str) -> bool {
+/// Reports a discovery failure.
+fn fail(reason: &str) {
     unsafe {
         crate::serial::write_string("[ACPI] Discovery failed: ");
         crate::serial::write_line(reason);
     }
-
-    false
 }

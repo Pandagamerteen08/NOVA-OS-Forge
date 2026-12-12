@@ -5,6 +5,7 @@ members = [
     "kernel",
     "crates/boot-protocol",
     "crates/acpi",
+    "crates/apic",
     "crates/cpu",
     "crates/hal",
     "crates/memory",

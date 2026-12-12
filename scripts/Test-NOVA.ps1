@@ -309,6 +309,9 @@ $RequiredMarkers = @(
     @{ Text = '[ACPI] MADT found:'; Description = 'ACPI MADT discovery' },
     @{ Text = '[ACPI] Local APIC base:'; Description = 'local APIC base' },
     @{ Text = '[ACPI] Interrupt topology validated.'; Description = 'interrupt topology validation' },
+    @{ Text = '[APIC] CPUID APIC support:'; Description = 'APIC CPUID support' },
+    @{ Text = '[APIC] Local APIC window validated:'; Description = 'local APIC window validation' },
+    @{ Text = '[APIC] APIC groundwork validated.'; Description = 'APIC groundwork validation' },
     @{ Text = '[PCI] PCI configuration access initialized.'; Description = 'PCI configuration access' },
     @{ Text = '[PCI] Enumeration complete.'; Description = 'PCI enumeration completed' },
     @{ Text = 'NOVA kernel is alive.'; Description = 'kernel liveness' }

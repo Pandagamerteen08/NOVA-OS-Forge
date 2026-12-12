@@ -5,6 +5,35 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K4.2 APIC groundwork
+
+### Added in K4.2
+
+- `crates/apic` decodes `IA32_APIC_BASE`, local and I/O APIC version formats,
+  defines the register offsets, and validates APIC MMIO windows. It has 12
+  host tests.
+- `kernel/src/arch/x86_64/apic.rs` checks CPUID APIC support, reads
+  `IA32_APIC_BASE`, compares it with the MADT address and validates every I/O
+  APIC window.
+- The ACPI report now returns the parsed MADT so the APIC check can use the
+  same topology.
+- Boot markers require the APIC CPUID, local window and groundwork results.
+- `documentation/interrupts/APIC-GROUNDWORK.md` records the scope, evidence
+  and deferred register access.
+
+### Validation results
+
+- `cargo test --workspace`: 399 passed, 0 failed. The APIC crate has 12 tests.
+- QEMU: APIC CPUID support present, x2APIC not reported, base
+  `0xfee00900`, local window `0xfee00000`, I/O APIC window `0xfec00000`.
+- Normal, exception and page-fault builds and boots pass.
+
+### Known limitations
+
+- No APIC MMIO page is mapped, because PAT/UC mapping is not implemented.
+- No APIC register is read or written, no IRQ is routed and no timer runs.
+- Physical hardware was not tested.
+
 ## Unreleased - K4.1 ACPI MADT discovery
 
 ### Added in K4.1
