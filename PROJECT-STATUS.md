@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-12
-**Repository baseline:** `main` at the K4.3 close-out milestone.
+**Repository baseline:** `main` at the K4.4 close-out milestone.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -24,7 +24,8 @@ NOVA OS is an independent operating-system research and development project. It 
 | Interrupt-controller discovery (K4.1) | Complete and QEMU-verified | ACPI RSDP, XSDT and MADT parsing reports the local APIC base, 1 local APIC, 1 I/O APIC and 5 interrupt overrides. No controller is programmed and interrupts stay disabled. |
 | APIC groundwork (K4.2) | Complete and QEMU-verified | `IA32_APIC_BASE` matches the MADT local APIC address. The local and I/O APIC one-page MMIO windows validate. No controller register is touched. |
 | PAT/UC mapping and APIC register access (K4.3) | Complete and QEMU-verified | PAT entry 4 is uncacheable. A 33-page APIC virtual window has unmapped guards. Local APIC ID, version, spurious vector and task priority are read. I/O APIC ID and version are read. |
-| IRQ controllers and timer | Partial: registers readable, no routing | APIC windows are mapped and identified. No redirection entry is programmed, no interrupt is enabled and no timer runs. |
+| Local APIC timer and controlled IRQ route (K4.4) | Complete and QEMU-verified | Three timer ticks and ten PIT interrupts were delivered through real gates and local APIC EOI. Sources are masked and interrupts are disabled after the test. |
+| IRQ controllers and timer | Partial: one tested timer and one tested route | The local APIC timer and one PIT I/O APIC route work. There is no general IRQ registration, no other device route and no scheduler timer. |
 | PCI/ACPI discovery | Partial: PCI and ACPI MADT implemented; ACPI namespace not implemented | Legacy PCI Configuration Mechanism #1 enumeration reports 5 devices in QEMU. ACPI RSDP, XSDT and MADT discovery pass. No ECAM, BAR management, DSDT, FADT or MCFG parsing. |
 | Driver framework | Scaffold | Workspace crates exist, but this is not a functioning driver model. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
@@ -54,6 +55,64 @@ machine-check stacks.
 - A real NMI, double fault and machine check were not generated; only the
 stack-selection mechanism was tested.
 - Physical hardware was not tested by NOVA.
+
+## K4.4 local APIC timer and controlled I/O APIC routing
+
+K4.4 is complete and QEMU-verified on 2026-12-12. NOVA delivers real device
+interrupts through the IDT and acknowledges them at the local APIC.
+
+New code:
+
+- `kernel/src/arch/x86_64/interrupts.rs` masks the legacy PIC and APIC sources,
+  starts the local APIC timer, routes PIT IRQ0 through the I/O APIC, and runs a
+  bounded delivery test.
+- `kernel/src/arch/x86_64/idt.rs` adds three interrupt stubs, a register-saving
+  common frame, gate installation and the Rust bridge.
+- `crates/time` becomes a tested PIT model with 5 tests.
+- `crates/apic` adds redirection and timer LVT encoders and now has 16 tests.
+
+QEMU evidence:
+
+- Local APIC ID 0; one I/O APIC with 24 redirection entries.
+- ISA IRQ0 maps to GSI 2 and redirection index 2.
+- The local APIC timer delivered 3 ticks at vector `0x50`.
+- The PIT route delivered 10 interrupts at vector `0x51`.
+- Spurious interrupts: 0.
+- The test masked both sources and disabled interrupts before boot continued.
+
+Validation:
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Pass |
+| `cargo test --workspace` | 417 passed, 0 failed |
+| APIC crate tests | 16 |
+| ACPI crate tests | 20 |
+| Memory crate tests | 238 |
+| CPU crate tests | 32 |
+| Time crate tests | 5 |
+| Host Clippy, all targets, `-D warnings` | Pass |
+| Freestanding Clippy, `-D warnings` | Pass |
+| `nova verify` | Pass |
+| `nova languages --check` | Pass |
+| Normal, exception and page-fault ISO builds and boots | Pass |
+
+Exit criteria:
+
+- Device interrupts use present interrupt gates with the kernel code selector.
+- The timer and PIT paths reach Rust handlers and send local APIC EOI.
+- Counts exceed the required minimum with no spurious interrupt.
+- All other APIC and I/O APIC sources are masked first.
+- Interrupts are disabled after the test.
+
+Limits:
+
+- No general IRQ registration or dispatch table exists.
+- Only one PIT route and the local timer are tested. No other device route is
+  configured.
+- The local APIC timer is not calibrated to a wall-clock rate.
+- No scheduler timer or periodic work uses the tick path.
+- Only the bootstrap processor is tested. Physical hardware was not tested.
 
 ## K4.3 PAT/UC mapping and APIC register access
 
@@ -610,9 +669,9 @@ Preserve `build/` outputs between builds. Do not remove known-good images or fir
 
 ## Immediate engineering priorities
 
-1. Program local APIC timer and I/O APIC redirection entries, then route a
-   controlled interrupt.
-2. Extend ACPI beyond MADT and add an interrupt-safe timer path.
+1. Add general IRQ registration and acknowledgement, then use the tested
+   timer path for a scheduler tick.
+2. Extend ACPI beyond MADT and harden interrupt-safe kernel services.
 3. Establish a native driver/resource framework before attempting GPU initialization.
 4. Harden the heap: a general allocator interface, growth and guarded stacks.
 

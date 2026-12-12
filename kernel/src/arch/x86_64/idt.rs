@@ -323,6 +323,81 @@ core::arch::global_asm!(
 );
 
 // ============================================================
+// INTERRUPT ENTRY ASSEMBLY
+// ============================================================
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_irq_timer
+    nova_irq_timer:
+        push 0
+        push 0x50
+        jmp nova_interrupt_common
+
+    .global nova_irq_ioapic
+    nova_irq_ioapic:
+        push 0
+        push 0x51
+        jmp nova_interrupt_common
+
+    .global nova_irq_spurious
+    nova_irq_spurious:
+        push 0
+        push 0xff
+        jmp nova_interrupt_common
+
+    // Interrupt gates have no CPU error code. Normalise the frame with a
+    // zero error code, then share the register-save path.
+    nova_interrupt_common:
+        cld
+
+        push rax
+        push rbx
+        push rcx
+        push rdx
+        push rsi
+        push rdi
+        push rbp
+        push r8
+        push r9
+        push r10
+        push r11
+        push r12
+        push r13
+        push r14
+        push r15
+
+        // rbx is saved above. Use it to recover the frame after the call.
+        mov rbx, rsp
+        mov rdi, [rsp + 120]
+        and rsp, -16
+        call nova_interrupt_handler
+        mov rsp, rbx
+
+        pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop r11
+        pop r10
+        pop r9
+        pop r8
+        pop rbp
+        pop rdi
+        pop rsi
+        pop rdx
+        pop rcx
+        pop rbx
+        pop rax
+
+        add rsp, 16
+        iretq
+"#
+);
+
+// ============================================================
 // IST PROBE ASSEMBLY (controlled test build only)
 // ============================================================
 
@@ -409,12 +484,78 @@ unsafe extern "C" {
     fn nova_exception_30();
     fn nova_exception_31();
 
+    fn nova_irq_timer();
+    fn nova_irq_ioapic();
+    fn nova_irq_spurious();
+
     #[cfg(feature = "exception-test")]
     fn nova_ist_probe_1();
     #[cfg(feature = "exception-test")]
     fn nova_ist_probe_2();
     #[cfg(feature = "exception-test")]
     fn nova_ist_probe_3();
+}
+
+/// Returns the timer interrupt stub address.
+pub fn timer_stub_address() -> u64 {
+    nova_irq_timer as *const () as u64
+}
+
+/// Returns the I/O APIC interrupt stub address.
+pub fn ioapic_stub_address() -> u64 {
+    nova_irq_ioapic as *const () as u64
+}
+
+/// Returns the spurious-interrupt stub address.
+pub fn spurious_stub_address() -> u64 {
+    nova_irq_spurious as *const () as u64
+}
+
+/// Installs one present interrupt gate.
+///
+/// The caller must keep maskable interrupts disabled while the gate is
+/// written and must not install a gate over an exception vector.
+///
+/// # Safety
+///
+/// The IDT must be initialized and active. The handler must use the same
+/// interrupt frame that [`nova_interrupt_handler`] expects.
+pub unsafe fn install_interrupt_gate(
+    vector: u8,
+    handler: u64,
+    ist_index: u8,
+) -> Result<(), &'static str> {
+    if (vector as usize) < EXCEPTION_COUNT {
+        return Err("an interrupt gate cannot replace an exception gate");
+    }
+
+    if handler == 0 {
+        return Err("the interrupt handler address is zero");
+    }
+
+    if ist_index as usize > 7 {
+        return Err("the interrupt IST index is invalid");
+    }
+
+    let entry = IdtGate::new(handler, KERNEL_CODE_SELECTOR, ist_index);
+
+    // Safety: the IDT is active and the caller guarantees that interrupts are
+    // disabled. The entry is written with an unaligned pointer operation.
+    unsafe {
+        core::ptr::write_unaligned(core::ptr::addr_of_mut!(IDT[vector as usize]), entry);
+    }
+
+    Ok(())
+}
+
+/// Receives a device interrupt from assembly.
+///
+/// Every interrupt gate clears `IF` on entry. The dispatch function acknowledges
+/// the controller before it returns. The assembly frame restores every
+/// general-purpose register and executes `iretq`.
+#[unsafe(no_mangle)]
+pub extern "C" fn nova_interrupt_handler(vector: u64) {
+    super::interrupts::dispatch(vector);
 }
 
 /// Returns the assembly entry address for an exception vector.

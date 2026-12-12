@@ -59,6 +59,7 @@ dependencies = [
  "nova-cpu",
  "nova-graphics",
  "nova-memory",
+ "nova-time",
 ]
 
 [[package]]

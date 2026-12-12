@@ -317,6 +317,10 @@ $RequiredMarkers = @(
     @{ Text = '[APIC] Spurious vector:'; Description = 'local APIC spurious vector' },
     @{ Text = '[APIC] I/O APIC registers read:'; Description = 'I/O APIC register reads' },
     @{ Text = '[APIC] Register access complete.'; Description = 'APIC register access' },
+    @{ Text = '[IRQ] Local APIC timer ticks:'; Description = 'local APIC timer delivery' },
+    @{ Text = '[IRQ] I/O APIC interrupts:'; Description = 'I/O APIC interrupt delivery' },
+    @{ Text = '[IRQ] Controlled interrupt test passed.'; Description = 'controlled interrupt test' },
+    @{ Text = '[IRQ] Test sources masked; interrupts disabled.'; Description = 'interrupt test cleanup' },
     @{ Text = '[PCI] PCI configuration access initialized.'; Description = 'PCI configuration access' },
     @{ Text = '[PCI] Enumeration complete.'; Description = 'PCI enumeration completed' },
     @{ Text = 'NOVA kernel is alive.'; Description = 'kernel liveness' }

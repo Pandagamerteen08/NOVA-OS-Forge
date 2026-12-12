@@ -236,6 +236,47 @@ pub const fn decode_io_id(value: u32) -> u8 {
     ((value >> 24) & 0x0f) as u8
 }
 
+/// Encodes a masked I/O APIC redirection entry for a fixed, edge-triggered,
+/// active-high interrupt delivered to one physical local APIC.
+///
+/// Returns `None` for an invalid vector or destination APIC ID.
+pub const fn encode_redirection(
+    vector: u8,
+    destination_apic_id: u8,
+    masked: bool,
+) -> Option<(u32, u32)> {
+    if vector < 16 {
+        return None;
+    }
+
+    let low = vector as u32 | ((masked as u32) << 16);
+    let high = (destination_apic_id as u32) << 24;
+
+    Some((low, high))
+}
+
+/// Encodes the local APIC timer LVT register.
+///
+/// The timer is one-shot when `periodic` is false. The mask bit stops
+/// delivery without changing the mode or vector.
+pub const fn encode_timer_lvt(vector: u8, periodic: bool, masked: bool) -> Option<u32> {
+    if vector < 16 {
+        return None;
+    }
+
+    let mut value = vector as u32;
+
+    if periodic {
+        value |= 1 << 17;
+    }
+
+    if masked {
+        value |= 1 << 16;
+    }
+
+    Some(value)
+}
+
 /// Decoded local APIC version register.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LocalApicVersion {
@@ -340,6 +381,33 @@ mod tests {
     #[test]
     fn rejects_reserved_apic_base_bits() {
         assert_eq!(decode_apic_base(1 << 36), Err(ApicError::ReservedBits));
+    }
+
+    #[test]
+    fn encodes_an_io_apic_redirection_entry() {
+        let (low, high) = encode_redirection(0x51, 0x0a, false).expect("valid entry");
+
+        assert_eq!(low & 0xff, 0x51);
+        assert_eq!(low & (1 << 16), 0);
+        assert_eq!(high, 0x0a00_0000);
+
+        let (masked_low, _) = encode_redirection(0x51, 0, true).expect("valid entry");
+        assert_eq!(masked_low & (1 << 16), 1 << 16);
+
+        assert_eq!(encode_redirection(0x0f, 0, false), None);
+    }
+
+    #[test]
+    fn encodes_the_local_apic_timer_lvt() {
+        let periodic = encode_timer_lvt(0x50, true, false).expect("valid vector");
+        assert_eq!(periodic & 0xff, 0x50);
+        assert_ne!(periodic & (1 << 17), 0);
+        assert_eq!(periodic & (1 << 16), 0);
+
+        let masked = encode_timer_lvt(0x50, true, true).expect("valid vector");
+        assert_ne!(masked & (1 << 16), 0);
+
+        assert_eq!(encode_timer_lvt(0x0f, false, false), None);
     }
 
     #[test]

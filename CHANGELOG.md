@@ -5,6 +5,39 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - K4.4 local APIC timer and controlled I/O APIC routing
+
+### Added in K4.4
+
+- Three device interrupt gates: local APIC timer `0x50`, I/O APIC PIT `0x51`
+  and spurious `0xff`.
+- A shared interrupt entry frame that saves all general-purpose registers,
+  dispatches in Rust and returns with `iretq`.
+- Local APIC initialization: task priority 0, spurious vector enabled, all LVT
+  sources masked, then a periodic timer at vector `0x50`.
+- Legacy 8259 PIC masking and full I/O APIC redirection-table masking.
+- One PIT IRQ0 route through the MADT override GSI, with local APIC EOI in both
+  handlers.
+- A bounded test that requires three timer ticks and two PIT interrupts, then
+  masks both sources and disables interrupts.
+- `nova-time` becomes a tested PIT model with 5 tests. `nova-apic` adds
+  redirection and timer LVT encoders and now has 16 tests.
+- `documentation/interrupts/APIC-TIMER-IRQ.md` records the design and evidence.
+
+### Validation results
+
+- `cargo test --workspace`: 417 passed, 0 failed.
+- QEMU: local APIC timer 3 ticks, I/O APIC 10 interrupts, spurious 0,
+  controlled test passed.
+- Normal, exception and page-fault builds and boots pass.
+
+### Known limitations
+
+- Interrupts are disabled after the controlled test.
+- There is no general IRQ registration framework and no scheduler timer.
+- The local APIC timer is not calibrated for wall-clock intervals.
+- Physical hardware was not tested.
+
 ## Unreleased - K4.3 PAT/UC mapping and APIC register access
 
 ### Added in K4.3

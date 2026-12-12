@@ -1,10 +1,11 @@
 # PAT/UC mapping and APIC register access (K4.3)
 
-**Status:** Complete and QEMU-verified on 2026-12-12.
+**Status:** Complete and QEMU-verified on 2026-12-12. This is the K4.3
+milestone record. [APIC-TIMER-IRQ](APIC-TIMER-IRQ.md) adds the timer and one
+controlled route in K4.4.
 
 K4.3 adds uncacheable page mappings, maps the local APIC and I/O APIC
-windows, and reads controller identification registers. Interrupt routing and
-timers are not implemented.
+windows, and reads controller identification registers.
 
 ## Scope
 
@@ -147,9 +148,9 @@ version and spurious-vector markers, I/O APIC read count and completion marker.
 
 ## Limits
 
-- Interrupts remain disabled. `IF` is clear.
-- No local APIC interrupt-enable or timer register is written.
-- No I/O APIC redirection entry is written and no IRQ is routed.
+- K4.3 left interrupts disabled and wrote no local APIC timer register.
+- K4.3 wrote no I/O APIC redirection entry and routed no IRQ. K4.4 adds one
+  controlled timer and PIT route.
 - x2APIC mode is rejected because it does not use the MMIO window.
 - APIC register access needs 4 KiB pages; a large-page APIC mapping is not
   attempted.

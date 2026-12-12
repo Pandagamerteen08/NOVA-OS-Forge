@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-12
-**Repository baseline:** `main` at the K4.3 close-out milestone.
+**Repository baseline:** `main` at the K4.4 close-out milestone.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, and K4.3 PAT/UC mapping and register access are complete and QEMU-verified. Timers, IRQ routing and scheduling are next.
+**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, and K4.4 local APIC timer and controlled I/O APIC routing are complete and QEMU-verified. A general IRQ framework, scheduler timer and scheduling are next.
 
 Dependencies:
 
@@ -334,8 +334,8 @@ Sequence:
 
 1. ACPI MADT discovery and controller topology. Complete in K4.1.
 2. Local APIC and I/O APIC support where required. Base and window validation is complete in K4.2; uncacheable mapping and register reads are complete in K4.3.
-3. Timer source selection and interrupt delivery.
-4. IRQ registration and acknowledgement.
+3. Timer source selection and interrupt delivery. Complete in K4.4.
+4. IRQ registration and acknowledgement. One controlled route is complete in K4.4; general registration is next.
 5. Single-core scheduler and kernel threads.
 6. Context switching and syscall entry.
 7. SMP only after per-CPU state and synchronization are designed.
@@ -458,7 +458,48 @@ Exit criteria (all met):
 Limits: no interrupt or timer register is written, no IRQ is routed and no
 x2APIC path exists. Physical hardware was not tested.
 
-Milestone complete. Next: local APIC timer and IRQ routing.
+Milestone complete.
+
+### K4.4 local APIC timer and controlled I/O APIC routing (complete)
+
+K4.4 is complete and QEMU-verified on 2026-12-12.
+
+Implemented:
+
+- `nova-time` holds the PIT divisor model and 5 host tests. `nova-apic` adds
+  I/O APIC redirection and local timer LVT encoders and now has 16 tests.
+- The IDT gains timer `0x50`, I/O APIC `0x51` and spurious `0xff` interrupt
+  gates. A shared entry frame saves every general-purpose register, calls a
+  Rust dispatcher and returns with `iretq`.
+- The kernel masks both 8259 PICs, every local APIC LVT source and every I/O
+  APIC redirection entry before it enables any route.
+- The local APIC timer runs periodically at vector `0x50`, divide by 16 and an
+  initial count of 1,000,000.
+- ISA IRQ0 from the 100 Hz PIT is routed through GSI 2, redirection index 2, to
+  vector `0x51` and local APIC ID 0.
+- Both handlers send a local APIC EOI. A bounded TSC wait requires three timer
+  ticks and two PIT interrupts.
+- The test then masks both sources, stops the PIT and disables interrupts.
+
+Validation:
+
+- QEMU: local APIC timer 3 ticks, I/O APIC 10 interrupts, spurious 0, test
+  passed.
+- `cargo test --workspace`: 417 passed, 0 failed.
+- Normal, exception and page-fault builds and boots pass.
+
+Exit criteria (all met):
+
+- Real interrupt gates deliver both vectors to Rust handlers.
+- Both handlers reach local APIC EOI.
+- All other sources are masked before interrupts are enabled.
+- The test fails on a missing interrupt after a bounded timeout.
+- Interrupts are disabled after the test.
+
+Limits: no general IRQ registration, no calibrated timer, no scheduler tick,
+no SMP and no physical-hardware test.
+
+Milestone complete. Next: general IRQ registration and a scheduler tick.
 
 ## 5. ACPI and PCI device discovery
 

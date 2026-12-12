@@ -5,6 +5,7 @@ pub mod apic;
 pub mod cpuid;
 pub mod gdt;
 pub mod idt;
+pub mod interrupts;
 pub mod paging;
 pub mod pat;
 pub mod pci;

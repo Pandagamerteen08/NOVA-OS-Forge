@@ -30,6 +30,7 @@ nova-boot-protocol = { path = "../crates/boot-protocol" }
 nova-cpu = { path = "../crates/cpu" }
 nova-graphics = { path = "../crates/graphics" }
 nova-memory = { path = "../crates/memory" }
+nova-time = { path = "../crates/time" }
 
 [lints]
 workspace = true

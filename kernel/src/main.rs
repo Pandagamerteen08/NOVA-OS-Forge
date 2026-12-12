@@ -552,8 +552,8 @@ pub extern "C" fn _start() -> ! {
             halt();
         }
 
-        // Interrupts deliberately remain disabled.
-        // PIC/APIC initialization and interrupt routing are future work.
+        // Interrupts deliberately remain disabled until the APIC timer and
+        // controlled I/O APIC route are initialized after the page-table switch.
         serial::write_line("[CPU] External interrupts remain disabled.");
 
         serial::write_line("[GRAPHICS] Requesting framebuffer.");
@@ -704,15 +704,34 @@ pub extern "C" fn _start() -> ! {
         // The APIC windows are mapped and active now. Read the controller
         // registers. A failure stops boot because later interrupt work depends
         // on the same windows and attributes.
-        if let Some(topology) = interrupt_topology.as_ref()
-            && !arch::x86_64::apic::report(paging, Some(topology))
-        {
-            unsafe {
-                serial::write_line("[BOOT] APIC register access failed.");
-                serial::write_line("[BOOT] Kernel initialization halted.");
+        if let Some(topology) = interrupt_topology.as_ref() {
+            if !arch::x86_64::apic::report(paging, Some(topology)) {
+                unsafe {
+                    serial::write_line("[BOOT] APIC register access failed.");
+                    serial::write_line("[BOOT] Kernel initialization halted.");
+                }
+
+                halt();
             }
 
-            halt();
+            if let Err(reason) = arch::x86_64::interrupts::initialize(topology) {
+                unsafe {
+                    serial::write_string("[BOOT] Interrupt initialization failed: ");
+                    serial::write_line(reason);
+                    serial::write_line("[BOOT] Kernel initialization halted.");
+                }
+
+                halt();
+            }
+
+            if !arch::x86_64::interrupts::run_controlled_test() {
+                unsafe {
+                    serial::write_line("[BOOT] Controlled interrupt test failed.");
+                    serial::write_line("[BOOT] Kernel initialization halted.");
+                }
+
+                halt();
+            }
         }
     } else {
         unsafe {
