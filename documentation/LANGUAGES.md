@@ -20,7 +20,7 @@ vendored Limine C and Makefile files show zero.
 
 | Language | Files | Bytes |
 | --- | ---: | ---: |
-| Rust | 52 | 493,109 |
+| Rust | 53 | 501,982 |
 | Assembly | 0 | 0 |
 | PowerShell | 11 | 62,667 |
 | Python | 13 | 69,722 |
@@ -34,13 +34,13 @@ vendored Limine C and Makefile files show zero.
 
 | Group | Files | Bytes | Share of tracked bytes | Main types |
 | --- | ---: | ---: | ---: | --- |
-| Kernel code | 52 | 493,109 | 4.1% | `.rs` |
+| Kernel code | 53 | 501,982 | 4.1% | `.rs` |
 | Host tooling | 25 | 132,903 | 1.1% | `.py`, `.ps1`, `no extension` |
 | Build and configuration | 32 | 35,300 | 0.3% | `.toml`, `.json`, `no extension` |
 | Third-party payloads | 16 | 10,855,368 | 89.2% | `.efi`, `.bin`, `.fd` |
 | Documentation | 79 | 649,277 | 5.3% | `.md`, `.txt`, `no extension` |
 | Other | 2 | 1,006 | 0.0% | `.cff`, `no extension` |
-| **All counted files** | 206 | 12,166,963 | 100.0% | |
+| **All counted files** | 207 | 12,175,836 | 100.0% | |
 
 ## Without binary payloads
 
@@ -50,13 +50,13 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group | Files | Bytes | Share of tracked bytes |
 | --- | ---: | ---: | ---: |
-| Kernel code | 52 | 493,109 | 31.9% |
-| Host tooling | 25 | 132,903 | 8.6% |
+| Kernel code | 53 | 501,982 | 32.3% |
+| Host tooling | 25 | 132,903 | 8.5% |
 | Build and configuration | 32 | 35,300 | 2.3% |
-| Third-party payloads | 16 | 234,338 | 15.2% |
-| Documentation | 79 | 649,277 | 42.0% |
+| Third-party payloads | 16 | 234,338 | 15.1% |
+| Documentation | 79 | 649,277 | 41.8% |
 | Other | 2 | 1,006 | 0.1% |
-| **All text and source** | 206 | 1,545,933 | 100.0% |
+| **All text and source** | 207 | 1,554,806 | 100.0% |
 
 ## What each group holds
 
