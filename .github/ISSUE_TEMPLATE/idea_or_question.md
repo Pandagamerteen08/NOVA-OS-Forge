@@ -12,6 +12,6 @@ assignees: ""
 
 ## What you already read
 
-<!-- For example README.md, ROADMAP.md, architecture/README.md -->
+<!-- For example README.md, ROADMAP.md, documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md -->
 
 ## Anything else

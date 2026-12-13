@@ -12,9 +12,9 @@ As of 2026-12-13, after the consolidated test-ISO change:
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
 - Host and freestanding Clippy with `-D warnings`: available, run, and in CI.
-- Unit tests: 625 in total, 0 failed. Relevant suites: `nova-elf` 32,
-  `nova-process` 20, `nova-syscall` 9, `nova-sched` 22, `nova-storage` 12,
-  `nova-drivers` 60 and `nova-acpi` 47.
+- Unit tests: 647 in total, 0 failed. Relevant suites: `nova-elf` 32,
+  `nova-process` 20, `nova-syscall` 9, `nova-sched` 22, `nova-storage` 34
+  (12 block-device and 22 GPT tests), `nova-drivers` 60 and `nova-acpi` 47.
 - Structure verification: available and run.
 - One consolidated ISO with four menu entries: available and run locally.
   The normal entry checks the ELF loader, syscalls, process lifecycle,
@@ -26,13 +26,20 @@ As of 2026-12-13, after the consolidated test-ISO change:
   drifted once; see `documentation/reports/CI-REPAIR-REPORT.md`.
 - The free-frame count before and after the process tests must be equal. A
   leak now fails the boot test instead of passing quietly.
-- The latest inspected CI run is `49122907456` at `1f66edc`: Linux QEMU and
-  all three host jobs passed; the Windows consolidated QEMU job failed because
-  its TCP QEMU monitor did not accept a connection. The normal kernel had
-  booted, but the harness correctly rejected the unverified menu selection.
-  The harness now uses `-monitor stdio`, waits for the target Limine label and
-  verifies the loaded kernel path. Locally, all six consolidated tests pass.
-  GitHub has not rerun the fix because the working tree was not pushed.
+- The block entry validates a disposable GPT with primary and backup copies,
+  two named partitions and an unchanged image SHA-256. The normal kernel must
+  emit no `[ATA]`, `[STORAGE]` or `[GPT]` marker.
+- The latest inspected CI run is `49133378534` at `46a9b17`: Windows and Linux
+  QEMU passed, and the advisory FreeBSD tooling check passed. The Windows,
+  Ubuntu and macOS host jobs passed structure verification and the earlier
+  host steps, then failed only because `documentation/LANGUAGES.md` and the
+  README language block were stale. This review regenerated both; the next
+  workflow run must confirm the host jobs.
+- The earlier run `49122907456` at `1f66edc` failed the Windows consolidated
+  QEMU job because its TCP QEMU monitor did not accept a connection. The
+  harness now uses `-monitor stdio`, waits for the target Limine label and
+  verifies the loaded kernel path. It passed both QEMU jobs in run
+  `49133378534`.
 - The earlier run `48996266479` at `865b2b0` failed three Windows boot jobs on
   stale serial markers and three language checks. That repair is recorded in
   `documentation/reports/CI-REPAIR-REPORT.md`.
@@ -118,13 +125,17 @@ single-core and sequential; the tests do not prove concurrent isolation.
 ## Storage test priorities
 
 - Capacity conversion and integer overflow.
-- GPT and MBR parsing.
+- GPT parsing is covered by 22 host tests and a QEMU two-partition fixture.
+- A bounded partition view and FAT metadata validation are next.
 - Large disks above 2 TB.
+- Hybrid-MBR rejection and non-512-byte logical-block fixtures are covered;
+  MBR-only layouts remain unsupported.
 - Filesystem metadata validation.
 - Interrupted writes.
 - External-device removal.
 - Read-only media.
-- Recovery behavior.
+- Recovery behavior. The GPT parser reports primary-only and backup-only
+  validation but does not repair a copy.
 
 ## Architecture test priorities
 

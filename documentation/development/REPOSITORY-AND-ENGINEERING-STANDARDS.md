@@ -2,7 +2,7 @@
 
 **Status:** Draft for owner review. This document defines how the repository
 is organized and how work is accepted.
-**Last updated:** 2026-12-10
+**Last updated:** 2026-12-13
 
 Where this document and a script disagree, the script is the enforced rule and
 this document is the description. Fix whichever is wrong; do not let them
@@ -17,12 +17,13 @@ diverge.
 | Path | Purpose | State |
 | --- | --- | --- |
 | `kernel/` | Kernel library and executable, linker script | Real |
-| `crates/` | Reusable Rust subsystems | 19 workspace members; several with working code, the rest scaffolds |
+| `crates/` | Reusable Rust subsystems | 23 workspace members; several with working code, the rest scaffolds |
 | `assets/` | Distributable runtime assets | Scaffold: branding, cursors, fonts, icons, sounds, themes, wallpapers |
 | `media/` | Project screenshots, videos, diagrams and reference media | Scaffold: category directories only |
 | `boot/limine/` | Bootloader configuration | Real |
 | `tools/` | Limine and OVMF payloads, tool notes | Protected |
-| `scripts/` | Host-side scripts in `unix/` and `windows/`, plus shared `core/` | Real |
+| `core/` | Shared Python host tooling used by both platform folders | Real |
+| `scripts/` | Platform launchers in `unix/` and `windows/` | Real |
 | `documentation/` | Architecture, standards, research, plans | Real |
 | `architecture/` | CPU-port boundary notes | Real |
 | `licenses/` | License texts referenced by `LICENSES.md` | Real |

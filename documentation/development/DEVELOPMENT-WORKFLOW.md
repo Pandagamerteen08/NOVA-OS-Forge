@@ -70,10 +70,11 @@ The kernel linker script and its layout contract are in
 
 ## Build scripts
 
-Scripts in `scripts/` are host-side convenience tools. They must explain what
-they do and must not silently modify physical disks. The shared tooling keeps
-the safety rules of the original scripts: a failed build keeps the previous
-ISO, and a boot test never modifies the tracked OVMF variable store.
+The platform launchers in `scripts/` are thin host-side entry points; shared
+logic is in `core/`. They must explain what they do and must not silently
+modify physical disks. The shared tooling keeps the safety rules of the
+original scripts: a failed build keeps the previous ISO, and a boot test never
+modifies the tracked OVMF variable store.
 
 ## Git
 

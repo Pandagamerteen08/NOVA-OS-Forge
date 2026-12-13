@@ -14,6 +14,8 @@ Read the project documents first:
 - [`PROJECT-STATUS.md`](PROJECT-STATUS.md) for the implementation snapshot.
 - [`documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md`](documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md)
   for the enforced rules.
+- [`documentation/storage/GPT.md`](documentation/storage/GPT.md) for the
+  read-only GPT contract and its limits.
 - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) for expected behaviour.
 
 For a large change, open an issue before you write code. Explain the problem,
@@ -24,8 +26,8 @@ the design you propose, and what you will not change.
 | Host | Status |
 | --- | --- |
 | Windows 10 and 11 | Primary host. The Windows scripts are in `scripts/windows/`. |
-| macOS on Apple silicon and Intel | Shared tooling provided. Validated by CI for the host checks. |
-| Linux (Ubuntu, Debian, Fedora, Arch and others) | Shared tooling provided. Validated by CI for the host checks. |
+| macOS on Apple silicon and Intel | Shared tooling provided. CI covers the host checks. |
+| Linux (Ubuntu, Debian, Fedora, Arch and others) | Shared tooling provided. CI covers the host checks. |
 | FreeBSD | Shared tooling provided. Not confirmed on a native FreeBSD host. |
 
 The development host is not the target. Every host builds the kernel for
@@ -84,9 +86,10 @@ tasks select the correct entry point for the host automatically.
 2. Build the consolidated ISO: `sh scripts/unix/nova.sh build`. The result is
    `build/candidate/nova-os-uefi-candidate.iso` with a SHA-256 file and four
    Limine menu entries.
-3. Boot all required entries: `sh scripts/unix/nova.sh boot-test --all`. The command
-   checks the normal, exception, page-fault and block entries, plus the driver
-   and DMA checks, from the same ISO.
+3. Boot all required entries: `sh scripts/unix/nova.sh boot-test --all`. The
+   command checks the normal, exception, page-fault and block entries, plus the
+   driver and DMA checks, from the same ISO. The block entry validates the
+   disposable GPT as well as the read-only ATA reader.
 4. Run the host tests: `sh scripts/unix/nova.sh test`.
 
 A failed build never removes the previous candidate ISO. The known-good ISO

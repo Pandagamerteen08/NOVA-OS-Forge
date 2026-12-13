@@ -1,7 +1,7 @@
 # NOVA OS Master Architecture and Roadmap
 
 **Status:** Canonical architecture direction
-**Last updated:** 2026-12-12
+**Last updated:** 2026-12-13
 
 This document defines NOVA OS architecture and long-term direction. `ROADMAP.md` owns detailed subsystem status, dependencies, risks, tests and exit criteria. `PROJECT-STATUS.md` is the concise implementation snapshot.
 
@@ -31,9 +31,10 @@ active paging state. NOVA now walks the tables, owns its page tables, applies a
 documented kernel layout and runs a bootstrap heap. Limine's tables stay
 allocated and unchanged.
 
-NOVA has a minimal driver registry and one QEMU device demonstration, but no
-general driver model, IOMMU, filesystem, storage stack, network stack, SMP or
-desktop environment.
+NOVA has a minimal driver registry, one QEMU device demonstration, a
+read-only block-device foundation and a read-only GPT parser, but no general
+driver model, IOMMU, partition-mount layer, filesystem, writable storage stack,
+network stack, SMP or desktop environment.
 
 GDT, TSS and IDT are implemented, activated, and validated by reading the live
 processor state back. A controlled `UD2` test produces a real invalid-opcode
@@ -148,19 +149,20 @@ GPU implementation depends on memory management, PCI discovery, resource ownersh
 
 ## 9. Storage, services and user space
 
-Storage work begins with safe block-device abstractions and disposable disk images. GPT parsing and read-only filesystem support precede write support. Power-loss and corruption behaviour must be tested before real-disk writes are considered.
+Storage work begins with safe block-device abstractions and disposable disk images. Read-only GPT validation is complete; a partition view and read-only filesystem support are next. Power-loss and corruption behaviour must be tested before real-disk writes are considered.
 
 Processes, user mode, syscalls, scheduling, enforcement and ELF loading now
 exist as a tested foundation. Application runtimes, libraries and a broad
 application-language ecosystem remain product-layer work. The next kernel
-prerequisite is the Phase 4 storage foundation and a general driver model. The
-bounded Phase 3 device-resource work is complete.
+prerequisite is the remaining Phase 4 storage sequence and a general driver
+model. The bounded Phase 3 device-resource work is complete.
 
 Storage capacity must use decimal SI labels for decimal quantities and IEC
 labels for binary quantities, and must distinguish physical, partition,
 filesystem, reserved, used and available space. The policy is recorded in
-`storage/STORAGE-ARCHITECTURE.md`. No writable storage stack or filesystem
-exists yet; one read-only ATA PIO path is QEMU-verified.
+`storage/STORAGE-ARCHITECTURE.md`. The read-only block-device API and GPT
+validator in `nova-storage` are complete and QEMU-verified through the ATA PIO
+backend. Partition mounting, filesystems and writes do not exist yet.
 
 ## 10. System phases
 
@@ -170,7 +172,7 @@ exists yet; one read-only ATA PIO path is QEMU-verified.
 | 1     | First boot and framebuffer                                | Baseline complete                                                                  |
 | 2     | CPU foundations, memory management, exceptions/interrupts | Complete through K4; maintenance continues                                         |
 | 3     | ACPI, PCI, device resources and drivers                   | Complete in QEMU through D3.6; general driver model and ACPI namespace remain      |
-| 4     | Storage and core services                                 | Planned                                                                            |
+| 4     | Storage and core services                                 | In progress: read-only block devices and GPT validation complete; filesystem next  |
 | 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                                             |
 | 6     | Desktop environment                                       | Planned                                                                            |
 | 7     | Applications and SDK                                      | Planned                                                                            |
@@ -195,6 +197,7 @@ exists yet; one read-only ATA PIO path is QEMU-verified.
 
 - `../ROADMAP.md`: detailed milestone and subsystem plan.
 - `../PROJECT-STATUS.md`: implementation snapshot.
+- `storage/GPT.md`: read-only GPT parser, recovery policy, tests and limits.
 - `boot/BOOT-PLAN.md`: boot workflow.
 - `development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`: language policy and toolchain stages.
 - `development/NOVA-OS-PROJECT-DECISIONS.md`: decision record.

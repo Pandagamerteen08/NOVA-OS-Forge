@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-13
-**Repository baseline:** `main` at `1f66edc`. K4 and Phase 3 are complete and QEMU-verified. Phase 4 item 1, the read-only block-device abstraction, is implemented, host-tested and QEMU-verified in the working tree. The Windows CI harness repair is also uncommitted; GitHub has not rerun it.
+**Repository baseline:** `main` at `c524566` (Phase 4 item 2 implementation). K4 and Phase 3 are complete and QEMU-verified. Phase 4 item 1 (read-only block devices) and item 2 (read-only GPT validation) are complete, host-tested and QEMU-verified. The latest inspected workflow run passed both QEMU jobs; its host jobs stopped at the stale language summary. The new GPT work has not yet been checked by GitHub Actions.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -26,7 +26,7 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline                                                    |
 | 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues                           |
 | 3     | ACPI, PCI, device resources and drivers                       | Complete through D3.6; QEMU-verified; no physical hardware           |
-| 4     | Storage, filesystems and core services                        | In progress: read-only block-device foundation complete; GPT next    |
+| 4     | Storage, filesystems and core services                        | In progress: block devices and GPT validation complete; filesystem next |
 | 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only                                            |
 | 6     | Desktop environment                                           | Planned                                                              |
 | 7     | Applications, SDK and user-space runtimes                     | Planned                                                              |
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The Phase 3 device-resource foundation is complete; Phase 4 item 1 (read-only block devices) is complete and GPT is next.
+**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The Phase 3 device-resource foundation is complete; Phase 4 item 1 (read-only block devices) and item 2 (read-only GPT validation) are complete.
 
 Dependencies:
 
@@ -339,8 +339,9 @@ Sequence:
 5. Single-core scheduler and kernel threads. Complete in K4.6.
 6. Context switching, preemption, syscall entry, user mode, ELF64 loading, a
    syscall ABI, process lifecycle, reclamation and isolation. Complete in K4.7
-   through K4.15. K4 is complete. Phase 3 is closed; Phase 4 item 1 is
-   complete and GPT parsing is the next storage milestone.
+   through K4.15. K4 is complete. Phase 3 is closed; Phase 4 item 1 and
+   item 2 are complete and a bounded partition view is the next storage
+   milestone.
 7. SMP only after per-CPU state and synchronization are designed.
 
 Keep IF disabled until all required interrupt gates and controller paths are installed and tested.
@@ -925,8 +926,8 @@ Verified:
 - Buses 0 through 255, devices 0 through 31 and multifunction functions 0 through 7 are enumerated.
 - Vendor, device, revision, class, subclass and programming interface are reported.
 - QEMU reports 5 PCI devices in the boot test.
-- The `nova-acpi` crate has 47 host tests; `nova-drivers` has 60 host tests across BAR, framework, DMA and ATA; `nova-storage` has 12.
-- Workspace tests: 625 passed.
+- The `nova-acpi` crate has 47 host tests; `nova-drivers` has 60 host tests across BAR, framework, DMA and ATA; `nova-storage` has 34, including 22 GPT tests.
+- Workspace tests: 647 passed.
 
 Not implemented:
 
@@ -937,7 +938,7 @@ Not implemented:
 
 Next work:
 
-1. Phase 4 item 2: GPT parsing and validation on the read-only reader.
+1. A bounded partition view and read-only FAT on disposable images.
 2. A general platform and driver model before any physical-device enablement.
 
 Exit criteria:
@@ -1158,11 +1159,11 @@ Evidence:
 - QEMU: `QEMU HARDDISK`, 2048 sectors, generic reader active, first/middle/last
   checksums matched, out-of-range and empty requests rejected, read-only test
   complete, image hash unchanged.
-- `nova-storage` has 12 host tests. ATA parser and request tests pass. QEMU
-  block boot passes.
+- `nova-storage` has 34 host tests, including 22 GPT tests. ATA parser and
+  request tests pass. QEMU block boot passes and validates the disposable GPT.
 
 Limits: one primary master, LBA28, one sector per command, polling, no device
-error injection, no partitions, no filesystem and no writes. QEMU only. The
+error injection, no partition mount, no filesystem and no writes. QEMU only. The
 record is [documentation/hardware/DEVICE-DRIVERS.md](documentation/hardware/DEVICE-DRIVERS.md).
 
 Milestone complete and QEMU-verified. Phase 3 closed on 2026-12-13. Physical
@@ -1208,16 +1209,20 @@ No GPU reset, firmware loading or register programming should be attempted durin
 
 ## 8. Storage and filesystems
 
-**Status:** Read-only block-device foundation complete. No partition or
-filesystem layer exists. Phase 4 item 1 is complete; GPT is next.
+**Status:** Read-only block-device foundation and read-only GPT validation are
+complete. No partition-mount or filesystem layer exists. Phase 4 item 1 and
+item 2 are complete; a bounded partition view is next.
 
 Sequence:
 
 1. PCI and device resource framework. Complete in D3.1 through D3.3.
 2. Read-only block device interface. Complete: `nova-storage` and the ATA
    backend. See [documentation/storage/BLOCK-DEVICE.md](documentation/storage/BLOCK-DEVICE.md).
-3. GPT parsing and validation. Next; not started.
-4. Read-only FAT support on disposable disk images. Not started.
+3. GPT parsing and validation. Complete: `nova-storage::gpt` validates both
+   copies, CRCs, ranges, overlaps, GUIDs and names; see
+   [documentation/storage/GPT.md](documentation/storage/GPT.md).
+4. A bounded partition view and read-only FAT support on disposable disk
+   images. Next; not started.
 5. Write support only after power-loss and corruption behaviour are tested.
    Not started.
 6. NOVA-native filesystem only after requirements are established. Not
@@ -1239,8 +1244,8 @@ Prerequisites:
 
 - Stable memory management. Exists through K4.
 - Scheduler, user/kernel boundary and syscalls. Exists through K4.
-- Storage and filesystem interfaces. The read-only block interface exists;
-  GPT, partitions and filesystems are missing.
+- Storage and filesystem interfaces. The read-only block interface and GPT
+  validator exist; a partition view and filesystems are missing.
 - Input and display abstractions. Missing.
 - Native executable format and ABI decisions. The static ELF64 loader and
   syscall ABI exist; a stable application ABI and dynamic linking do not.
@@ -1249,9 +1254,9 @@ A multi-language application ecosystem is a long-term product goal, not a kernel
 
 ## 11. Phase 3 device-resource foundation
 
-**Status:** Complete in QEMU through D3.6 on `main`; local close-out
-validation passed on 2026-12-13 from `1f66edc`. No physical-hardware verification. Phase 4
-item 1 is complete; GPT is next.
+**Status:** Complete in QEMU through D3.6; committed at `413e4a3` and present
+on `main` at `46a9b17`. No physical-hardware verification. Phase 4 items 1 and
+2 are complete; a bounded partition view is next.
 
 The phase covers D3.1 validated ACPI tables, D3.2 ECAM reads, D3.3 BAR
 validation and resource claims, D3.4 one matched driver with MSI, D3.5

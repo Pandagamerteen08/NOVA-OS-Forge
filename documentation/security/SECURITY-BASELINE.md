@@ -45,7 +45,12 @@ no MAC or capability model. Every process has the same syscall rights.
 
 ## Storage safety
 
-- Validate partition tables and filesystem metadata.
+- Validate partition tables and filesystem metadata. The read-only GPT
+  validator checks both copies, CRCs, bounds, overlaps and GUID uniqueness
+  before reporting a partition; see
+  [../storage/GPT.md](../storage/GPT.md).
+- Keep the storage path read-only until writes have power-loss, partial-write
+  and corruption tests.
 - Avoid writing to a disk before the user confirms the target.
 - Make destructive installer operations explicit.
 - Provide recovery and diagnostic paths.

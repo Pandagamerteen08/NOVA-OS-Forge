@@ -24,7 +24,7 @@
 
 - [ ] README or other documentation is updated, or no update is needed
 - [ ] No secrets, tokens or private data are included
-- [ ] The ten `scripts/*.ps1` files still work on Windows, or this pull request explains why they changed
+- [ ] The ten task scripts in `scripts/windows/` still work on Windows, or this pull request explains why they changed
 
 ## Related issue
 

@@ -141,12 +141,14 @@ The block-test entry is one of four menus in the consolidated ISO at
 channel.
 
 The test reads the first, middle and last sector through the generic reader.
-The image is a disposable 1 MiB raw disk. The host test writes known patterns,
-computes the expected FNV-1a checksum for each sector, boots the block-test
-menu entry on an i440fx machine, compares the serial checksums and verifies
-that the complete image SHA-256 is unchanged. The image is deleted after the
-test. The kernel has no ATA write command. Ordinary boot is checked for the
-absence of `[ATA]` and `[STORAGE]` output.
+The image is a disposable 1 MiB GPT disk with a pure protective MBR, primary
+and backup headers, primary and backup entry arrays, and two named partitions.
+The host test writes the image deterministically, computes the expected FNV-1a
+checksum for the selected sectors, boots the block-test menu entry on an
+i440fx machine, compares the serial checksums and verifies that the complete
+image SHA-256 is unchanged. The image is deleted after the test. The kernel has
+no ATA write command. Ordinary boot is checked for the absence of `[ATA]`,
+`[STORAGE]` and `[GPT]` output.
 
 QEMU evidence:
 
@@ -155,10 +157,18 @@ QEMU evidence:
 [ATA] Capacity: 2048 sectors (1048576 bytes).
 [STORAGE] Generic read-only block reader active: 2048 blocks of 512 bytes.
 [ATA] Sector first LBA 0 checksum: 0xe01c1dc5
-[ATA] Sector middle LBA 1024 checksum: 0xe161b9c5
-[ATA] Sector last LBA 2047 checksum: 0x2ad9bdc5
+[ATA] Sector middle LBA 1024 checksum: 0x4d7705c5
+[ATA] Sector last LBA 2047 checksum: 0x94b323ed
 [ATA] Out-of-range read rejected.
 [ATA] Invalid request rejected.
+[GPT] Protective MBR valid.
+[GPT] Primary header valid.
+[GPT] Backup header valid.
+[GPT] Copy status: both valid.
+[GPT] Partition count: 2
+[GPT] Partition 0 name: NOVA-BOOT
+[GPT] Partition 1 name: NOVA-DATA
+[GPT] GPT validation complete; no write command issued.
 [ATA] Read-only test complete; no write command issued.
 ```
 
@@ -166,15 +176,23 @@ The host also requires the disposable image hash to be unchanged. QEMU device
 errors and command timeouts are not injected or tested; the parser and request
 validation paths are host-tested, but a real device error was not demonstrated.
 
+Phase 4 item 2 adds the read-only GPT validator in `nova_storage::gpt`. Both
+headers and both entry arrays are validated independently; matching copies must
+agree, and a primary-only or backup-only result is reported explicitly. The
+validator rejects hybrid MBRs, bad CRCs, invalid ranges, overlaps and duplicate
+GUIDs. It never repairs or writes a copy. Full design and limits are in
+[GPT.md](../storage/GPT.md).
+
 Limits: one controller, one master, LBA28, one sector per command, polling,
-no hotplug, no error recovery, no partition parsing, no filesystem, no write
-path and no physical hardware.
+no hotplug, no error recovery, no partition mount, no filesystem, no write path
+and no physical hardware. GPT revision 1.0 only.
 
 ## Tests and commands
 
-- `nova-storage`: 12 host tests for geometry, capacity, bounds, alignment and transport errors.
+- `nova-storage`: 34 host tests for geometry, capacity, bounds, alignment,
+  transport errors, GPT structures, CRC32, recovery and partition validation.
 - `nova-drivers`: 60 host tests across PCI, framework, DMA and ATA.
-- Workspace: 625 tests passed.
+- Workspace: 647 tests passed.
 - `sh scripts/unix/nova.sh boot-test --driver-test`
 - `sh scripts/unix/nova.sh boot-test --dma-test`
 - `sh scripts/unix/nova.sh build`
@@ -187,6 +205,6 @@ path and no physical hardware.
 - General driver support from one QEMU device.
 - DMA isolation without an IOMMU.
 - Bus-master safety for arbitrary devices.
-- Storage support from one read-only ATA path.
-- Filesystem support from sector reads.
+- Storage support from one read-only ATA path or one GPT validator.
+- Partition mounting or filesystem support from sector reads.
 - Physical-hardware validation.

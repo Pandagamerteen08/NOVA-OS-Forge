@@ -132,16 +132,21 @@ execution from its NX stack. K4 is complete.
 Phase 3 is complete through D3.6. Validated ACPI tables, PCI Express ECAM
 reads, BAR sizing and resource claims, one matched `edu` driver with MSI,
 constrained DMA and a read-only ATA PIO demonstration are implemented and
-QEMU-verified. The Windows CI harness now drives QEMU through a stdio monitor,
-so menu selection does not depend on a preallocated TCP port. The repaired
-harness passed the complete local suite; GitHub CI has not rerun it in this
-uncommitted working tree.
+QEMU-verified. The Windows CI harness drives QEMU through a stdio monitor, so
+menu selection does not depend on a preallocated TCP port. GitHub Actions run
+`49133378534` passed the Windows and Linux QEMU jobs and the advisory FreeBSD
+check. The three host jobs stopped at the stale language summary; this review
+regenerates that summary, and the next workflow run must confirm the host jobs.
 
-Phase 4 item 1 is complete. `nova-storage` provides a `no_std`, allocation-free
-read-only block-device interface with checked geometry, bounds, alignment and
-buffer validation. The block-test entry performs its first, middle and last
-sector reads through that generic reader over the real ATA transport. GPT,
-partitions, filesystems and writes are not implemented.
+Phase 4 items 1 and 2 are complete. `nova-storage` provides a `no_std`,
+allocation-free read-only block-device interface with checked geometry, bounds,
+alignment and buffer validation. `nova_storage::gpt` validates a protective
+MBR, both GPT headers and entry arrays, CRC32 values, partition ranges,
+overlaps, duplicate GUIDs and UTF-16LE names. The block-test entry reads a
+disposable GPT image through the real ATA transport and confirms that both
+partitions are valid and the image is unchanged. Partition mounting,
+filesystems and writes are not implemented. The design and limits are in
+[GPT.md](documentation/storage/GPT.md).
 
 User processes currently run one at a time on one processor. There is no
 filesystem, dynamic linking, process-creation syscall, signal, demand paging or
@@ -157,8 +162,8 @@ an MSI and used for a constrained 4 KiB DMA round trip. The consolidated test
 ISO includes a dedicated block-test entry that reads sectors through the
 generic `nova-storage` reader from a disposable i440fx disk. Ordinary boot
 contains no ATA module and never probes ATA. These are bounded demonstrations:
-there is no general driver model, no IOMMU isolation, no partition parser and
-no writable storage.
+there is no general driver model, no IOMMU isolation, no partition-mount layer
+and no writable storage. The GPT parser validates table metadata only.
 
 ## What works today
 
@@ -197,16 +202,18 @@ no writable storage.
 | Driver matching and MSI                | Implemented, host-tested, QEMU-verified | QEMU `edu` matched; BAR mapped with checked guards; MSI vector `0x60`; one interrupt acknowledged; cleanup complete                                                                     |
 | Constrained DMA                        | Implemented, host-tested, QEMU-verified | 4 KiB round trip through `edu`; bus-master enable and restore; no IOMMU isolation                                                                                                       |
 | Read-only ATA PIO                      | Implemented, host-tested, QEMU-verified | Block-test menu entry only; ordinary boot has no ATA access; disposable 1 MiB i440fx disk; IDENTIFY; first/middle/last sector checks; bounds and length rejection; image hash unchanged |
-| Read-only block abstraction            | Implemented, host-tested, QEMU-verified | `nova-storage` 12 host tests; checked geometry, capacity, bounds, alignment and buffer rules; ATA reads go through `BlockReader`; no writes, partitions or filesystem                   |
+| Read-only block abstraction            | Implemented, host-tested, QEMU-verified | `nova-storage` 12 block tests; checked geometry, capacity, bounds, alignment and buffer rules; ATA reads go through `BlockReader`; no writes or filesystem                                 |
+| Read-only GPT validation               | Implemented, host-tested, QEMU-verified | Protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names; 22 GPT tests (34 storage tests total); QEMU two-partition image unchanged |
 
 ## What does not exist
 
 NOVA OS is not yet a usable general-purpose operating system. It has no
 general-purpose kernel allocator, general driver model, IOMMU, writable storage
-stack, partition parser, filesystem, network stack or desktop environment.
-There is no ACPI namespace and no GPU driver. The read-only block reader and
-ATA path are bounded QEMU demonstrations, not general device support. The
-framebuffer is firmware-provided.
+stack, partition-mount layer, filesystem, network stack or desktop environment.
+The GPT parser validates a table; it does not mount a partition or read its
+contents. There is no ACPI namespace and no GPU driver. The read-only block
+reader, ATA path and GPT parser are bounded QEMU demonstrations, not general
+device support. The framebuffer is firmware-provided.
 
 User-process support is a tested foundation, not a POSIX environment. There is
 no dynamic linker, libc, shell, process-creation syscall, signal, thread,
@@ -257,13 +264,17 @@ documents to use now:
 | [HARDWARE](documentation/hardware/HARDWARE.md)                                      | Hardware matrix, laptop record and driver order                             |
 | [STORAGE-ARCHITECTURE](documentation/storage/STORAGE-ARCHITECTURE.md)               | Storage layers and capacity reporting                                       |
 | [BLOCK-DEVICE](documentation/storage/BLOCK-DEVICE.md)                               | Read-only block API, errors, ATA integration and tests                      |
+| [GPT](documentation/storage/GPT.md)                                                 | Read-only GPT validation, recovery policy, CRC, tests, limits and QEMU evidence |
 | [PHASE-3-CLOSEOUT](documentation/reports/PHASE-3-CLOSEOUT.md)                       | Phase 3 review findings, evidence and limits                                |
 | [DESKTOP](documentation/desktop/DESKTOP.md)                                         | Desktop and application plans                                               |
 | [SECURITY-BASELINE](documentation/security/SECURITY-BASELINE.md)                    | The security model                                                          |
 
-The repository keeps one index, not one README per folder. The only other
-README is [tools/README.md](tools/README.md), which records boot payload
-provenance.
+The repository keeps one documentation index. Component guides are
+[scripts/README.md](scripts/README.md),
+[scripts/unix/README.md](scripts/unix/README.md),
+[scripts/windows/README.md](scripts/windows/README.md) and
+[core/README.md](core/README.md). [tools/README.md](tools/README.md) records
+boot payload provenance.
 
 ## Languages
 
@@ -277,12 +288,12 @@ vendored files out. The block is generated by `sh scripts/unix/nova.sh languages
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |    96 | 1,152,452 |                 88.1% |
-| PowerShell               |    11 |    36,838 |                  2.8% |
-| Python                   |    13 |   113,567 |                  8.7% |
-| Shell                    |     3 |     1,838 |                  0.1% |
+| Rust                     |    97 | 1,208,028 |                 87.9% |
+| PowerShell               |    11 |    39,530 |                  2.9% |
+| Python                   |    13 |   119,106 |                  8.7% |
+| Shell                    |    15 |     4,395 |                  0.3% |
 | Linker Script            |     1 |     2,735 |                  0.2% |
-| **All source languages** |   124 | 1,307,430 |                100.0% |
+| **All source languages** |   137 | 1,373,794 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
@@ -300,8 +311,8 @@ The development host is not the target. Every host builds the kernel for
 | Host                             | Status                            |
 | -------------------------------- | --------------------------------- |
 | Windows 10 and 11                | Primary host                      |
-| macOS on Apple silicon and Intel | Supported; host checks pass in CI |
-| Linux                            | Supported; host checks pass in CI |
+| macOS on Apple silicon and Intel | Supported; host checks run in CI |
+| Linux                            | Supported; host checks run in CI |
 | FreeBSD                          | Shared tooling; advisory CI only  |
 
 Required tools: Python 3.8 or newer (standard library only), Rust with `rustup`,
@@ -330,9 +341,9 @@ menu entries:
 | `NOVA OS - Normal Candidate`   | No test feature      | Normal boot and the driver/DMA checks                                    |
 | `NOVA OS - CPU Exception Test` | `exception-test`     | Runs `UD2` and the three IST stack gates                                 |
 | `NOVA OS - Page-Fault Test`    | `page-fault-test`    | Reads one unmapped address and checks CR2 and the error code             |
-| `NOVA OS - Block Device Test`  | `block-test`         | Reads one disposable 1 MiB i440fx disk through `nova-storage`; no writes |
+| `NOVA OS - Block Device Test`  | `block-test`         | Reads and validates one disposable 1 MiB GPT disk through `nova-storage`; no writes |
 
-The normal kernel contains no controlled-test, ATA or generic-storage code.
+The normal kernel contains no controlled-test, ATA, generic-storage or GPT code.
 The build rejects a kernel with a test or storage marker in the wrong image. A default boot selects the
 normal entry after the Limine timeout.
 
@@ -376,7 +387,8 @@ crates/           Host-testable libraries (memory, cpu, graphics, ...)
 kernel/           The freestanding x86-64 kernel
 boot/             Limine configuration
 tools/            Limine, OVMF and tool provenance
-scripts/          Shared Python tooling and PowerShell entry points
+core/             Shared Python host tooling
+scripts/          Platform launchers in unix/ and windows/
 documentation/    Current technical documents
 assets/           Distributable fonts, icons, sounds, themes, wallpapers,
                   branding and cursors (category scaffold)
@@ -390,7 +402,9 @@ third-party/      Third-party inventory and notices
 The local gate is `nova check`, `nova test`, `nova verify`,
 `nova languages --check`, the ISO build and the QEMU boot test. CI also runs
 the host checks on Windows, Ubuntu and macOS, the normal and controlled boots
-on Windows and Linux, and an advisory FreeBSD tooling check.
+on Windows and Linux, and an advisory FreeBSD tooling check. The current local
+suite has 647 tests, including 34 in `nova-storage`. The new GPT work has not
+yet been confirmed by GitHub Actions.
 
 Current verified limits:
 

@@ -1,9 +1,10 @@
 # NOVA OS Storage Architecture
 
-**Status:** Phase 4 item 1 is complete: a `no_std`, allocation-free read-only
-block-device API with an ATA backend. No GPT parser, partition layer,
-filesystem or write path exists. The API is in
-[BLOCK-DEVICE.md](BLOCK-DEVICE.md); the QEMU evidence is in
+**Status:** Phase 4 items 1 and 2 are complete: a `no_std`, allocation-free
+read-only block-device API, an ATA backend and a read-only GPT validator. No
+partition-mount layer, filesystem or write path exists. The block API is in
+[BLOCK-DEVICE.md](BLOCK-DEVICE.md), the GPT design is in [GPT.md](GPT.md), and
+the QEMU evidence is in
 [hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
 **Last reviewed:** 2026-12-13
 
@@ -97,13 +98,17 @@ sector through `BlockReader`; it does not use a separate test-only read path.
 Ordinary boot contains no ATA code.
 
 The interface is read-only because writes need power-loss, cache-flush,
-partial-write and corruption tests that do not exist. GPT parsing will use
-`BlockReader` and must validate the protective MBR, header checksum,
-entry-array bounds and CRC before a partition is reported.
+partial-write and corruption tests that do not exist. The GPT validator uses
+`BlockReader` and validates the protective MBR, header checksums, entry-array
+bounds and CRCs before a partition is reported. It accepts primary-only or
+backup-only recovery only after the surviving copy passes its own checks. It
+never repairs or writes a table.
 
 ## 4. Partitioning
 
 - GPT is the preferred modern partition table.
+- Read-only GPT revision 1.0 validation is implemented. It deliberately rejects
+  hybrid MBRs and does not provide an MBR-only fallback.
 - MBR may be supported for legacy interoperability where practical.
 - The installer must explain every partition change before it applies.
 - Never repartition a disk silently.
@@ -146,7 +151,9 @@ snapshots and other storage-heavy features optional.
 ## 7. Testing
 
 - Drives larger than 2 TB.
-- GPT, and MBR where implemented.
+- GPT validation and recovery from a single damaged copy. Hybrid MBR and
+  MBR-only layouts are rejected.
+- Partition views, filesystems and MBR where implemented.
 - Interrupted writes and power loss.
 - Unexpected removal of external devices.
 - Read-only media.

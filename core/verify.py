@@ -75,6 +75,8 @@ REQUIRED_FILES = [
     "tools/ovmf/x64/code.fd",
     "tools/ovmf/x64/vars.fd",
     "documentation/storage/STORAGE-ARCHITECTURE.md",
+    "documentation/storage/BLOCK-DEVICE.md",
+    "documentation/storage/GPT.md",
     "documentation/hardware/HARDWARE.md",
     "documentation/FUTURE-DIRECTIONS.md",
 ]

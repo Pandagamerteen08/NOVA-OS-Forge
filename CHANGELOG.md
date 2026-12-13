@@ -7,7 +7,48 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
-## Unreleased - Phase 3 close-out, Windows monitor repair and read-only block devices
+## Phase 4 item 2 - read-only GPT validation
+
+### Added
+
+- `nova_storage::gpt`, a `no_std`, allocation-free read-only GPT validator. It
+  checks the protective MBR, both GPT headers and entry arrays, header and
+  entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE
+  names. Primary-only and backup-only validation are reported explicitly; two
+  valid but disagreeing copies are rejected.
+- 22 GPT host tests, including 512-byte and 4096-byte logical blocks. The
+  `nova-storage` suite now has 34 tests.
+- `documentation/storage/GPT.md` records the API, recovery policy, CRC rules,
+  bounds, tests, QEMU evidence and limitations.
+- The block-test QEMU image is now a deterministic two-partition GPT. The
+  kernel validates it through the ATA `BlockReader`, emits `[GPT]` markers and
+  the harness confirms the image SHA-256 is unchanged.
+
+### Changed
+
+- Phase 4 item 2 is complete on local host and QEMU evidence. GitHub Actions
+  confirmation is pending the push of this change.
+- The normal-kernel isolation gate rejects `[GPT]` output and GPT code.
+- GPT revision 1.0 is the only supported revision. Hybrid MBRs are rejected;
+  no partition is mounted and no write path exists.
+
+### Validation
+
+- `cargo test --workspace`: 647 passed, 0 failed.
+- `cargo test -p nova-storage`: 34 passed.
+- Consolidated four-entry build: passed.
+- Block-test QEMU boot: passed; both GPT copies valid, two partitions reported,
+  image unchanged.
+- Candidate ISO: 19,183,616 bytes, SHA-256
+  `5df1de7b87171dad869c524f00d2a3fa6a03323218ce83b1088e0b3a10d9c161`.
+  It was not promoted over the known-good ISO.
+
+### Limits
+
+- No GPT repair, restore or write. No partition mount or filesystem. No
+  physical-hardware validation. CI has not yet run on this change.
+
+## Earlier - Phase 3 close-out, Windows monitor repair and read-only block devices
 
 ### Added
 

@@ -1,7 +1,8 @@
 # NOVA OS Cross-Platform Development Tooling
 
-**Status:** Implemented in `core/` and `scripts/unix/nova.sh`.
-**Last updated:** 2026-12-12
+**Status:** Implemented in `core/` with platform launchers in `scripts/unix/`
+and `scripts/windows/`.
+**Last updated:** 2026-12-13
 
 ## 1. Why one implementation
 
@@ -32,8 +33,9 @@ core/
   vm.py             graphical QEMU session
 ```
 
-The Windows scripts are in `scripts/windows/`. They are unchanged
-and still work on Windows. The shared tooling does not replace them silently.
+The Windows scripts are in `scripts/windows/`. They are platform-specific
+launchers and still work on Windows. The shared tooling does not replace them
+silently.
 
 ## 2. Why Python
 
@@ -142,8 +144,10 @@ Host compilation is not a substitute for that check.
 ## 8. Known limits
 
 - The FreeBSD path is not confirmed on native hardware.
-- The Linux boot job runs on every push. The K4.4 workflow passed all 10 jobs
-  on `main` at `b8514ca` (run 48923116981, 2026-12-12).
+- The latest inspected workflow is run `49133378534` at `46a9b17`: Windows
+  and Linux QEMU passed, and the advisory FreeBSD job passed. The three host
+  jobs stopped at the stale language summary. The Phase 4 item 2 changes are
+  local and have not yet been checked by Actions.
 - macOS is validated for host checks only. A macOS QEMU boot job was not
   added, because nested virtualisation on macOS runners is less reliable.
 - The PowerShell scripts and the shared tooling are two implementations on

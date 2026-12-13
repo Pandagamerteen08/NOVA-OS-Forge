@@ -1,7 +1,8 @@
 # Read-Only Block-Device Abstraction
 
-**Status:** Phase 4 item 1 is implemented, host-tested and QEMU-verified. GPT,
-partitions, filesystems and writes do not exist.
+**Status:** Phase 4 item 1 is implemented, host-tested and QEMU-verified. The
+read-only GPT validator from Phase 4 item 2 consumes this API and is covered in
+[GPT.md](GPT.md). Partition mounting, filesystems and writes do not exist.
 **Last reviewed:** 2026-12-13
 
 ## Purpose
@@ -91,10 +92,11 @@ The block-test entry:
 - Creates a generic `BlockReader`.
 - Reads the first, middle and last sector through that reader.
 - Rejects a read at the capacity and an empty read.
+- Validates the disposable GPT through `nova_storage::gpt`.
 - Never sends a write command.
 
-Ordinary boot has no ATA module, no ATA call and no `[ATA]` or `[STORAGE]`
-output.
+Ordinary boot has no ATA module, no ATA call and no `[ATA]`, `[STORAGE]` or
+`[GPT]` output.
 
 ## What is tested
 
@@ -121,6 +123,8 @@ disposable 1 MiB disk. The boot log contains:
 
 The test also verifies the ATA model, capacity, first/middle/last checksums,
 out-of-range rejection, empty-request rejection and an unchanged disk SHA-256.
+The GPT portion validates both headers, both entry arrays, two partition names
+and the protective MBR. See [GPT.md](GPT.md) for its fixtures and limits.
 
 ## Why read-only
 
@@ -135,13 +139,14 @@ be reviewed separately.
 - One ATA primary master in QEMU; no SATA/AHCI, NVMe or USB backend yet.
 - One sector per ATA command in the current transport.
 - No IOMMU, cache maintenance or DMA storage path.
-- No GPT, MBR, partition, FAT or filesystem parser.
-- No write support, recovery or hotplug.
+- GPT revision 1.0 only, through the separate read-only validator in
+  [GPT.md](GPT.md). No MBR-only or hybrid-MBR fallback.
+- No partition view, FAT or filesystem parser.
+- No write support, GPT repair, recovery or hotplug.
 - No physical-hardware validation.
 
 ## Next step
 
-GPT parsing will consume `BlockReader` and `Geometry`. It must validate the
-protective MBR, header checksum, entry-array bounds and CRC, and reject a
-disposable disk image that does not match the expected layout. GPT must not be
-started until this read-only foundation is reviewed.
+Build a bounded partition view over the validated GPT entries, then add
+read-only FAT support on disposable images. Neither step may add a write path
+or accept a partition table that the validator rejected.

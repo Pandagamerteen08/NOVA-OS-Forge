@@ -17,30 +17,30 @@ and plain-text files are not counted, and neither are configuration,
 data or vendored files marked `linguist-detectable=false` in
 `.gitattributes`.
 
-| Language | Files | Bytes | Share of source bytes |
-| --- | ---: | ---: | ---: |
-| Rust | 96 | 1,152,452 | 88.1% |
-| PowerShell | 11 | 36,838 | 2.8% |
-| Python | 13 | 113,567 | 8.7% |
-| Shell | 3 | 1,838 | 0.1% |
-| Linker Script | 1 | 2,735 | 0.2% |
-| **All source languages** | 124 | 1,307,430 | 100.0% |
+| Language                 | Files |     Bytes | Share of source bytes |
+| ------------------------ | ----: | --------: | --------------------: |
+| Rust                     |    97 | 1,208,028 |                 87.9% |
+| PowerShell               |    11 |    39,530 |                  2.9% |
+| Python                   |    13 |   119,106 |                  8.7% |
+| Shell                    |    15 |     4,395 |                  0.3% |
+| Linker Script            |     1 |     2,735 |                  0.2% |
+| **All source languages** |   137 | 1,373,794 |                100.0% |
 
 GitHub groups every language below 1% of counted bytes under
-the name "Other". That covers Shell (0.1%), Linker Script (0.2%) here. GitHub
+the name "Other". That covers Shell (0.3%), Linker Script (0.2%) here. GitHub
 counts and classifies each one correctly; this page is the
 accurate view.
 
 ## Summary
 
-| Group | Files | Bytes | Share of tracked bytes | Main types |
-| --- | ---: | ---: | ---: | --- |
-| Kernel code | 96 | 1,152,452 | 9.0% | `.rs` |
-| Host tooling | 27 | 152,243 | 1.2% | `.py`, `.ps1`, `.sh` |
-| Build and configuration | 41 | 56,182 | 0.4% | `.toml`, `.json`, `no extension` |
-| Third-party payloads | 16 | 10,855,368 | 84.3% | `.efi`, `.bin`, `.fd` |
-| Documentation | 66 | 654,080 | 5.1% | `.md`, `.txt`, `no extension` |
-| **All counted files** | 246 | 12,870,325 | 100.0% | |
+| Group                   | Files |      Bytes | Share of tracked bytes | Main types                       |
+| ----------------------- | ----: | ---------: | ---------------------: | -------------------------------- |
+| Kernel code             |    97 |  1,208,028 |                   9.3% | `.rs`                            |
+| Host tooling            |    39 |    163,031 |                   1.3% | `.sh`, `.py`, `.ps1`             |
+| Build and configuration |    41 |     57,179 |                   0.4% | `.toml`, `.json`, `no extension` |
+| Third-party payloads    |    16 | 10,855,368 |                  83.7% | `.efi`, `.bin`, `.fd`            |
+| Documentation           |    71 |    687,981 |                   5.3% | `.md`, `.txt`, `no extension`    |
+| **All counted files**   |   264 | 12,971,587 |                 100.0% |                                  |
 
 ## Without binary payloads
 
@@ -48,19 +48,19 @@ Firmware and boot images are large. This table leaves out the
 binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 `.img`, `.elf`), so source and text are easier to compare.
 
-| Group | Files | Bytes | Share of tracked bytes |
-| --- | ---: | ---: | ---: |
-| Kernel code | 96 | 1,152,452 | 51.2% |
-| Host tooling | 27 | 152,243 | 6.8% |
-| Build and configuration | 41 | 56,182 | 2.5% |
-| Third-party payloads | 16 | 234,338 | 10.4% |
-| Documentation | 66 | 654,080 | 29.1% |
-| **All text and source** | 246 | 2,249,295 | 100.0% |
+| Group                   | Files |     Bytes | Share of tracked bytes |
+| ----------------------- | ----: | --------: | ---------------------: |
+| Kernel code             |    97 | 1,208,028 |                  51.4% |
+| Host tooling            |    39 |   163,031 |                   6.9% |
+| Build and configuration |    41 |    57,179 |                   2.4% |
+| Third-party payloads    |    16 |   234,338 |                  10.0% |
+| Documentation           |    71 |   687,981 |                  29.3% |
+| **All text and source** |   264 | 2,350,557 |                 100.0% |
 
 ## What each group holds
 
 - **Kernel code**: Rust and assembly that becomes NOVA. Paths: `kernel/`, `crates/`.
-- **Host tooling**: Build, test and verification code that runs on the development host. Path: `scripts/`.
+- **Host tooling**: Build, test and verification code that runs on the development host. Paths: `scripts/`, `core/`.
 - **Build and configuration**: Cargo files, workflow files, linker scripts and repository settings.
 - **Third-party payloads**: Upstream files that NOVA did not write. Paths: `tools/`, `third-party/`, `licenses/`.
 - **Documentation**: Markdown, plain text and licence text.
@@ -77,7 +77,7 @@ The rules are applied in this order:
 3. Other files must use a recognized suffix or known extensionless
    filename before directory-based classification is considered.
 4. `kernel/` and `crates/` are **Kernel code**.
-5. `scripts/` is **Host tooling**.
+5. `scripts/` and `core/` are **Host tooling**.
 6. `tools/`, `third-party/` and `licenses/` are
    **Third-party payloads**.
 7. An unknown file type or unmatched repository location causes
@@ -89,7 +89,7 @@ added deliberately to the classification rules in
 
 ## Notes
 
-- `.gitkeep` placeholders are not counted. There are 443 of them.
+- `.gitkeep` placeholders are not counted. There are 445 of them.
 - Bytes are file sizes, not line counts.
 - This page measures the repository. It does not describe how far
   each subsystem is implemented. See `PROJECT-STATUS.md` for that.
