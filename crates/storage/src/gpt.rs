@@ -256,9 +256,13 @@ pub struct GptInfo {
 ///
 /// A read failure keeps the transport error unchanged. Malformed disk data
 /// produces a specific validation error and never a panic.
+///
+/// When both copies fail, a [`GptError::Read`] outranks a validation error. A
+/// copy that fails a read while the other copy is valid is reported through
+/// [`CopyStatus::PrimaryOnly`] or [`CopyStatus::BackupOnly`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GptError<E> {
-    /// A block read failed.
+    /// A block read failed. The failing LBA and the transport error are kept.
     Read(ReadError<E>),
     /// The device is too small for a GPT header and entry array.
     DeviceTooSmall,
@@ -320,9 +324,9 @@ pub enum GptError<E> {
     DuplicatePartitionGuid { first: u32, second: u32 },
     /// More populated entries exist than the fixed tracker can hold.
     TooManyPopulatedPartitions,
-    /// Both copies are valid but disagree.
+    /// Both copies are valid but disagree. No callback runs.
     CopiesDisagree,
-    /// Neither copy is valid.
+    /// Neither copy is valid and neither failure was a transport error.
     NoValidCopy,
 }
 
@@ -421,9 +425,20 @@ struct BlockBuffer([u8; MAX_BLOCK_SIZE]);
 /// Validates a GPT and visits every populated partition in entry order.
 ///
 /// The callback runs only after the whole selected entry array passes
-/// validation. A damaged primary copy is not accepted unless the backup copy
-/// is independently valid. If both copies are valid but disagree, parsing
-/// fails rather than choosing one silently.
+/// validation. The parser reads that array twice. The first pass validates
+/// every populated entry, every unused entry, every name, every range, every
+/// overlap and every unique GUID. The second pass re-reads the same range and
+/// calls the callback in entry order. An entry that fails validation in the
+/// second pass produces an error, so the callback never receives malformed
+/// data. The parser holds no array of partitions; memory use stays bounded.
+///
+/// A damaged primary copy is not accepted unless the backup copy is
+/// independently valid. If both copies are valid but disagree, parsing fails
+/// before any callback runs rather than choosing one silently.
+///
+/// When neither copy can be validated, a transport error is reported as
+/// [`GptError::Read`] instead of [`GptError::NoValidCopy`]. A device fault is
+/// therefore never hidden behind an ordinary malformed-table result.
 pub fn parse<D, F>(
     reader: &mut BlockReader<D>,
     mut visitor: F,
@@ -461,12 +476,15 @@ where
 
             (primary.header, CopyStatus::BothValid)
         }
+        // A copy that cannot be read is not trusted. The surviving copy is
+        // accepted and its status reports that the other copy was not used.
         (Ok(primary), Err(_)) => (primary.header, CopyStatus::PrimaryOnly),
         (Err(_), Ok(backup)) => (backup.header, CopyStatus::BackupOnly),
-        (Err(_), Err(_)) => return Err(GptError::NoValidCopy),
+        (Err(primary), Err(backup)) => return Err(combine_failures(primary, backup)),
     };
 
-    let partition_count = visit_entries(reader, &header, &mut visitor)?;
+    let partition_count = scan_entries(reader, &header)?;
+    replay_entries(reader, &header, &mut visitor)?;
 
     Ok(GptInfo {
         block_size: block_size as u32,
@@ -674,24 +692,39 @@ fn parse_header<D: BlockDevice>(
     })
 }
 
-fn visit_entries<D: BlockDevice, F>(
+/// Chooses the more useful error when both GPT copies fail.
+///
+/// A transport error outranks a validation error, so a failing device is not
+/// reported as a malformed partition table. Two validation failures produce
+/// [`GptError::NoValidCopy`].
+fn combine_failures<E>(primary: GptError<E>, backup: GptError<E>) -> GptError<E> {
+    if is_transport_failure(&primary) {
+        return primary;
+    }
+
+    if is_transport_failure(&backup) {
+        return backup;
+    }
+
+    GptError::NoValidCopy
+}
+
+fn is_transport_failure<E>(error: &GptError<E>) -> bool {
+    matches!(error, GptError::Read(_))
+}
+
+/// First pass: validates every entry without calling the visitor.
+fn scan_entries<D: BlockDevice>(
     reader: &mut BlockReader<D>,
     header: &Header,
-    visitor: &mut F,
-) -> Result<u32, GptError<D::Error>>
-where
-    F: FnMut(&PartitionEntry),
-{
+) -> Result<u32, GptError<D::Error>> {
     let mut seen = [SeenPartition::EMPTY; MAX_POPULATED_PARTITIONS];
     let mut seen_count = 0usize;
     let mut partition_count = 0u32;
 
     for index in 0..header.entry_count {
-        let offset = u64::from(index)
-            .checked_mul(u64::from(header.entry_size))
-            .ok_or(GptError::HeaderEntryArrayOutOfRange)?;
         let mut raw = [0u8; MIN_ENTRY_SIZE as usize];
-        read_array_slice(reader, header, offset, &mut raw)?;
+        read_entry_raw(reader, header, index, &mut raw)?;
 
         let Some(entry) = parse_entry(header, index, &raw)? else {
             continue;
@@ -725,10 +758,47 @@ where
         };
         seen_count += 1;
         partition_count += 1;
-        visitor(&entry);
     }
 
     Ok(partition_count)
+}
+
+/// Second pass: re-reads the validated array and visits populated entries.
+///
+/// Each entry is validated again while it is decoded. A device that returns
+/// different bytes on this pass stops the walk with an error instead of
+/// handing unchecked data to the visitor.
+fn replay_entries<D: BlockDevice, F>(
+    reader: &mut BlockReader<D>,
+    header: &Header,
+    visitor: &mut F,
+) -> Result<(), GptError<D::Error>>
+where
+    F: FnMut(&PartitionEntry),
+{
+    for index in 0..header.entry_count {
+        let mut raw = [0u8; MIN_ENTRY_SIZE as usize];
+        read_entry_raw(reader, header, index, &mut raw)?;
+
+        if let Some(entry) = parse_entry(header, index, &raw)? {
+            visitor(&entry);
+        }
+    }
+
+    Ok(())
+}
+
+fn read_entry_raw<D: BlockDevice>(
+    reader: &mut BlockReader<D>,
+    header: &Header,
+    index: u32,
+    raw: &mut [u8; MIN_ENTRY_SIZE as usize],
+) -> Result<(), GptError<D::Error>> {
+    let offset = u64::from(index)
+        .checked_mul(u64::from(header.entry_size))
+        .ok_or(GptError::HeaderEntryArrayOutOfRange)?;
+
+    read_array_slice(reader, header, offset, raw)
 }
 
 fn parse_entry<E>(
@@ -970,6 +1040,7 @@ mod tests {
     const UNIQUE_B: [u8; 16] = [0x22; 16];
 
     type ParseResult = (Result<GptInfo, GptError<TestError>>, Vec<(u32, String)>);
+    type CountResult = (Result<GptInfo, GptError<TestError>>, usize);
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum TestError {
@@ -979,6 +1050,7 @@ mod tests {
     struct MemoryDevice {
         geometry: Geometry,
         data: Vec<u8>,
+        fail_lbas: Vec<u64>,
     }
 
     impl BlockDevice for MemoryDevice {
@@ -989,6 +1061,10 @@ mod tests {
         }
 
         fn read_block(&mut self, lba: u64, buffer: &mut [u8]) -> Result<(), Self::Error> {
+            if self.fail_lbas.contains(&lba) {
+                return Err(TestError::Transport);
+            }
+
             if buffer.len() != self.geometry.block_size() {
                 return Err(TestError::Transport);
             }
@@ -1091,6 +1167,31 @@ mod tests {
         entry_lba: u64,
         entries_crc: u32,
     ) -> Vec<u8> {
+        make_header_full(
+            block_size,
+            first_usable,
+            last_usable,
+            current,
+            backup,
+            entry_lba,
+            ENTRY_COUNT,
+            ENTRY_SIZE,
+            entries_crc,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_header_full(
+        block_size: usize,
+        first_usable: u64,
+        last_usable: u64,
+        current: u64,
+        backup: u64,
+        entry_lba: u64,
+        entry_count: u32,
+        entry_size: u32,
+        entries_crc: u32,
+    ) -> Vec<u8> {
         let mut header = vec![0u8; block_size];
         header[0..8].copy_from_slice(b"EFI PART");
         put_u32(&mut header, 8, GPT_REVISION);
@@ -1101,8 +1202,8 @@ mod tests {
         put_u64(&mut header, 48, last_usable);
         put_guid(&mut header, 56, DISK_GUID);
         put_u64(&mut header, 72, entry_lba);
-        put_u32(&mut header, 80, ENTRY_COUNT);
-        put_u32(&mut header, 84, ENTRY_SIZE);
+        put_u32(&mut header, 80, entry_count);
+        put_u32(&mut header, 84, entry_size);
         put_u32(&mut header, 88, entries_crc);
         fix_header(&mut header, 0);
         header
@@ -1162,6 +1263,7 @@ mod tests {
         let device = MemoryDevice {
             geometry: geometry(),
             data: data.to_vec(),
+            fail_lbas: Vec::new(),
         };
         let mut reader = BlockReader::new(device);
         let mut partitions = Vec::new();
@@ -1176,10 +1278,24 @@ mod tests {
         (result, partitions)
     }
 
+    /// Parses an image while selected device LBAs fail with a transport error.
+    fn parse_count(data: &[u8], fail_lbas: &[u64]) -> CountResult {
+        let device = MemoryDevice {
+            geometry: geometry(),
+            data: data.to_vec(),
+            fail_lbas: fail_lbas.to_vec(),
+        };
+        let mut reader = BlockReader::new(device);
+        let mut visited = 0usize;
+        let result = parse(&mut reader, |_entry| visited += 1);
+        (result, visited)
+    }
+
     fn header_error(data: &[u8]) -> GptError<TestError> {
         let device = MemoryDevice {
             geometry: geometry(),
             data: data.to_vec(),
+            fail_lbas: Vec::new(),
         };
         let mut reader = BlockReader::new(device);
 
@@ -1577,6 +1693,7 @@ mod tests {
         let device = MemoryDevice {
             geometry: Geometry::new(BLOCK_4K, SECTORS_4K, 128, 1).expect("4 KiB geometry"),
             data,
+            fail_lbas: Vec::new(),
         };
         let mut reader = BlockReader::new(device);
         let mut names = Vec::new();
@@ -1639,5 +1756,195 @@ mod tests {
         let mut output = [0u8; 2];
         assert_eq!(name.to_utf8(&mut output), Ok(2));
         assert_eq!(&output, b"NO");
+    }
+
+    #[test]
+    fn calls_no_visitor_when_a_late_unused_entry_is_malformed() {
+        let mut data = make_image();
+        // Entry 2 is unused. One byte in its name field breaks the zero rule.
+        data[(ENTRIES_LBA as usize) * BLOCK + ENTRY_SIZE as usize * 2 + 56] = 1;
+        sync_entries(&mut data);
+
+        let (result, visited) = parse_count(&data, &[]);
+        assert!(matches!(
+            result,
+            Err(GptError::UnusedEntryNotZero { index: 2 })
+        ));
+        assert_eq!(visited, 0, "the visitor ran before the array was valid");
+    }
+
+    #[test]
+    fn calls_no_visitor_when_the_last_entry_is_malformed() {
+        let mut data = make_image();
+        let last = (ENTRIES_LBA as usize) * BLOCK + ENTRY_SIZE as usize * 127;
+        // A populated type GUID with a zero unique GUID fails at index 127.
+        put_guid(&mut data, last, TYPE_A);
+        put_name(&mut data, last + 56, "BROKEN");
+        sync_entries(&mut data);
+
+        let (result, visited) = parse_count(&data, &[]);
+        assert!(matches!(
+            result,
+            Err(GptError::PartitionGuidZero { index: 127 })
+        ));
+        assert_eq!(visited, 0, "the visitor ran before the array was valid");
+    }
+
+    #[test]
+    fn calls_no_visitor_when_the_copies_disagree() {
+        let mut data = make_image();
+        let backup = ((SECTORS - 1) as usize) * BLOCK;
+        put_guid(&mut data, backup + 56, [0x33; 16]);
+        fix_header(&mut data, backup);
+
+        let (result, visited) = parse_count(&data, &[]);
+        assert!(matches!(result, Err(GptError::CopiesDisagree)));
+        assert_eq!(visited, 0);
+    }
+
+    #[test]
+    fn keeps_the_transport_error_when_the_backup_is_malformed() {
+        let mut data = make_image();
+        let backup = ((SECTORS - 1) as usize) * BLOCK;
+        data[backup + 16] ^= 0xff;
+
+        let (result, visited) = parse_count(&data, &[1]);
+        assert!(matches!(
+            result,
+            Err(GptError::Read(ReadError::Device {
+                lba: 1,
+                error: TestError::Transport
+            }))
+        ));
+        assert_eq!(visited, 0);
+    }
+
+    #[test]
+    fn keeps_the_transport_error_when_both_copies_fail_to_read() {
+        let (result, visited) = parse_count(&make_image(), &[1, SECTORS - 1]);
+        assert!(matches!(
+            result,
+            Err(GptError::Read(ReadError::Device {
+                lba: 1,
+                error: TestError::Transport
+            }))
+        ));
+        assert_eq!(visited, 0);
+    }
+
+    #[test]
+    fn keeps_the_transport_error_from_a_failed_entry_array_read() {
+        let mut data = make_image();
+        let backup = ((SECTORS - 1) as usize) * BLOCK;
+        data[backup + 16] ^= 0xff;
+
+        let (result, visited) = parse_count(&data, &[ENTRIES_LBA]);
+        assert!(matches!(
+            result,
+            Err(GptError::Read(ReadError::Device {
+                lba: ENTRIES_LBA,
+                error: TestError::Transport
+            }))
+        ));
+        assert_eq!(visited, 0);
+    }
+
+    #[test]
+    fn reports_recovery_when_one_copy_does_not_read() {
+        let (result, visited) = parse_count(&make_image(), &[1]);
+        let info = result.expect("backup recovery");
+        assert_eq!(info.copy_status, CopyStatus::BackupOnly);
+        assert_eq!(visited, 2);
+
+        let (result, visited) = parse_count(&make_image(), &[SECTORS - 1]);
+        let info = result.expect("primary recovery");
+        assert_eq!(info.copy_status, CopyStatus::PrimaryOnly);
+        assert_eq!(visited, 2);
+    }
+
+    #[test]
+    fn accepts_entry_sizes_above_128_bytes() {
+        const ENTRY_BYTES_LARGE: u32 = 256;
+        const SECTORS_LARGE: u64 = 4096;
+        const ARRAY_LBA: u64 = 2;
+        const ARRAY_BLOCKS: u64 = 64;
+        const BACKUP_ARRAY_LBA: u64 = SECTORS_LARGE - 1 - ARRAY_BLOCKS;
+        const FIRST_LARGE: u64 = ARRAY_LBA + ARRAY_BLOCKS;
+        const LAST_LARGE: u64 = BACKUP_ARRAY_LBA - 1;
+
+        let mut data = vec![0u8; (SECTORS_LARGE * BLOCK as u64) as usize];
+        data[446 + 4] = 0xee;
+        put_u32(&mut data, 446 + 8, 1);
+        put_u32(&mut data, 446 + 12, (SECTORS_LARGE - 1) as u32);
+        data[510] = 0x55;
+        data[511] = 0xaa;
+
+        let mut entries = vec![0u8; (ENTRY_COUNT * ENTRY_BYTES_LARGE) as usize];
+        put_guid(&mut entries, 0, TYPE_A);
+        put_guid(&mut entries, 16, UNIQUE_A);
+        put_u64(&mut entries, 32, FIRST_LARGE);
+        put_u64(&mut entries, 40, FIRST_LARGE + 100);
+        put_name(&mut entries, 56, "NOVA-BOOT");
+
+        let second = ENTRY_BYTES_LARGE as usize;
+        put_guid(&mut entries, second, TYPE_B);
+        put_guid(&mut entries, second + 16, UNIQUE_B);
+        put_u64(&mut entries, second + 32, FIRST_LARGE + 102);
+        put_u64(&mut entries, second + 40, LAST_LARGE);
+        put_name(&mut entries, second + 56, "NOVA-DATA");
+
+        let entries_crc = crc32(&entries);
+        let primary = make_header_full(
+            BLOCK,
+            FIRST_LARGE,
+            LAST_LARGE,
+            1,
+            SECTORS_LARGE - 1,
+            ARRAY_LBA,
+            ENTRY_COUNT,
+            ENTRY_BYTES_LARGE,
+            entries_crc,
+        );
+        let backup = make_header_full(
+            BLOCK,
+            FIRST_LARGE,
+            LAST_LARGE,
+            SECTORS_LARGE - 1,
+            1,
+            BACKUP_ARRAY_LBA,
+            ENTRY_COUNT,
+            ENTRY_BYTES_LARGE,
+            entries_crc,
+        );
+
+        data[BLOCK..2 * BLOCK].copy_from_slice(&primary);
+        data[(ARRAY_LBA as usize) * BLOCK..(ARRAY_LBA as usize) * BLOCK + entries.len()]
+            .copy_from_slice(&entries);
+        data[(BACKUP_ARRAY_LBA as usize) * BLOCK
+            ..(BACKUP_ARRAY_LBA as usize) * BLOCK + entries.len()]
+            .copy_from_slice(&entries);
+        data[((SECTORS_LARGE - 1) as usize) * BLOCK..((SECTORS_LARGE as usize) * BLOCK)]
+            .copy_from_slice(&backup);
+
+        let device = MemoryDevice {
+            geometry: Geometry::new(BLOCK, SECTORS_LARGE, 128, 1).expect("geometry"),
+            data,
+            fail_lbas: Vec::new(),
+        };
+        let mut reader = BlockReader::new(device);
+        let mut names = Vec::new();
+        let result = parse(&mut reader, |entry| {
+            let mut name = [0u8; 144];
+            let length = entry.name.to_utf8(&mut name).expect("valid name");
+            names.push(String::from_utf8(name[..length].to_vec()).expect("UTF-8"));
+        });
+
+        let info = result.expect("256-byte entries");
+        assert_eq!(info.copy_status, CopyStatus::BothValid);
+        assert_eq!(info.partition_count, 2);
+        assert_eq!(
+            names,
+            vec![String::from("NOVA-BOOT"), String::from("NOVA-DATA")]
+        );
     }
 }

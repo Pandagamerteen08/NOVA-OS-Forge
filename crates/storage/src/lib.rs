@@ -6,10 +6,20 @@
 //! [`BlockDevice`] for one device. [`BlockReader`] validates geometry, request
 //! bounds, buffer size and alignment before it calls the transport.
 //!
+//! Layers, from the device up:
+//!
+//! 1. A transport, for example the kernel ATA driver, reads one block.
+//! 2. [`BlockReader`] validates the request against the device geometry.
+//! 3. [`gpt`] validates the partition table through a `BlockReader`.
+//! 4. [`partition::PartitionView`] turns one validated partition into its own
+//!    bounded block device. It also implements [`BlockDevice`], so a future
+//!    filesystem can read a partition without knowing absolute device LBAs.
+//!
 //! There is deliberately no write interface. A future write API must add
 //! power-loss and corruption tests before it is exposed.
 
 pub mod gpt;
+pub mod partition;
 
 /// Smallest supported logical-block size.
 pub const MIN_BLOCK_SIZE: usize = 512;
@@ -239,6 +249,16 @@ impl<D: BlockDevice> BlockReader<D> {
     /// Returns the byte capacity.
     pub const fn capacity_bytes(&self) -> u64 {
         self.geometry.capacity_bytes()
+    }
+
+    /// Returns the wrapped transport.
+    ///
+    /// A caller uses this after partition-table validation to build a
+    /// [`partition::PartitionView`] over the same device. The stored geometry
+    /// is discarded, so wrap the result again when a checked reader is
+    /// needed. The device itself is unchanged.
+    pub fn into_inner(self) -> D {
+        self.device
     }
 
     /// Reads one or more whole logical blocks into `buffer`.
@@ -572,6 +592,16 @@ mod tests {
                 error: TestError::Transport
             })
         );
+    }
+
+    #[test]
+    fn returns_the_wrapped_device() {
+        let reader = BlockReader::new(MemoryDevice::new(geometry(512, 8, 1)));
+        let mut device = reader.into_inner();
+        let mut buffer = [0u8; 512];
+
+        device.read_block(0, &mut buffer).expect("direct read");
+        assert_eq!(buffer[0], 11);
     }
 
     #[test]

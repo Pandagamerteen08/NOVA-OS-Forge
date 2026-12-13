@@ -32,6 +32,7 @@ MINIMUM_ISO_SIZE = 34816
 NORMAL_FORBIDDEN_MARKERS = (
     b"[ATA]",
     b"[GPT]",
+    b"[PARTITION]",
     b"[STORAGE] Generic read-only block reader active: ",
     b"[TEST] Controlled CPU exception test build.",
     b"[TEST] Controlled page-fault test build.",
@@ -156,11 +157,13 @@ def _validate_kernel_isolation(entry, kernel):
             b"[TEST] Controlled page-fault test build.",
             b"[ATA] Primary master probe started.",
             b"[STORAGE] Generic read-only block reader active: ",
+            b"[PARTITION]",
         ),
         "page_fault": (
             b"[TEST] Controlled CPU exception test build.",
             b"[ATA] Primary master probe started.",
             b"[STORAGE] Generic read-only block reader active: ",
+            b"[PARTITION]",
         ),
         "block": (
             b"[TEST] Controlled CPU exception test build.",
@@ -182,6 +185,13 @@ def _validate_kernel_isolation(entry, kernel):
 
     if key == "block" and not _kernel_contains(kernel, b"[GPT] Protective MBR valid."):
         raise p.ToolError("The block kernel does not contain the GPT validation marker.")
+
+    if key == "block" and not _kernel_contains(
+        kernel, b"[PARTITION] Bounded partition view active."
+    ):
+        raise p.ToolError(
+            "The block kernel does not contain the partition-view marker."
+        )
 
     for marker in forbidden:
         if _kernel_contains(kernel, marker):

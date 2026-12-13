@@ -10,6 +10,7 @@ use nova_drivers::ata::{
     Identify, MAX_READ_SECTORS, SECTOR_BYTES, SECTOR_WORDS, parse_identify, validate_read,
 };
 use nova_storage::gpt::{self, CopyStatus, Guid, PartitionEntry};
+use nova_storage::partition::{PartitionReadError, PartitionView};
 use nova_storage::{BlockDevice, BlockReader, Geometry, ReadError};
 
 use crate::arch::x86_64::interrupts;
@@ -64,6 +65,9 @@ const CMD_IDENTIFY: u8 = 0xec;
 
 /// Primary master drive/head value.
 const DRIVE_MASTER: u8 = 0xa0;
+
+/// Entry index of the partition used by the bounded partition-view test.
+const PARTITION_INDEX: u32 = 1;
 
 /// Timeout in timestamp-counter cycles.
 const TIMEOUT_CYCLES: u64 = 2_000_000_000;
@@ -139,7 +143,7 @@ pub fn report() {
 
     for (label, lba) in [("first", 0u64), ("middle", middle), ("last", last)] {
         if let Err(error) = reader.read_blocks(lba, &mut sector) {
-            report_failure(describe_read_error(error));
+            report_failure(describe_read_error(&error));
             return;
         }
 
@@ -172,7 +176,11 @@ pub fn report() {
         return;
     }
 
-    if !report_gpt(&mut reader) {
+    let Some(target) = report_gpt(&mut reader) else {
+        return;
+    };
+
+    if !report_partition_view(reader.into_inner(), &target) {
         return;
     }
 
@@ -182,11 +190,18 @@ pub fn report() {
 }
 
 /// Parses and reports the disposable GPT read-only.
-fn report_gpt(reader: &mut BlockReader<Disk>) -> bool {
+///
+/// Returns the entry selected for the partition-view test.
+fn report_gpt(reader: &mut BlockReader<Disk>) -> Option<PartitionEntry> {
     let mut visited = 0u64;
+    let mut target = None;
     let result = gpt::parse(reader, |entry| {
         visited += 1;
         report_partition(entry);
+
+        if entry.index == PARTITION_INDEX {
+            target = Some(*entry);
+        }
     });
 
     let info = match result {
@@ -198,7 +213,7 @@ fn report_gpt(reader: &mut BlockReader<Disk>) -> bool {
                 crate::serial::write_line("[GPT] Read-only GPT validation failed.");
             }
 
-            return false;
+            return None;
         }
     };
 
@@ -233,13 +248,145 @@ fn report_gpt(reader: &mut BlockReader<Disk>) -> bool {
 
         if visited != u64::from(info.partition_count) {
             crate::serial::write_line("[GPT] Partition count mismatch.");
-            return false;
+            return None;
         }
 
         crate::serial::write_line("[GPT] GPT validation complete; no write command issued.");
     }
 
+    if target.is_none() {
+        unsafe {
+            crate::serial::write_string("[PARTITION] Partition view target missing: index ");
+            crate::write_number(u64::from(PARTITION_INDEX));
+            crate::serial::write_line("");
+        }
+    }
+
+    target
+}
+
+/// Reads the selected partition through its bounded view.
+///
+/// The kernel prints checksums only. The QEMU harness compares them with the
+/// disposable image it generated, so a wrong relative-to-absolute mapping
+/// fails the boot test.
+fn report_partition_view(disk: Disk, entry: &PartitionEntry) -> bool {
+    let view = match PartitionView::new(disk, entry) {
+        Ok(view) => view,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[PARTITION] Partition view rejected: ");
+                crate::serial::write_line(error.description());
+            }
+
+            return false;
+        }
+    };
+
+    let blocks = view.geometry().block_count();
+    let block_size = view.geometry().block_size();
+    let middle = blocks / 2;
+    let last = blocks - 1;
+
+    unsafe {
+        crate::serial::write_line("[PARTITION] Bounded partition view active.");
+        crate::serial::write_string("[PARTITION] Partition name: ");
+        write_partition_name(entry);
+        crate::serial::write_line("");
+        crate::serial::write_string("[PARTITION] Partition range: ");
+        crate::write_number(entry.first_lba);
+        crate::serial::write_string(" through ");
+        crate::write_number(entry.last_lba);
+        crate::serial::write_string(", ");
+        crate::write_number(blocks);
+        crate::serial::write_line(" blocks.");
+        crate::serial::write_string("[PARTITION] View geometry: ");
+        crate::write_number(blocks);
+        crate::serial::write_string(" blocks of ");
+        crate::write_number(block_size as u64);
+        crate::serial::write_line(" bytes.");
+    }
+
+    let mut reader = BlockReader::new(view);
+    let mut sector = [0u8; SECTOR_BYTES];
+
+    for (lba, checksum_label, verified_label) in [
+        (0u64, "Relative LBA 0", "Relative LBA 0 read verified."),
+        (middle, "Middle block", "Middle block read verified."),
+        (last, "Final block", "Final block read verified."),
+    ] {
+        if let Err(error) = reader.read_blocks(lba, &mut sector) {
+            report_partition_failure(&describe_partition_error(&error));
+            return false;
+        }
+
+        unsafe {
+            crate::serial::write_string("[PARTITION] ");
+            crate::serial::write_string(checksum_label);
+            crate::serial::write_string(" checksum: ");
+            crate::write_hex_u64(u64::from(fnv1a(&sector)));
+            crate::serial::write_line("");
+            crate::serial::write_string("[PARTITION] ");
+            crate::serial::write_line(verified_label);
+        }
+    }
+
+    let mut content = 0x811c_9dc5u32;
+
+    for lba in 0..blocks {
+        if let Err(error) = reader.read_blocks(lba, &mut sector) {
+            report_partition_failure(&describe_partition_error(&error));
+            return false;
+        }
+
+        content = fnv1a_update(content, &sector);
+    }
+
+    unsafe {
+        crate::serial::write_string("[PARTITION] Partition content checksum: ");
+        crate::write_hex_u64(u64::from(content));
+        crate::serial::write_line("");
+    }
+
+    if reader.read_blocks(blocks, &mut sector).is_err() {
+        unsafe {
+            crate::serial::write_line("[PARTITION] Out-of-range read rejected.");
+        }
+    } else {
+        report_partition_failure("the out-of-range partition request was accepted");
+        return false;
+    }
+
+    let mut pair = [0u8; SECTOR_BYTES * 2];
+
+    if reader.read_blocks(last, &mut pair).is_err() {
+        unsafe {
+            crate::serial::write_line("[PARTITION] Cross-boundary read rejected.");
+        }
+    } else {
+        report_partition_failure("the cross-boundary partition request was accepted");
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_line("[PARTITION] Read-only partition validation complete.");
+    }
+
     true
+}
+
+/// Writes a partition name, or `<invalid>` when it cannot be decoded.
+fn write_partition_name(entry: &PartitionEntry) {
+    let mut name = [0u8; 144];
+    let length = entry.name.to_utf8(&mut name).unwrap_or(0);
+
+    unsafe {
+        if let Ok(text) = core::str::from_utf8(&name[..length]) {
+            crate::serial::write_string(text);
+        } else {
+            crate::serial::write_string("<invalid>");
+        }
+    }
 }
 
 fn report_partition(entry: &PartitionEntry) {
@@ -258,17 +405,11 @@ fn report_partition(entry: &PartitionEntry) {
         write_guid(&entry.unique_guid);
         crate::serial::write_line("");
 
-        let mut name = [0u8; 144];
-        let length = entry.name.to_utf8(&mut name).unwrap_or(0);
         crate::serial::write_string("[GPT] Partition ");
         crate::write_number(u64::from(entry.index));
         crate::serial::write_string(" name: ");
-
-        if let Ok(text) = core::str::from_utf8(&name[..length]) {
-            crate::serial::write_line(text);
-        } else {
-            crate::serial::write_line("<invalid>");
-        }
+        write_partition_name(entry);
+        crate::serial::write_line("");
     }
 }
 
@@ -416,10 +557,22 @@ fn io_delay() {
 }
 
 /// Returns the best available diagnostic for a failed generic read.
-fn describe_read_error(error: ReadError<&'static str>) -> &'static str {
-    match &error {
+fn describe_read_error(error: &ReadError<&'static str>) -> &'static str {
+    match error {
         ReadError::Device { error, .. } => error,
-        _ => error.description(),
+        other => other.description(),
+    }
+}
+
+/// Returns the best available diagnostic for a failed partition read.
+fn describe_partition_error(error: &ReadError<PartitionReadError<&'static str>>) -> &'static str {
+    match error {
+        ReadError::Device {
+            error: PartitionReadError::Device { error, .. },
+            ..
+        } => error,
+        ReadError::Device { error, .. } => error.description(),
+        other => other.description(),
     }
 }
 
@@ -431,10 +584,21 @@ fn report_failure(reason: &'static str) {
     }
 }
 
+/// Reports one failed bounded partition-view check.
+fn report_partition_failure(reason: &'static str) {
+    unsafe {
+        crate::serial::write_string("[PARTITION] Partition view check failed: ");
+        crate::serial::write_line(reason);
+    }
+}
+
 /// Returns a 32-bit FNV-1a checksum of one sector.
 fn fnv1a(bytes: &[u8; SECTOR_BYTES]) -> u32 {
-    let mut hash = 0x811c_9dc5u32;
+    fnv1a_update(0x811c_9dc5, bytes)
+}
 
+/// Adds bytes to a 32-bit FNV-1a checksum.
+fn fnv1a_update(mut hash: u32, bytes: &[u8]) -> u32 {
     for byte in bytes {
         hash ^= u32::from(*byte);
         hash = hash.wrapping_mul(0x0100_0193);

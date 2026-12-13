@@ -93,10 +93,22 @@ BLOCK_CHECKSUM = re.compile(
 BLOCK_SECTORS = 2048
 BLOCK_BYTES = BLOCK_SECTORS * 512
 
-# Ordinary boot must not touch ATA registers or print ATA or storage progress.
-# Only the block-test menu entry may emit these prefixes.
+# The partition-view test reads NOVA-DATA through its bounded view. The harness
+# knows the image payload, so it recomputes every expected checksum instead of
+# trusting the kernel report.
+PARTITION_CHECKSUM = re.compile(
+    r"\[PARTITION\] (Relative LBA 0|Middle block|Final block) checksum: 0x([0-9a-f]+)"
+)
+PARTITION_CONTENT = re.compile(r"\[PARTITION\] Partition content checksum: 0x([0-9a-f]+)")
+PARTITION_FIRST_LBA = 513
+PARTITION_LAST_LBA = 1023
+
+# Ordinary boot must not touch ATA registers or print ATA, storage, GPT or
+# partition progress. Only the block-test menu entry may emit these prefixes.
 ATA_ACCESS_MARKER = "[ATA]"
 STORAGE_ACCESS_MARKER = "[STORAGE]"
+GPT_ACCESS_MARKER = "[GPT]"
+PARTITION_ACCESS_MARKER = "[PARTITION]"
 
 # The Limine menu prints through the serial console because serial: yes is set
 # in boot/limine/limine.conf. Wait for the target label before sending keys.
@@ -392,8 +404,20 @@ def _gpt_header(current_lba, backup_lba, entries_lba, entries_crc):
     return header
 
 
+def _partition_payload(lba, multiplier, step, bias):
+    """Return one deterministic 512-byte payload block for an absolute LBA."""
+    return bytes(
+        (lba * multiplier + offset * step + bias) & 0xFF for offset in range(512)
+    )
+
+
 def _create_block_disk():
-    """Create a disposable 1 MiB disk with a valid primary and backup GPT."""
+    """Create a disposable 1 MiB disk with a valid primary and backup GPT.
+
+    Both partitions carry a deterministic payload at known absolute LBAs. The
+    partition-view test reads NOVA-DATA, and the caller recomputes the expected
+    checksums from these bytes.
+    """
     handle, name = tempfile.mkstemp(prefix="nova-block-", suffix=".img")
     os.close(handle)
     image = Path(name)
@@ -433,11 +457,33 @@ def _create_block_disk():
     data[2015 * 512:2015 * 512 + len(entries)] = entries
     data[2047 * 512:2048 * 512] = backup
 
+    # Deterministic payloads inside both partitions. The two formulas differ so
+    # a view that reads the wrong partition shows a different checksum.
+    for lba in range(34, 512):
+        data[lba * 512:(lba + 1) * 512] = _partition_payload(lba, 31, 7, 0x11)
+
+    for lba in range(PARTITION_FIRST_LBA, PARTITION_LAST_LBA + 1):
+        data[lba * 512:(lba + 1) * 512] = _partition_payload(lba, 53, 3, 0x5A)
+
     image.write_bytes(data)
+
+    blocks = PARTITION_LAST_LBA - PARTITION_FIRST_LBA + 1
+
+    def partition_block(relative):
+        start = (PARTITION_FIRST_LBA + relative) * 512
+        return _fnv1a(bytes(data[start:start + 512]))
+
     expected = {
         "first": _fnv1a(data[0:512]),
         "middle": _fnv1a(data[1024 * 512:1024 * 512 + 512]),
         "last": _fnv1a(data[2047 * 512:2048 * 512]),
+        "partition_blocks": blocks,
+        "partition_first": partition_block(0),
+        "partition_middle": partition_block(blocks // 2),
+        "partition_last": partition_block(blocks - 1),
+        "partition_content": _fnv1a(
+            bytes(data[PARTITION_FIRST_LBA * 512:(PARTITION_LAST_LBA + 1) * 512])
+        ),
     }
 
     return image, expected
@@ -478,6 +524,37 @@ def _check_block(text, missing, expected, image, before_hash):
             missing.append("ATA " + label + " sector data")
         else:
             p.ok("ATA " + label + " sector checksum: 0x" + format(expected[label], "08x"))
+
+    partition = {
+        match.group(1): int(match.group(2), 16)
+        for match in PARTITION_CHECKSUM.finditer(text)
+    }
+    partition_labels = (
+        ("Relative LBA 0", "partition_first", "partition-relative block zero"),
+        ("Middle block", "partition_middle", "partition middle block"),
+        ("Final block", "partition_last", "partition final block"),
+    )
+
+    for label, key, description in partition_labels:
+        if partition.get(label) != expected[key]:
+            p.failed("The " + description + " checksum does not match the image.")
+            missing.append(description + " checksum")
+        else:
+            p.ok("Partition " + description + ": 0x" + format(expected[key], "08x"))
+
+    content = PARTITION_CONTENT.search(text)
+
+    if not content or int(content.group(1), 16) != expected["partition_content"]:
+        p.failed("The partition content checksum does not match the image.")
+        missing.append("partition content checksum")
+    else:
+        p.ok(
+            "Partition content checksum: 0x"
+            + format(expected["partition_content"], "08x")
+            + " over "
+            + str(expected["partition_blocks"])
+            + " blocks"
+        )
 
     after_hash = hashlib.sha256(image.read_bytes()).hexdigest()
 
@@ -789,9 +866,14 @@ def _run_one(argv=None):
 
         if block_disk.exists():
             block_disk.unlink()
-    elif ATA_ACCESS_MARKER in serial or STORAGE_ACCESS_MARKER in serial:
-        p.failed("Ordinary boot accessed an ATA or storage device.")
-        missing.append("no ATA or storage access on ordinary boot")
+    elif (
+        ATA_ACCESS_MARKER in serial
+        or STORAGE_ACCESS_MARKER in serial
+        or GPT_ACCESS_MARKER in serial
+        or PARTITION_ACCESS_MARKER in serial
+    ):
+        p.failed("Ordinary boot accessed an ATA, storage, GPT or partition device.")
+        missing.append("no ATA, storage, GPT or partition access on ordinary boot")
     else:
         p.ok("No ATA or storage access on ordinary boot.")
 

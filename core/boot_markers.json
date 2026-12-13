@@ -566,6 +566,46 @@
       "description": "read-only GPT validation completion"
     },
     {
+      "text": "[PARTITION] Bounded partition view active.",
+      "description": "bounded partition view created"
+    },
+    {
+      "text": "[PARTITION] Partition name: NOVA-DATA",
+      "description": "selected partition name"
+    },
+    {
+      "text": "[PARTITION] Partition range: 513 through 1023, 511 blocks.",
+      "description": "selected partition range and block count"
+    },
+    {
+      "text": "[PARTITION] View geometry: 511 blocks of 512 bytes.",
+      "description": "bounded partition geometry"
+    },
+    {
+      "text": "[PARTITION] Relative LBA 0 read verified.",
+      "description": "partition-relative block zero read"
+    },
+    {
+      "text": "[PARTITION] Middle block read verified.",
+      "description": "partition-relative middle block read"
+    },
+    {
+      "text": "[PARTITION] Final block read verified.",
+      "description": "partition-relative final block read"
+    },
+    {
+      "text": "[PARTITION] Out-of-range read rejected.",
+      "description": "partition end bounds check"
+    },
+    {
+      "text": "[PARTITION] Cross-boundary read rejected.",
+      "description": "partition crossing request rejected"
+    },
+    {
+      "text": "[PARTITION] Read-only partition validation complete.",
+      "description": "read-only partition validation completion"
+    },
+    {
       "text": "[ATA] Read-only test complete; no write command issued.",
       "description": "ATA read-only completion"
     }
