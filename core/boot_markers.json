@@ -534,6 +534,38 @@
       "description": "ATA length check"
     },
     {
+      "text": "[GPT] Protective MBR valid.",
+      "description": "protective MBR validation"
+    },
+    {
+      "text": "[GPT] Primary header valid.",
+      "description": "primary GPT header validation"
+    },
+    {
+      "text": "[GPT] Backup header valid.",
+      "description": "backup GPT header validation"
+    },
+    {
+      "text": "[GPT] Copy status: both valid.",
+      "description": "both GPT copies validated"
+    },
+    {
+      "text": "[GPT] Partition count: 2",
+      "description": "GPT partition count"
+    },
+    {
+      "text": "[GPT] Partition 0 name: NOVA-BOOT",
+      "description": "first GPT partition name"
+    },
+    {
+      "text": "[GPT] Partition 1 name: NOVA-DATA",
+      "description": "second GPT partition name"
+    },
+    {
+      "text": "[GPT] GPT validation complete; no write command issued.",
+      "description": "read-only GPT validation completion"
+    },
+    {
       "text": "[ATA] Read-only test complete; no write command issued.",
       "description": "ATA read-only completion"
     }

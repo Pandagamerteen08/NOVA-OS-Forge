@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import binascii
 import datetime
 import hashlib
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -364,19 +366,72 @@ def _fnv1a(data):
     return value
 
 
+def _gpt_header(current_lba, backup_lba, entries_lba, entries_crc):
+    header = bytearray(512)
+    struct.pack_into(
+        "<8sIIIIQQQQ16sQIII",
+        header,
+        0,
+        b"EFI PART",
+        0x00010000,
+        92,
+        0,
+        0,
+        current_lba,
+        backup_lba,
+        34,
+        2014,
+        bytes([0x42]) * 16,
+        entries_lba,
+        128,
+        128,
+        entries_crc,
+    )
+    crc = binascii.crc32(header[:92]) & 0xFFFFFFFF
+    struct.pack_into("<I", header, 16, crc)
+    return header
+
+
 def _create_block_disk():
+    """Create a disposable 1 MiB disk with a valid primary and backup GPT."""
     handle, name = tempfile.mkstemp(prefix="nova-block-", suffix=".img")
     os.close(handle)
     image = Path(name)
     data = bytearray(BLOCK_BYTES)
 
-    data[0:512] = bytes((index * 3 + 7) & 0xFF for index in range(512))
-    data[1024 * 512:1024 * 512 + 512] = bytes(
-        (index * 7 + 3) & 0xFF for index in range(512)
+    mbr = bytearray(512)
+    mbr[446 + 4] = 0xEE
+    struct.pack_into("<I", mbr, 446 + 8, 1)
+    struct.pack_into("<I", mbr, 446 + 12, BLOCK_SECTORS - 1)
+    mbr[510:512] = b"\x55\xaa"
+    data[0:512] = mbr
+
+    entries = bytearray(128 * 128)
+    entries[0:16] = bytes(
+        [0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47, 0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4]
     )
-    data[2047 * 512:2048 * 512] = bytes(
-        (index * 13 + 11) & 0xFF for index in range(512)
+    entries[16:32] = bytes([0x11]) * 16
+    struct.pack_into("<QQQ", entries, 32, 34, 511, 0)
+    name = "NOVA-BOOT".encode("utf-16le")
+    entries[56:56 + len(name)] = name
+
+    second = 128
+    entries[second:second + 16] = bytes(
+        [0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44, 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7]
     )
+    entries[second + 16:second + 32] = bytes([0x22]) * 16
+    struct.pack_into("<QQQ", entries, second + 32, 513, 1023, 0)
+    name = "NOVA-DATA".encode("utf-16le")
+    entries[second + 56:second + 56 + len(name)] = name
+
+    entries_crc = binascii.crc32(entries) & 0xFFFFFFFF
+    primary = _gpt_header(1, BLOCK_SECTORS - 1, 2, entries_crc)
+    backup = _gpt_header(BLOCK_SECTORS - 1, 1, 2015, entries_crc)
+
+    data[1 * 512:2 * 512] = primary
+    data[2 * 512:2 * 512 + len(entries)] = entries
+    data[2015 * 512:2015 * 512 + len(entries)] = entries
+    data[2047 * 512:2048 * 512] = backup
 
     image.write_bytes(data)
     expected = {

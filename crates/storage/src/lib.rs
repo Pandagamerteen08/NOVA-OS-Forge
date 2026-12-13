@@ -9,6 +9,8 @@
 //! There is deliberately no write interface. A future write API must add
 //! power-loss and corruption tests before it is exposed.
 
+pub mod gpt;
+
 /// Smallest supported logical-block size.
 pub const MIN_BLOCK_SIZE: usize = 512;
 

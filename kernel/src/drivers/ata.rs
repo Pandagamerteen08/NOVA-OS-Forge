@@ -9,6 +9,7 @@ use core::arch::asm;
 use nova_drivers::ata::{
     Identify, MAX_READ_SECTORS, SECTOR_BYTES, SECTOR_WORDS, parse_identify, validate_read,
 };
+use nova_storage::gpt::{self, CopyStatus, Guid, PartitionEntry};
 use nova_storage::{BlockDevice, BlockReader, Geometry, ReadError};
 
 use crate::arch::x86_64::interrupts;
@@ -171,8 +172,116 @@ pub fn report() {
         return;
     }
 
+    if !report_gpt(&mut reader) {
+        return;
+    }
+
     unsafe {
         crate::serial::write_line("[ATA] Read-only test complete; no write command issued.");
+    }
+}
+
+/// Parses and reports the disposable GPT read-only.
+fn report_gpt(reader: &mut BlockReader<Disk>) -> bool {
+    let mut visited = 0u64;
+    let result = gpt::parse(reader, |entry| {
+        visited += 1;
+        report_partition(entry);
+    });
+
+    let info = match result {
+        Ok(info) => info,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[GPT] GPT validation failed: ");
+                crate::serial::write_line(error.description());
+                crate::serial::write_line("[GPT] Read-only GPT validation failed.");
+            }
+
+            return false;
+        }
+    };
+
+    unsafe {
+        crate::serial::write_line("[GPT] Protective MBR valid.");
+
+        match info.copy_status {
+            CopyStatus::BothValid => {
+                crate::serial::write_line("[GPT] Primary header valid.");
+                crate::serial::write_line("[GPT] Backup header valid.");
+                crate::serial::write_line("[GPT] Copy status: both valid.");
+            }
+            CopyStatus::PrimaryOnly => {
+                crate::serial::write_line("[GPT] Primary header valid.");
+                crate::serial::write_line("[GPT] Copy status: primary only.");
+            }
+            CopyStatus::BackupOnly => {
+                crate::serial::write_line("[GPT] Backup header valid.");
+                crate::serial::write_line("[GPT] Copy status: backup only.");
+            }
+        }
+
+        crate::serial::write_string("[GPT] Partition count: ");
+        crate::write_number(u64::from(info.partition_count));
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[GPT] Usable LBA range: ");
+        crate::write_number(info.first_usable_lba);
+        crate::serial::write_string(" through ");
+        crate::write_number(info.last_usable_lba);
+        crate::serial::write_line("");
+
+        if visited != u64::from(info.partition_count) {
+            crate::serial::write_line("[GPT] Partition count mismatch.");
+            return false;
+        }
+
+        crate::serial::write_line("[GPT] GPT validation complete; no write command issued.");
+    }
+
+    true
+}
+
+fn report_partition(entry: &PartitionEntry) {
+    unsafe {
+        crate::serial::write_string("[GPT] Partition ");
+        crate::write_number(u64::from(entry.index));
+        crate::serial::write_string(": first=");
+        crate::write_number(entry.first_lba);
+        crate::serial::write_string(" last=");
+        crate::write_number(entry.last_lba);
+        crate::serial::write_string(" attributes=");
+        crate::write_hex_u64(entry.attributes);
+        crate::serial::write_string(" type=");
+        write_guid(&entry.type_guid);
+        crate::serial::write_string(" unique=");
+        write_guid(&entry.unique_guid);
+        crate::serial::write_line("");
+
+        let mut name = [0u8; 144];
+        let length = entry.name.to_utf8(&mut name).unwrap_or(0);
+        crate::serial::write_string("[GPT] Partition ");
+        crate::write_number(u64::from(entry.index));
+        crate::serial::write_string(" name: ");
+
+        if let Ok(text) = core::str::from_utf8(&name[..length]) {
+            crate::serial::write_line(text);
+        } else {
+            crate::serial::write_line("<invalid>");
+        }
+    }
+}
+
+fn write_guid(guid: &Guid) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+
+    unsafe {
+        crate::serial::write_string("0x");
+
+        for byte in guid.as_bytes() {
+            crate::serial::write_byte(HEX[(byte >> 4) as usize]);
+            crate::serial::write_byte(HEX[(byte & 0x0f) as usize]);
+        }
     }
 }
 
