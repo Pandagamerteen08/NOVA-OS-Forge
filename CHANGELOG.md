@@ -26,8 +26,8 @@ date is not used as a cumulative release history.
 
 ### Changed
 
-- Phase 4 item 2 is complete on local host and QEMU evidence. GitHub Actions
-  confirmation is pending the push of this change.
+- Phase 4 item 2 is complete on host, QEMU and GitHub Actions evidence. Run
+  `49139170006` passed all six jobs.
 - The normal-kernel isolation gate rejects `[GPT]` output and GPT code.
 - GPT revision 1.0 is the only supported revision. Hybrid MBRs are rejected;
   no partition is mounted and no write path exists.
@@ -46,7 +46,7 @@ date is not used as a cumulative release history.
 ### Limits
 
 - No GPT repair, restore or write. No partition mount or filesystem. No
-  physical-hardware validation. CI has not yet run on this change.
+  physical-hardware validation.
 
 ## Earlier - Phase 3 close-out, Windows monitor repair and read-only block devices
 

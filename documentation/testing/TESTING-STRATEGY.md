@@ -29,12 +29,11 @@ As of 2026-12-13, after the consolidated test-ISO change:
 - The block entry validates a disposable GPT with primary and backup copies,
   two named partitions and an unchanged image SHA-256. The normal kernel must
   emit no `[ATA]`, `[STORAGE]` or `[GPT]` marker.
-- The latest inspected CI run is `49133378534` at `46a9b17`: Windows and Linux
-  QEMU passed, and the advisory FreeBSD tooling check passed. The Windows,
-  Ubuntu and macOS host jobs passed structure verification and the earlier
-  host steps, then failed only because `documentation/LANGUAGES.md` and the
-  README language block were stale. This review regenerated both; the next
-  workflow run must confirm the host jobs.
+- The latest inspected CI run is `49139170006` at `6de270b`: Windows, Ubuntu
+  and macOS host checks, Windows and Linux QEMU, and the advisory FreeBSD job
+  all passed. The previous run `49138511818` passed QEMU and FreeBSD but failed
+  all three host jobs on the stale language summary; regenerating the summary
+  fixed the cause.
 - The earlier run `49122907456` at `1f66edc` failed the Windows consolidated
   QEMU job because its TCP QEMU monitor did not accept a connection. The
   harness now uses `-monitor stdio`, waits for the target Limine label and

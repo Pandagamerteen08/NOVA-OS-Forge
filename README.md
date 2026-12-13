@@ -403,8 +403,9 @@ The local gate is `nova check`, `nova test`, `nova verify`,
 `nova languages --check`, the ISO build and the QEMU boot test. CI also runs
 the host checks on Windows, Ubuntu and macOS, the normal and controlled boots
 on Windows and Linux, and an advisory FreeBSD tooling check. The current local
-suite has 647 tests, including 34 in `nova-storage`. The new GPT work has not
-yet been confirmed by GitHub Actions.
+suite has 647 tests, including 34 in `nova-storage`. GitHub Actions run
+`49139170006` passed all six jobs, including the three host checks and both
+QEMU boots.
 
 Current verified limits:
 

@@ -144,10 +144,10 @@ Host compilation is not a substitute for that check.
 ## 8. Known limits
 
 - The FreeBSD path is not confirmed on native hardware.
-- The latest inspected workflow is run `49133378534` at `46a9b17`: Windows
-  and Linux QEMU passed, and the advisory FreeBSD job passed. The three host
-  jobs stopped at the stale language summary. The Phase 4 item 2 changes are
-  local and have not yet been checked by Actions.
+- The latest inspected workflow is run `49139170006` at `6de270b`: all three
+  host checks, both QEMU boots and the advisory FreeBSD job passed. The prior
+  run `49138511818` had passed QEMU and FreeBSD but failed the host jobs on a
+  stale language summary; regenerating it fixed the cause.
 - macOS is validated for host checks only. A macOS QEMU boot job was not
   added, because nested virtualisation on macOS runners is less reliable.
 - The PowerShell scripts and the shared tooling are two implementations on

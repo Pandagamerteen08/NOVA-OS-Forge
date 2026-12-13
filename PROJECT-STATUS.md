@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-13
-**Repository baseline:** `main` at `c524566` (Phase 4 item 2 implementation). K4 and Phase 3 are complete and QEMU-verified. Phase 4 item 1, the read-only block-device abstraction, and item 2, read-only GPT validation, are complete, host-tested and QEMU-verified. The latest inspected workflow run passed both QEMU jobs; its host jobs stopped at the stale language summary. The GPT changes have not yet been confirmed by GitHub Actions.
+**Repository baseline:** `main` at `6de270b` (Phase 4 item 2 implementation and close-out). K4 and Phase 3 are complete and QEMU-verified. Phase 4 item 1, the read-only block-device abstraction, and item 2, read-only GPT validation, are complete, host-tested, QEMU-verified and CI-verified. GitHub Actions run `49139170006` passed all six jobs.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -14,7 +14,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | Serial diagnostics | Verified baseline | Kernel initializes COM1 and emits boot diagnostics. |
 | Framebuffer boot display | Verified baseline | Kernel renders through the Limine-provided framebuffer and `nova-graphics`; 106 graphics host tests pass. |
 | Kernel linker script | Implemented, tracked and QEMU-verified | `kernel/linker.ld` is a tracked source file, wired through `.cargo/config.toml`; its symbols and page alignment match the validated paging layout. |
-| Host build tooling | Implemented; Windows, Linux, Unix, and macOS host checks run in CI | One Python implementation with POSIX and PowerShell platform launchers. Linux and Windows also run QEMU boots; a full macOS build and boot was not executed. Workflow run `49133378534` passed structure and tests, then failed only the stale language summary; this review regenerates it. |
+| Host build tooling | Implemented; Windows, Linux, Unix, and macOS host checks pass in CI | One Python implementation with POSIX and PowerShell platform launchers. Linux and Windows also run QEMU boots; a full macOS build and boot was not executed. Run `49138511818` passed QEMU and FreeBSD but caught a stale language summary on all host jobs; after regeneration, run `49139170006` passed all six jobs. |
 | Memory discovery (K1) | Verified baseline | Limine memory-map and HHDM responses are validated and reported. This is discovery, not memory management. |
 | CPUID, GDT/TSS/IDT and exception foundation (K2) | Implemented, unit-tested (decoding), QEMU-verified | CPUID reports the vendor, family, model, stepping and 18 feature bits. The kernel loads its own GDT, TSS and IDT and reads the live GDTR, IDTR, CS, DS, ES, SS, TR and TSS descriptor back before boot continues. A controlled test build executes `UD2` and reports a real invalid-opcode exception (vector 6, error code 0, CS 0x8, RIP and RFLAGS). IST selection is proven with three test gates that report a stack pointer inside the correct stack. Real NMI, double-fault and machine-check delivery is not verified. |
 | Physical memory allocator (K1) | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests at the K1 review; QEMU allocation and release markers pass. |
@@ -38,7 +38,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | Constrained DMA (D3.5) | Complete and QEMU-verified | Host-tested range validation checks address limit, transfer size, alignment, zero length, capacity and overflow. One 4 KiB page was round-tripped through `edu`; bus mastering was masked, enabled and restored; completion was polled with a timeout. No IOMMU and no isolation claim. |
 | Read-only ATA PIO (D3.6) | Complete and QEMU-verified | Dedicated `block-test` build only. Ordinary boot has no ATA module or call. i440fx primary master, IDENTIFY and LBA28 READ SECTOR, 512-byte sectors, polling. A disposable 1 MiB image produced matching first/middle/last checksums, bounds and length checks, and an unchanged SHA-256. No write command and no filesystem. |
 | Read-only block abstraction (Phase 4 item 1) | Implemented, host-tested, QEMU-verified | `nova-storage` provides `Geometry`, `BlockDevice` and `BlockReader` with checked capacity, range, alignment, size and transfer-limit rules. 12 block tests use an in-memory device. The ATA backend implements `BlockDevice`; block-test reads first/middle/last sectors through the generic reader. No write API, allocation or filesystem. |
-| Read-only GPT validation (Phase 4 item 2) | Implemented, host-tested, QEMU-verified; CI pending | `nova_storage::gpt` validates the protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names. 22 GPT tests, 34 storage tests total. The block-test boot validates a two-partition disposable GPT through ATA and confirms both copies and an unchanged image. No write, repair, mount or physical-hardware test. |
+| Read-only GPT validation (Phase 4 item 2) | Implemented, host-tested, QEMU-verified, CI-verified | `nova_storage::gpt` validates the protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names. 22 GPT tests, 34 storage tests total. The block-test boot validates a two-partition disposable GPT through ATA and confirms both copies and an unchanged image. No write, repair, mount or physical-hardware test. |
 | Driver framework | Minimal, one QEMU driver | Descriptor registration and matching, one BAR handoff, one MSI route and one DMA policy exist. No unload, general resource manager, MSI-X, INTx fallback, IOMMU or physical-hardware support. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
 | Storage/filesystems | Read-only block and GPT foundation | One generic read-only reader over one ATA primary master in QEMU. LBA28, one sector per polled command. GPT revision 1.0 validation is complete. No partition mount, filesystem, write path, repair or physical disk. |
@@ -77,8 +77,9 @@ Evidence:
 
 The design, recovery policy and limits are in
 [documentation/storage/GPT.md](documentation/storage/GPT.md). No partition is
-mounted, no copy is repaired and no write command exists. Physical hardware
-and GitHub Actions have not yet verified this change.
+mounted, no copy is repaired and no write command exists. GitHub Actions run
+`49139170006` passed the Windows, macOS and Ubuntu host checks, both QEMU jobs
+and the advisory FreeBSD job. Physical hardware has not verified this change.
 
 ## Workspace maturity
 
@@ -149,15 +150,16 @@ Windows boot harness was repaired. The harness evidence is in the
 [Phase 3 close-out report](documentation/reports/PHASE-3-CLOSEOUT.md).
 
 The harness repair is committed. GitHub Actions run `49133378534` passed the
-Windows and Linux QEMU jobs and the advisory FreeBSD check. Its three host jobs
-failed only the stale language summary; the generated outputs are regenerated
-in this review and await a new workflow run.
+Windows and Linux QEMU jobs and the advisory FreeBSD check; its three host jobs
+failed only the stale language summary. That summary was regenerated, and run
+`49139170006` then passed all six jobs.
 
 | Check | Result |
 | --- | --- |
 | `cargo fmt --all -- --check` | Pass |
 | `cargo test --workspace` | 647 passed, 0 failed |
 | `nova-storage` host tests | 34 passed (12 block, 22 GPT) |
+| GitHub Actions run `49139170006` | All six jobs passed |
 | `nova-drivers` host tests | 60 passed |
 | `nova-acpi` host tests | 47 passed |
 | Host and freestanding Clippy, `-D warnings` | Pass |

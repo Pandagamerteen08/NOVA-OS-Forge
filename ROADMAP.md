@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-13
-**Repository baseline:** `main` at `c524566` (Phase 4 item 2 implementation). K4 and Phase 3 are complete and QEMU-verified. Phase 4 item 1 (read-only block devices) and item 2 (read-only GPT validation) are complete, host-tested and QEMU-verified. The latest inspected workflow run passed both QEMU jobs; its host jobs stopped at the stale language summary. The new GPT work has not yet been checked by GitHub Actions.
+**Repository baseline:** `main` at `6de270b` (Phase 4 item 2 implementation and close-out). K4 and Phase 3 are complete and QEMU-verified. Phase 4 item 1 (read-only block devices) and item 2 (read-only GPT validation) are complete, host-tested, QEMU-verified and CI-verified. GitHub Actions run `49139170006` passed all six jobs.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
