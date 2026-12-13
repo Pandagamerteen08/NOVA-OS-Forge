@@ -150,7 +150,7 @@ GPU implementation depends on memory management, PCI discovery, resource ownersh
 
 ## 9. Storage, services and user space
 
-Storage work begins with safe block-device abstractions and disposable disk images. Read-only GPT validation and a bounded read-only partition view are complete; read-only filesystem support is next. Power-loss and corruption behaviour must be tested before real-disk writes are considered.
+Storage work begins with safe block-device abstractions and disposable disk images. Read-only GPT validation, a bounded read-only partition view and the trust boundary between them are complete; read-only filesystem support is next. A partition entry is parser-produced and cannot be forged, so a validated partition is a type-level guarantee rather than a comment. Power-loss and corruption behaviour must be tested before real-disk writes are considered.
 
 Processes, user mode, syscalls, scheduling, enforcement and ELF loading now
 exist as a tested foundation. Application runtimes, libraries and a broad
@@ -163,8 +163,9 @@ labels for binary quantities, and must distinguish physical, partition,
 filesystem, reserved, used and available space. The policy is recorded in
 `storage/STORAGE-ARCHITECTURE.md`. The read-only block-device API, GPT
 validator and partition view in `nova-storage` are complete and QEMU-verified
-through the ATA PIO backend. Partition mounting, filesystems and writes do not
-exist yet.
+through the ATA PIO backend. GPT enumeration is transactional into
+caller-owned bounded storage, and a transport error is never reported as a
+malformed table. Partition mounting, filesystems and writes do not exist yet.
 
 ## 10. System phases
 
@@ -174,7 +175,7 @@ exist yet.
 | 1     | First boot and framebuffer                                | Baseline complete                                                                  |
 | 2     | CPU foundations, memory management, exceptions/interrupts | Complete through K4; maintenance continues                                         |
 | 3     | ACPI, PCI, device resources and drivers                   | Complete in QEMU through D3.6; general driver model and ACPI namespace remain      |
-| 4     | Storage and core services                                 | In progress: read-only block devices, GPT validation and the partition view complete; filesystem next |
+| 4     | Storage and core services                                 | In progress: read-only block devices, GPT validation, the partition view and the storage trust-boundary hardening complete; filesystem next |
 | 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                                             |
 | 6     | Desktop environment                                       | Planned                                                                            |
 | 7     | Applications and SDK                                      | Planned                                                                            |

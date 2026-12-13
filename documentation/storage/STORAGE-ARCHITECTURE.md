@@ -1,10 +1,11 @@
 # NOVA OS Storage Architecture
 
-**Status:** Phase 4 items 1 to 3 are complete: a `no_std`, allocation-free
-read-only block-device API, an ATA backend, a read-only GPT validator and a
-bounded read-only partition view. No filesystem, partition mounting or write
-path exists. The block API is in [BLOCK-DEVICE.md](BLOCK-DEVICE.md), the GPT
-design is in [GPT.md](GPT.md), the partition view is in
+**Status:** Phase 4 items 1 to 4 are complete: a `no_std`, allocation-free
+read-only block-device API, an ATA backend, a read-only GPT validator, a
+bounded read-only partition view and a trust-boundary hardening pass over the
+last two. No filesystem, partition mounting or write path exists. The block API
+is in [BLOCK-DEVICE.md](BLOCK-DEVICE.md), the GPT design is in
+[GPT.md](GPT.md), the partition view is in
 [PARTITION-VIEW.md](PARTITION-VIEW.md), and the QEMU evidence is in
 [hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
 **Last reviewed:** 2026-12-13
@@ -103,24 +104,42 @@ partial-write and corruption tests that do not exist. The GPT validator uses
 `BlockReader` and validates the protective MBR, header checksums, entry-array
 bounds and CRCs before a partition is reported. It accepts primary-only or
 backup-only recovery only after the surviving copy passes its own checks. It
-never repairs or writes a table. It reports a transport error rather than a
-malformed table when neither copy can be read.
+never repairs or writes a table.
 
-`PartitionView` then turns one validated entry into its own bounded device.
-Logical block zero is the partition's first device block, the block count is
-the partition's own, and every relative LBA is translated with checked
+The validator has no callback. It fills a caller-provided `PartitionList`,
+which is cleared before the first read, filled only after the complete selected
+entry array passes, and cleared again on every error. A caller therefore sees
+either no partitions or a fully validated set, never a partial table. A
+`PartitionEntry` has private fields and only the parser constructs it, so an
+arbitrary range cannot be presented as a validated partition.
+
+A transport error is never reported as a malformed table. When neither copy
+reads, both read errors are kept with their failing LBAs. When one copy reads
+and the other does not, the readable copy is used and the unreadable copy is
+reported as a defect, not trusted and not silently repaired. A device that
+changes the entry array between the CRC check and the collection pass produces
+`EntryArrayChanged` and publishes nothing.
+
+`PartitionView` then turns one parser-produced entry into its own bounded
+device. Logical block zero is the partition's first device block, the block
+count is the partition's own, and every relative LBA is translated with checked
 arithmetic. The view copies the parent block size, transfer limit and buffer
 alignment, so no request rule is relaxed. It implements `BlockDevice`, which
 means a future filesystem composes with a `BlockReader` over the partition and
-never sees absolute device LBAs.
+never sees absolute device LBAs. It is the only constructor that accepts a
+validated entry; a separate `range::BlockRange` type covers arbitrary bounded
+ranges, makes no GPT claim and can legally include LBA 0 or the GPT entry
+array.
 
 ## 4. Partitioning
 
 - GPT is the preferred modern partition table.
 - Read-only GPT revision 1.0 validation is implemented. It deliberately rejects
   hybrid MBRs and does not provide an MBR-only fallback.
-- A bounded read-only partition view exposes one validated partition as its own
-  block device. It has no write method and no filesystem knowledge.
+- A bounded read-only partition view exposes one parser-validated partition as
+  its own block device. It accepts no other input, has no write method and no
+  filesystem knowledge. A generic bounded range is a separate type and is not
+  a partition.
 - MBR may be supported for legacy interoperability where practical.
 - The installer must explain every partition change before it applies.
 - Never repartition a disk silently.
@@ -167,6 +186,10 @@ snapshots and other storage-heavy features optional.
   MBR-only layouts are rejected.
 - Partition views: relative-to-absolute mapping, boundary rejection,
   transport-error shape and isolation between neighbouring partitions.
+- GPT enumeration: no partition published when a later entry is malformed, when
+  the copies disagree or when the entry array changes during collection.
+- Transport errors: both failures kept when neither copy reads, and an
+  unreadable copy reported as a defect rather than as a malformed table.
 - Filesystems and MBR where implemented.
 - Interrupted writes and power loss.
 - Unexpected removal of external devices.

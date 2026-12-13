@@ -134,22 +134,25 @@ reads, BAR sizing and resource claims, one matched `edu` driver with MSI,
 constrained DMA and a read-only ATA PIO demonstration are implemented and
 QEMU-verified. The Windows CI harness drives QEMU through a stdio monitor, so
 menu selection does not depend on a preallocated TCP port. GitHub Actions run
-`49133378534` passed the Windows and Linux QEMU jobs and the advisory FreeBSD
-check. The three host jobs stopped at the stale language summary; this review
-regenerates that summary, and the next workflow run must confirm the host jobs.
+`49169834381` at `99a0456` passed all six jobs. The Phase 4 item 4 change below
+is host-tested and QEMU-verified locally; its Actions result is recorded in the
+follow-up CI record commit.
 
-Phase 4 items 1, 2 and 3 are complete. `nova-storage` provides a `no_std`,
+Phase 4 items 1 to 4 are complete. `nova-storage` provides a `no_std`,
 allocation-free read-only block-device interface with checked geometry, bounds,
 alignment and buffer validation. `nova_storage::gpt` validates a protective
 MBR, both GPT headers and entry arrays, CRC32 values, partition ranges,
-overlaps, duplicate GUIDs and UTF-16LE names. `nova_storage::partition`
-turns one validated entry into a bounded read-only device whose logical block
-zero is the partition start. The block-test entry reads a disposable GPT image
-through the real ATA transport, confirms that both partitions are valid, reads
-`NOVA-DATA` through its partition view and confirms that the image is
-unchanged. Partition mounting, filesystems and writes are not implemented. The
-design and limits are in [GPT.md](documentation/storage/GPT.md) and
-[PARTITION-VIEW.md](documentation/storage/PARTITION-VIEW.md).
+overlaps, duplicate GUIDs and UTF-16LE names, and publishes entries only into a
+caller-owned bounded list that stays empty on every error. A partition entry has
+private fields, so only the parser can create one, and
+`nova_storage::partition` turns such an entry into a bounded read-only device
+whose logical block zero is the partition start. `nova_storage::range` is a
+separate generic bounded range that makes no GPT claim. The block-test entry
+reads a disposable GPT image through the real ATA transport, confirms that both
+partitions are valid, reads `NOVA-DATA` through its partition view and confirms
+that the image is unchanged. Partition mounting, filesystems and writes are not
+implemented. The design and limits are in [GPT.md](documentation/storage/GPT.md)
+and [PARTITION-VIEW.md](documentation/storage/PARTITION-VIEW.md).
 
 User processes currently run one at a time on one processor. There is no
 filesystem, dynamic linking, process-creation syscall, signal, demand paging or
@@ -208,8 +211,9 @@ filesystem.
 | Constrained DMA                        | Implemented, host-tested, QEMU-verified | 4 KiB round trip through `edu`; bus-master enable and restore; no IOMMU isolation                                                                                                       |
 | Read-only ATA PIO                      | Implemented, host-tested, QEMU-verified | Block-test menu entry only; ordinary boot has no ATA access; disposable 1 MiB i440fx disk; IDENTIFY; first/middle/last sector checks; bounds and length rejection; image hash unchanged |
 | Read-only block abstraction            | Implemented, host-tested, QEMU-verified | `nova-storage` 13 block tests; checked geometry, capacity, bounds, alignment and buffer rules; ATA reads go through `BlockReader`; no writes or filesystem                                 |
-| Read-only GPT validation               | Implemented, host-tested, QEMU-verified | Protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names; 30 GPT tests; callbacks run only after the whole array validates; transport errors preserved |
-| Bounded read-only partition view       | Implemented, host-tested, QEMU-verified | 20 partition tests; relative-to-absolute LBA translation with checked arithmetic; request bounds, alignment and transfer limit inherited; recorded-LBA proof that no read leaves the partition; 63 storage tests total; QEMU reads `NOVA-DATA` and matches the image payload |
+| Read-only GPT validation               | Implemented, host-tested, QEMU-verified | Protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names; entries have private fields and only the parser builds them; 43 GPT tests; both copy read failures preserved; no partial table published |
+| Bounded read-only partition view       | Implemented, host-tested, QEMU-verified | One constructor takes a parser-produced entry; relative-to-absolute LBA translation with checked arithmetic; request bounds, alignment and transfer limit inherited; recorded-LBA proof that no read leaves the partition; 21 partition tests; QEMU reads `NOVA-DATA` and matches the image payload |
+| Generic bounded read-only range        | Implemented, host-tested, QEMU-verified | `nova_storage::range::BlockRange` accepts any bounded device range, including LBA 0 and LBA 2; it makes no GPT claim and cannot become a partition view; 12 range tests; QEMU reads LBA 2 through it and prints a marker that names the metadata |
 
 ## What does not exist
 
@@ -296,12 +300,12 @@ vendored files out. The block is generated by `sh scripts/unix/nova.sh languages
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |    98 | 1,249,138 |                 88.1% |
-| PowerShell               |    11 |    39,577 |                  2.8% |
-| Python                   |    13 |   122,726 |                  8.7% |
+| Rust                     |    99 | 1,289,480 |                 88.4% |
+| PowerShell               |    11 |    39,577 |                  2.7% |
+| Python                   |    13 |   122,726 |                  8.4% |
 | Shell                    |    15 |     4,395 |                  0.3% |
 | Linker Script            |     1 |     2,735 |                  0.2% |
-| **All source languages** |   138 | 1,418,571 |                100.0% |
+| **All source languages** |   139 | 1,458,913 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
@@ -411,9 +415,10 @@ The local gate is `nova check`, `nova test`, `nova verify`,
 `nova languages --check`, the ISO build and the QEMU boot test. CI also runs
 the host checks on Windows, Ubuntu and macOS, the normal and controlled boots
 on Windows and Linux, and an advisory FreeBSD tooling check. The current local
-suite has 676 tests, including 63 in `nova-storage`. GitHub Actions run
-`49169246574` passed all six jobs, including the three host checks and both
-QEMU boots.
+suite has 704 tests, including 91 in `nova-storage`. The last CI-verified
+baseline is `99a0456`, where GitHub Actions run `49169834381` passed all six
+jobs. The GitHub Actions result for this change is recorded in the follow-up CI
+record commit.
 
 Current verified limits:
 

@@ -56,10 +56,10 @@ keeps them. A removed document is not current guidance.
 | [interrupts/PAT-APIC-MMIO](interrupts/PAT-APIC-MMIO.md) | PAT/UC mapping, APIC virtual windows and controller register reads |
 | [interrupts/APIC-GROUNDWORK](interrupts/APIC-GROUNDWORK.md) | K4.2 APIC base validation record |
 | [graphics/GRAPHICS-ARCHITECTURE](graphics/GRAPHICS-ARCHITECTURE.md) | Framebuffer stack and the vendor-neutral GPU direction |
-| [storage/STORAGE-ARCHITECTURE](storage/STORAGE-ARCHITECTURE.md) | Storage layers, capacity reporting and filesystem plans |
+| [storage/STORAGE-ARCHITECTURE](storage/STORAGE-ARCHITECTURE.md) | Storage layers, trust boundaries, capacity reporting and filesystem plans |
 | [storage/BLOCK-DEVICE](storage/BLOCK-DEVICE.md) | Read-only block API, ATA integration and host/QEMU tests |
-| [storage/GPT](storage/GPT.md) | Read-only GPT validation, recovery policy, CRC, errors, tests and limits |
-| [storage/PARTITION-VIEW](storage/PARTITION-VIEW.md) | Bounded read-only partition device, geometry, bounds, errors, tests and limits |
+| [storage/GPT](storage/GPT.md) | Read-only GPT validation, bounded enumeration, recovery policy, CRC, errors, tests and limits |
+| [storage/PARTITION-VIEW](storage/PARTITION-VIEW.md) | Validated-entry partition device, generic bounded range, geometry, bounds, errors, tests and limits |
 | [hardware/HARDWARE](hardware/HARDWARE.md) | Hardware matrix, development machine and driver order |
 | [desktop/DESKTOP](desktop/DESKTOP.md) | Desktop layers, components, applications and packaging |
 | [FUTURE-DIRECTIONS](FUTURE-DIRECTIONS.md) | Format support levels, foreign compatibility and ports |

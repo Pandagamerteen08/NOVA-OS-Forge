@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-13
-**Repository baseline:** `main` at `de29482` (Phase 4 item 3 implementation and close-out). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 3 (read-only block devices, read-only GPT validation and the bounded partition view) are complete, host-tested, QEMU-verified and CI-verified. GitHub Actions run `49169246574` passed all six jobs.
+**Repository baseline:** `main` at `579bb5f` (Phase 4 item 4 storage trust-boundary hardening). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested and QEMU-verified. The last CI-verified baseline is `99a0456`, where run `49169834381` passed all six jobs; the GitHub Actions result for `579bb5f` is recorded in the follow-up CI record commit.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -26,7 +26,7 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline                                                    |
 | 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues                           |
 | 3     | ACPI, PCI, device resources and drivers                       | Complete through D3.6; QEMU-verified; no physical hardware           |
-| 4     | Storage, filesystems and core services                        | In progress: block devices, GPT validation and the bounded partition view complete; filesystem next |
+| 4     | Storage, filesystems and core services                        | In progress: block devices, GPT validation, the bounded partition view and storage hardening complete; filesystem next |
 | 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only                                            |
 | 6     | Desktop environment                                           | Planned                                                              |
 | 7     | Applications, SDK and user-space runtimes                     | Planned                                                              |
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The Phase 3 device-resource foundation is complete; Phase 4 items 1 to 3 (read-only block devices, read-only GPT validation and the bounded partition view) are complete.
+**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The Phase 3 device-resource foundation is complete; Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete.
 
 Dependencies:
 
@@ -339,7 +339,7 @@ Sequence:
 5. Single-core scheduler and kernel threads. Complete in K4.6.
 6. Context switching, preemption, syscall entry, user mode, ELF64 loading, a
    syscall ABI, process lifecycle, reclamation and isolation. Complete in K4.7
-   through K4.15. K4 is complete. Phase 3 is closed; Phase 4 items 1 to 3 are
+   through K4.15. K4 is complete. Phase 3 is closed; Phase 4 items 1 to 4 are
    complete and read-only FAT is the next storage milestone.
 7. SMP only after per-CPU state and synchronization are designed.
 
@@ -925,8 +925,8 @@ Verified:
 - Buses 0 through 255, devices 0 through 31 and multifunction functions 0 through 7 are enumerated.
 - Vendor, device, revision, class, subclass and programming interface are reported.
 - QEMU reports 5 PCI devices in the boot test.
-- The `nova-acpi` crate has 47 host tests; `nova-drivers` has 60 host tests across BAR, framework, DMA and ATA; `nova-storage` has 63: 13 block, 30 GPT and 20 partition tests.
-- Workspace tests: 676 passed.
+- The `nova-acpi` crate has 47 host tests; `nova-drivers` has 60 host tests across BAR, framework, DMA and ATA; `nova-storage` has 91: 13 block, 43 GPT, 21 partition and 12 generic-range tests, plus two compile-fail doctests.
+- Workspace tests: 704 passed (the kernel is excluded from the host run).
 
 Not implemented:
 
@@ -1158,8 +1158,9 @@ Evidence:
 - QEMU: `QEMU HARDDISK`, 2048 sectors, generic reader active, first/middle/last
   checksums matched, out-of-range and empty requests rejected, read-only test
   complete, image hash unchanged.
-- `nova-storage` has 63 host tests: 13 block, 30 GPT and 20 partition. ATA
-  parser and request tests pass. QEMU block boot passes, validates the
+- `nova-storage` has 91 host tests: 13 block, 43 GPT, 21 partition and 12
+  generic-range, plus two compile-fail doctests. ATA parser and request tests
+  pass. QEMU block boot passes, validates the
   disposable GPT and reads `NOVA-DATA` through its bounded partition view.
 
 Limits: one primary master, LBA28, one sector per command, polling, no device
@@ -1209,9 +1210,10 @@ No GPU reset, firmware loading or register programming should be attempted durin
 
 ## 8. Storage and filesystems
 
-**Status:** Read-only block-device foundation, read-only GPT validation and a
-bounded read-only partition view are complete. No partition-mount or filesystem
-layer exists. Phase 4 items 1 to 3 are complete; read-only FAT is next.
+**Status:** Read-only block-device foundation, read-only GPT validation, a
+bounded read-only partition view and the storage trust-boundary hardening are
+complete. No partition-mount or filesystem layer exists. Phase 4 items 1 to 4
+are complete; read-only FAT is next.
 
 Sequence:
 
@@ -1219,10 +1221,13 @@ Sequence:
 2. Read-only block device interface. Complete: `nova-storage` and the ATA
    backend. See [documentation/storage/BLOCK-DEVICE.md](documentation/storage/BLOCK-DEVICE.md).
 3. GPT parsing and validation. Complete: `nova-storage::gpt` validates both
-   copies, CRCs, ranges, overlaps, GUIDs and names; see
+   copies, CRCs, ranges, overlaps, GUIDs and names, and publishes entries only
+   through a caller-owned bounded list; see
    [documentation/storage/GPT.md](documentation/storage/GPT.md).
 4. Bounded read-only partition view. Complete: `nova_storage::partition`
-   exposes one validated entry as its own block device; see
+   exposes one parser-validated entry as its own block device, and
+   `nova_storage::range` offers a separate generic range that makes no GPT
+   claim; see
    [documentation/storage/PARTITION-VIEW.md](documentation/storage/PARTITION-VIEW.md).
 5. Read-only FAT validation on disposable disk images through the partition
    view. Next; not started.
@@ -1230,6 +1235,12 @@ Sequence:
    Not started.
 7. NOVA-native filesystem only after requirements are established. Not
    started.
+
+Item 4 hardened steps 2 to 4: a `PartitionEntry` has private fields, the
+partition view has no range constructor, the parser has no callback and leaves
+the caller's list empty on every error, both copy read failures are kept, and
+entry extension bytes have an explicit policy. The GitHub Actions result for
+this pass is recorded in the follow-up CI record commit.
 
 Never use the host's primary Windows disk for early storage experiments.
 
@@ -1247,8 +1258,8 @@ Prerequisites:
 
 - Stable memory management. Exists through K4.
 - Scheduler, user/kernel boundary and syscalls. Exists through K4.
-- Storage and filesystem interfaces. The read-only block interface and GPT
-  validator exist; a partition view and filesystems are missing.
+- Storage and filesystem interfaces. The read-only block interface, GPT
+  validator and bounded partition view exist; filesystems are missing.
 - Input and display abstractions. Missing.
 - Native executable format and ABI decisions. The static ELF64 loader and
   syscall ABI exist; a stable application ABI and dynamic linking do not.
@@ -1259,7 +1270,7 @@ A multi-language application ecosystem is a long-term product goal, not a kernel
 
 **Status:** Complete in QEMU through D3.6; committed at `413e4a3` and present
 on `main` at `46a9b17`. No physical-hardware verification. Phase 4 items 1 to
-3 are complete; read-only FAT is next.
+4 are complete; read-only FAT is next.
 
 The phase covers D3.1 validated ACPI tables, D3.2 ECAM reads, D3.3 BAR
 validation and resource claims, D3.4 one matched driver with MSI, D3.5

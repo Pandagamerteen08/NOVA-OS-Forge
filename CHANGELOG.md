@@ -7,6 +7,54 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Phase 4 item 4 - storage trust-boundary hardening
+
+### Added
+
+- `nova_storage::range::BlockRange`, a `no_std` bounded read-only range for any
+  contiguous device area. It accepts LBA 0 and LBA 2 and makes no GPT claim, so
+  it can be used for the protective MBR or the entry array but cannot become a
+  partition view. 12 range tests.
+- Two `[PARTITION]` block-test markers that read LBA 2 through a generic range
+  and name it as GPT metadata.
+
+### Changed
+
+- `gpt::parse` no longer takes a visitor. It fills a caller-owned
+  `PartitionList` of at most 128 entries and clears it first, so every error
+  leaves an empty list. A partial partition set can no longer be published or
+  mistaken for a valid one.
+- `PartitionEntry` fields are private. Read-only getters expose the index,
+  GUIDs, range, block count, attributes and name, and only the parser builds
+  the type. A `compile_fail` doctest proves that a caller cannot fabricate a
+  partition.
+- `PartitionView::from_range` was removed. `PartitionView::new(device, &entry)`
+  is the only constructor and it accepts only a parser-produced entry.
+- `PartitionReadError<E>` is now the shared bounded-range read error type.
+- `GptError::BothCopiesFailed { primary, backup }` keeps both read failures,
+  both LBAs and both transport errors. `GptError::EntryArrayChanged` reports an
+  entry array that returned different bytes while it was being collected.
+- `CopyStatus` reports `PrimaryOnly { backup }` and `BackupOnly { primary }`
+  with `CopyDefect::Invalid` or `CopyDefect::Unreadable`.
+- Entry extension bytes above 128 are covered by the array CRC and never
+  interpreted. An unused entry must be zero across its whole declared size.
+- The kernel keeps its validated partition set in one static `PartitionList` in
+  `.bss`, not on the 32 KiB kernel stack.
+
+### Validation
+
+- `cargo test -p nova-storage`: 91 passed (13 block, 43 GPT, 21 partition, 12
+  generic range, plus 2 compile-fail doctests).
+- `cargo test --workspace --exclude nova-kernel`: 704 passed, 0 failed.
+- `nova boot-test --all`: all six entries passed. The block log matched the four
+  documented payload checksums and the image SHA-256 was unchanged.
+- Candidate ISO: 19,298,304 bytes, SHA-256
+  `745197208e92be94cec79c9648a3c13fa6322674fe28155d2397f6cf92b61989`. It was
+  not promoted over the known-good ISO.
+- The GitHub Actions result for this commit is recorded in the follow-up CI
+  record commit. Physical hardware is not verified. FAT, partition mounting and
+  writes do not exist.
+
 ## Phase 4 item 3 - bounded read-only partition view
 
 ### Added

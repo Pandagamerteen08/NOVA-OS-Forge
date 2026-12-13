@@ -49,6 +49,15 @@ no MAC or capability model. Every process has the same syscall rights.
   validator checks both copies, CRCs, bounds, overlaps and GUID uniqueness
   before reporting a partition; see
   [../storage/GPT.md](../storage/GPT.md).
+- Publish a partition set only when the whole selected entry array passed.
+  The parser fills a bounded caller-owned list and leaves it empty on every
+  error, so a partial scan cannot be mistaken for a validated table.
+- Make a validated partition a distinct type. `gpt::PartitionEntry` has
+  private fields and only the parser builds it, so a caller cannot pass an
+  arbitrary range off as a partition. A separate generic `BlockRange` makes no
+  GPT claim and may cover GPT metadata; it must not be used as a partition.
+- Preserve device failures. A transport error keeps its failing LBA and the
+  original device error, and is never reported as a malformed table.
 - Keep the storage path read-only until writes have power-loss, partial-write
   and corruption tests.
 - Avoid writing to a disk before the user confirms the target.

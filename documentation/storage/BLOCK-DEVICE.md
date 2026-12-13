@@ -3,8 +3,10 @@
 **Status:** Phase 4 item 1 is implemented, host-tested and QEMU-verified. The
 read-only GPT validator from Phase 4 item 2 consumes this API and is covered in
 [GPT.md](GPT.md). The bounded partition view from Phase 4 item 3 also
-implements this trait; see [PARTITION-VIEW.md](PARTITION-VIEW.md). Partition
-mounting, filesystems and writes do not exist.
+implements this trait; see [PARTITION-VIEW.md](PARTITION-VIEW.md). Phase 4 item
+4 hardened those two layers: a partition entry cannot be forged, enumeration is
+transactional and transport errors are preserved. Partition mounting,
+filesystems and writes do not exist.
 **Last reviewed:** 2026-12-13
 
 ## Purpose
@@ -77,9 +79,9 @@ A successful read fills the whole buffer. A failed multi-block read may leave
 data from earlier blocks in the buffer. The API makes no atomicity claim.
 
 `into_inner()` returns the wrapped transport unchanged. A caller uses it after
-partition-table validation to move the transport into a `PartitionView`; the
-stored geometry is dropped with the reader, so the view owns the parent
-geometry instead.
+partition-table validation to build a `PartitionView` from one entry in the
+validated `PartitionList`; the stored geometry is dropped with the reader, so
+the view owns the parent geometry instead.
 
 ## ATA integration
 
@@ -99,9 +101,12 @@ The block-test entry:
 - Creates a generic `BlockReader`.
 - Reads the first, middle and last sector through that reader.
 - Rejects a read at the capacity and an empty read.
-- Validates the disposable GPT through `nova_storage::gpt`.
-- Builds a bounded view over `NOVA-DATA` and reads partition-relative blocks
-  through a second `BlockReader`.
+- Validates the disposable GPT through `nova_storage::gpt`, which fills one
+  bounded `PartitionList` and publishes nothing on failure.
+- Reads LBA 2 through a generic `BlockRange`, to show at run time that a
+  generic range is not a partition view and can cover GPT metadata.
+- Builds a bounded view over `NOVA-DATA` from the parser-produced entry and
+  reads partition-relative blocks through a second `BlockReader`.
 - Never sends a write command.
 
 Ordinary boot has no ATA module, no ATA call and no `[ATA]`, `[STORAGE]`,
@@ -125,8 +130,10 @@ verification. They cover:
 - Capacity overflow and transport errors.
 - Returning the wrapped transport through `into_inner`.
 
-`cargo test -p nova-storage` runs 63 tests in total: 13 for this layer, 30 for
-GPT and 20 for the partition view.
+`cargo test -p nova-storage` runs 91 tests in total: 13 for this layer, 43 for
+GPT, 21 for the partition view and 12 for the generic bounded range, plus two
+`compile_fail` doctests that prove a caller cannot build a `PartitionEntry` or
+reach a range-based `PartitionView`.
 
 QEMU exercises the same generic reader through the real ATA transport on the
 disposable 1 MiB disk. The boot log contains:

@@ -169,6 +169,8 @@ QEMU evidence:
 [GPT] Partition 0 name: NOVA-BOOT
 [GPT] Partition 1 name: NOVA-DATA
 [GPT] GPT validation complete; no write command issued.
+[PARTITION] Generic range accepted: 510 blocks from LBA 2.
+[PARTITION] Generic range covers GPT metadata; it is not a partition.
 [PARTITION] Bounded partition view active.
 [PARTITION] Partition name: NOVA-DATA
 [PARTITION] Partition range: 513 through 1023, 511 blocks.
@@ -196,6 +198,16 @@ agree, and a primary-only or backup-only result is reported explicitly. The
 validator rejects hybrid MBRs, bad CRCs, invalid ranges, overlaps and duplicate
 GUIDs. It never repairs or writes a copy. Full design and limits are in
 [GPT.md](../storage/GPT.md).
+
+Phase 4 item 4 hardens the trust boundary. The parser enumerates into one
+bounded caller-owned list and leaves it empty on every error, so a partial scan
+is never reported as a valid table. A validated entry has private fields and
+only the parser builds it, so a caller cannot fabricate partition metadata.
+Both transport failures are kept when neither copy can be read, and an
+entry-array block that changes during the scan publishes nothing. A separate
+generic `BlockRange` covers arbitrary block areas, including LBA 2, and makes
+no GPT claim; the block test reads LBA 2 through it to keep that difference
+visible in the serial log. No write path exists on either type.
 
 Phase 4 item 3 adds the bounded read-only partition view in
 `nova_storage::partition`. The kernel selects `NOVA-DATA`, moves the ATA
