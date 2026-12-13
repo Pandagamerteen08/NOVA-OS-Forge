@@ -1,158 +1,99 @@
-//! Bounded, read-only partition view.
+//! Bounded, read-only partition view built from a validated GPT entry.
 //!
-//! A [`PartitionView`] exposes one validated GPT partition as its own logical
-//! block device. Logical block zero of the view is the partition's first
-//! device block, and the reported block count is the partition's own block
-//! count. Reads that would leave the partition are rejected before the
-//! transport is called, so the view cannot reach the partition table, another
-//! partition or the area beyond the device.
+//! A [`PartitionView`] exposes one GPT partition as its own logical block
+//! device. Logical block zero of the view is the partition's first device
+//! block, and the reported block count is the partition's own block count.
+//! Reads that would leave the partition are rejected before the transport is
+//! called, so the view cannot reach the partition table, another partition or
+//! the area beyond the device.
+//!
+//! The only constructor takes a [`PartitionEntry`], and that type has private
+//! fields and is built only by [`crate::gpt::parse`]. A caller therefore cannot
+//! pass an arbitrary block range off as a validated partition. For an
+//! arbitrary bounded range use [`crate::range::BlockRange`], which makes no
+//! GPT claim.
 //!
 //! The view stores the transport, the parent geometry, the partition start and
 //! its own geometry. It allocates nothing, implements no write method and
 //! never asks the transport for one.
 
 use crate::gpt::PartitionEntry;
-use crate::{BlockDevice, Geometry, GeometryError};
+use crate::range::{BlockRange, RangeError, RangeReadError};
+use crate::{BlockDevice, Geometry};
 
-/// Reasons a partition view is rejected.
+/// Reason a partition view is rejected.
 ///
-/// Every field comes from the caller or from the parent device. A view is
-/// therefore safe even when its range does not come from the GPT parser.
+/// Only a validated entry can reach [`PartitionView::new`], so every variant
+/// is a defence-in-depth check against a stale or foreign entry rather than a
+/// reachable path through the public parser.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PartitionError {
-    /// The last LBA is before the first LBA.
-    RangeInverted { first_lba: u64, last_lba: u64 },
-    /// The first LBA covers the protective MBR or the primary GPT header.
-    RangeStartsInMetadata { first_lba: u64 },
-    /// The last LBA is at or past the end of the parent device.
-    RangeOutsideDevice { last_lba: u64, block_count: u64 },
-    /// The inclusive range cannot be converted to a block count.
-    BlockCountOverflow { first_lba: u64, last_lba: u64 },
-    /// The derived partition geometry is not valid.
-    Geometry(GeometryError),
+    /// The entry starts in the protective MBR or the primary GPT header.
+    StartsInMetadata { first_lba: u64 },
+    /// The bounded range rejected the entry.
+    Range(RangeError),
 }
 
 impl PartitionError {
     /// Returns a short diagnostic.
     pub const fn description(self) -> &'static str {
         match self {
-            Self::RangeInverted { .. } => "the partition range ends before it starts",
-            Self::RangeStartsInMetadata { .. } => {
+            Self::StartsInMetadata { .. } => {
                 "the partition range starts in the protective MBR or primary GPT header"
             }
-            Self::RangeOutsideDevice { .. } => "the partition range is outside the device",
-            Self::BlockCountOverflow { .. } => "the partition block count overflows",
-            Self::Geometry(_) => "the partition geometry is not valid",
+            Self::Range(error) => error.description(),
         }
     }
 }
 
 /// Reason a read through a partition view fails.
 ///
-/// The transport error is kept unchanged in [`Self::Device`], together with
-/// both the partition-relative and the absolute block address.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PartitionReadError<E> {
-    /// The supplied buffer is not exactly one logical block.
-    BlockSize { expected: usize, found: usize },
-    /// The partition-relative block is at or past the partition end.
-    OutOfRange { lba: u64, block_count: u64 },
-    /// Adding the relative block to the partition start overflowed.
-    LbaOverflow { lba: u64, first_lba: u64 },
-    /// The transport rejected the absolute block.
-    Device {
-        lba: u64,
-        absolute_lba: u64,
-        error: E,
-    },
-}
+/// A partition read and a bounded-range read fail for the same reasons, so the
+/// type is shared. The transport error is kept unchanged in
+/// [`RangeReadError::Device`], together with both the partition-relative and
+/// the absolute block address.
+pub type PartitionReadError<E> = RangeReadError<E>;
 
-impl<E> PartitionReadError<E> {
-    /// Returns a short diagnostic for a policy error.
-    pub const fn description(&self) -> &'static str {
-        match self {
-            Self::BlockSize { .. } => "the partition block buffer has the wrong size",
-            Self::OutOfRange { .. } => "the partition block request is out of range",
-            Self::LbaOverflow { .. } => "the partition block address overflows",
-            Self::Device { .. } => "the transport reported an error",
-        }
-    }
-}
-
-/// Bounded read-only view over one GPT partition.
+/// Bounded read-only view over one validated GPT partition.
 ///
-/// The view implements [`BlockDevice`], so it composes with [`BlockReader`]
-/// like any other device. [`BlockReader`]: crate::BlockReader
+/// The view implements [`BlockDevice`], so it composes with
+/// [`crate::BlockReader`] like any other device.
+///
+/// ```compile_fail
+/// use nova_storage::partition::PartitionView;
+///
+/// // No generic-range constructor exists: only a validated entry is accepted.
+/// fn build<D: nova_storage::BlockDevice>(device: D) {
+///     let _ = PartitionView::from_range(device, 2, 511);
+/// }
+/// ```
 pub struct PartitionView<D> {
-    device: D,
-    parent: Geometry,
-    first_lba: u64,
-    geometry: Geometry,
+    range: BlockRange<D>,
 }
 
 impl<D: BlockDevice> PartitionView<D> {
-    /// Builds a view over a validated GPT partition entry.
+    /// Builds a view over one validated GPT partition entry.
     ///
-    /// The entry range is checked again. The view does not trust the parser
-    /// and rejects a range that starts in GPT metadata or leaves the device.
+    /// The entry comes from [`crate::gpt::parse`]; a caller cannot construct
+    /// one. The view does not trust the entry blindly: it rejects a range that
+    /// starts in GPT metadata and a range that leaves the device. A stale or
+    /// foreign entry therefore cannot escape the device that owns this view.
     pub fn new(device: D, entry: &PartitionEntry) -> Result<Self, PartitionError> {
-        Self::from_range(device, entry.first_lba, entry.last_lba)
-    }
-
-    /// Builds a view over an inclusive range of device LBAs.
-    ///
-    /// The range must start at LBA 2 or later, so the view can never expose
-    /// the protective MBR at LBA 0 or the primary GPT header at LBA 1. The
-    /// last LBA must be inside the parent device. A validated
-    /// [`PartitionEntry`] already satisfies both rules.
-    pub fn from_range(device: D, first_lba: u64, last_lba: u64) -> Result<Self, PartitionError> {
-        let parent = device.geometry();
-
-        if first_lba > last_lba {
-            return Err(PartitionError::RangeInverted {
-                first_lba,
-                last_lba,
-            });
-        }
+        let first_lba = entry.first_lba();
 
         if first_lba < 2 {
-            return Err(PartitionError::RangeStartsInMetadata { first_lba });
+            return Err(PartitionError::StartsInMetadata { first_lba });
         }
 
-        if last_lba >= parent.block_count() {
-            return Err(PartitionError::RangeOutsideDevice {
-                last_lba,
-                block_count: parent.block_count(),
-            });
-        }
+        let range =
+            BlockRange::new(device, first_lba, entry.last_lba()).map_err(PartitionError::Range)?;
 
-        let block_count = last_lba
-            .checked_sub(first_lba)
-            .and_then(|value| value.checked_add(1))
-            .ok_or(PartitionError::BlockCountOverflow {
-                first_lba,
-                last_lba,
-            })?;
-
-        let geometry = Geometry::new(
-            parent.block_size(),
-            block_count,
-            parent.max_transfer_blocks(),
-            parent.buffer_alignment(),
-        )
-        .map_err(PartitionError::Geometry)?;
-
-        Ok(Self {
-            device,
-            parent,
-            first_lba,
-            geometry,
-        })
+        Ok(Self { range })
     }
 
     /// Returns the partition geometry.
     pub const fn geometry(&self) -> Geometry {
-        self.geometry
+        self.range.geometry()
     }
 
     /// Returns the partition capacity in bytes.
@@ -160,17 +101,17 @@ impl<D: BlockDevice> PartitionView<D> {
     /// This is the partition size, not the parent device size. The
     /// constructor guarantees that the multiplication does not overflow.
     pub const fn capacity_bytes(&self) -> u64 {
-        self.geometry.capacity_bytes()
+        self.range.capacity_bytes()
     }
 
     /// Returns the first device LBA of the partition.
     pub const fn first_lba(&self) -> u64 {
-        self.first_lba
+        self.range.first_lba()
     }
 
     /// Returns the last device LBA of the partition, inclusive.
     pub const fn last_lba(&self) -> u64 {
-        self.first_lba + (self.geometry.block_count() - 1)
+        self.range.last_lba()
     }
 
     /// Maps a partition-relative block to a device block.
@@ -178,11 +119,7 @@ impl<D: BlockDevice> PartitionView<D> {
     /// Returns `None` when the relative block is outside the partition or the
     /// addition overflows. The view never calls the transport in that case.
     pub fn device_lba(&self, lba: u64) -> Option<u64> {
-        if lba >= self.geometry.block_count() {
-            return None;
-        }
-
-        self.first_lba.checked_add(lba)
+        self.range.device_lba(lba)
     }
 }
 
@@ -190,41 +127,11 @@ impl<D: BlockDevice> BlockDevice for PartitionView<D> {
     type Error = PartitionReadError<D::Error>;
 
     fn geometry(&self) -> Geometry {
-        self.geometry
+        self.range.geometry()
     }
 
     fn read_block(&mut self, lba: u64, buffer: &mut [u8]) -> Result<(), Self::Error> {
-        let expected = self.parent.block_size();
-
-        if buffer.len() != expected {
-            return Err(PartitionReadError::BlockSize {
-                expected,
-                found: buffer.len(),
-            });
-        }
-
-        if lba >= self.geometry.block_count() {
-            return Err(PartitionReadError::OutOfRange {
-                lba,
-                block_count: self.geometry.block_count(),
-            });
-        }
-
-        let absolute_lba =
-            self.first_lba
-                .checked_add(lba)
-                .ok_or(PartitionReadError::LbaOverflow {
-                    lba,
-                    first_lba: self.first_lba,
-                })?;
-
-        self.device
-            .read_block(absolute_lba, buffer)
-            .map_err(|error| PartitionReadError::Device {
-                lba,
-                absolute_lba,
-                error,
-            })
+        self.range.read_block(lba, buffer)
     }
 }
 
@@ -234,8 +141,8 @@ extern crate std;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gpt::{Guid, PartitionName};
-    use crate::{BlockReader, ReadError};
+    use crate::gpt::test_entry;
+    use crate::{BlockReader, GeometryError, ReadError};
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::vec;
@@ -304,32 +211,31 @@ mod tests {
         Geometry::new(BLOCK, SECTORS, 128, 1).expect("valid geometry")
     }
 
-    fn entry(first_lba: u64, last_lba: u64) -> PartitionEntry {
-        PartitionEntry {
-            index: 1,
-            type_guid: Guid::new([0x22; 16]),
-            unique_guid: Guid::new([0x33; 16]),
-            first_lba,
-            last_lba,
-            attributes: 0,
-            name: PartitionName::from_units([0; 36]).expect("empty name"),
-        }
-    }
-
     fn make_view(
         first_lba: u64,
         last_lba: u64,
     ) -> (PartitionView<RecordingDevice>, Rc<RefCell<Vec<u64>>>) {
         let (device, reads) = RecordingDevice::new(geometry());
-        let view = PartitionView::from_range(device, first_lba, last_lba).expect("valid view");
+        let entry = test_entry(1, first_lba, last_lba);
+        let view = PartitionView::new(device, &entry).expect("valid view");
 
         (view, reads)
+    }
+
+    fn construction_error(
+        result: Result<PartitionView<RecordingDevice>, PartitionError>,
+    ) -> PartitionError {
+        match result {
+            Err(error) => error,
+            Ok(_) => panic!("the partition view was accepted"),
+        }
     }
 
     #[test]
     fn builds_a_view_over_a_validated_entry() {
         let (device, _reads) = RecordingDevice::new(geometry());
-        let view = PartitionView::new(device, &entry(513, 1023)).expect("view");
+        let entry = test_entry(1, 513, 1023);
+        let view = PartitionView::new(device, &entry).expect("view");
 
         assert_eq!(view.geometry().block_size(), BLOCK);
         assert_eq!(view.geometry().block_count(), 511);
@@ -349,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_the_full_device_capacity_for_a_covering_partition() {
+    fn reports_the_device_capacity_minus_the_metadata_for_a_covering_partition() {
         let (view, _reads) = make_view(2, SECTORS - 1);
 
         assert_eq!(view.geometry().block_count(), SECTORS - 2);
@@ -390,7 +296,8 @@ mod tests {
     fn keeps_alignment_and_transfer_limit() {
         let parent = Geometry::new(4096, 256, 7, 4096).expect("aligned geometry");
         let (device, _reads) = RecordingDevice::new(parent);
-        let view = PartitionView::from_range(device, 6, 127).expect("view");
+        let entry = test_entry(1, 6, 127);
+        let view = PartitionView::new(device, &entry).expect("view");
 
         assert_eq!(view.geometry().block_size(), 4096);
         assert_eq!(view.geometry().max_transfer_blocks(), 7);
@@ -474,69 +381,65 @@ mod tests {
         assert_eq!(*reads.borrow(), vec![1022, 1023]);
     }
 
-    fn construction_error(
-        result: Result<PartitionView<RecordingDevice>, PartitionError>,
-    ) -> PartitionError {
-        match result {
-            Err(error) => error,
-            Ok(_) => panic!("the partition view was accepted"),
-        }
-    }
-
     #[test]
     fn rejects_an_inverted_range() {
         let (device, reads) = RecordingDevice::new(geometry());
+        let entry = test_entry(1, 600, 500);
 
         assert_eq!(
-            construction_error(PartitionView::from_range(device, 600, 500)),
-            PartitionError::RangeInverted {
+            construction_error(PartitionView::new(device, &entry)),
+            PartitionError::Range(RangeError::RangeInverted {
                 first_lba: 600,
                 last_lba: 500
-            }
+            })
         );
         assert!(reads.borrow().is_empty());
     }
 
     #[test]
-    fn rejects_a_range_that_starts_in_gpt_metadata() {
-        let (device, _reads) = RecordingDevice::new(geometry());
-        assert_eq!(
-            construction_error(PartitionView::from_range(device, 0, 100)),
-            PartitionError::RangeStartsInMetadata { first_lba: 0 }
-        );
+    fn rejects_an_entry_that_starts_in_gpt_metadata() {
+        for first_lba in [0u64, 1] {
+            let (device, reads) = RecordingDevice::new(geometry());
+            let entry = test_entry(1, first_lba, 100);
 
-        let (device, _reads) = RecordingDevice::new(geometry());
-        assert_eq!(
-            construction_error(PartitionView::from_range(device, 1, 100)),
-            PartitionError::RangeStartsInMetadata { first_lba: 1 }
-        );
+            assert_eq!(
+                construction_error(PartitionView::new(device, &entry)),
+                PartitionError::StartsInMetadata { first_lba }
+            );
+            assert!(reads.borrow().is_empty());
+        }
     }
 
     #[test]
-    fn rejects_a_range_outside_the_device() {
-        let (device, _reads) = RecordingDevice::new(geometry());
+    fn rejects_a_forged_entry_that_leaves_the_device() {
+        let (device, reads) = RecordingDevice::new(geometry());
+        let entry = test_entry(1, 100, SECTORS);
+
         assert_eq!(
-            construction_error(PartitionView::from_range(device, 100, SECTORS)),
-            PartitionError::RangeOutsideDevice {
+            construction_error(PartitionView::new(device, &entry)),
+            PartitionError::Range(RangeError::RangeOutsideDevice {
                 last_lba: SECTORS,
                 block_count: SECTORS
-            }
+            })
         );
+        assert!(reads.borrow().is_empty());
 
         let (device, _reads) = RecordingDevice::new(geometry());
+        let entry = test_entry(1, 100, u64::MAX);
         assert_eq!(
-            construction_error(PartitionView::from_range(device, 100, u64::MAX)),
-            PartitionError::RangeOutsideDevice {
+            construction_error(PartitionView::new(device, &entry)),
+            PartitionError::Range(RangeError::RangeOutsideDevice {
                 last_lba: u64::MAX,
                 block_count: SECTORS
-            }
+            })
         );
     }
 
     #[test]
     fn accepts_a_range_that_ends_at_the_last_device_block() {
         let (device, _reads) = RecordingDevice::new(geometry());
-        let view = PartitionView::from_range(device, 1500, SECTORS - 1).expect("last block");
+        let entry = test_entry(1, 1500, SECTORS - 1);
+        let view = PartitionView::new(device, &entry).expect("last block");
 
         assert_eq!(view.last_lba(), SECTORS - 1);
         assert_eq!(view.geometry().block_count(), SECTORS - 1500);
@@ -546,7 +449,8 @@ mod tests {
     fn propagates_a_transport_error_with_both_addresses() {
         let (mut device, reads) = RecordingDevice::new(geometry());
         device.fail_at = Some(768);
-        let mut view = PartitionView::from_range(device, 513, 1023).expect("view");
+        let entry = test_entry(1, 513, 1023);
+        let mut view = PartitionView::new(device, &entry).expect("view");
         let mut buffer = [0u8; BLOCK];
 
         assert_eq!(
@@ -564,7 +468,8 @@ mod tests {
     fn reports_a_wrapped_transport_error_with_both_addresses() {
         let (mut device, _reads) = RecordingDevice::new(geometry());
         device.fail_at = Some(1023);
-        let view = PartitionView::from_range(device, 513, 1023).expect("view");
+        let entry = test_entry(1, 513, 1023);
+        let view = PartitionView::new(device, &entry).expect("view");
         let mut reader = BlockReader::new(view);
         let mut buffer = [0u8; BLOCK];
 
@@ -611,6 +516,21 @@ mod tests {
     }
 
     #[test]
+    fn a_partition_view_never_reaches_the_entry_array() {
+        // The primary GPT entry array starts at LBA 2. A view over the first
+        // partition starts at LBA 34, so no accepted request reaches LBA 2.
+        let (mut view, reads) = make_view(34, 511);
+        let mut buffer = [0u8; BLOCK];
+
+        for lba in 0..view.geometry().block_count() {
+            view.read_block(lba, &mut buffer).expect("partition block");
+        }
+
+        assert!(reads.borrow().iter().all(|lba| *lba >= 34));
+        assert!(!reads.borrow().iter().any(|lba| (2..34).contains(lba)));
+    }
+
+    #[test]
     fn reads_do_not_change_the_device() {
         let (mut view, reads) = make_view(34, 511);
         let mut first = [0u8; BLOCK];
@@ -630,46 +550,50 @@ mod tests {
         let blocks = u64::MAX / BLOCK as u64;
         let parent = Geometry::new(BLOCK, blocks, 1, 1).expect("huge geometry");
         let (device, _reads) = RecordingDevice::new(parent);
-        let view = PartitionView::from_range(device, 2, blocks - 1).expect("view");
+        let entry = test_entry(1, 2, blocks - 1);
+        let view = PartitionView::new(device, &entry).expect("view");
 
         assert_eq!(view.geometry().block_count(), blocks - 2);
         assert_eq!(view.capacity_bytes(), (blocks - 2) * BLOCK as u64);
+        assert_eq!(view.last_lba(), blocks - 1);
         assert_eq!(view.device_lba(blocks - 3), Some(blocks - 1));
+        assert_eq!(view.device_lba(blocks - 2), None);
     }
 
     #[test]
     fn describes_construction_and_read_errors() {
         assert_eq!(
-            PartitionError::RangeInverted {
-                first_lba: 2,
-                last_lba: 1
-            }
-            .description(),
-            "the partition range ends before it starts"
-        );
-        assert_eq!(
-            PartitionError::RangeStartsInMetadata { first_lba: 1 }.description(),
+            PartitionError::StartsInMetadata { first_lba: 1 }.description(),
             "the partition range starts in the protective MBR or primary GPT header"
         );
         assert_eq!(
-            PartitionError::RangeOutsideDevice {
+            PartitionError::Range(RangeError::RangeInverted {
+                first_lba: 2,
+                last_lba: 1
+            })
+            .description(),
+            "the block range ends before it starts"
+        );
+        assert_eq!(
+            PartitionError::Range(RangeError::RangeOutsideDevice {
                 last_lba: 10,
                 block_count: 10
-            }
+            })
             .description(),
-            "the partition range is outside the device"
+            "the block range is outside the device"
         );
         assert_eq!(
-            PartitionError::BlockCountOverflow {
+            PartitionError::Range(RangeError::BlockCountOverflow {
                 first_lba: 2,
                 last_lba: u64::MAX
-            }
+            })
             .description(),
-            "the partition block count overflows"
+            "the block-range count overflows"
         );
         assert_eq!(
-            PartitionError::Geometry(GeometryError::ZeroBlockCount).description(),
-            "the partition geometry is not valid"
+            PartitionError::Range(RangeError::Geometry(GeometryError::ZeroBlockCount))
+                .description(),
+            "the block-range geometry is not valid"
         );
         assert_eq!(
             PartitionReadError::<TestError>::OutOfRange {
@@ -677,7 +601,7 @@ mod tests {
                 block_count: 4
             }
             .description(),
-            "the partition block request is out of range"
+            "the block request is out of range"
         );
         assert_eq!(
             PartitionReadError::<TestError>::LbaOverflow {
@@ -685,7 +609,7 @@ mod tests {
                 first_lba: u64::MAX
             }
             .description(),
-            "the partition block address overflows"
+            "the block address overflows"
         );
         assert_eq!(
             PartitionReadError::<TestError>::BlockSize {
@@ -693,7 +617,7 @@ mod tests {
                 found: 1
             }
             .description(),
-            "the partition block buffer has the wrong size"
+            "the block buffer has the wrong size"
         );
         assert_eq!(
             PartitionReadError::<TestError>::Device {

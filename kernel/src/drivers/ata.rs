@@ -9,8 +9,9 @@ use core::arch::asm;
 use nova_drivers::ata::{
     Identify, MAX_READ_SECTORS, SECTOR_BYTES, SECTOR_WORDS, parse_identify, validate_read,
 };
-use nova_storage::gpt::{self, CopyStatus, Guid, PartitionEntry};
+use nova_storage::gpt::{self, CopyStatus, Guid, PartitionEntry, PartitionList};
 use nova_storage::partition::{PartitionReadError, PartitionView};
+use nova_storage::range::BlockRange;
 use nova_storage::{BlockDevice, BlockReader, Geometry, ReadError};
 
 use crate::arch::x86_64::interrupts;
@@ -68,6 +69,12 @@ const DRIVE_MASTER: u8 = 0xa0;
 
 /// Entry index of the partition used by the bounded partition-view test.
 const PARTITION_INDEX: u32 = 1;
+
+/// Bounded storage for one validated partition set.
+///
+/// 128 entries of about 136 bytes do not fit comfortably on the 32 KiB kernel
+/// stack, so the list lives in `.bss`. Only the block-test path reaches it.
+static mut PARTITIONS: PartitionList = PartitionList::new();
 
 /// Timeout in timestamp-counter cycles.
 const TIMEOUT_CYCLES: u64 = 2_000_000_000;
@@ -180,7 +187,11 @@ pub fn report() {
         return;
     };
 
-    if !report_partition_view(reader.into_inner(), &target) {
+    let Some(disk) = report_generic_range(reader.into_inner()) else {
+        return;
+    };
+
+    if !report_partition_view(disk, &target) {
         return;
     }
 
@@ -191,20 +202,14 @@ pub fn report() {
 
 /// Parses and reports the disposable GPT read-only.
 ///
-/// Returns the entry selected for the partition-view test.
+/// Returns the entry selected for the partition-view test. The parser writes
+/// into one bounded list and publishes nothing when validation fails, so a
+/// partial table can never be reported as a success.
 fn report_gpt(reader: &mut BlockReader<Disk>) -> Option<PartitionEntry> {
-    let mut visited = 0u64;
-    let mut target = None;
-    let result = gpt::parse(reader, |entry| {
-        visited += 1;
-        report_partition(entry);
+    let partitions: &'static mut PartitionList =
+        unsafe { &mut *core::ptr::addr_of_mut!(PARTITIONS) };
 
-        if entry.index == PARTITION_INDEX {
-            target = Some(*entry);
-        }
-    });
-
-    let info = match result {
+    let info = match gpt::parse(reader, partitions) {
         Ok(info) => info,
         Err(error) => {
             unsafe {
@@ -226,13 +231,17 @@ fn report_gpt(reader: &mut BlockReader<Disk>) -> Option<PartitionEntry> {
                 crate::serial::write_line("[GPT] Backup header valid.");
                 crate::serial::write_line("[GPT] Copy status: both valid.");
             }
-            CopyStatus::PrimaryOnly => {
+            CopyStatus::PrimaryOnly { backup } => {
                 crate::serial::write_line("[GPT] Primary header valid.");
-                crate::serial::write_line("[GPT] Copy status: primary only.");
+                crate::serial::write_string("[GPT] Copy status: primary only; backup ");
+                crate::serial::write_string(backup.description());
+                crate::serial::write_line(".");
             }
-            CopyStatus::BackupOnly => {
+            CopyStatus::BackupOnly { primary } => {
                 crate::serial::write_line("[GPT] Backup header valid.");
-                crate::serial::write_line("[GPT] Copy status: backup only.");
+                crate::serial::write_string("[GPT] Copy status: backup only; primary ");
+                crate::serial::write_string(primary.description());
+                crate::serial::write_line(".");
             }
         }
 
@@ -245,8 +254,20 @@ fn report_gpt(reader: &mut BlockReader<Disk>) -> Option<PartitionEntry> {
         crate::serial::write_string(" through ");
         crate::write_number(info.last_usable_lba);
         crate::serial::write_line("");
+    }
 
-        if visited != u64::from(info.partition_count) {
+    let mut target = None;
+
+    for entry in partitions.iter() {
+        report_partition(entry);
+
+        if entry.index() == PARTITION_INDEX {
+            target = Some(*entry);
+        }
+    }
+
+    unsafe {
+        if partitions.len() as u32 != info.partition_count {
             crate::serial::write_line("[GPT] Partition count mismatch.");
             return None;
         }
@@ -263,6 +284,40 @@ fn report_gpt(reader: &mut BlockReader<Disk>) -> Option<PartitionEntry> {
     }
 
     target
+}
+
+/// Shows that a generic bounded range is not a partition view.
+///
+/// The range starts at LBA 2, which holds the primary GPT entry array. A
+/// partition view cannot do that: it accepts only a parser-produced entry, and
+/// the parser keeps every partition inside the usable range.
+fn report_generic_range(disk: Disk) -> Option<Disk> {
+    let mut range = match BlockRange::new(disk, 2, 511) {
+        Ok(range) => range,
+        Err(error) => {
+            report_partition_failure(error.description());
+            return None;
+        }
+    };
+
+    let blocks = range.geometry().block_count();
+    let mut sector = [0u8; SECTOR_BYTES];
+
+    if let Err(error) = range.read_block(0, &mut sector) {
+        report_partition_failure(error.description());
+        return None;
+    }
+
+    unsafe {
+        crate::serial::write_string("[PARTITION] Generic range accepted: ");
+        crate::write_number(blocks);
+        crate::serial::write_line(" blocks from LBA 2.");
+        crate::serial::write_line(
+            "[PARTITION] Generic range covers GPT metadata; it is not a partition.",
+        );
+    }
+
+    Some(range.into_inner())
 }
 
 /// Reads the selected partition through its bounded view.
@@ -294,9 +349,9 @@ fn report_partition_view(disk: Disk, entry: &PartitionEntry) -> bool {
         write_partition_name(entry);
         crate::serial::write_line("");
         crate::serial::write_string("[PARTITION] Partition range: ");
-        crate::write_number(entry.first_lba);
+        crate::write_number(entry.first_lba());
         crate::serial::write_string(" through ");
-        crate::write_number(entry.last_lba);
+        crate::write_number(entry.last_lba());
         crate::serial::write_string(", ");
         crate::write_number(blocks);
         crate::serial::write_line(" blocks.");
@@ -316,7 +371,7 @@ fn report_partition_view(disk: Disk, entry: &PartitionEntry) -> bool {
         (last, "Final block", "Final block read verified."),
     ] {
         if let Err(error) = reader.read_blocks(lba, &mut sector) {
-            report_partition_failure(&describe_partition_error(&error));
+            report_partition_failure(describe_partition_error(&error));
             return false;
         }
 
@@ -335,7 +390,7 @@ fn report_partition_view(disk: Disk, entry: &PartitionEntry) -> bool {
 
     for lba in 0..blocks {
         if let Err(error) = reader.read_blocks(lba, &mut sector) {
-            report_partition_failure(&describe_partition_error(&error));
+            report_partition_failure(describe_partition_error(&error));
             return false;
         }
 
@@ -378,7 +433,7 @@ fn report_partition_view(disk: Disk, entry: &PartitionEntry) -> bool {
 /// Writes a partition name, or `<invalid>` when it cannot be decoded.
 fn write_partition_name(entry: &PartitionEntry) {
     let mut name = [0u8; 144];
-    let length = entry.name.to_utf8(&mut name).unwrap_or(0);
+    let length = entry.name().to_utf8(&mut name).unwrap_or(0);
 
     unsafe {
         if let Ok(text) = core::str::from_utf8(&name[..length]) {
@@ -392,21 +447,21 @@ fn write_partition_name(entry: &PartitionEntry) {
 fn report_partition(entry: &PartitionEntry) {
     unsafe {
         crate::serial::write_string("[GPT] Partition ");
-        crate::write_number(u64::from(entry.index));
+        crate::write_number(u64::from(entry.index()));
         crate::serial::write_string(": first=");
-        crate::write_number(entry.first_lba);
+        crate::write_number(entry.first_lba());
         crate::serial::write_string(" last=");
-        crate::write_number(entry.last_lba);
+        crate::write_number(entry.last_lba());
         crate::serial::write_string(" attributes=");
-        crate::write_hex_u64(entry.attributes);
+        crate::write_hex_u64(entry.attributes());
         crate::serial::write_string(" type=");
-        write_guid(&entry.type_guid);
+        write_guid(&entry.type_guid());
         crate::serial::write_string(" unique=");
-        write_guid(&entry.unique_guid);
+        write_guid(&entry.unique_guid());
         crate::serial::write_line("");
 
         crate::serial::write_string("[GPT] Partition ");
-        crate::write_number(u64::from(entry.index));
+        crate::write_number(u64::from(entry.index()));
         crate::serial::write_string(" name: ");
         write_partition_name(entry);
         crate::serial::write_line("");

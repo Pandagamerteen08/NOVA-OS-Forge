@@ -566,6 +566,14 @@
       "description": "read-only GPT validation completion"
     },
     {
+      "text": "[PARTITION] Generic range accepted: 510 blocks from LBA 2.",
+      "description": "generic bounded range created over GPT metadata"
+    },
+    {
+      "text": "[PARTITION] Generic range covers GPT metadata; it is not a partition.",
+      "description": "generic range makes no GPT claim"
+    },
+    {
       "text": "[PARTITION] Bounded partition view active.",
       "description": "bounded partition view created"
     },

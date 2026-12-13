@@ -10,16 +10,24 @@
 //!
 //! 1. A transport, for example the kernel ATA driver, reads one block.
 //! 2. [`BlockReader`] validates the request against the device geometry.
-//! 3. [`gpt`] validates the partition table through a `BlockReader`.
-//! 4. [`partition::PartitionView`] turns one validated partition into its own
-//!    bounded block device. It also implements [`BlockDevice`], so a future
-//!    filesystem can read a partition without knowing absolute device LBAs.
+//! 3. [`gpt`] validates the partition table through a `BlockReader` and fills a
+//!    caller-provided [`gpt::PartitionList`].
+//! 4. [`partition::PartitionView`] turns one parser-validated partition into
+//!    its own bounded block device. It also implements [`BlockDevice`], so a
+//!    future filesystem can read a partition without knowing absolute device
+//!    LBAs.
+//!
+//! [`range::BlockRange`] is a separate, lower-level abstraction: an arbitrary
+//! bounded block range. It makes no GPT claim and can include the protective
+//! MBR, the GPT headers or the partition-entry array. Do not use it where a
+//! validated partition is required.
 //!
 //! There is deliberately no write interface. A future write API must add
 //! power-loss and corruption tests before it is exposed.
 
 pub mod gpt;
 pub mod partition;
+pub mod range;
 
 /// Smallest supported logical-block size.
 pub const MIN_BLOCK_SIZE: usize = 512;
@@ -254,9 +262,10 @@ impl<D: BlockDevice> BlockReader<D> {
     /// Returns the wrapped transport.
     ///
     /// A caller uses this after partition-table validation to build a
-    /// [`partition::PartitionView`] over the same device. The stored geometry
-    /// is discarded, so wrap the result again when a checked reader is
-    /// needed. The device itself is unchanged.
+    /// [`partition::PartitionView`] over the same device with one entry from
+    /// the validated [`gpt::PartitionList`]. The stored geometry is discarded,
+    /// so wrap the result again when a checked reader is needed. The device
+    /// itself is unchanged.
     pub fn into_inner(self) -> D {
         self.device
     }
