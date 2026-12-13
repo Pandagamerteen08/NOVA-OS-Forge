@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-13
-**Repository baseline:** `main` at `6de270b` (Phase 4 item 2 implementation and close-out). K4 and Phase 3 are complete and QEMU-verified. Phase 4 item 1 (read-only block devices) and item 2 (read-only GPT validation) are complete, host-tested, QEMU-verified and CI-verified. GitHub Actions run `49139170006` passed all six jobs.
+**Repository baseline:** `main` at `de29482` (Phase 4 item 3 implementation and close-out). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 3 (read-only block devices, read-only GPT validation and the bounded partition view) are complete, host-tested, QEMU-verified and CI-verified. GitHub Actions run `49169246574` passed all six jobs.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -1258,8 +1258,8 @@ A multi-language application ecosystem is a long-term product goal, not a kernel
 ## 11. Phase 3 device-resource foundation
 
 **Status:** Complete in QEMU through D3.6; committed at `413e4a3` and present
-on `main` at `46a9b17`. No physical-hardware verification. Phase 4 items 1 and
-2 are complete; a bounded partition view is next.
+on `main` at `46a9b17`. No physical-hardware verification. Phase 4 items 1 to
+3 are complete; read-only FAT is next.
 
 The phase covers D3.1 validated ACPI tables, D3.2 ECAM reads, D3.3 BAR
 validation and resource claims, D3.4 one matched driver with MSI, D3.5

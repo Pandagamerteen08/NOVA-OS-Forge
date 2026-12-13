@@ -33,7 +33,7 @@ As of 2026-12-13, after the consolidated test-ISO change:
   and the harness compares the payload checksums with the generated image.
   The normal kernel must emit no `[ATA]`, `[STORAGE]`, `[GPT]` or `[PARTITION]`
   marker.
-- The latest inspected CI run is `49139170006` at `6de270b`: Windows, Ubuntu
+- The latest inspected CI run is `49169246574` at `de29482`: Windows, Ubuntu
   and macOS host checks, Windows and Linux QEMU, and the advisory FreeBSD job
   all passed. The previous run `49138511818` passed QEMU and FreeBSD but failed
   all three host jobs on the stale language summary; regenerating the summary

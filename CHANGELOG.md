@@ -37,8 +37,9 @@ date is not used as a cumulative release history.
   transport failure is no longer reported as an ordinary malformed table.
 - The block kernel contains `[PARTITION]` markers. The build and boot harness
   reject that prefix in ordinary boot, and the block build requires it.
-- Phase 4 item 3 is complete on host and QEMU evidence. FAT, partition mounting
-  and writes do not exist.
+- Phase 4 item 3 is complete on host, QEMU and GitHub Actions evidence. Run
+  `49169246574` passed all six jobs. FAT, partition mounting and writes do not
+  exist.
 
 ### Validation
 

@@ -1,8 +1,8 @@
 # Read-Only GPT Validation
 
 **Status:** Phase 4 item 2 is implemented, host-tested, QEMU-verified and
-CI-verified. Run `49139170006` passed all six jobs. It is not yet verified on
-physical hardware. GPT recovery writes, partition mounting, filesystems and
+CI-verified. Run `49169246574` at `de29482` passed all six jobs. It is not yet
+verified on physical hardware. GPT recovery writes, partition mounting, filesystems and
 general writable storage do not exist. Phase 4 item 3 consumes these entries
 through the bounded partition view in [PARTITION-VIEW.md](PARTITION-VIEW.md).
 **Last reviewed:** 2026-12-13

@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-13
-**Repository baseline:** `main` at `6de270b` (Phase 4 item 2 implementation and close-out). K4 and Phase 3 are complete and QEMU-verified. Phase 4 item 1, the read-only block-device abstraction, and item 2, read-only GPT validation, are complete, host-tested, QEMU-verified and CI-verified. GitHub Actions run `49139170006` passed all six jobs.
+**Repository baseline:** `main` at `de29482` (Phase 4 item 3 implementation and close-out). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 3, the read-only block-device abstraction, read-only GPT validation and the bounded partition view, are complete, host-tested, QEMU-verified and CI-verified. GitHub Actions run `49169246574` passed all six jobs.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -14,7 +14,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | Serial diagnostics | Verified baseline | Kernel initializes COM1 and emits boot diagnostics. |
 | Framebuffer boot display | Verified baseline | Kernel renders through the Limine-provided framebuffer and `nova-graphics`; 106 graphics host tests pass. |
 | Kernel linker script | Implemented, tracked and QEMU-verified | `kernel/linker.ld` is a tracked source file, wired through `.cargo/config.toml`; its symbols and page alignment match the validated paging layout. |
-| Host build tooling | Implemented; Windows, Linux, Unix, and macOS host checks pass in CI | One Python implementation with POSIX and PowerShell platform launchers. Linux and Windows also run QEMU boots; a full macOS build and boot was not executed. Run `49138511818` passed QEMU and FreeBSD but caught a stale language summary on all host jobs; after regeneration, run `49139170006` passed all six jobs. |
+| Host build tooling | Implemented; Windows, Linux, Unix, and macOS host checks pass in CI | One Python implementation with POSIX and PowerShell platform launchers. Linux and Windows also run QEMU boots; a full macOS build and boot was not executed. Run `49138511818` passed QEMU and FreeBSD but caught a stale language summary on all host jobs; after regeneration, run `49139170006` passed all six jobs, and run `49169246574` passed all six again with Phase 4 item 3. |
 | Memory discovery (K1) | Verified baseline | Limine memory-map and HHDM responses are validated and reported. This is discovery, not memory management. |
 | CPUID, GDT/TSS/IDT and exception foundation (K2) | Implemented, unit-tested (decoding), QEMU-verified | CPUID reports the vendor, family, model, stepping and 18 feature bits. The kernel loads its own GDT, TSS and IDT and reads the live GDTR, IDTR, CS, DS, ES, SS, TR and TSS descriptor back before boot continues. A controlled test build executes `UD2` and reports a real invalid-opcode exception (vector 6, error code 0, CS 0x8, RIP and RFLAGS). IST selection is proven with three test gates that report a stack pointer inside the correct stack. Real NMI, double-fault and machine-check delivery is not verified. |
 | Physical memory allocator (K1) | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests at the K1 review; QEMU allocation and release markers pass. |
@@ -101,7 +101,9 @@ Evidence:
 The design, geometry rules, error shape and limits are in
 [documentation/storage/PARTITION-VIEW.md](documentation/storage/PARTITION-VIEW.md).
 No partition is mounted, no filesystem exists and no write command exists.
-Physical hardware has not verified this change.
+Physical hardware has not verified this change. GitHub Actions run `49169246574`
+at `de29482` passed the Windows, macOS and Ubuntu host checks, both QEMU jobs
+and the advisory FreeBSD job.
 
 ## Phase 4 item 2 close-out
 

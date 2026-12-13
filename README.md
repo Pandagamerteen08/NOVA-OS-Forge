@@ -412,7 +412,7 @@ The local gate is `nova check`, `nova test`, `nova verify`,
 the host checks on Windows, Ubuntu and macOS, the normal and controlled boots
 on Windows and Linux, and an advisory FreeBSD tooling check. The current local
 suite has 676 tests, including 63 in `nova-storage`. GitHub Actions run
-`49139170006` passed all six jobs, including the three host checks and both
+`49169246574` passed all six jobs, including the three host checks and both
 QEMU boots.
 
 Current verified limits:
