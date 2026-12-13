@@ -12,9 +12,10 @@ As of 2026-12-13, after the consolidated test-ISO change:
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
 - Host and freestanding Clippy with `-D warnings`: available, run, and in CI.
-- Unit tests: 647 in total, 0 failed. Relevant suites: `nova-elf` 32,
-  `nova-process` 20, `nova-syscall` 9, `nova-sched` 22, `nova-storage` 34
-  (12 block-device and 22 GPT tests), `nova-drivers` 60 and `nova-acpi` 47.
+- Unit tests: 676 in total, 0 failed. Relevant suites: `nova-elf` 32,
+  `nova-process` 20, `nova-syscall` 9, `nova-sched` 22, `nova-storage` 63
+  (13 block-device, 30 GPT and 20 partition tests), `nova-drivers` 60 and
+  `nova-acpi` 47.
 - Structure verification: available and run.
 - One consolidated ISO with four menu entries: available and run locally.
   The normal entry checks the ELF loader, syscalls, process lifecycle,
@@ -27,8 +28,11 @@ As of 2026-12-13, after the consolidated test-ISO change:
 - The free-frame count before and after the process tests must be equal. A
   leak now fails the boot test instead of passing quietly.
 - The block entry validates a disposable GPT with primary and backup copies,
-  two named partitions and an unchanged image SHA-256. The normal kernel must
-  emit no `[ATA]`, `[STORAGE]` or `[GPT]` marker.
+  two named partitions and an unchanged image SHA-256. It then reads
+  `NOVA-DATA` through its bounded partition view at partition-relative LBAs
+  and the harness compares the payload checksums with the generated image.
+  The normal kernel must emit no `[ATA]`, `[STORAGE]`, `[GPT]` or `[PARTITION]`
+  marker.
 - The latest inspected CI run is `49139170006` at `6de270b`: Windows, Ubuntu
   and macOS host checks, Windows and Linux QEMU, and the advisory FreeBSD job
   all passed. The previous run `49138511818` passed QEMU and FreeBSD but failed
@@ -124,8 +128,12 @@ single-core and sequential; the tests do not prove concurrent isolation.
 ## Storage test priorities
 
 - Capacity conversion and integer overflow.
-- GPT parsing is covered by 22 host tests and a QEMU two-partition fixture.
-- A bounded partition view and FAT metadata validation are next.
+- GPT parsing is covered by 30 host tests and a QEMU two-partition fixture.
+  Callback suppression after a late failure and transport-error precedence are
+  covered by injected read failures.
+- The bounded partition view is covered by 20 host tests that record every
+  absolute LBA the transport sees, plus a QEMU payload comparison. FAT
+  metadata validation is next.
 - Large disks above 2 TB.
 - Hybrid-MBR rejection and non-512-byte logical-block fixtures are covered;
   MBR-only layouts remain unsupported.

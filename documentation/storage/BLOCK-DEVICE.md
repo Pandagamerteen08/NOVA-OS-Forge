@@ -2,7 +2,9 @@
 
 **Status:** Phase 4 item 1 is implemented, host-tested and QEMU-verified. The
 read-only GPT validator from Phase 4 item 2 consumes this API and is covered in
-[GPT.md](GPT.md). Partition mounting, filesystems and writes do not exist.
+[GPT.md](GPT.md). The bounded partition view from Phase 4 item 3 also
+implements this trait; see [PARTITION-VIEW.md](PARTITION-VIEW.md). Partition
+mounting, filesystems and writes do not exist.
 **Last reviewed:** 2026-12-13
 
 ## Purpose
@@ -74,6 +76,11 @@ buffer)` applies these checks before calling the transport:
 A successful read fills the whole buffer. A failed multi-block read may leave
 data from earlier blocks in the buffer. The API makes no atomicity claim.
 
+`into_inner()` returns the wrapped transport unchanged. A caller uses it after
+partition-table validation to move the transport into a `PartitionView`; the
+stored geometry is dropped with the reader, so the view owns the parent
+geometry instead.
+
 ## ATA integration
 
 The kernel ATA path is compiled only with the `block-test` feature. The
@@ -93,10 +100,13 @@ The block-test entry:
 - Reads the first, middle and last sector through that reader.
 - Rejects a read at the capacity and an empty read.
 - Validates the disposable GPT through `nova_storage::gpt`.
+- Builds a bounded view over `NOVA-DATA` and reads partition-relative blocks
+  through a second `BlockReader`.
 - Never sends a write command.
 
-Ordinary boot has no ATA module, no ATA call and no `[ATA]`, `[STORAGE]` or
-`[GPT]` output.
+Ordinary boot has no ATA module, no ATA call and no `[ATA]`, `[STORAGE]`,
+`[GPT]` or `[PARTITION]` output. The build and the boot harness both reject
+those prefixes outside the block entry.
 
 ## What is tested
 
@@ -113,6 +123,10 @@ verification. They cover:
 - Transfer-limit rejection.
 - Misaligned buffers.
 - Capacity overflow and transport errors.
+- Returning the wrapped transport through `into_inner`.
+
+`cargo test -p nova-storage` runs 63 tests in total: 13 for this layer, 30 for
+GPT and 20 for the partition view.
 
 QEMU exercises the same generic reader through the real ATA transport on the
 disposable 1 MiB disk. The boot log contains:
@@ -124,7 +138,9 @@ disposable 1 MiB disk. The boot log contains:
 The test also verifies the ATA model, capacity, first/middle/last checksums,
 out-of-range rejection, empty-request rejection and an unchanged disk SHA-256.
 The GPT portion validates both headers, both entry arrays, two partition names
-and the protective MBR. See [GPT.md](GPT.md) for its fixtures and limits.
+and the protective MBR. See [GPT.md](GPT.md) for its fixtures and limits. The
+partition portion reads `NOVA-DATA` at partition-relative LBAs and checks the
+payload against the generated image; see [PARTITION-VIEW.md](PARTITION-VIEW.md).
 
 ## Why read-only
 
@@ -141,12 +157,13 @@ be reviewed separately.
 - No IOMMU, cache maintenance or DMA storage path.
 - GPT revision 1.0 only, through the separate read-only validator in
   [GPT.md](GPT.md). No MBR-only or hybrid-MBR fallback.
-- No partition view, FAT or filesystem parser.
+- One partition view per transport; see [PARTITION-VIEW.md](PARTITION-VIEW.md).
+- No FAT or filesystem parser and no partition mounting.
 - No write support, GPT repair, recovery or hotplug.
 - No physical-hardware validation.
 
 ## Next step
 
-Build a bounded partition view over the validated GPT entries, then add
-read-only FAT support on disposable images. Neither step may add a write path
-or accept a partition table that the validator rejected.
+Add read-only FAT validation on disposable images through the bounded
+partition view. That step may not add a write path, and it may not accept a
+partition table that the validator rejected.

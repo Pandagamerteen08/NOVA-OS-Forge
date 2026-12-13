@@ -3,7 +3,8 @@
 **Status:** Phase 4 item 2 is implemented, host-tested, QEMU-verified and
 CI-verified. Run `49139170006` passed all six jobs. It is not yet verified on
 physical hardware. GPT recovery writes, partition mounting, filesystems and
-general writable storage do not exist.
+general writable storage do not exist. Phase 4 item 3 consumes these entries
+through the bounded partition view in [PARTITION-VIEW.md](PARTITION-VIEW.md).
 **Last reviewed:** 2026-12-13
 
 ## 1. Purpose and scope
@@ -54,8 +55,14 @@ specific validation error for malformed disk data. `description()` returns a
 short diagnostic suitable for the serial log; the caller still receives the
 full structured error.
 
-The visitor runs only after the selected entry array passes its CRC and
-structural checks. It receives borrowed entries in entry-array order.
+The visitor runs only after the complete selected entry array passes its CRC
+and structural checks. The parser makes two streaming passes. The first pass
+validates every populated entry, every unused entry, every name, every range,
+every overlap and every unique GUID. The second pass re-reads the same range
+and calls the visitor in entry order. A malformed entry anywhere in the array
+therefore produces an error with zero callbacks. A device that returns
+different bytes on the second pass stops the walk with an error instead of
+handing unchecked data to the visitor.
 
 ## 3. Protective MBR
 
@@ -154,7 +161,18 @@ The parser never writes either GPT copy. Its recovery policy is:
    partitions from the primary entry array.
 4. If only the backup copy is valid, report `BackupOnly` and validate
    partitions from the backup entry array.
-5. If neither copy is valid, return `NoValidCopy`.
+5. If neither copy is valid and both failures are validation errors, return
+   `NoValidCopy`.
+6. If either failure was a transport error, return that `GptError::Read` with
+   the failing LBA and the transport error unchanged. A device fault is never
+   reported as an ordinary malformed table.
+
+A copy that cannot be read is not trusted. When one copy reads valid and the
+other copy fails a read, the surviving copy is accepted and `CopyStatus`
+records that the other copy was not used. An entry-array read failure after a
+valid header is preserved in the same way as a header read failure. No
+callback runs before the selected array is validated, including when the two
+copies disagree.
 
 This is a safe read policy, not a repair policy. A damaged primary is accepted
 only when the backup passes its own reciprocal-location, bounds, CRC and
@@ -178,8 +196,9 @@ by the partition model. The parser does not interpret vendor extensions.
 
 ## 9. Host tests
 
-`cargo test -p nova-storage` runs 34 tests. Twelve cover the block-device
-foundation; 22 exercise GPT and its CRC. They include:
+`cargo test -p nova-storage` runs 63 tests. Thirteen cover the block-device
+foundation, 30 exercise GPT and its CRC, and 20 cover the partition view in
+[PARTITION-VIEW.md](PARTITION-VIEW.md). They include:
 
 - valid primary and backup copies;
 - empty partition arrays and unused entries;
@@ -194,7 +213,11 @@ foundation; 22 exercise GPT and its CRC. They include:
 - malformed UTF-16 names and non-zero unused entries;
 - zero unique GUIDs;
 - 512-byte and 4096-byte logical-block fixtures;
-- CRC across multiple logical blocks and across split updates.
+- 256-byte entry arrays, above the 128-byte minimum;
+- CRC across multiple logical blocks and across split updates;
+- zero callbacks when a late entry is malformed or when the copies disagree;
+- injected transport errors at a header, at an entry array and at both copies;
+- recovery reported when the other copy fails a read.
 
 The tests use deterministic in-memory devices. They do not prove behavior on a
 real controller or physical disk.
@@ -228,6 +251,9 @@ serial log must contain:
 [GPT] GPT validation complete; no write command issued.
 ```
 
+The same boot then reads `NOVA-DATA` through the bounded partition view, which
+is described in [PARTITION-VIEW.md](PARTITION-VIEW.md).
+
 The harness computes the image SHA-256 before and after boot and fails if it
 changes. The image is deleted after the test. The normal, exception and
 page-fault kernels contain no GPT marker; the build and boot harness reject
@@ -237,7 +263,8 @@ page-fault kernels contain no GPT marker; the build and boot harness reject
 
 - No GPT writes, repair, restore, promotion or backup reconstruction.
 - No hybrid MBR support and no MBR-only partition fallback.
-- No partition mounting, block-device partition view or filesystem.
+- No partition mounting and no filesystem. The bounded partition view is a
+  separate read-only layer.
 - No interpretation of partition-type semantics or attribute bits.
 - No support for GPT revision other than 1.0.
 - No support for logical blocks outside 512 to 4096 bytes.

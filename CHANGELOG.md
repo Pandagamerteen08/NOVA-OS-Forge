@@ -7,6 +7,50 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Phase 4 item 3 - bounded read-only partition view
+
+### Added
+
+- `nova_storage::partition::PartitionView`, a `no_std`, allocation-free
+  read-only block device for one validated GPT partition. Logical block zero is
+  the partition start, the block count is the partition's own, and every
+  relative LBA is translated with checked arithmetic. It copies the parent
+  block size, transfer limit and alignment and reports the partition capacity.
+- `PartitionError` for construction and `PartitionReadError<E>` for reads. Both
+  keep the failing relative and absolute LBA, and the transport error stays
+  unchanged at the innermost level.
+- `BlockReader::into_inner`, so the transport can move from the GPT reader into
+  the partition view after validation.
+- 20 partition host tests. The `nova-storage` suite now has 63 tests.
+- `documentation/storage/PARTITION-VIEW.md` records the API, geometry, bounds,
+  error shape, tests, QEMU evidence and limits.
+- The disposable QEMU image now has deterministic payloads in `NOVA-BOOT` and
+  `NOVA-DATA`. The block test reads `NOVA-DATA` through its view and the
+  harness compares four checksums with the image.
+
+### Changed
+
+- The GPT visitor runs only after the whole selected entry array passes
+  validation. The parser makes a validation pass and a callback pass, so a
+  malformed late entry or a copy disagreement now produces zero callbacks.
+- When both GPT copies fail, a transport error outranks `NoValidCopy`. A
+  transport failure is no longer reported as an ordinary malformed table.
+- The block kernel contains `[PARTITION]` markers. The build and boot harness
+  reject that prefix in ordinary boot, and the block build requires it.
+- Phase 4 item 3 is complete on host and QEMU evidence. FAT, partition mounting
+  and writes do not exist.
+
+### Validation
+
+- `cargo test --workspace --exclude nova-kernel`: 676 passed, 0 failed.
+- `cargo test -p nova-storage`: 63 passed (13 block, 30 GPT, 20 partition).
+- Block-test QEMU boot: passed; `NOVA-DATA` payload checksums matched the
+  generated image; out-of-range and cross-boundary requests rejected; image
+  unchanged.
+- Candidate ISO: 19,259,392 bytes, SHA-256
+  `ea2d5c427b4c6b093528057be258cf4f2fba371fb0a89745b44c6bc2c6b70544`.
+  It was not promoted over the known-good ISO.
+
 ## Phase 4 item 2 - read-only GPT validation
 
 ### Added

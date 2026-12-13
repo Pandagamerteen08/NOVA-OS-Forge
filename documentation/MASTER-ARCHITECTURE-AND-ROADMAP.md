@@ -32,9 +32,10 @@ documented kernel layout and runs a bootstrap heap. Limine's tables stay
 allocated and unchanged.
 
 NOVA has a minimal driver registry, one QEMU device demonstration, a
-read-only block-device foundation and a read-only GPT parser, but no general
-driver model, IOMMU, partition-mount layer, filesystem, writable storage stack,
-network stack, SMP or desktop environment.
+read-only block-device foundation, a read-only GPT parser and a bounded
+read-only partition view, but no general driver model, IOMMU, partition-mount
+layer, filesystem, writable storage stack, network stack, SMP or desktop
+environment.
 
 GDT, TSS and IDT are implemented, activated, and validated by reading the live
 processor state back. A controlled `UD2` test produces a real invalid-opcode
@@ -149,7 +150,7 @@ GPU implementation depends on memory management, PCI discovery, resource ownersh
 
 ## 9. Storage, services and user space
 
-Storage work begins with safe block-device abstractions and disposable disk images. Read-only GPT validation is complete; a partition view and read-only filesystem support are next. Power-loss and corruption behaviour must be tested before real-disk writes are considered.
+Storage work begins with safe block-device abstractions and disposable disk images. Read-only GPT validation and a bounded read-only partition view are complete; read-only filesystem support is next. Power-loss and corruption behaviour must be tested before real-disk writes are considered.
 
 Processes, user mode, syscalls, scheduling, enforcement and ELF loading now
 exist as a tested foundation. Application runtimes, libraries and a broad
@@ -160,9 +161,10 @@ model. The bounded Phase 3 device-resource work is complete.
 Storage capacity must use decimal SI labels for decimal quantities and IEC
 labels for binary quantities, and must distinguish physical, partition,
 filesystem, reserved, used and available space. The policy is recorded in
-`storage/STORAGE-ARCHITECTURE.md`. The read-only block-device API and GPT
-validator in `nova-storage` are complete and QEMU-verified through the ATA PIO
-backend. Partition mounting, filesystems and writes do not exist yet.
+`storage/STORAGE-ARCHITECTURE.md`. The read-only block-device API, GPT
+validator and partition view in `nova-storage` are complete and QEMU-verified
+through the ATA PIO backend. Partition mounting, filesystems and writes do not
+exist yet.
 
 ## 10. System phases
 
@@ -172,7 +174,7 @@ backend. Partition mounting, filesystems and writes do not exist yet.
 | 1     | First boot and framebuffer                                | Baseline complete                                                                  |
 | 2     | CPU foundations, memory management, exceptions/interrupts | Complete through K4; maintenance continues                                         |
 | 3     | ACPI, PCI, device resources and drivers                   | Complete in QEMU through D3.6; general driver model and ACPI namespace remain      |
-| 4     | Storage and core services                                 | In progress: read-only block devices and GPT validation complete; filesystem next  |
+| 4     | Storage and core services                                 | In progress: read-only block devices, GPT validation and the partition view complete; filesystem next |
 | 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                                             |
 | 6     | Desktop environment                                       | Planned                                                                            |
 | 7     | Applications and SDK                                      | Planned                                                                            |
@@ -198,6 +200,7 @@ backend. Partition mounting, filesystems and writes do not exist yet.
 - `../ROADMAP.md`: detailed milestone and subsystem plan.
 - `../PROJECT-STATUS.md`: implementation snapshot.
 - `storage/GPT.md`: read-only GPT parser, recovery policy, tests and limits.
+- `storage/PARTITION-VIEW.md`: bounded read-only partition device, geometry and bounds.
 - `boot/BOOT-PLAN.md`: boot workflow.
 - `development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`: language policy and toolchain stages.
 - `development/NOVA-OS-PROJECT-DECISIONS.md`: decision record.

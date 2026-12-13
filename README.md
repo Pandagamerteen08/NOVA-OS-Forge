@@ -138,15 +138,18 @@ menu selection does not depend on a preallocated TCP port. GitHub Actions run
 check. The three host jobs stopped at the stale language summary; this review
 regenerates that summary, and the next workflow run must confirm the host jobs.
 
-Phase 4 items 1 and 2 are complete. `nova-storage` provides a `no_std`,
+Phase 4 items 1, 2 and 3 are complete. `nova-storage` provides a `no_std`,
 allocation-free read-only block-device interface with checked geometry, bounds,
 alignment and buffer validation. `nova_storage::gpt` validates a protective
 MBR, both GPT headers and entry arrays, CRC32 values, partition ranges,
-overlaps, duplicate GUIDs and UTF-16LE names. The block-test entry reads a
-disposable GPT image through the real ATA transport and confirms that both
-partitions are valid and the image is unchanged. Partition mounting,
-filesystems and writes are not implemented. The design and limits are in
-[GPT.md](documentation/storage/GPT.md).
+overlaps, duplicate GUIDs and UTF-16LE names. `nova_storage::partition`
+turns one validated entry into a bounded read-only device whose logical block
+zero is the partition start. The block-test entry reads a disposable GPT image
+through the real ATA transport, confirms that both partitions are valid, reads
+`NOVA-DATA` through its partition view and confirms that the image is
+unchanged. Partition mounting, filesystems and writes are not implemented. The
+design and limits are in [GPT.md](documentation/storage/GPT.md) and
+[PARTITION-VIEW.md](documentation/storage/PARTITION-VIEW.md).
 
 User processes currently run one at a time on one processor. There is no
 filesystem, dynamic linking, process-creation syscall, signal, demand paging or
@@ -163,7 +166,9 @@ ISO includes a dedicated block-test entry that reads sectors through the
 generic `nova-storage` reader from a disposable i440fx disk. Ordinary boot
 contains no ATA module and never probes ATA. These are bounded demonstrations:
 there is no general driver model, no IOMMU isolation, no partition-mount layer
-and no writable storage. The GPT parser validates table metadata only.
+and no writable storage. The GPT parser validates table metadata, and the
+partition view exposes one partition as a block device; neither interprets a
+filesystem.
 
 ## What works today
 
@@ -202,18 +207,20 @@ and no writable storage. The GPT parser validates table metadata only.
 | Driver matching and MSI                | Implemented, host-tested, QEMU-verified | QEMU `edu` matched; BAR mapped with checked guards; MSI vector `0x60`; one interrupt acknowledged; cleanup complete                                                                     |
 | Constrained DMA                        | Implemented, host-tested, QEMU-verified | 4 KiB round trip through `edu`; bus-master enable and restore; no IOMMU isolation                                                                                                       |
 | Read-only ATA PIO                      | Implemented, host-tested, QEMU-verified | Block-test menu entry only; ordinary boot has no ATA access; disposable 1 MiB i440fx disk; IDENTIFY; first/middle/last sector checks; bounds and length rejection; image hash unchanged |
-| Read-only block abstraction            | Implemented, host-tested, QEMU-verified | `nova-storage` 12 block tests; checked geometry, capacity, bounds, alignment and buffer rules; ATA reads go through `BlockReader`; no writes or filesystem                                 |
-| Read-only GPT validation               | Implemented, host-tested, QEMU-verified | Protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names; 22 GPT tests (34 storage tests total); QEMU two-partition image unchanged |
+| Read-only block abstraction            | Implemented, host-tested, QEMU-verified | `nova-storage` 13 block tests; checked geometry, capacity, bounds, alignment and buffer rules; ATA reads go through `BlockReader`; no writes or filesystem                                 |
+| Read-only GPT validation               | Implemented, host-tested, QEMU-verified | Protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names; 30 GPT tests; callbacks run only after the whole array validates; transport errors preserved |
+| Bounded read-only partition view       | Implemented, host-tested, QEMU-verified | 20 partition tests; relative-to-absolute LBA translation with checked arithmetic; request bounds, alignment and transfer limit inherited; recorded-LBA proof that no read leaves the partition; 63 storage tests total; QEMU reads `NOVA-DATA` and matches the image payload |
 
 ## What does not exist
 
 NOVA OS is not yet a usable general-purpose operating system. It has no
 general-purpose kernel allocator, general driver model, IOMMU, writable storage
 stack, partition-mount layer, filesystem, network stack or desktop environment.
-The GPT parser validates a table; it does not mount a partition or read its
-contents. There is no ACPI namespace and no GPU driver. The read-only block
-reader, ATA path and GPT parser are bounded QEMU demonstrations, not general
-device support. The framebuffer is firmware-provided.
+The GPT parser validates a table, and the partition view reads its blocks;
+neither mounts a partition or interprets a filesystem. There is no ACPI
+namespace and no GPU driver. The read-only block reader, ATA path, GPT parser
+and partition view are bounded QEMU demonstrations, not general device support.
+The framebuffer is firmware-provided.
 
 User-process support is a tested foundation, not a POSIX environment. There is
 no dynamic linker, libc, shell, process-creation syscall, signal, thread,
@@ -265,6 +272,7 @@ documents to use now:
 | [STORAGE-ARCHITECTURE](documentation/storage/STORAGE-ARCHITECTURE.md)               | Storage layers and capacity reporting                                       |
 | [BLOCK-DEVICE](documentation/storage/BLOCK-DEVICE.md)                               | Read-only block API, errors, ATA integration and tests                      |
 | [GPT](documentation/storage/GPT.md)                                                 | Read-only GPT validation, recovery policy, CRC, tests, limits and QEMU evidence |
+| [PARTITION-VIEW](documentation/storage/PARTITION-VIEW.md)                          | Bounded read-only partition device, geometry, bounds, errors and QEMU evidence |
 | [PHASE-3-CLOSEOUT](documentation/reports/PHASE-3-CLOSEOUT.md)                       | Phase 3 review findings, evidence and limits                                |
 | [DESKTOP](documentation/desktop/DESKTOP.md)                                         | Desktop and application plans                                               |
 | [SECURITY-BASELINE](documentation/security/SECURITY-BASELINE.md)                    | The security model                                                          |
@@ -288,12 +296,12 @@ vendored files out. The block is generated by `sh scripts/unix/nova.sh languages
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |    97 | 1,208,028 |                 87.9% |
-| PowerShell               |    11 |    39,530 |                  2.9% |
-| Python                   |    13 |   119,106 |                  8.7% |
+| Rust                     |    98 | 1,249,138 |                 88.1% |
+| PowerShell               |    11 |    39,577 |                  2.8% |
+| Python                   |    13 |   122,726 |                  8.7% |
 | Shell                    |    15 |     4,395 |                  0.3% |
 | Linker Script            |     1 |     2,735 |                  0.2% |
-| **All source languages** |   137 | 1,373,794 |                100.0% |
+| **All source languages** |   138 | 1,418,571 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
@@ -403,7 +411,7 @@ The local gate is `nova check`, `nova test`, `nova verify`,
 `nova languages --check`, the ISO build and the QEMU boot test. CI also runs
 the host checks on Windows, Ubuntu and macOS, the normal and controlled boots
 on Windows and Linux, and an advisory FreeBSD tooling check. The current local
-suite has 647 tests, including 34 in `nova-storage`. GitHub Actions run
+suite has 676 tests, including 63 in `nova-storage`. GitHub Actions run
 `49139170006` passed all six jobs, including the three host checks and both
 QEMU boots.
 

@@ -59,6 +59,7 @@ keeps them. A removed document is not current guidance.
 | [storage/STORAGE-ARCHITECTURE](storage/STORAGE-ARCHITECTURE.md) | Storage layers, capacity reporting and filesystem plans |
 | [storage/BLOCK-DEVICE](storage/BLOCK-DEVICE.md) | Read-only block API, ATA integration and host/QEMU tests |
 | [storage/GPT](storage/GPT.md) | Read-only GPT validation, recovery policy, CRC, errors, tests and limits |
+| [storage/PARTITION-VIEW](storage/PARTITION-VIEW.md) | Bounded read-only partition device, geometry, bounds, errors, tests and limits |
 | [hardware/HARDWARE](hardware/HARDWARE.md) | Hardware matrix, development machine and driver order |
 | [desktop/DESKTOP](desktop/DESKTOP.md) | Desktop layers, components, applications and packaging |
 | [FUTURE-DIRECTIONS](FUTURE-DIRECTIONS.md) | Format support levels, foreign compatibility and ports |

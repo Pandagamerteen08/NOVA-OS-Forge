@@ -1,10 +1,11 @@
 # NOVA OS Storage Architecture
 
-**Status:** Phase 4 items 1 and 2 are complete: a `no_std`, allocation-free
-read-only block-device API, an ATA backend and a read-only GPT validator. No
-partition-mount layer, filesystem or write path exists. The block API is in
-[BLOCK-DEVICE.md](BLOCK-DEVICE.md), the GPT design is in [GPT.md](GPT.md), and
-the QEMU evidence is in
+**Status:** Phase 4 items 1 to 3 are complete: a `no_std`, allocation-free
+read-only block-device API, an ATA backend, a read-only GPT validator and a
+bounded read-only partition view. No filesystem, partition mounting or write
+path exists. The block API is in [BLOCK-DEVICE.md](BLOCK-DEVICE.md), the GPT
+design is in [GPT.md](GPT.md), the partition view is in
+[PARTITION-VIEW.md](PARTITION-VIEW.md), and the QEMU evidence is in
 [hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
 **Last reviewed:** 2026-12-13
 
@@ -102,13 +103,24 @@ partial-write and corruption tests that do not exist. The GPT validator uses
 `BlockReader` and validates the protective MBR, header checksums, entry-array
 bounds and CRCs before a partition is reported. It accepts primary-only or
 backup-only recovery only after the surviving copy passes its own checks. It
-never repairs or writes a table.
+never repairs or writes a table. It reports a transport error rather than a
+malformed table when neither copy can be read.
+
+`PartitionView` then turns one validated entry into its own bounded device.
+Logical block zero is the partition's first device block, the block count is
+the partition's own, and every relative LBA is translated with checked
+arithmetic. The view copies the parent block size, transfer limit and buffer
+alignment, so no request rule is relaxed. It implements `BlockDevice`, which
+means a future filesystem composes with a `BlockReader` over the partition and
+never sees absolute device LBAs.
 
 ## 4. Partitioning
 
 - GPT is the preferred modern partition table.
 - Read-only GPT revision 1.0 validation is implemented. It deliberately rejects
   hybrid MBRs and does not provide an MBR-only fallback.
+- A bounded read-only partition view exposes one validated partition as its own
+  block device. It has no write method and no filesystem knowledge.
 - MBR may be supported for legacy interoperability where practical.
 - The installer must explain every partition change before it applies.
 - Never repartition a disk silently.
@@ -153,7 +165,9 @@ snapshots and other storage-heavy features optional.
 - Drives larger than 2 TB.
 - GPT validation and recovery from a single damaged copy. Hybrid MBR and
   MBR-only layouts are rejected.
-- Partition views, filesystems and MBR where implemented.
+- Partition views: relative-to-absolute mapping, boundary rejection,
+  transport-error shape and isolation between neighbouring partitions.
+- Filesystems and MBR where implemented.
 - Interrupted writes and power loss.
 - Unexpected removal of external devices.
 - Read-only media.

@@ -69,6 +69,7 @@ $RequiredFiles = @(
     'tools\ovmf\x64\code.fd',
     'tools\ovmf\x64\vars.fd',
     'documentation\storage\STORAGE-ARCHITECTURE.md',
+    'documentation\storage\PARTITION-VIEW.md',
     'documentation\hardware\HARDWARE.md'
 )
 

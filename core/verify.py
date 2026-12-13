@@ -77,6 +77,7 @@ REQUIRED_FILES = [
     "documentation/storage/STORAGE-ARCHITECTURE.md",
     "documentation/storage/BLOCK-DEVICE.md",
     "documentation/storage/GPT.md",
+    "documentation/storage/PARTITION-VIEW.md",
     "documentation/hardware/HARDWARE.md",
     "documentation/FUTURE-DIRECTIONS.md",
 ]

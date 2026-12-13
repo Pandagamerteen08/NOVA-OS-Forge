@@ -148,7 +148,7 @@ checksum for the selected sectors, boots the block-test menu entry on an
 i440fx machine, compares the serial checksums and verifies that the complete
 image SHA-256 is unchanged. The image is deleted after the test. The kernel has
 no ATA write command. Ordinary boot is checked for the absence of `[ATA]`,
-`[STORAGE]` and `[GPT]` output.
+`[STORAGE]`, `[GPT]` and `[PARTITION]` output.
 
 QEMU evidence:
 
@@ -169,6 +169,20 @@ QEMU evidence:
 [GPT] Partition 0 name: NOVA-BOOT
 [GPT] Partition 1 name: NOVA-DATA
 [GPT] GPT validation complete; no write command issued.
+[PARTITION] Bounded partition view active.
+[PARTITION] Partition name: NOVA-DATA
+[PARTITION] Partition range: 513 through 1023, 511 blocks.
+[PARTITION] View geometry: 511 blocks of 512 bytes.
+[PARTITION] Relative LBA 0 checksum: 0x12541dc5
+[PARTITION] Relative LBA 0 read verified.
+[PARTITION] Middle block checksum: 0x335051c5
+[PARTITION] Middle block read verified.
+[PARTITION] Final block checksum: 0xa82c49c5
+[PARTITION] Final block read verified.
+[PARTITION] Partition content checksum: 0xaed5e9c5
+[PARTITION] Out-of-range read rejected.
+[PARTITION] Cross-boundary read rejected.
+[PARTITION] Read-only partition validation complete.
 [ATA] Read-only test complete; no write command issued.
 ```
 
@@ -183,9 +197,19 @@ validator rejects hybrid MBRs, bad CRCs, invalid ranges, overlaps and duplicate
 GUIDs. It never repairs or writes a copy. Full design and limits are in
 [GPT.md](../storage/GPT.md).
 
+Phase 4 item 3 adds the bounded read-only partition view in
+`nova_storage::partition`. The kernel selects `NOVA-DATA`, moves the ATA
+transport out of the GPT reader and reads partition-relative blocks 0, 255 and
+510 plus the whole 511-block payload. The harness recomputes the four checksums
+from the image, so a wrong relative-to-absolute mapping fails the boot test.
+The view reports 511 blocks, not 2048, and it rejects a read at the partition
+block count and a request that crosses the end. It has no write method. Full
+design and limits are in [PARTITION-VIEW.md](../storage/PARTITION-VIEW.md).
+
 Limits: one controller, one master, LBA28, one sector per command, polling,
-no hotplug, no error recovery, no partition mount, no filesystem, no write path
-and no physical hardware. GPT revision 1.0 only.
+no hotplug, no error recovery, one bounded partition view per transport, no
+partition mount, no filesystem, no write path and no physical hardware. GPT
+revision 1.0 only.
 
 ## Tests and commands
 

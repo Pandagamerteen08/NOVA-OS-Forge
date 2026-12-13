@@ -38,10 +38,11 @@ NOVA OS is an independent operating-system research and development project. It 
 | Constrained DMA (D3.5) | Complete and QEMU-verified | Host-tested range validation checks address limit, transfer size, alignment, zero length, capacity and overflow. One 4 KiB page was round-tripped through `edu`; bus mastering was masked, enabled and restored; completion was polled with a timeout. No IOMMU and no isolation claim. |
 | Read-only ATA PIO (D3.6) | Complete and QEMU-verified | Dedicated `block-test` build only. Ordinary boot has no ATA module or call. i440fx primary master, IDENTIFY and LBA28 READ SECTOR, 512-byte sectors, polling. A disposable 1 MiB image produced matching first/middle/last checksums, bounds and length checks, and an unchanged SHA-256. No write command and no filesystem. |
 | Read-only block abstraction (Phase 4 item 1) | Implemented, host-tested, QEMU-verified | `nova-storage` provides `Geometry`, `BlockDevice` and `BlockReader` with checked capacity, range, alignment, size and transfer-limit rules. 12 block tests use an in-memory device. The ATA backend implements `BlockDevice`; block-test reads first/middle/last sectors through the generic reader. No write API, allocation or filesystem. |
-| Read-only GPT validation (Phase 4 item 2) | Implemented, host-tested, QEMU-verified, CI-verified | `nova_storage::gpt` validates the protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names. 22 GPT tests, 34 storage tests total. The block-test boot validates a two-partition disposable GPT through ATA and confirms both copies and an unchanged image. No write, repair, mount or physical-hardware test. |
+| Read-only GPT validation (Phase 4 item 2) | Implemented, host-tested, QEMU-verified, CI-verified | `nova_storage::gpt` validates the protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names. The visitor runs only after the whole entry array validates, and transport errors outrank malformed-table results when both copies fail. 30 GPT tests. The block-test boot validates a two-partition disposable GPT through ATA and confirms both copies and an unchanged image. No write, repair, mount or physical-hardware test. |
+| Bounded partition view (Phase 4 item 3) | Implemented, host-tested, QEMU-verified | `nova_storage::partition::PartitionView` exposes one validated GPT entry as a bounded read-only block device. Logical block zero is the partition start; block count, block size, transfer limit and alignment describe the partition only. Relative LBAs use checked arithmetic. 20 partition tests record every absolute LBA the transport sees. The block-test boot reads `NOVA-DATA`, and the harness compares the payload checksums with the image. No filesystem, mount or write. |
 | Driver framework | Minimal, one QEMU driver | Descriptor registration and matching, one BAR handoff, one MSI route and one DMA policy exist. No unload, general resource manager, MSI-X, INTx fallback, IOMMU or physical-hardware support. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
-| Storage/filesystems | Read-only block and GPT foundation | One generic read-only reader over one ATA primary master in QEMU. LBA28, one sector per polled command. GPT revision 1.0 validation is complete. No partition mount, filesystem, write path, repair or physical disk. |
+| Storage/filesystems | Read-only block, GPT and partition foundation | One generic read-only reader over one ATA primary master in QEMU. LBA28, one sector per polled command. GPT revision 1.0 validation is complete, and one validated partition can be read through its own bounded device. No partition mount, filesystem, write path, repair or physical disk. |
 | Context switching (K4.7) | Complete and QEMU-verified | A cooperative switch saves the callee-saved registers and changes the stack. Two tasks entered in the order `A B A B` with four switches and returned to boot. Preemption is not included. |
 | User process model (K4.11) | Complete and QEMU-verified | Private page-table root with shared kernel mappings; user code and stack frames; scheduler task D of kind User; exit code 7; kernel root restored. K4.12 to K4.15 replaced the one-off process with the general path below. |
 | ELF64 user-program loader (K4.12) | Complete and QEMU-verified | `nova-elf` validates static x86-64 `ET_EXEC` images with checked arithmetic and a 64 MiB user window. Loader maps per-segment permissions, zero-fills memory, creates a 16 KiB NX stack and validates the entry. 32 host tests. Four images load and run in QEMU. |
@@ -55,6 +56,53 @@ NOVA OS is an independent operating-system research and development project. It 
 | Desktop environment | Planned | No compositor, window manager or desktop shell. |
 | Physical hardware compatibility | Not verified | QEMU validation does not establish laptop hardware support. |
 
+## Phase 4 item 3 close-out
+
+Bounded read-only partition access is implemented, host-tested and
+QEMU-verified. The public entry point is
+`nova_storage::partition::PartitionView`.
+
+What changed:
+
+- `PartitionView::new(device, &entry)` and `from_range(device, first, last)`
+  reject an inverted range, a range that starts in the protective MBR or
+  primary header, a range outside the parent device and a block-count
+  overflow. The derived geometry is checked by `Geometry::new`.
+- The view copies the parent block size, transfer limit and buffer alignment
+  and reports the partition block count and byte capacity, not the disk
+  capacity.
+- `read_block` rejects a mis-sized buffer and a relative LBA at or past the
+  partition end before it calls the transport. The absolute LBA is computed
+  with `checked_add`. A transport error keeps both LBAs and the original
+  error.
+- `BlockReader::into_inner` returns the transport after GPT validation, so the
+  view owns the parent geometry. The view never exposes its transport and has
+  no write method.
+- The GPT visitor now runs only after the complete selected entry array passes
+  validation. The parser makes two streaming passes: one to validate, one to
+  re-read and call back. A malformed late entry, a malformed unused entry or
+  a disagreement between copies now produces an error with zero callbacks.
+- A transport error outranks a malformed-table result when both GPT copies
+  fail. A copy that cannot be read while the other copy is valid is reported
+  through `CopyStatus::PrimaryOnly` or `BackupOnly`.
+
+Evidence:
+
+- `cargo test -p nova-storage`: 63 passed (13 block, 30 GPT, 20 partition).
+- `cargo test --workspace --exclude nova-kernel`: 676 passed, 0 failed.
+- The block-test boot parsed the disposable GPT, then read partition-relative
+  blocks 0, 255 and 510 of `NOVA-DATA` and the whole 511-block payload. The
+  harness recomputed the four FNV-1a values from the image and they matched.
+  It also required the out-of-range and cross-boundary rejections.
+- The disposable image SHA-256 was identical before and after boot.
+- The normal kernel contains no `[PARTITION]` marker; the build and the boot
+  harness reject that prefix outside the block entry.
+
+The design, geometry rules, error shape and limits are in
+[documentation/storage/PARTITION-VIEW.md](documentation/storage/PARTITION-VIEW.md).
+No partition is mounted, no filesystem exists and no write command exists.
+Physical hardware has not verified this change.
+
 ## Phase 4 item 2 close-out
 
 Read-only GPT validation is implemented, host-tested and QEMU-verified. The
@@ -63,11 +111,13 @@ public entry point is `nova_storage::gpt::parse`, which consumes the generic
 
 Evidence:
 
-- 22 GPT host tests and 34 `nova-storage` tests pass. They cover valid primary
-  and backup copies, empty and unused entries, primary-only and backup-only
-  recovery, disagreement, MBR failures, header fields and CRC, entry-array CRC
-  across blocks, partition ranges, overlap, duplicate GUIDs, malformed UTF-16,
-  unused-entry data and 4096-byte logical blocks.
+- 22 GPT host tests and 34 `nova-storage` tests passed at this close-out. They
+  cover valid primary and backup copies, empty and unused entries,
+  primary-only and backup-only recovery, disagreement, MBR failures, header
+  fields and CRC, entry-array CRC across blocks, partition ranges, overlap,
+  duplicate GUIDs, malformed UTF-16, unused-entry data and 4096-byte logical
+  blocks. Phase 4 item 3 added eight more GPT tests and the partition view;
+  the suite now has 63 tests.
 - The consolidated block-test boot parsed the disposable GPT through ATA. The
   log reported the protective MBR, both headers, both-valid status, the usable
   range, `NOVA-BOOT` and `NOVA-DATA`. The harness verified the image SHA-256
@@ -174,7 +224,7 @@ The current consolidated test ISO is:
 
 | Build | Size | SHA-256 |
 | --- | ---: | --- |
-| Consolidated four-entry candidate | 19,183,616 bytes (18.30 MiB) | `5df1de7b87171dad869c524f00d2a3fa6a03323218ce83b1088e0b3a10d9c161` |
+| Consolidated four-entry candidate | 19,259,392 bytes (18.37 MiB) | `ea2d5c427b4c6b093528057be258cf4f2fba371fb0a89745b44c6bc2c6b70544` |
 
 It contains four independently compiled kernels:
 
@@ -183,7 +233,7 @@ It contains four independently compiled kernels:
 | `nova-kernel-normal` | 3,734,744 bytes | `89c2c7931029e183b8c6ed48c21e92d1b3a4d5eefac9955edb498e5439c7869c` |
 | `nova-kernel-exception` | 3,750,256 bytes | `5513cfb645ca55e6e3bdc039100c6dd695542bacd11c2bea2387fa20bb0a90a9` |
 | `nova-kernel-page-fault` | 3,734,936 bytes | `e3cc4818979873d8344ba64fcba2a51002c158da85c45cf2fbef976575e4e67c` |
-| `nova-kernel-block` | 4,023,720 bytes | `59627408518ac818a435b8f1923f6cfec4cfbe52d665e7850a2de25302e00bdb` |
+| `nova-kernel-block` | 4,099,552 bytes | `1ec90b589b297d8f73e0ee0f9e1feb07e0c89f09e48172f3c7e675033b78dc39` |
 
 The ISO contains the Limine UEFI boot files, one Limine configuration with four
 menu entries, and the four kernels. The build rejects a normal kernel that
@@ -209,6 +259,10 @@ QEMU evidence:
   headers, both entry arrays and two named partitions (`NOVA-BOOT` and
   `NOVA-DATA`). QEMU reported copy status `both valid`, partition count 2 and
   usable LBA range 34 through 2014. The image stayed unchanged.
+- From Phase 4 item 3 the block entry also reads `NOVA-DATA` through its
+  bounded partition view: relative blocks 0, 255 and 510, all 511 payload
+  blocks, and rejected out-of-range and cross-boundary requests. The harness
+  compares the checksums with the generated image, so a wrong mapping fails.
 
 Known-good promotion:
 
