@@ -39,8 +39,8 @@ accurate view.
 | Host tooling            |    39 |    166,698 |                   1.3% | `.sh`, `.py`, `.ps1`             |
 | Build and configuration |    41 |     58,809 |                   0.4% | `.toml`, `.json`, `no extension` |
 | Third-party payloads    |    16 | 10,855,368 |                  82.9% | `.efi`, `.bin`, `.fd`            |
-| Documentation           |    72 |    730,563 |                   5.6% | `.md`, `.txt`, `no extension`    |
-| **All counted files**   |   267 | 13,100,918 |                 100.0% |                                  |
+| Documentation           |    72 |    730,705 |                   5.6% | `.md`, `.txt`, `no extension`    |
+| **All counted files**   |   267 | 13,101,060 |                 100.0% |                                  |
 
 ## Without binary payloads
 
@@ -54,8 +54,8 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 | Host tooling            |    39 |   166,698 |                   6.7% |
 | Build and configuration |    41 |    58,809 |                   2.4% |
 | Third-party payloads    |    16 |   234,338 |                   9.4% |
-| Documentation           |    72 |   730,563 |                  29.5% |
-| **All text and source** |   267 | 2,479,888 |                 100.0% |
+| Documentation           |    72 |   730,705 |                  29.5% |
+| **All text and source** |   267 | 2,480,030 |                 100.0% |
 
 ## What each group holds
 

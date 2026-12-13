@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-13
-**Repository baseline:** `main` at `579bb5f` (Phase 4 item 4 storage trust-boundary hardening). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4, the read-only block-device abstraction, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening, are complete, host-tested and QEMU-verified. The last CI-verified baseline is `99a0456`, where GitHub Actions run `49169834381` passed all six jobs. The GitHub Actions result for `579bb5f` is recorded in the follow-up CI record commit.
+**Repository baseline:** `main` at `5de02ce` (Phase 4 item 4 storage trust-boundary hardening, its documentation and the refreshed language summary). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4, the read-only block-device abstraction, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening, are complete, host-tested, QEMU-verified and CI-verified. GitHub Actions run `49174625686` passed all six jobs; the previous run `49169834381` at `99a0456` also passed all six.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -59,8 +59,10 @@ NOVA OS is an independent operating-system research and development project. It 
 
 ## Phase 4 item 4 close-out
 
-The storage trust boundaries are hardened, host-tested and QEMU-verified. CI for
-commit `579bb5f` is recorded in the follow-up CI record commit.
+The storage trust boundaries are hardened, host-tested, QEMU-verified and
+CI-verified. GitHub Actions run `49174625686` at `5de02ce` passed all six jobs:
+Ubuntu, Windows and macOS host checks, both QEMU jobs and the advisory FreeBSD
+check. The implementation is commits `579bb5f` and `b59db55`.
 
 What changed:
 

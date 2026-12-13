@@ -51,9 +51,10 @@ date is not used as a cumulative release history.
 - Candidate ISO: 19,298,304 bytes, SHA-256
   `745197208e92be94cec79c9648a3c13fa6322674fe28155d2397f6cf92b61989`. It was
   not promoted over the known-good ISO.
-- The GitHub Actions result for this commit is recorded in the follow-up CI
-  record commit. Physical hardware is not verified. FAT, partition mounting and
-  writes do not exist.
+- GitHub Actions run `49174625686` at `5de02ce` passed all six jobs: Ubuntu,
+  Windows and macOS host checks, both QEMU jobs and the advisory FreeBSD check.
+  Physical hardware is not verified. FAT, partition mounting and writes do not
+  exist.
 
 ## Phase 4 item 3 - bounded read-only partition view
 

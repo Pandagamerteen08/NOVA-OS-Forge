@@ -36,10 +36,10 @@ As of 2026-12-13, after the consolidated test-ISO change:
   payload checksums with the generated image. The normal kernel must emit no
   `[ATA]`, `[STORAGE]`, `[GPT]` or `[PARTITION]` marker.
 - `nova boot-test --all` passed all six entries locally for the storage
-  hardening change at `579bb5f`. CI has not yet run for that commit.
-- The latest inspected CI run is `49169246574` at `de29482`: Windows, Ubuntu
+  hardening change at `5de02ce`, and CI agreed.
+- The latest inspected CI run is `49174625686` at `5de02ce`: Windows, Ubuntu
   and macOS host checks, Windows and Linux QEMU, and the advisory FreeBSD job
-  all passed. The previous run `49138511818` passed QEMU and FreeBSD but failed
+  all passed. The previous run `49169246574` at `de29482` also passed all six. The previous run `49138511818` passed QEMU and FreeBSD but failed
   all three host jobs on the stale language summary; regenerating the summary
   fixed the cause.
 - The earlier run `49122907456` at `1f66edc` failed the Windows consolidated

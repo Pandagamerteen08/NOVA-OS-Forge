@@ -134,9 +134,8 @@ reads, BAR sizing and resource claims, one matched `edu` driver with MSI,
 constrained DMA and a read-only ATA PIO demonstration are implemented and
 QEMU-verified. The Windows CI harness drives QEMU through a stdio monitor, so
 menu selection does not depend on a preallocated TCP port. GitHub Actions run
-`49169834381` at `99a0456` passed all six jobs. The Phase 4 item 4 change below
-is host-tested and QEMU-verified locally; its Actions result is recorded in the
-follow-up CI record commit.
+`49174625686` at `5de02ce` passed all six jobs, including both QEMU jobs. The
+previous run `49169834381` at `99a0456` also passed all six.
 
 Phase 4 items 1 to 4 are complete. `nova-storage` provides a `no_std`,
 allocation-free read-only block-device interface with checked geometry, bounds,

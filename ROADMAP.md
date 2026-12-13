@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-13
-**Repository baseline:** `main` at `579bb5f` (Phase 4 item 4 storage trust-boundary hardening). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested and QEMU-verified. The last CI-verified baseline is `99a0456`, where run `49169834381` passed all six jobs; the GitHub Actions result for `579bb5f` is recorded in the follow-up CI record commit.
+**Repository baseline:** `main` at `5de02ce` (Phase 4 item 4 storage trust-boundary hardening). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified. GitHub Actions run `49174625686` passed all six jobs; the previous run `49169834381` at `99a0456` also passed all six.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -1239,8 +1239,8 @@ Sequence:
 Item 4 hardened steps 2 to 4: a `PartitionEntry` has private fields, the
 partition view has no range constructor, the parser has no callback and leaves
 the caller's list empty on every error, both copy read failures are kept, and
-entry extension bytes have an explicit policy. The GitHub Actions result for
-this pass is recorded in the follow-up CI record commit.
+entry extension bytes have an explicit policy. GitHub Actions run
+`49174625686` at `5de02ce` passed all six jobs.
 
 Never use the host's primary Windows disk for early storage experiments.
 
