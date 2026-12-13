@@ -124,7 +124,7 @@ GROUPS = [
     (
         "Host tooling",
         "Build, test and verification code that runs on the development host. "
-        "Path: `scripts/`.",
+        "Paths: `scripts/`, `core/`.",
     ),
     (
         "Build and configuration",
@@ -189,7 +189,7 @@ def classify(path):
     if path.startswith(("kernel/", "crates/")):
         return "Kernel code"
 
-    if path.startswith("scripts/"):
+    if path.startswith(("scripts/", "core/")):
         return "Host tooling"
 
     if path.startswith(("tools/", "third-party/", "licenses/")):
@@ -650,7 +650,7 @@ def render_page(totals, languages, placeholders):
             "3. Other files must use a recognized suffix or known extensionless",
             "   filename before directory-based classification is considered.",
             "4. `kernel/` and `crates/` are **Kernel code**.",
-            "5. `scripts/` is **Host tooling**.",
+            "5. `scripts/` and `core/` are **Host tooling**.",
             "6. `tools/`, `third-party/` and `licenses/` are",
             "   **Third-party payloads**.",
             "7. An unknown file type or unmatched repository location causes",

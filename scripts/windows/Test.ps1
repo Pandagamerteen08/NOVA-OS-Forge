@@ -1,5 +1,8 @@
 $ErrorActionPreference = 'Stop'
 
+$ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+Set-Location -LiteralPath $ProjectRoot
+
 # ============================================================
 # NOVA OS WORKSPACE TESTS
 # ============================================================

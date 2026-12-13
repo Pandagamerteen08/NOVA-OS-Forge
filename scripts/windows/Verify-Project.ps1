@@ -48,8 +48,20 @@ $RequiredFiles = @(
     'scripts\windows\Verify-Project.ps1',
     'scripts\unix\README.md',
     'scripts\unix\nova.sh',
+    'scripts\unix\boot-test.sh',
+    'scripts\unix\build.sh',
+    'scripts\unix\check.sh',
     'scripts\unix\check-all.sh',
+    'scripts\unix\clean.sh',
+    'scripts\unix\env.sh',
+    'scripts\unix\format.sh',
+    'scripts\unix\languages.sh',
+    'scripts\unix\promote.sh',
+    'scripts\unix\report.sh',
     'scripts\unix\run-host-checks.sh',
+    'scripts\unix\test.sh',
+    'scripts\unix\verify.sh',
+    'scripts\unix\vm.sh',
     'tools\README.md',
     'tools\limine\BOOTX64.EFI',
     'tools\limine\limine-uefi-cd.bin',
@@ -107,6 +119,24 @@ if ($UnexpectedScriptsRoot.Count -gt 0) {
     exit 1
 }
 
+$WrongPlatformFiles = @()
+$WrongPlatformFiles += @(
+    Get-ChildItem -LiteralPath (Join-Path $ProjectRoot 'scripts\unix') -File |
+        Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1') } |
+        ForEach-Object { "scripts/unix/$($_.Name)" }
+)
+$WrongPlatformFiles += @(
+    Get-ChildItem -LiteralPath (Join-Path $ProjectRoot 'scripts\windows') -File |
+        Where-Object { ($_.Extension -in @('.sh', '.bash', '.zsh')) -or ($_.Name -eq 'nova') } |
+        ForEach-Object { "scripts/windows/$($_.Name)" }
+)
+
+if ($WrongPlatformFiles.Count -gt 0) {
+    Write-Host 'Launchers are in the wrong platform folder:' -ForegroundColor Red
+    $WrongPlatformFiles | ForEach-Object { Write-Host " - $_" -ForegroundColor Red }
+    exit 1
+}
+
 $TasksPath = Join-Path $ProjectRoot '.vscode\tasks.json'
 $TasksContent = Get-Content -LiteralPath $TasksPath -Raw
 $ScriptReferences = [regex]::Matches($TasksContent, 'scripts[\//]([A-Za-z0-9_\/\-]+\.ps1)')
@@ -151,6 +181,7 @@ if ($IgnoredPatterns.Count -gt 0) {
 
 Write-Host 'Required project files are present.' -ForegroundColor Green
 Write-Host 'Directory names follow the lowercase convention.' -ForegroundColor Green
+Write-Host 'Platform launchers are in the correct folders.' -ForegroundColor Green
 Write-Host 'VS Code task script references are valid.' -ForegroundColor Green
 Write-Host 'Boot payloads are not hidden by .gitignore.' -ForegroundColor Green
 

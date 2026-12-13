@@ -34,13 +34,32 @@ REQUIRED_FILES = [
     "scripts/README.md",
     "scripts/unix/README.md",
     "scripts/unix/nova.sh",
+    "scripts/unix/boot-test.sh",
+    "scripts/unix/build.sh",
+    "scripts/unix/check.sh",
     "scripts/unix/check-all.sh",
+    "scripts/unix/clean.sh",
+    "scripts/unix/env.sh",
+    "scripts/unix/format.sh",
+    "scripts/unix/languages.sh",
+    "scripts/unix/promote.sh",
+    "scripts/unix/report.sh",
     "scripts/unix/run-host-checks.sh",
+    "scripts/unix/test.sh",
+    "scripts/unix/verify.sh",
     "scripts/unix/vm.sh",
     "scripts/windows/README.md",
     "scripts/windows/nova.ps1",
     "scripts/windows/Build-NOVA.ps1",
+    "scripts/windows/Check-Environment.ps1",
+    "scripts/windows/Check-Workspace.ps1",
+    "scripts/windows/Clean.ps1",
+    "scripts/windows/Format.ps1",
+    "scripts/windows/Report-Toolchains.ps1",
+    "scripts/windows/Run-NOVA-VM.ps1",
+    "scripts/windows/Test.ps1",
     "scripts/windows/Test-NOVA.ps1",
+    "scripts/windows/Verify-Project.ps1",
     "core/README.md",
     "core/cli.py",
     "core/boot_markers.json",
@@ -83,6 +102,20 @@ def _check_required_files():
 def _unexpected_scripts_root_entries():
     root = p.ROOT / "scripts"
     return sorted(name for name in os.listdir(root) if name not in SCRIPT_ROOT_ALLOWED)
+
+
+def _wrong_platform_launchers():
+    problems = []
+
+    for name in sorted(os.listdir(p.ROOT / "scripts" / "unix")):
+        if name.lower().endswith((".ps1", ".psm1", ".psd1")):
+            problems.append("scripts/unix/" + name)
+
+    for name in sorted(os.listdir(p.ROOT / "scripts" / "windows")):
+        if name.lower().endswith((".sh", ".bash", ".zsh")) or name == "nova":
+            problems.append("scripts/windows/" + name)
+
+    return problems
 
 
 def _uppercase_directories():
@@ -231,6 +264,15 @@ def main(argv=None):
         problems.append("scripts root layout")
     else:
         p.ok("The scripts root has no platform launchers.")
+
+    wrong_platform = _wrong_platform_launchers()
+    if wrong_platform:
+        p.failed("Launchers are in the wrong platform folder:")
+        for name in wrong_platform:
+            p.failed(" - " + name)
+        problems.append("platform launcher placement")
+    else:
+        p.ok("Platform launchers are in the correct folders.")
 
     offenders = _uppercase_directories()
     if offenders:

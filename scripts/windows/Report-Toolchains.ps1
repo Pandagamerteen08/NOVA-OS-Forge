@@ -60,6 +60,11 @@ function Get-FirstLine {
     try {
         $Line = (& $ToolPath @Arguments 2>&1 | Select-Object -First 1)
     }
+    catch {
+        # Some installed wrappers are broken, for example npm.ps1 without
+        # node. Report the tool as unreadable instead of aborting the report.
+        $Line = $null
+    }
     finally {
         $ErrorActionPreference = $PreviousPreference
     }
