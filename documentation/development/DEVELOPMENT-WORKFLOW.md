@@ -2,7 +2,7 @@
 
 ## Host environment
 
-NOVA OS development is supported on Windows, macOS, Linux and FreeBSD. The
+NOVA OS development is supported on Windows, Linux, Unix, and macOS. The
 shared tooling is Python 3.8 or newer with the standard library only. Every
 host builds the kernel for `x86_64-unknown-none`.
 
@@ -20,8 +20,8 @@ local tool layout and firmware sources.
 
 ## Commands
 
-Use `sh scripts/nova <command>` on macOS, Linux and FreeBSD. On Windows use
-`scripts/nova.ps1 <command>`. The commands are:
+Use `sh scripts/unix/nova.sh <command>` on Linux, Unix, and macOS. On Windows use
+`scripts/windows/nova.ps1 <command>`. The commands are:
 
 ```text
 env         check host tools, payloads and source files
@@ -36,17 +36,17 @@ report      report installed host toolchains
 clean       remove disposable staging; --preview shows the plan
 ```
 
-The ten original PowerShell scripts in `scripts/` still work on Windows. The
-shared implementation is in `scripts/core/`.
+The Windows scripts in `scripts/windows/` still work on Windows. The
+shared implementation is in `core/`.
 
 ## Suggested workflow
 
-1. Check the environment: `sh scripts/nova env`.
+1. Check the environment: `sh scripts/unix/nova.sh env`.
 2. Make a focused change.
-3. Check formatting: `sh scripts/nova format`.
-4. Check both workspaces: `sh scripts/nova check`.
-5. Run the tests: `sh scripts/nova test`.
-6. Build and boot: `sh scripts/nova build`, then `sh scripts/nova boot-test`.
+3. Check formatting: `sh scripts/unix/nova.sh format`.
+4. Check both workspaces: `sh scripts/unix/nova.sh check`.
+5. Run the tests: `sh scripts/unix/nova.sh test`.
+6. Build and boot: `sh scripts/unix/nova.sh build`, then `sh scripts/unix/nova.sh boot-test`.
 7. Inspect generated artifacts before committing.
 8. Record architectural changes in documentation.
 9. Test boot changes in QEMU before physical hardware.

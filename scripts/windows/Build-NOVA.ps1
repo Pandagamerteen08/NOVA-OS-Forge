@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 # contains the normal, exception, page-fault and block-test kernels.
 #
 # The build never writes build\known-good. Promotion is a separate command:
-#   .\scripts\nova.ps1 promote-known-good
+#   .\scripts\windows\nova.ps1 promote-known-good
 #
 # A failed build never removes the previous candidate or the known-good ISO.
 

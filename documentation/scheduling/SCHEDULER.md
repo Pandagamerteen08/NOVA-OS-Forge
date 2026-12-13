@@ -119,7 +119,7 @@ cleanup markers.
 - `kernel/src/sched.rs`: task records, reserved stacks, policy test and timed
   tick window.
 - `kernel/src/main.rs`: scheduler test call after the interrupt test.
-- `scripts/core/test_boot.py` (and the PowerShell wrapper that calls it): required markers.
+- `core/test_boot.py` (and the PowerShell wrapper that calls it): required markers.
 
 K4.5 record: [IRQ-FRAMEWORK](../interrupts/IRQ-FRAMEWORK.md).
 K4.7 adds a cooperative context switch on these task records:

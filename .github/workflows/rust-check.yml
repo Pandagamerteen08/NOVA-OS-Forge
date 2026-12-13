@@ -54,10 +54,10 @@ jobs:
         run: cargo clippy --version
 
       - name: Check shared tooling syntax
-        run: ${{ matrix.python }} -m compileall -q scripts/core
+        run: ${{ matrix.python }} -m compileall -q core
 
       - name: Show shared tooling help
-        run: ${{ matrix.python }} scripts/core/cli.py --help
+        run: ${{ matrix.python }} core/cli.py --help
 
       # The kernel is no_std and freestanding, so the host check
       # excludes nova-kernel. The freestanding check covers it.
@@ -76,12 +76,12 @@ jobs:
         run: cargo test --workspace --exclude nova-kernel
 
       - name: Verify project structure
-        run: ${{ matrix.python }} scripts/core/cli.py verify
+        run: ${{ matrix.python }} core/cli.py verify
 
       # The page and the README block are generated from the tracked
       # files. A stale page is a documentation defect, so it fails here.
       - name: Check the language summary is current
-        run: ${{ matrix.python }} scripts/core/cli.py languages --check
+        run: ${{ matrix.python }} core/cli.py languages --check
 
       # Clippy is separate from the build check so a lint failure is
       # visible and cannot be mistaken for a compile failure.
@@ -138,11 +138,11 @@ jobs:
 
       - name: Build consolidated test ISO
         shell: pwsh
-        run: python scripts/core/cli.py build
+        run: python core/cli.py build
 
       - name: Run all consolidated boot tests
         shell: pwsh
-        run: python scripts/core/cli.py boot-test --all
+        run: python core/cli.py boot-test --all
 
   boot-linux:
     name: Consolidated QEMU boot validation (Linux)
@@ -161,10 +161,10 @@ jobs:
           targets: x86_64-unknown-none
 
       - name: Build consolidated test ISO
-        run: python3 scripts/core/cli.py build
+        run: python3 core/cli.py build
 
       - name: Run all consolidated boot tests
-        run: python3 scripts/core/cli.py boot-test --all
+        run: python3 core/cli.py boot-test --all
 
   # ----------------------------------------------------------------
   # FreeBSD has no native GitHub runner. This job runs the repository
@@ -187,6 +187,6 @@ jobs:
           usesh: true
           prepare: pkg install -y python3
           run: |
-            python3 -m compileall -q scripts/core
-            python3 scripts/core/cli.py --help
-            python3 scripts/core/cli.py verify
+            python3 -m compileall -q core
+            python3 core/cli.py --help
+            python3 core/cli.py verify

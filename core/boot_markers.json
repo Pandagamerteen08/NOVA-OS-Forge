@@ -2,8 +2,8 @@
   "_comment": [
     "Required QEMU serial markers for the NOVA boot tests.",
     "This file is the single source for both harnesses:",
-    "scripts/core/test_boot.py (Windows, Linux, macOS) and",
-    "scripts/Test-NOVA.ps1 (Windows PowerShell).",
+    "core/test_boot.py (Windows, Linux, Unix, and macOS) and",
+    "scripts/windows/Test-NOVA.ps1 (Windows PowerShell).",
     "Change a marker here only; the two harnesses then agree."
   ],
   "normal": [

@@ -102,9 +102,9 @@ protection silently.
 ## Verification
 
 ```sh
-sh scripts/nova env
-sh scripts/nova check
-sh scripts/nova build
+sh scripts/unix/nova.sh env
+sh scripts/unix/nova.sh check
+sh scripts/unix/nova.sh build
 readelf -lSW target/x86_64-unknown-none/debug/nova-kernel
 ```
 

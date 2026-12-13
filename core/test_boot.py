@@ -17,14 +17,14 @@ from pathlib import Path
 
 import project as p
 
-MARKER_MANIFEST = p.ROOT / "scripts" / "core" / "boot_markers.json"
+MARKER_MANIFEST = p.ROOT / "core" / "boot_markers.json"
 MARKER_SECTIONS = ("normal", "exception", "page_fault", "driver", "dma", "block")
 
 
 def load_markers():
     """Read the shared serial-marker manifest.
 
-    ``scripts/Test-NOVA.ps1`` reads the same file. Two hand-kept lists drifted
+    ``scripts/windows/Test-NOVA.ps1`` reads the same file. Two hand-kept lists drifted
     once and the Windows boot jobs demanded markers the kernel no longer
     prints, so the manifest is now the only place a marker is written.
     """

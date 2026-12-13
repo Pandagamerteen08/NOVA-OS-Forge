@@ -41,8 +41,8 @@ COMMANDS = {
 HELP = """NOVA OS development tooling
 
 Usage:
-  sh scripts/nova <command> [options]        macOS, Linux and FreeBSD
-  powershell scripts/nova.ps1 <command>      Windows
+  sh scripts/unix/nova.sh <command>          Linux, Unix, and macOS
+  powershell scripts/windows/nova.ps1 <cmd>  Windows
 
 The same Python implementation runs on every supported host. Python 3 is
 required; no third-party package is used.
@@ -62,11 +62,11 @@ Commands:
   vm          launch the graphical QEMU virtual machine
 
 Examples:
-  sh scripts/nova env
-  sh scripts/nova build
-  sh scripts/nova boot-test --all
-  sh scripts/nova promote-known-good
-  sh scripts/nova clean --preview
+  sh scripts/unix/nova.sh env
+  sh scripts/unix/nova.sh build
+  sh scripts/unix/nova.sh boot-test --all
+  sh scripts/unix/nova.sh promote-known-good
+  sh scripts/unix/nova.sh clean --preview
 
 Run a command with --help for its own options.
 """

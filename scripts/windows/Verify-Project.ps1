@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 # existing scripts, and that .gitignore does not hide the tracked
 # boot payloads that the build needs.
 
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 $RequiredFiles = @(
     'README.md',
@@ -27,29 +27,37 @@ $RequiredFiles = @(
     'crates\boot-protocol\Cargo.toml',
     'crates\boot-protocol\src\lib.rs',
     'crates\graphics\Cargo.toml',
-    'crates\graphics\README.md',
     'crates\graphics\src\lib.rs',
     'crates\graphics\src\tests.rs',
     'boot\limine\limine.conf',
     '.vscode\extensions.json',
     '.vscode\tasks.json',
-    'scripts\Build-NOVA.ps1',
-    'scripts\Check-Environment.ps1',
-    'scripts\Check-Workspace.ps1',
-    'scripts\Clean.ps1',
-    'scripts\Format.ps1',
-    'scripts\Test.ps1',
-    'scripts\Test-NOVA.ps1',
-    'scripts\Verify-Project.ps1',
+    'scripts\README.md',
+    'core\README.md',
+    'core\cli.py',
+    'core\boot_markers.json',
+    'scripts\windows\Build-NOVA.ps1',
+    'scripts\windows\Check-Environment.ps1',
+    'scripts\windows\Check-Workspace.ps1',
+    'scripts\windows\Clean.ps1',
+    'scripts\windows\Format.ps1',
+    'scripts\windows\Report-Toolchains.ps1',
+    'scripts\windows\Run-NOVA-VM.ps1',
+    'scripts\windows\Test.ps1',
+    'scripts\windows\Test-NOVA.ps1',
+    'scripts\windows\Verify-Project.ps1',
+    'scripts\unix\README.md',
+    'scripts\unix\nova.sh',
+    'scripts\unix\check-all.sh',
+    'scripts\unix\run-host-checks.sh',
     'tools\README.md',
     'tools\limine\BOOTX64.EFI',
     'tools\limine\limine-uefi-cd.bin',
     'tools\limine\limine-tool-windows-x86\limine.exe',
-    'tools\ovmf\README.md',
     'tools\ovmf\x64\code.fd',
     'tools\ovmf\x64\vars.fd',
     'documentation\storage\STORAGE-ARCHITECTURE.md',
-    'documentation\hardware\HARDWARE-MATRIX.md'
+    'documentation\hardware\HARDWARE.md'
 )
 
 $Missing = @()
@@ -75,6 +83,7 @@ if ($Missing.Count -gt 0) {
 $UppercaseDirectories = @(Get-ChildItem -LiteralPath $ProjectRoot -Directory -Recurse |
     Where-Object {
         $_.FullName -notmatch '[\\/](\.git|target|\.freebuff|build)([\\/]|$)' -and
+        $_.FullName -notmatch '[\\/]\.github[\\/]ISSUE_TEMPLATE([\\/]|$)' -and
         $_.Name -cmatch '[A-Z]'
     })
 
@@ -88,9 +97,19 @@ if ($UppercaseDirectories.Count -gt 0) {
 # VS CODE TASK SCRIPT REFERENCES
 # ============================================================
 
+$AllowedScriptsRoot = @('.gitkeep', 'README.md', 'unix', 'windows')
+$UnexpectedScriptsRoot = @(Get-ChildItem -LiteralPath (Join-Path $ProjectRoot 'scripts') |
+    Where-Object { $AllowedScriptsRoot -notcontains $_.Name })
+
+if ($UnexpectedScriptsRoot.Count -gt 0) {
+    Write-Host 'The scripts root must contain only README.md, .gitkeep and the platform folders:' -ForegroundColor Red
+    $UnexpectedScriptsRoot | ForEach-Object { Write-Host " - scripts/$($_.Name)" -ForegroundColor Red }
+    exit 1
+}
+
 $TasksPath = Join-Path $ProjectRoot '.vscode\tasks.json'
 $TasksContent = Get-Content -LiteralPath $TasksPath -Raw
-$ScriptReferences = [regex]::Matches($TasksContent, 'scripts[\//]([A-Za-z0-9_\-]+\.ps1)')
+$ScriptReferences = [regex]::Matches($TasksContent, 'scripts[\//]([A-Za-z0-9_\/\-]+\.ps1)')
 $BrokenTaskReferences = @()
 
 foreach ($Reference in $ScriptReferences) {

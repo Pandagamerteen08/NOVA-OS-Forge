@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 # NOVA OS GRAPHICAL QEMU VIRTUAL MACHINE
 # ============================================================
 
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $BuildRoot = Join-Path $ProjectRoot 'build'
 $ReportsRoot = Join-Path $BuildRoot 'reports\qemu'
 
@@ -56,7 +56,7 @@ Write-Host '========================================' -ForegroundColor Cyan
 if (-not (Test-Path -LiteralPath $IsoPath -PathType Leaf)) {
     Write-Host ''
     Write-Host "[FAIL] No candidate ISO found: $IsoPath" -ForegroundColor Red
-    Write-Host 'Run scripts\Build-NOVA.ps1 first.' -ForegroundColor Yellow
+    Write-Host 'Run scripts\windows\Build-NOVA.ps1 first.' -ForegroundColor Yellow
     exit 1
 }
 

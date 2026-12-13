@@ -1,36 +1,38 @@
 # NOVA OS Cross-Platform Development Tooling
 
-**Status:** Implemented in `scripts/core/` and `scripts/nova*`.
+**Status:** Implemented in `core/` and `scripts/unix/nova.sh`.
 **Last updated:** 2026-12-12
 
 ## 1. Why one implementation
 
-NOVA OS runs on four development hosts: Windows, macOS, Linux and FreeBSD.
+NOVA OS runs on Windows, Linux, Unix, and macOS development hosts.
 Four separate copies of the build, test and verification logic would drift.
 The repository therefore uses one Python implementation with a thin entry
 point per shell.
 
 ```text
 scripts/
-  nova              POSIX shell entry point (macOS, Linux, FreeBSD)
-  nova.ps1          PowerShell entry point (Windows)
-  core/
-    cli.py          command dispatcher and help text
-    project.py      paths, host detection, tool discovery, subprocess, logging
-    build.py        kernel build, ISO generation, validation, promotion
-    check.py        host and freestanding cargo check
-    clean.py        safe removal of disposable staging
-    environment.py  host, payload and source checks
-    format.py       formatting check or fix
-    report_toolchains.py
-    test.py         host-side workspace tests
-    test_boot.py    QEMU boot test and serial marker checks
-    boot_markers.json  the required serial markers, shared by both harnesses
-    verify.py       repository structure and reference checks
-    vm.py           graphical QEMU session
+  unix/
+    nova.sh         Linux, Unix, and macOS entry point
+  windows/
+    nova.ps1        Windows entry point
+core/
+  cli.py            command dispatcher and help text
+  project.py        paths, host detection, tool discovery, subprocess, logging
+  build.py          kernel build, ISO generation, validation, promotion
+  check.py          host and freestanding cargo check
+  clean.py          safe removal of disposable staging
+  environment.py    host, payload and source checks
+  format.py         formatting check or fix
+  report_toolchains.py
+  test.py           host-side workspace tests
+  test_boot.py      QEMU boot test and serial marker checks
+  boot_markers.json the required serial markers, shared by both harnesses
+  verify.py         repository structure and reference checks
+  vm.py             graphical QEMU session
 ```
 
-The ten original PowerShell scripts stay in `scripts/`. They are unchanged
+The Windows scripts are in `scripts/windows/`. They are unchanged
 and still work on Windows. The shared tooling does not replace them silently.
 
 ## 2. Why Python
@@ -51,19 +53,19 @@ Windows Store `python3` alias cannot mask a working `python` installation.
 
 ## 3. Entry points and commands
 
-| Task | POSIX | Windows |
+| Task | Linux, Unix, and macOS | Windows |
 | --- | --- | --- |
-| Environment check | `sh scripts/nova env` | `.\scripts\nova.ps1 env` |
-| Workspace check | `sh scripts/nova check` | `.\scripts\nova.ps1 check` |
-| Workspace tests | `sh scripts/nova test` | `.\scripts\nova.ps1 test` |
-| Formatting | `sh scripts/nova format` | `.\scripts\nova.ps1 format` |
-| ISO build (one consolidated image) | `sh scripts/nova build` | `.\scripts\nova.ps1 build` |
-| QEMU boot suite | `sh scripts/nova boot-test --all` | `.\scripts\nova.ps1 boot-test --all` |
-| Known-good promotion | `sh scripts/nova promote-known-good` | `.\scripts\nova.ps1 promote-known-good` |
-| Graphical VM | `sh scripts/nova vm` | `.\scripts\nova.ps1 vm` |
-| Structure verification | `sh scripts/nova verify` | `.\scripts\nova.ps1 verify` |
-| Toolchain report | `sh scripts/nova report` | `.\scripts\nova.ps1 report` |
-| Safe clean | `sh scripts/nova clean` | `.\scripts\nova.ps1 clean` |
+| Environment check | `sh scripts/unix/nova.sh env` | `.\scripts\windows\nova.ps1 env` |
+| Workspace check | `sh scripts/unix/nova.sh check` | `.\scripts\windows\nova.ps1 check` |
+| Workspace tests | `sh scripts/unix/nova.sh test` | `.\scripts\windows\nova.ps1 test` |
+| Formatting | `sh scripts/unix/nova.sh format` | `.\scripts\windows\nova.ps1 format` |
+| ISO build (one consolidated image) | `sh scripts/unix/nova.sh build` | `.\scripts\windows\nova.ps1 build` |
+| QEMU boot suite | `sh scripts/unix/nova.sh boot-test --all` | `.\scripts\windows\nova.ps1 boot-test --all` |
+| Known-good promotion | `sh scripts/unix/nova.sh promote-known-good` | `.\scripts\windows\nova.ps1 promote-known-good` |
+| Graphical VM | `sh scripts/unix/nova.sh vm` | `.\scripts\windows\nova.ps1 vm` |
+| Structure verification | `sh scripts/unix/nova.sh verify` | `.\scripts\windows\nova.ps1 verify` |
+| Toolchain report | `sh scripts/unix/nova.sh report` | `.\scripts\windows\nova.ps1 report` |
+| Safe clean | `sh scripts/unix/nova.sh clean` | `.\scripts\windows\nova.ps1 clean` |
 
 VS Code tasks in `.vscode/tasks.json` use the POSIX entry point by default and
 a PowerShell override for Windows. VS Code reports FreeBSD as Linux, so the
@@ -94,7 +96,7 @@ differences are limited to:
 
 | Area | Windows | macOS | Linux | FreeBSD |
 | --- | --- | --- | --- | --- |
-| Entry point | `nova.ps1` | `scripts/nova` | `scripts/nova` | `scripts/nova` |
+| Entry point | `nova.ps1` | `scripts/unix/nova.sh` | `scripts/unix/nova.sh` | `scripts/unix/nova.sh` |
 | xorriso lookup | PATH, then `C:\msys64\usr\bin` | PATH, then Homebrew paths | PATH, then `/usr/bin` | PATH, then `/usr/local/bin` |
 | QEMU lookup | PATH, then Program Files | PATH, then Homebrew paths | PATH | PATH, then `/usr/local/bin` |
 | OVMF | tracked in `tools/` | tracked | tracked | tracked |
@@ -149,5 +151,5 @@ Host compilation is not a substitute for that check.
   change can reduce them to wrappers once the shared tooling has a stable
   history on Windows.
 - Two implementations of one test can drift. The boot markers no longer can:
-  both harnesses read `scripts/core/boot_markers.json`, and `nova verify`
+  both harnesses read `core/boot_markers.json`, and `nova verify`
   rejects a manifest that is missing, malformed or ignored by a harness.

@@ -117,6 +117,6 @@ unhandled-count and dispatch-check markers.
 - `kernel/src/arch/x86_64/interrupts.rs`: registration, dispatch and the
   registration and dispatch checks.
 - `kernel/src/arch/x86_64/idt.rs`: interrupt entry frame and gate installation.
-- `scripts/core/test_boot.py` (and the PowerShell wrapper that calls it): required markers.
+- `core/test_boot.py` (and the PowerShell wrapper that calls it): required markers.
 
 K4.4 record: [APIC-TIMER-IRQ](APIC-TIMER-IRQ.md).

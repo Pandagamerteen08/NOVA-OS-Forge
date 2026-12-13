@@ -28,7 +28,7 @@ The expected MSYS2 executable is `C:\msys64\usr\bin\xorriso.exe`.
 ## Tracked boot payloads
 
 The Limine binaries and the OVMF firmware files are tracked project inputs,
-because `scripts/Build-NOVA.ps1` and `scripts/Test-NOVA.ps1` need them. The
+because `scripts/windows/Build-NOVA.ps1` and `scripts/windows/Test-NOVA.ps1` need them. The
 root `.gitignore` does not exclude `*.efi`, `*.fd`, or `*.bin`, and it must not
 start to: a fresh clone must be able to build and boot-test the ISO without
 extra downloads. Do not commit a modified OVMF `vars.fd`; the boot test copies
@@ -36,11 +36,11 @@ the template to a temporary file for every run.
 
 ## Scripts that use these tools
 
-- `scripts/Check-Environment.ps1` checks the tools, the firmware payloads and
+- `scripts/windows/Check-Environment.ps1` checks the tools, the firmware payloads and
   the required source files.
-- `scripts/Build-NOVA.ps1` builds the kernel and writes
+- `scripts/windows/Build-NOVA.ps1` builds the kernel and writes
   `build/candidate/nova-os-uefi-candidate.iso` with a SHA-256 checksum.
-- `scripts/Test-NOVA.ps1` boots the candidate ISO in QEMU with OVMF and checks
+- `scripts/windows/Test-NOVA.ps1` boots the candidate ISO in QEMU with OVMF and checks
   the kernel's serial output.
 
 ## Safe use

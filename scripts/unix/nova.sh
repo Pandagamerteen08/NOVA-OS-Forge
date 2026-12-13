@@ -1,6 +1,6 @@
 #!/bin/sh
 # POSIX entry point for the shared NOVA OS tooling.
-# Works on macOS, Linux and FreeBSD. The implementation is Python and uses
+# Works on Linux, Unix, and macOS, including FreeBSD. The implementation is Python and uses
 # the standard library only.
 set -eu
 
@@ -32,4 +32,4 @@ if [ -z "$python_command" ]; then
 fi
 
 # `py -3` needs two words; the other candidates are one command name.
-exec $python_command "$here/core/cli.py" "$@"
+exec $python_command "$here/../../core/cli.py" "$@"

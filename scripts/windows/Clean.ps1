@@ -23,7 +23,7 @@ $ErrorActionPreference = 'Stop'
 #
 # This script never removes the whole build directory.
 
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $BuildRoot = Join-Path $ProjectRoot 'build'
 
 function Remove-GeneratedItem {

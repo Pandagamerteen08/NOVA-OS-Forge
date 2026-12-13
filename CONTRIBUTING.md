@@ -23,7 +23,7 @@ the design you propose, and what you will not change.
 
 | Host | Status |
 | --- | --- |
-| Windows 10 and 11 | Primary host. The original PowerShell scripts remain available. |
+| Windows 10 and 11 | Primary host. The Windows scripts are in `scripts/windows/`. |
 | macOS on Apple silicon and Intel | Shared tooling provided. Validated by CI for the host checks. |
 | Linux (Ubuntu, Debian, Fedora, Arch and others) | Shared tooling provided. Validated by CI for the host checks. |
 | FreeBSD | Shared tooling provided. Not confirmed on a native FreeBSD host. |
@@ -59,35 +59,35 @@ The OVMF firmware and the Limine bootloader payloads are tracked in
 
 One implementation runs on every host. The entry point selects the shell.
 
-| Task | macOS, Linux, FreeBSD | Windows |
+| Task | Linux, Unix, and macOS | Windows |
 | --- | --- | --- |
-| Check the environment | `sh scripts/nova env` | `.\scripts\nova.ps1 env` |
-| Check the workspace | `sh scripts/nova check` | `.\scripts\nova.ps1 check` |
-| Run workspace tests | `sh scripts/nova test` | `.\scripts\nova.ps1 test` |
-| Check formatting | `sh scripts/nova format` | `.\scripts\nova.ps1 format` |
-| Build the ISO | `sh scripts/nova build` | `.\scripts\nova.ps1 build` |
-| Run the QEMU boot test | `sh scripts/nova boot-test` | `.\scripts\nova.ps1 boot-test` |
-| Open the graphical VM | `sh scripts/nova vm` | `.\scripts\nova.ps1 vm` |
-| Verify the repository | `sh scripts/nova verify` | `.\scripts\nova.ps1 verify` |
-| Report installed tools | `sh scripts/nova report` | `.\scripts\nova.ps1 report` |
-| Clean staging | `sh scripts/nova clean` | `.\scripts\nova.ps1 clean` |
+| Check the environment | `sh scripts/unix/nova.sh env` | `.\scripts\windows\nova.ps1 env` |
+| Check the workspace | `sh scripts/unix/nova.sh check` | `.\scripts\windows\nova.ps1 check` |
+| Run workspace tests | `sh scripts/unix/nova.sh test` | `.\scripts\windows\nova.ps1 test` |
+| Check formatting | `sh scripts/unix/nova.sh format` | `.\scripts\windows\nova.ps1 format` |
+| Build the ISO | `sh scripts/unix/nova.sh build` | `.\scripts\windows\nova.ps1 build` |
+| Run the QEMU boot test | `sh scripts/unix/nova.sh boot-test` | `.\scripts\windows\nova.ps1 boot-test` |
+| Open the graphical VM | `sh scripts/unix/nova.sh vm` | `.\scripts\windows\nova.ps1 vm` |
+| Verify the repository | `sh scripts/unix/nova.sh verify` | `.\scripts\windows\nova.ps1 verify` |
+| Report installed tools | `sh scripts/unix/nova.sh report` | `.\scripts\windows\nova.ps1 report` |
+| Clean staging | `sh scripts/unix/nova.sh clean` | `.\scripts\windows\nova.ps1 clean` |
 
 Add `--preview` to `clean` to see what it would remove. Add `--fix` to
 `format` to rewrite the sources.
 
-The original PowerShell scripts in `scripts/` still work on Windows. VS Code
+The Windows scripts are in `scripts/windows/`. VS Code
 tasks select the correct entry point for the host automatically.
 
 ## Build and test
 
-1. Check the environment: `sh scripts/nova env`.
-2. Build the consolidated ISO: `sh scripts/nova build`. The result is
+1. Check the environment: `sh scripts/unix/nova.sh env`.
+2. Build the consolidated ISO: `sh scripts/unix/nova.sh build`. The result is
    `build/candidate/nova-os-uefi-candidate.iso` with a SHA-256 file and four
    Limine menu entries.
-3. Boot all required entries: `sh scripts/nova boot-test --all`. The command
+3. Boot all required entries: `sh scripts/unix/nova.sh boot-test --all`. The command
    checks the normal, exception, page-fault and block entries, plus the driver
    and DMA checks, from the same ISO.
-4. Run the host tests: `sh scripts/nova test`.
+4. Run the host tests: `sh scripts/unix/nova.sh test`.
 
 A failed build never removes the previous candidate ISO. The known-good ISO
 in `build/known-good/` and the OVMF variable store are never written by a
@@ -95,7 +95,7 @@ build or a test.
 
 ## Formatting
 
-Run `sh scripts/nova format`. Rust formatting is part of the build gate. A
+Run `sh scripts/unix/nova.sh format`. Rust formatting is part of the build gate. A
 pull request with unformatted Rust fails CI.
 
 ## Contribution workflow
@@ -114,7 +114,7 @@ pull request with unformatted Rust fails CI.
 - The change matches its description and touches no unrelated file.
 - Formatting, compilation, Clippy and tests pass for the host and for
   `x86_64-unknown-none`.
-- `sh scripts/nova verify` passes.
+- `sh scripts/unix/nova.sh verify` passes.
 - Protected paths are unchanged: `tools/`, `licenses/`, `LICENSE`,
   `Cargo.lock` unless a dependency change is intended.
 - The pull request reports each check as PASS, FAIL or NOT RUN. Do not report

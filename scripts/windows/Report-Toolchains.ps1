@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 #
 # See documentation\development\LANGUAGE-AND-TOOLCHAIN-PLAN.md.
 
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 function Resolve-ToolPath {
     param(

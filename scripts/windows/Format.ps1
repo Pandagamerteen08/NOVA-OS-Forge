@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 # Without -Fix this script only checks formatting.
 # With -Fix it rewrites the workspace sources.
 
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $Cargo = Get-Command cargo -ErrorAction Stop
 
 Push-Location -LiteralPath $ProjectRoot
@@ -33,7 +33,7 @@ try {
     & $Cargo.Source fmt --all -- --check
 
     if ($LASTEXITCODE -ne 0) {
-        Write-Host '[FAIL] Formatting check failed. Run scripts\Format.ps1 -Fix to apply formatting.' -ForegroundColor Red
+        Write-Host '[FAIL] Formatting check failed. Run scripts\windows\Format.ps1 -Fix to apply formatting.' -ForegroundColor Red
         exit $LASTEXITCODE
     }
 

@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 # ============================================================
 # This wrapper uses the shared Python harness. It selects a Limine menu entry
 # from the one consolidated ISO. The marker definitions are read from
-# scripts/core/boot_markers.json by that harness.
+# core/boot_markers.json by that harness.
 #
 # Use -All to run the required normal, exception, page-fault and block tests,
 # plus the existing driver and DMA tests, against the same ISO.

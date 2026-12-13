@@ -31,20 +31,19 @@ REQUIRED_FILES = [
     "boot/limine/limine.conf",
     ".vscode/extensions.json",
     ".vscode/tasks.json",
-    "scripts/Build-NOVA.ps1",
-    "scripts/Check-Environment.ps1",
-    "scripts/Check-Workspace.ps1",
-    "scripts/Clean.ps1",
-    "scripts/Format.ps1",
-    "scripts/Report-Toolchains.ps1",
-    "scripts/Run-NOVA-VM.ps1",
-    "scripts/Test.ps1",
-    "scripts/Test-NOVA.ps1",
-    "scripts/Verify-Project.ps1",
-    "scripts/nova",
-    "scripts/nova.ps1",
-    "scripts/core/cli.py",
-    "scripts/core/boot_markers.json",
+    "scripts/README.md",
+    "scripts/unix/README.md",
+    "scripts/unix/nova.sh",
+    "scripts/unix/check-all.sh",
+    "scripts/unix/run-host-checks.sh",
+    "scripts/unix/vm.sh",
+    "scripts/windows/README.md",
+    "scripts/windows/nova.ps1",
+    "scripts/windows/Build-NOVA.ps1",
+    "scripts/windows/Test-NOVA.ps1",
+    "core/README.md",
+    "core/cli.py",
+    "core/boot_markers.json",
     "CONTRIBUTING.md",
     "CODE_OF_CONDUCT.md",
     "SECURITY.md",
@@ -70,6 +69,7 @@ LINKER_ATTRIBUTE = "*.ld text eol=lf linguist-language=Linker-Script linguist-de
 SHELL_ATTRIBUTE = "*.sh text eol=lf linguist-language=Shell linguist-detectable=true"
 SCRIPT_REFERENCE = re.compile(r"scripts[\\/]([A-Za-z0-9_\-]+\.ps1)")
 WORKSPACE_PREFIX = "${workspaceFolder}"
+SCRIPT_ROOT_ALLOWED = {".gitkeep", "README.md", "unix", "windows"}
 
 
 def _check_required_files():
@@ -78,6 +78,11 @@ def _check_required_files():
         if not (p.ROOT / relative).is_file():
             missing.append(relative)
     return missing
+
+
+def _unexpected_scripts_root_entries():
+    root = p.ROOT / "scripts"
+    return sorted(name for name in os.listdir(root) if name not in SCRIPT_ROOT_ALLOWED)
 
 
 def _uppercase_directories():
@@ -127,9 +132,9 @@ def _broken_task_paths(tasks_text):
     return broken
 
 
-MARKER_MANIFEST = p.ROOT / "scripts" / "core" / "boot_markers.json"
+MARKER_MANIFEST = p.ROOT / "core" / "boot_markers.json"
 MARKER_SECTIONS = ("normal", "exception", "page_fault", "driver", "dma", "block")
-MARKER_HARNESSES = ("scripts/core/test_boot.py", "scripts/Test-NOVA.ps1")
+MARKER_HARNESSES = ("core/test_boot.py", "scripts/windows/Test-NOVA.ps1")
 
 
 def _marker_manifest_problems():
@@ -143,9 +148,9 @@ def _marker_manifest_problems():
     try:
         data = json.loads(MARKER_MANIFEST.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return ["scripts/core/boot_markers.json is missing"]
+        return ["core/boot_markers.json is missing"]
     except ValueError:
-        return ["scripts/core/boot_markers.json is not valid JSON"]
+        return ["core/boot_markers.json is not valid JSON"]
 
     problems = []
 
@@ -187,7 +192,7 @@ def _marker_manifest_problems():
 
         if "boot_markers.json" not in path.read_text(encoding="utf-8"):
             problems.append(
-                harness + " does not read scripts/core/boot_markers.json"
+                harness + " does not read core/boot_markers.json"
             )
 
     return problems
@@ -216,6 +221,16 @@ def main(argv=None):
         problems.append("missing files")
     else:
         p.ok("Required project files are present.")
+
+    unexpected = _unexpected_scripts_root_entries()
+    if unexpected:
+        p.failed("The scripts root must contain only README.md, .gitkeep and "
+                 "the platform folders:")
+        for name in unexpected:
+            p.failed(" - scripts/" + name)
+        problems.append("scripts root layout")
+    else:
+        p.ok("The scripts root has no platform launchers.")
 
     offenders = _uppercase_directories()
     if offenders:

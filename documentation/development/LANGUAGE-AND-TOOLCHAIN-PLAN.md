@@ -113,8 +113,8 @@ support.
 | Language | Current role | Status |
 | --- | --- | --- |
 | PowerShell | Windows build, test, environment and verification scripts, plus the Windows entry point | Currently used |
-| Python | Shared host tooling in `scripts/core`; standard library only | Currently used |
-| Shell | POSIX entry points such as `scripts/nova` and CI helper commands | Currently used |
+| Python | Shared host tooling in `core`; standard library only | Currently used |
+| Shell | POSIX entry points such as `scripts/unix/nova.sh` and CI helper commands | Currently used |
 | Batch | Small Windows command wrappers where a `.cmd` or `.bat` file is required | Classification only |
 
 Python is not a kernel dependency and must not become one. It stays optional

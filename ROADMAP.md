@@ -211,7 +211,7 @@ K3.2-D adds live verification:
 
 - The diagnostic translates the virtual address of the Limine framebuffer and
   reports its physical address, page size, leaf level and permissions.
-- `scripts/core/test_boot.py` now requires the live walk markers, so CI fails
+- `core/test_boot.py` now requires the live walk markers, so CI fails
   if live translation regresses.
 - QEMU confirms the kernel entry translation, the HHDM root translation and
   the framebuffer translation in the same boot. The framebuffer still renders

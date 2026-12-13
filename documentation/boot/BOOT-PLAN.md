@@ -67,7 +67,7 @@ A normal build never raises an exception. The dedicated test build adds the
    exception, and the handler reports vector 6, error code 0, the code segment,
    the instruction pointer and the flags, then halts.
 3. The build harness requires every one of those markers and fails when any is
-   missing. The list is `scripts/core/boot_markers.json`; both the PowerShell
+   missing. The list is `core/boot_markers.json`; both the PowerShell
    and the Python harness read that one file.
 
 Build the consolidated ISO with `nova build`, then run
@@ -133,12 +133,12 @@ The kernel requests the Limine framebuffer and draws through `nova-graphics`. Th
 Use the repository scripts from the project root:
 
 ```powershell
-.\scripts\Check-Environment.ps1
-.\scripts\Check-Workspace.ps1
+.\scripts\windows\Check-Environment.ps1
+.\scripts\windows\Check-Workspace.ps1
 cargo fmt --all -- --check
 cargo check -p nova-kernel --target x86_64-unknown-none
-.\scripts\Build-NOVA.ps1
-.\scripts\Test-NOVA.ps1 -All
+.\scripts\windows\Build-NOVA.ps1
+.\scripts\windows\Test-NOVA.ps1 -All
 ```
 
 Run the exact checks required by the current milestone. Do not infer that a successful `cargo check` proves runtime exception handling or safe descriptor-table activation.

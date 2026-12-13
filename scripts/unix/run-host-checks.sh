@@ -1,0 +1,39 @@
+#!/bin/sh
+# Run the host formatting, test, lint and source checks.
+# Works on Linux, Unix, and macOS, including FreeBSD and Git Bash on Windows.
+set -eu
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+root=$(CDPATH= cd -- "$here/../.." && pwd)
+cd "$root"
+
+echo '== Rust formatting =='
+cargo fmt --all -- --check
+
+echo '== Workspace tests =='
+cargo test --workspace
+
+echo '== Host Clippy =='
+cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings
+
+echo '== Freestanding Clippy =='
+cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
+
+python_command=
+for candidate in python3 python; do
+    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
+        python_command=$candidate
+        break
+    fi
+done
+
+if [ -z "$python_command" ]; then
+    echo 'Python 3.8 or newer was not found.' >&2
+    exit 1
+fi
+
+echo '== Python tooling syntax =='
+"$python_command" -m compileall -q core
+
+echo '== Whitespace =='
+git diff --check

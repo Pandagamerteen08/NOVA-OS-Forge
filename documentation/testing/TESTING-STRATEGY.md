@@ -20,7 +20,7 @@ As of 2026-12-13, after the consolidated test-ISO change:
   The normal entry checks the ELF loader, syscalls, process lifecycle,
   isolation, reclamation and all earlier markers. CI builds the ISO and boots
   all four required entries, plus driver and DMA checks, on Windows and Linux.
-- The required serial markers live in `scripts/core/boot_markers.json`. The
+- The required serial markers live in `core/boot_markers.json`. The
   Python harness reads that file; the PowerShell wrapper uses the same Python
   harness. `nova verify` checks the shared manifest. The two old copies
   drifted once; see `documentation/reports/CI-REPAIR-REPORT.md`.
@@ -61,7 +61,7 @@ a display still points at it, and a flaky test blocks a merge.
 
 The workflow `.github/workflows/rust-check.yml` runs on every push to `main`.
 On 2026-12-11 the whole workflow passed at commit `84197ed` (run 71): host
-checks on Windows, macOS and Linux, Clippy on both the host and the
+checks on Windows, Linux, Unix, and macOS, Clippy on both the host and the
 freestanding target, the ISO build and QEMU boot on Windows and Linux, and the
 advisory FreeBSD tooling check.
 

@@ -6,7 +6,7 @@
             "type": "shell",
             "command": "sh",
             "args": [
-                "${workspaceFolder}/scripts/nova",
+                "${workspaceFolder}/scripts/unix/nova.sh",
                 "env"
             ],
             "windows": {
@@ -16,7 +16,7 @@
                     "-ExecutionPolicy",
                     "Bypass",
                     "-File",
-                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "${workspaceFolder}\\scripts\\windows\\nova.ps1",
                     "env"
                 ]
             },
@@ -27,7 +27,7 @@
             "type": "shell",
             "command": "sh",
             "args": [
-                "${workspaceFolder}/scripts/nova",
+                "${workspaceFolder}/scripts/unix/nova.sh",
                 "check"
             ],
             "windows": {
@@ -37,7 +37,7 @@
                     "-ExecutionPolicy",
                     "Bypass",
                     "-File",
-                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "${workspaceFolder}\\scripts\\windows\\nova.ps1",
                     "check"
                 ]
             },
@@ -49,7 +49,7 @@
             "type": "shell",
             "command": "sh",
             "args": [
-                "${workspaceFolder}/scripts/nova",
+                "${workspaceFolder}/scripts/unix/nova.sh",
                 "test"
             ],
             "windows": {
@@ -59,7 +59,7 @@
                     "-ExecutionPolicy",
                     "Bypass",
                     "-File",
-                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "${workspaceFolder}\\scripts\\windows\\nova.ps1",
                     "test"
                 ]
             },
@@ -71,7 +71,7 @@
             "type": "shell",
             "command": "sh",
             "args": [
-                "${workspaceFolder}/scripts/nova",
+                "${workspaceFolder}/scripts/unix/nova.sh",
                 "format"
             ],
             "windows": {
@@ -81,7 +81,7 @@
                     "-ExecutionPolicy",
                     "Bypass",
                     "-File",
-                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "${workspaceFolder}\\scripts\\windows\\nova.ps1",
                     "format"
                 ]
             },
@@ -92,7 +92,7 @@
             "type": "shell",
             "command": "sh",
             "args": [
-                "${workspaceFolder}/scripts/nova",
+                "${workspaceFolder}/scripts/unix/nova.sh",
                 "build"
             ],
             "windows": {
@@ -102,7 +102,7 @@
                     "-ExecutionPolicy",
                     "Bypass",
                     "-File",
-                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "${workspaceFolder}\\scripts\\windows\\nova.ps1",
                     "build"
                 ]
             },
@@ -117,7 +117,7 @@
             "type": "shell",
             "command": "sh",
             "args": [
-                "${workspaceFolder}/scripts/nova",
+                "${workspaceFolder}/scripts/unix/nova.sh",
                 "boot-test",
                 "--all"
             ],
@@ -128,7 +128,7 @@
                     "-ExecutionPolicy",
                     "Bypass",
                     "-File",
-                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "${workspaceFolder}\\scripts\\windows\\nova.ps1",
                     "boot-test",
                     "--all"
                 ]
@@ -140,7 +140,7 @@
             "type": "shell",
             "command": "sh",
             "args": [
-                "${workspaceFolder}/scripts/nova",
+                "${workspaceFolder}/scripts/unix/nova.sh",
                 "vm"
             ],
             "windows": {
@@ -150,7 +150,7 @@
                     "-ExecutionPolicy",
                     "Bypass",
                     "-File",
-                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "${workspaceFolder}\\scripts\\windows\\nova.ps1",
                     "vm"
                 ]
             },
@@ -161,7 +161,7 @@
             "type": "shell",
             "command": "sh",
             "args": [
-                "${workspaceFolder}/scripts/nova",
+                "${workspaceFolder}/scripts/unix/nova.sh",
                 "verify"
             ],
             "windows": {
@@ -171,7 +171,7 @@
                     "-ExecutionPolicy",
                     "Bypass",
                     "-File",
-                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "${workspaceFolder}\\scripts\\windows\\nova.ps1",
                     "verify"
                 ]
             },
@@ -182,7 +182,7 @@
             "type": "shell",
             "command": "sh",
             "args": [
-                "${workspaceFolder}/scripts/nova",
+                "${workspaceFolder}/scripts/unix/nova.sh",
                 "report"
             ],
             "windows": {
@@ -192,7 +192,7 @@
                     "-ExecutionPolicy",
                     "Bypass",
                     "-File",
-                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "${workspaceFolder}\\scripts\\windows\\nova.ps1",
                     "report"
                 ]
             },
@@ -203,7 +203,7 @@
             "type": "shell",
             "command": "sh",
             "args": [
-                "${workspaceFolder}/scripts/nova",
+                "${workspaceFolder}/scripts/unix/nova.sh",
                 "clean"
             ],
             "windows": {
@@ -213,7 +213,7 @@
                     "-ExecutionPolicy",
                     "Bypass",
                     "-File",
-                    "${workspaceFolder}\\scripts\\nova.ps1",
+                    "${workspaceFolder}\\scripts\\windows\\nova.ps1",
                     "clean"
                 ]
             },

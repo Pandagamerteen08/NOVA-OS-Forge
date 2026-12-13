@@ -1,4 +1,3 @@
-
 """Summarise the tracked files in the project's own groups.
 
 GitHub's language bar takes names from a fixed list, so a repository cannot add
@@ -21,10 +20,14 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import importlib
 import os
 import subprocess
 
-import project as p
+try:
+    p = importlib.import_module("scripts.core.project")
+except ModuleNotFoundError:
+    p = importlib.import_module("project")
 
 REPORT_PATH = p.ROOT / "documentation" / "LANGUAGES.md"
 README_PATH = p.ROOT / "README.md"
@@ -101,19 +104,9 @@ BINARY_SUFFIXES = {
 
 # Every extension accepted by the repository accounting system must be
 # explicitly listed in one of these sets.
-KNOWN_SUFFIXES = (
-    DOC_SUFFIXES
-    | BUILD_SUFFIXES
-    | SOURCE_SUFFIXES
-    | BINARY_SUFFIXES
-)
+KNOWN_SUFFIXES = DOC_SUFFIXES | BUILD_SUFFIXES | SOURCE_SUFFIXES | BINARY_SUFFIXES
 
-KNOWN_EXTENSIONLESS_NAMES = (
-    DOC_NAMES
-    | BUILD_NAMES
-    | MAKEFILE_NAMES
-    | {"nova"}
-)
+KNOWN_EXTENSIONLESS_NAMES = DOC_NAMES | BUILD_NAMES | MAKEFILE_NAMES | {"nova"}
 
 # Group order fixes the order of the tables.
 GROUPS = [
@@ -301,7 +294,7 @@ def _language_of(path):
         return "PowerShell"
     if lowered == ".py":
         return "Python"
-    if lowered in (".sh", ".bash", ".zsh") or path == "scripts/nova":
+    if lowered in (".sh", ".bash", ".zsh"):
         return "Shell"
     if name in ("Makefile", "makefile", "GNUmakefile") or lowered in (
         ".mk",
@@ -405,14 +398,56 @@ def _source_total(languages):
     return sum(entry["bytes"] for entry in languages.values())
 
 
+def _render_table(headers, rows, alignments):
+    """Render one aligned Markdown table.
+
+    The editor table formatter used by the project pads every column. Emitting
+    the same layout keeps generated tables stable when the owner presses Enter
+    in a table or uses a formatter command.
+    """
+    cells = [[str(cell) for cell in row] for row in rows]
+    widths = [len(str(header)) for header in headers]
+
+    for row in cells:
+        for index, cell in enumerate(row):
+            widths[index] = max(widths[index], len(cell))
+
+    def _pad(text, width, alignment):
+        if alignment == "right":
+            return text.rjust(width)
+        if alignment == "center":
+            return text.center(width)
+        return text.ljust(width)
+
+    def _line(row):
+        return (
+            "| "
+            + " | ".join(
+                _pad(cell, widths[index], alignments[index])
+                for index, cell in enumerate(row)
+            )
+            + " |"
+        )
+
+    separator = []
+    for index, width in enumerate(widths):
+        alignment = alignments[index]
+        if alignment == "right":
+            separator.append("-" * (width - 1) + ":")
+        elif alignment == "center":
+            separator.append(":" + "-" * (width - 2) + ":")
+        else:
+            separator.append("-" * width)
+
+    lines = [_line(headers), "| " + " | ".join(separator) + " |"]
+    lines.extend(_line(row) for row in cells)
+    return lines
+
+
 def render_languages(languages):
     total = _source_total(languages)
     total_files = sum(entry["files"] for entry in languages.values())
-
-    lines = [
-        "| Language | Files | Bytes | Share of source bytes |",
-        "| --- | ---: | ---: | ---: |",
-    ]
+    rows = []
 
     for name in LANGUAGE_NAMES:
         entry = languages[name]
@@ -422,8 +457,8 @@ def render_languages(languages):
         if entry["files"] == 0:
             continue
 
-        lines.append(
-            "| {} | {} | {} | {} |".format(
+        rows.append(
+            (
                 name,
                 format(entry["files"], ","),
                 format(entry["bytes"], ","),
@@ -431,12 +466,20 @@ def render_languages(languages):
             )
         )
 
-    lines.append(
-        "| **All source languages** | {} | {} | 100.0% |".format(
-            format(total_files, ","), format(total, ",")
+    rows.append(
+        (
+            "**All source languages**",
+            format(total_files, ","),
+            format(total, ","),
+            "100.0%",
         )
     )
-    return lines
+
+    return _render_table(
+        ("Language", "Files", "Bytes", "Share of source bytes"),
+        rows,
+        ("left", "right", "right", "right"),
+    )
 
 
 def _below_github_threshold(languages):
@@ -456,12 +499,7 @@ def _below_github_threshold(languages):
             continue
 
         if entry["bytes"] * 100 < total:
-            hidden.append(
-                name
-                + " ("
-                + _share(entry["bytes"], total)
-                + ")"
-            )
+            hidden.append(name + " (" + _share(entry["bytes"], total) + ")")
 
     return hidden
 
@@ -481,7 +519,7 @@ def render_page(totals, languages, placeholders):
         "```",
         "",
         "GitHub's language bar takes names from a fixed list, so a repository",
-        "cannot add a group such as \"Configuration files\". This page uses the",
+        'cannot add a group such as "Configuration files". This page uses the',
         "project's own groups and names instead.",
         "",
         "## Languages",
@@ -501,28 +539,18 @@ def render_page(totals, languages, placeholders):
             [
                 "",
                 "GitHub groups every language below 1% of counted bytes under",
-                "the name \"Other\". That covers "
-                + ", ".join(hidden)
-                + " here. GitHub",
+                'the name "Other". That covers ' + ", ".join(hidden) + " here. GitHub",
                 "counts and classifies each one correctly; this page is the",
                 "accurate view.",
             ]
         )
 
-    lines.extend(
-        [
-            "",
-            "## Summary",
-            "",
-            "| Group | Files | Bytes | Share of tracked bytes | Main types |",
-            "| --- | ---: | ---: | ---: | --- |",
-        ]
-    )
+    summary_rows = []
 
     for name in _ordered_groups(totals):
         entry = totals[name]
-        lines.append(
-            "| {} | {} | {} | {} | {} |".format(
+        summary_rows.append(
+            (
                 name,
                 format(entry["files"], ","),
                 format(entry["bytes"], ","),
@@ -531,9 +559,22 @@ def render_page(totals, languages, placeholders):
             )
         )
 
-    lines.append(
-        "| **All counted files** | {} | {} | 100.0% | |".format(
-            format(total_files, ","), format(total_bytes, ",")
+    summary_rows.append(
+        (
+            "**All counted files**",
+            format(total_files, ","),
+            format(total_bytes, ","),
+            "100.0%",
+            "",
+        )
+    )
+
+    lines.extend(["", "## Summary", ""])
+    lines.extend(
+        _render_table(
+            ("Group", "Files", "Bytes", "Share of tracked bytes", "Main types"),
+            summary_rows,
+            ("left", "right", "right", "right", "left"),
         )
     )
 
@@ -546,15 +587,15 @@ def render_page(totals, languages, placeholders):
             "binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,",
             "`.img`, `.elf`), so source and text are easier to compare.",
             "",
-            "| Group | Files | Bytes | Share of tracked bytes |",
-            "| --- | ---: | ---: | ---: |",
         ]
     )
 
+    text_rows = []
+
     for name in _ordered_groups(totals):
         entry = totals[name]
-        lines.append(
-            "| {} | {} | {} | {} |".format(
+        text_rows.append(
+            (
                 name,
                 format(entry["files"], ","),
                 format(entry["text_bytes"], ","),
@@ -562,10 +603,20 @@ def render_page(totals, languages, placeholders):
             )
         )
 
-    lines.append(
-        "| **All text and source** | {} | {} | 100.0% |".format(
+    text_rows.append(
+        (
+            "**All text and source**",
             format(sum(e["files"] for e in totals.values()), ","),
             format(total_text, ","),
+            "100.0%",
+        )
+    )
+
+    lines.extend(
+        _render_table(
+            ("Group", "Files", "Bytes", "Share of tracked bytes"),
+            text_rows,
+            ("left", "right", "right", "right"),
         )
     )
 
@@ -601,8 +652,11 @@ def render_page(totals, languages, placeholders):
             "",
             "## Notes",
             "",
-            "- `" + PLACEHOLDER + "` placeholders are not counted. There are "
-            + format(placeholders, ",") + " of them.",
+            "- `"
+            + PLACEHOLDER
+            + "` placeholders are not counted. There are "
+            + format(placeholders, ",")
+            + " of them.",
             "- Bytes are file sizes, not line counts.",
             "- This page measures the repository. It does not describe how far",
             "  each subsystem is implemented. See `PROJECT-STATUS.md` for that.",
@@ -613,20 +667,17 @@ def render_page(totals, languages, placeholders):
 
 
 def render_readme_block(languages):
-    lines = [START_MARKER]
+    lines = [START_MARKER, ""]
     lines.extend(render_languages(languages))
     lines.append("")
     lines.append(
         "Only languages with tracked source files are listed. Markdown, README"
     )
-    lines.append(
-        "and plain-text files are not counted, and neither are vendored files"
-    )
+    lines.append("and plain-text files are not counted, and neither are vendored files")
     lines.append("marked `linguist-detectable=false` in `.gitattributes`.")
     lines.append("")
-    lines.append(
-        "Full page: [documentation/LANGUAGES.md](documentation/LANGUAGES.md)."
-    )
+    lines.append("Full page: [documentation/LANGUAGES.md](documentation/LANGUAGES.md).")
+    lines.append("")
     lines.append(END_MARKER)
     return "\n".join(lines)
 

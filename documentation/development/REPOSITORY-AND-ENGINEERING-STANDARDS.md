@@ -22,7 +22,7 @@ diverge.
 | `media/` | Project screenshots, videos, diagrams and reference media | Scaffold: category directories only |
 | `boot/limine/` | Bootloader configuration | Real |
 | `tools/` | Limine and OVMF payloads, tool notes | Protected |
-| `scripts/` | Host-side PowerShell build and check scripts | Real |
+| `scripts/` | Host-side scripts in `unix/` and `windows/`, plus shared `core/` | Real |
 | `documentation/` | Architecture, standards, research, plans | Real |
 | `architecture/` | CPU-port boundary notes | Real |
 | `licenses/` | License texts referenced by `LICENSES.md` | Real |
@@ -164,16 +164,16 @@ cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings
 cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
 cargo check --workspace --exclude nova-kernel
 cargo check --workspace --target x86_64-unknown-none
-./scripts/Verify-Project.ps1
-./scripts/Build-NOVA.ps1
-./scripts/Test-NOVA.ps1 -All
+./scripts/windows/Verify-Project.ps1
+./scripts/windows/Build-NOVA.ps1
+./scripts/windows/Test-NOVA.ps1 -All
 ```
 
 For documentation-only changes:
 
 ```powershell
 git diff --check
-./scripts/Verify-Project.ps1
+./scripts/windows/Verify-Project.ps1
 ```
 
 plus a relative-link check over the changed Markdown.

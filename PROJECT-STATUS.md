@@ -14,7 +14,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | Serial diagnostics | Verified baseline | Kernel initializes COM1 and emits boot diagnostics. |
 | Framebuffer boot display | Verified baseline | Kernel renders through the Limine-provided framebuffer and `nova-graphics`; 106 graphics host tests pass. |
 | Kernel linker script | Implemented, tracked and QEMU-verified | `kernel/linker.ld` is a tracked source file, wired through `.cargo/config.toml`; its symbols and page alignment match the validated paging layout. |
-| Host build tooling | Implemented; Windows, Linux and macOS host checks pass | One Python implementation with POSIX and PowerShell entry points. Linux and Windows also run QEMU boots; a full macOS build and boot was not executed. |
+| Host build tooling | Implemented; Windows, Linux, Unix, and macOS host checks pass | One Python implementation with POSIX and PowerShell entry points. Linux and Windows also run QEMU boots; a full macOS build and boot was not executed. |
 | Memory discovery (K1) | Verified baseline | Limine memory-map and HHDM responses are validated and reported. This is discovery, not memory management. |
 | CPUID, GDT/TSS/IDT and exception foundation (K2) | Implemented, unit-tested (decoding), QEMU-verified | CPUID reports the vendor, family, model, stepping and 18 feature bits. The kernel loads its own GDT, TSS and IDT and reads the live GDTR, IDTR, CS, DS, ES, SS, TR and TSS descriptor back before boot continues. A controlled test build executes `UD2` and reports a real invalid-opcode exception (vector 6, error code 0, CS 0x8, RIP and RFLAGS). IST selection is proven with three test gates that report a stack pointer inside the correct stack. Real NMI, double-fault and machine-check delivery is not verified. |
 | Physical memory allocator (K1) | Implemented, unit-tested, QEMU-verified | 4 KiB frames from usable regions only; alignment, overlap and double-free checks; 64 GiB bitmap capacity with explicit failure; 53 memory tests at the K1 review; QEMU allocation and release markers pass. |
@@ -1112,7 +1112,7 @@ K3.2-A local validation on 2026-12-11:
 - `cargo test --workspace`: 270 passed, 0 failed.
 - Host Clippy with `-D warnings`: pass.
 - Freestanding Clippy with `-D warnings`: pass.
-- `python scripts/core/cli.py verify`: pass.
+- `python core/cli.py verify`: pass.
 - No ISO build, QEMU boot, live page-table read or control-register write was
   performed for K3.2-A.
 
@@ -1156,10 +1156,10 @@ K3.2-C local validation on 2026-12-11:
 - `cargo test --workspace`: 296 passed, 0 failed (20 CPU, 106 graphics, 170
   memory). 11 of the memory tests are new.
 - Host and freestanding Clippy with `-D warnings`: pass.
-- `python scripts/core/cli.py verify`: pass.
+- `python core/cli.py verify`: pass.
 - `git diff --check`: pass.
-- `python scripts/core/cli.py build`: pass. Candidate ISO 5,337,088 bytes.
-- `python scripts/core/cli.py boot-test`: pass in QEMU. CR3 root physical
+- `python core/cli.py build`: pass. Candidate ISO 5,337,088 bytes.
+- `python core/cli.py boot-test`: pass in QEMU. CR3 root physical
   `0x1fe07000`, HHDM offset `0xffff800000000000`. Kernel entry
   `0xffffffff8000b190` translated to `0x19bdd190` (4 KiB PTE, 4 levels,
   writable no, user no, executable yes). HHDM CR3 root
@@ -1173,14 +1173,14 @@ K3.2-C local validation on 2026-12-11:
 
 | Script | Purpose |
 | --- | --- |
-| `scripts/Check-Environment.ps1` | Check host tools, firmware payloads and source files |
-| `scripts/Check-Workspace.ps1` | Host and freestanding Cargo checks |
-| `scripts/Build-NOVA.ps1` | Build kernel and UEFI ISO candidate |
-| `scripts/Test-NOVA.ps1` | Boot candidate in QEMU with OVMF and inspect serial output |
-| `scripts/Test.ps1` | Run workspace tests |
-| `scripts/Format.ps1` | Check formatting; `-Fix` applies formatting |
-| `scripts/Verify-Project.ps1` | Validate repository structure and references |
-| `scripts/Report-Toolchains.ps1` | Read-only toolchain inventory |
+| `scripts/windows/Check-Environment.ps1` | Check host tools, firmware payloads and source files |
+| `scripts/windows/Check-Workspace.ps1` | Host and freestanding Cargo checks |
+| `scripts/windows/Build-NOVA.ps1` | Build kernel and UEFI ISO candidate |
+| `scripts/windows/Test-NOVA.ps1` | Boot candidate in QEMU with OVMF and inspect serial output |
+| `scripts/windows/Test.ps1` | Run workspace tests |
+| `scripts/windows/Format.ps1` | Check formatting; `-Fix` applies formatting |
+| `scripts/windows/Verify-Project.ps1` | Validate repository structure and references |
+| `scripts/windows/Report-Toolchains.ps1` | Read-only toolchain inventory |
 
 Preserve `build/` outputs between builds. Do not remove known-good images or firmware payloads as part of routine cleanup.
 

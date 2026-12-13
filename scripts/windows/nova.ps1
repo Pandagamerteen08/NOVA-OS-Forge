@@ -3,12 +3,11 @@ $ErrorActionPreference = 'Stop'
 # ============================================================
 # NOVA OS WINDOWS ENTRY POINT
 # ============================================================
-# Runs the shared Python tooling so Windows, macOS, Linux and
-# FreeBSD use one implementation. The existing PowerShell scripts
-# in scripts\ remain available and unchanged.
+# Runs the shared Python tooling so Windows, Linux, Unix, and macOS
+# use one implementation. The Windows scripts are in scripts\windows\.
 
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
-$Cli = Join-Path $ProjectRoot 'scripts\core\cli.py'
+$ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$Cli = Join-Path $ProjectRoot 'core\cli.py'
 
 if (-not (Test-Path -LiteralPath $Cli -PathType Leaf)) {
     throw "Shared tooling was not found: $Cli"

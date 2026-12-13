@@ -3,7 +3,7 @@
 This page is generated. Do not edit it by hand. Run:
 
 ```text
-python scripts/core/cli.py languages
+python core/cli.py languages
 ```
 
 GitHub's language bar takes names from a fixed list, so a repository
@@ -85,7 +85,7 @@ The rules are applied in this order:
 
 New file types and new repository locations must therefore be
 added deliberately to the classification rules in
-`scripts/core/languages.py`.
+`core/languages.py`.
 
 ## Notes
 

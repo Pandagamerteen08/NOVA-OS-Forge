@@ -8,8 +8,8 @@ assignees: ""
 
 ## Which tool
 
-- [ ] `scripts/nova` or `scripts/core` (Python)
-- [ ] A PowerShell script in `scripts/`
+- [ ] `scripts/unix/nova.sh` or `core` (Python)
+- [ ] A PowerShell script in `scripts/windows/`
 - [ ] A VS Code task
 - [ ] GitHub Actions
 - [ ] Documentation

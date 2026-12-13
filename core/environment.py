@@ -27,9 +27,9 @@ SOURCES = [
     "kernel/src/main.rs",
     "kernel/src/lib.rs",
     "crates/boot-protocol/Cargo.toml",
-    "scripts/nova",
-    "scripts/nova.ps1",
-    "scripts/core/cli.py",
+    "scripts/unix/nova.sh",
+    "scripts/windows/nova.ps1",
+    "core/cli.py",
 ]
 
 

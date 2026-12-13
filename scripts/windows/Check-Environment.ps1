@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 # source files that the NOVA build and boot-test scripts need.
 # This script builds nothing and changes nothing.
 
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 $script:Failures = New-Object System.Collections.Generic.List[string]
 $script:Warnings = New-Object System.Collections.Generic.List[string]
@@ -193,8 +193,11 @@ $SourceFiles = @(
     'kernel\src\main.rs',
     'kernel\src\lib.rs',
     'crates\boot-protocol\Cargo.toml',
-    'scripts\Build-NOVA.ps1',
-    'scripts\Test-NOVA.ps1'
+    'scripts\windows\Build-NOVA.ps1',
+    'scripts\windows\Test-NOVA.ps1',
+    'scripts\unix\nova.sh',
+    'core\cli.py',
+    'core\boot_markers.json'
 )
 
 foreach ($RelativePath in $SourceFiles) {

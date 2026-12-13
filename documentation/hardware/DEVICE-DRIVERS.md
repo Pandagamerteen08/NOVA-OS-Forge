@@ -175,10 +175,10 @@ path and no physical hardware.
 - `nova-storage`: 12 host tests for geometry, capacity, bounds, alignment and transport errors.
 - `nova-drivers`: 60 host tests across PCI, framework, DMA and ATA.
 - Workspace: 625 tests passed.
-- `sh scripts/nova boot-test --driver-test`
-- `sh scripts/nova boot-test --dma-test`
-- `sh scripts/nova build`
-- `sh scripts/nova boot-test --block-test`
+- `sh scripts/unix/nova.sh boot-test --driver-test`
+- `sh scripts/unix/nova.sh boot-test --dma-test`
+- `sh scripts/unix/nova.sh build`
+- `sh scripts/unix/nova.sh boot-test --block-test`
 - All four consolidated boot entries pass from the same ISO.
 - Ordinary boot reports: `[PASS] No ATA access on ordinary boot.`
 
