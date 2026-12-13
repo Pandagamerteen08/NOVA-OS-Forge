@@ -1,9 +1,11 @@
 # NOVA OS Storage Architecture
 
-**Status:** Design plus one read-only ATA PIO demonstration. No partition layer,
-filesystem or write path exists. The QEMU evidence is in
+**Status:** Phase 4 item 1 is complete: a `no_std`, allocation-free read-only
+block-device API with an ATA backend. No GPT parser, partition layer,
+filesystem or write path exists. The API is in
+[BLOCK-DEVICE.md](BLOCK-DEVICE.md); the QEMU evidence is in
 [hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
-**Last reviewed:** 2026-12-12
+**Last reviewed:** 2026-12-13
 
 NOVA OS should use storage efficiently and explain where every meaningful
 category of space goes. It must not hide arbitrary or unexplained fixed
@@ -80,6 +82,24 @@ Potential interfaces and device classes:
 
 M.2 is a form factor and connector family, not a storage protocol. The device
 may use SATA or PCIe/NVMe.
+
+## 3.1 Implemented read-only foundation
+
+`nova-storage` owns portable policy. A transport implements `BlockDevice` for
+one geometry and a one-block read. `BlockReader` stores that geometry and
+checks capacity, request ranges, transfer limits, buffer length and buffer
+alignment before it calls the transport. All capacity arithmetic is checked.
+The crate does not allocate and has no write method.
+
+The ATA PIO transport in `kernel/src/drivers/ata.rs` implements the contract
+only in the `block-test` build. The test reads its first, middle and last
+sector through `BlockReader`; it does not use a separate test-only read path.
+Ordinary boot contains no ATA code.
+
+The interface is read-only because writes need power-loss, cache-flush,
+partial-write and corruption tests that do not exist. GPT parsing will use
+`BlockReader` and must validate the protective MBR, header checksum,
+entry-array bounds and CRC before a partition is reported.
 
 ## 4. Partitioning
 

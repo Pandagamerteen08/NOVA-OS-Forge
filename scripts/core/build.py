@@ -31,6 +31,7 @@ MINIMUM_ISO_SIZE = 34816
 
 NORMAL_FORBIDDEN_MARKERS = (
     b"[ATA]",
+    b"[STORAGE] Generic read-only block reader active: ",
     b"[TEST] Controlled CPU exception test build.",
     b"[TEST] Controlled page-fault test build.",
     b"[TEST] Triggering invalid opcode (UD2).",
@@ -153,10 +154,12 @@ def _validate_kernel_isolation(entry, kernel):
         "exception": (
             b"[TEST] Controlled page-fault test build.",
             b"[ATA] Primary master probe started.",
+            b"[STORAGE] Generic read-only block reader active: ",
         ),
         "page_fault": (
             b"[TEST] Controlled CPU exception test build.",
             b"[ATA] Primary master probe started.",
+            b"[STORAGE] Generic read-only block reader active: ",
         ),
         "block": (
             b"[TEST] Controlled CPU exception test build.",
@@ -167,6 +170,13 @@ def _validate_kernel_isolation(entry, kernel):
     if not _kernel_contains(kernel, required):
         raise p.ToolError(
             "The " + key + " kernel does not contain its required test marker."
+        )
+
+    if key == "block" and not _kernel_contains(
+        kernel, b"[STORAGE] Generic read-only block reader active: "
+    ):
+        raise p.ToolError(
+            "The block kernel does not contain the generic storage marker."
         )
 
     for marker in forbidden:

@@ -12,8 +12,9 @@ As of 2026-12-13, after the consolidated test-ISO change:
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
 - Host and freestanding Clippy with `-D warnings`: available, run, and in CI.
-- Unit tests: 613 in total, 0 failed. Relevant suites: `nova-elf` 32,
-  `nova-process` 20, `nova-syscall` 9, `nova-sched` 22.
+- Unit tests: 625 in total, 0 failed. Relevant suites: `nova-elf` 32,
+  `nova-process` 20, `nova-syscall` 9, `nova-sched` 22, `nova-storage` 12,
+  `nova-drivers` 60 and `nova-acpi` 47.
 - Structure verification: available and run.
 - One consolidated ISO with four menu entries: available and run locally.
   The normal entry checks the ELF loader, syscalls, process lifecycle,
@@ -25,9 +26,16 @@ As of 2026-12-13, after the consolidated test-ISO change:
   drifted once; see `documentation/reports/CI-REPAIR-REPORT.md`.
 - The free-frame count before and after the process tests must be equal. A
   leak now fails the boot test instead of passing quietly.
-- The last recorded CI result before this repair is run `48996266479` at
-  `865b2b0`: 4 of 10 checks passed. The three Windows boot jobs and the three
-  language-summary checks failed there.
+- The latest inspected CI run is `49122907456` at `1f66edc`: Linux QEMU and
+  all three host jobs passed; the Windows consolidated QEMU job failed because
+  its TCP QEMU monitor did not accept a connection. The normal kernel had
+  booted, but the harness correctly rejected the unverified menu selection.
+  The harness now uses `-monitor stdio`, waits for the target Limine label and
+  verifies the loaded kernel path. Locally, all six consolidated tests pass.
+  GitHub has not rerun the fix because the working tree was not pushed.
+- The earlier run `48996266479` at `865b2b0` failed three Windows boot jobs on
+  stale serial markers and three language checks. That repair is recorded in
+  `documentation/reports/CI-REPAIR-REPORT.md`.
 - Integration tests, benchmarks, screenshot comparison, fuzzing and
   sanitizers: do not exist.
 

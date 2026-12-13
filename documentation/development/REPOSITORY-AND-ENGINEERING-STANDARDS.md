@@ -259,16 +259,28 @@ metadata without owner approval.
 
 ### Current workflow
 
-`.github/workflows/rust-check.yml`, on `windows-latest`, runs two `cargo check`
-runs, a formatting check, the workspace tests and `Verify-Project.ps1`.
+`.github/workflows/rust-check.yml` runs on every push to `main`, every pull
+request and manual dispatch. It has these jobs:
+
+- Host checks on Windows, Ubuntu and macOS: Python tooling compile and help,
+  host workspace check, freestanding x86-64 check, formatting, workspace tests
+  excluding the kernel, structure verification, language-summary freshness,
+  host Clippy and freestanding Clippy with `-D warnings`.
+- Consolidated QEMU boot validation on Windows and Linux: build the four-entry
+  ISO and run all six boot tests through `boot-test --all`.
+- An advisory FreeBSD tooling check inside a VM. It is not a Rust build or a
+  QEMU boot on FreeBSD.
+
+The Windows job pins QEMU 11.1.0. The harness uses `-monitor stdio`, waits for
+the target Limine label and verifies the loaded kernel path. A default-boot
+fallback is not accepted as menu selection.
 
 ### Known gaps
 
-- Clippy is installed but not run.
-- The ISO build and the QEMU boot test do not run in CI, so the boot path has
-  no continuous verification.
-- Only one operating system is tested.
-- No dependency or licence audit runs.
+- No physical-hardware runner.
+- No dependency, licence or vulnerability audit.
+- No sanitizer or fuzz job.
+- The FreeBSD check is advisory only.
 
 These are recorded gaps. Closing them is a separate, owner-approved change to
 the workflow.

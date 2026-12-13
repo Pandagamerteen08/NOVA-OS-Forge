@@ -7,6 +7,63 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Unreleased - Phase 3 close-out, Windows monitor repair and read-only block devices
+
+### Added
+
+- `nova-storage`, a `no_std`, allocation-free read-only block-device policy
+  crate. `Geometry` validates 512 to 4096-byte blocks, non-zero capacity,
+  transfer limits, alignment and checked byte capacity. `BlockReader`
+  validates zero-length, partial-block, out-of-range, cross-capacity,
+  overflow, transfer-limit and alignment errors before calling a transport.
+  Twelve host tests use a deterministic in-memory device.
+- The kernel ATA PIO transport implements `nova_storage::BlockDevice`. The
+  block-test entry now reads its first, middle and last sector through the
+  generic reader and prints `[STORAGE] Generic read-only block reader active`.
+  `nova-storage` is an optional dependency enabled only by `block-test`.
+- `documentation/storage/BLOCK-DEVICE.md` and
+  `documentation/reports/PHASE-3-CLOSEOUT.md`.
+
+### Fixed
+
+- The Windows consolidated QEMU harness no longer reserves a TCP port for the
+  QEMU monitor. It uses `-monitor stdio`, waits for the target Limine menu
+  label and verifies the loaded kernel path from the serial log, so a default
+  boot cannot be mistaken for successful menu selection.
+- QEMU termination, wait and kill handling is bounded, and temporary OVMF
+  variable stores are cleaned up on success and failure.
+
+### Changed
+
+- Phase 3 is closed locally. Phase 4 item 1 is complete. GPT parsing is the
+  next milestone and is not implemented.
+- Current counts, baseline, CI status and artifact hashes were reconciled in
+  the roadmap, project status, README, testing strategy, engineering standards
+  and device/storage documentation.
+
+### Validation
+
+- `cargo test --workspace`: 625 passed, 0 failed. `nova-storage`: 12;
+  `nova-drivers`: 60; `nova-acpi`: 47.
+- Formatting, host and freestanding Clippy with `-D warnings`, `nova check`,
+  `nova verify`, language summary and Python compile checks pass.
+- Six consolidated QEMU tests pass. ATA model and capacity match; the generic
+  reader reports 2048 blocks of 512 bytes; first/middle/last checksums match;
+  out-of-range and empty reads are rejected; the disposable image remains
+  `92aa9fd56d642b6be47d3a441a6e9c0b8e0c17061741ee754ebf347dd1257c1a`.
+- Candidate: 19,001,344 bytes, SHA-256
+  `623ce1493394b67a863f914050906de56a3be2a5f31c8e146a62ee1dfaa74f0c`.
+  Known-good remains 18,962,432 bytes, SHA-256
+  `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`;
+  the candidate was not promoted.
+
+### Known limitations
+
+- No GPT, partitions, filesystem, writable storage or physical-hardware test.
+- One ATA primary master, LBA28, one sector per polling command, no IOMMU.
+- The repaired Windows harness has not run in GitHub Actions because the
+  working tree was not committed or pushed.
+
 ## Unreleased - CI repair and language accounting
 
 ### Fixed

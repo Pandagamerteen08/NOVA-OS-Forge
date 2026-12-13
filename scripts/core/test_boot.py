@@ -9,7 +9,6 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -83,20 +82,24 @@ BLOCK_MARKERS = MARKERS["block"]
 # kernel path, but it cannot require the q35 ECAM markers.
 BLOCK_EXCLUDED_PREFIXES = ("[ECAM]", "[ACPI] MCFG found:")
 BLOCK_CAPACITY = re.compile(r"\[ATA\] Capacity:\s*(\d+) sectors")
+BLOCK_STORAGE = re.compile(
+    r"\[STORAGE\] Generic read-only block reader active:\s*(\d+) blocks of (\d+) bytes"
+)
 BLOCK_CHECKSUM = re.compile(
     r"\[ATA\] Sector (first|middle|last) LBA \d+ checksum: 0x([0-9a-f]+)"
 )
 BLOCK_SECTORS = 2048
 BLOCK_BYTES = BLOCK_SECTORS * 512
 
-# Ordinary boot must not touch ATA registers or print ATA progress. Only the
-# block-test menu entry may emit this prefix.
+# Ordinary boot must not touch ATA registers or print ATA or storage progress.
+# Only the block-test menu entry may emit these prefixes.
 ATA_ACCESS_MARKER = "[ATA]"
+STORAGE_ACCESS_MARKER = "[STORAGE]"
 
 # The Limine menu prints through the serial console because serial: yes is set
-# in boot/limine/limine.conf. Match a label before sending menu keys.
-MENU_LABEL_FALLBACK_SECONDS = 2.0
+# in boot/limine/limine.conf. Wait for the target label before sending keys.
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+LIMINE_BOOT_PATH = re.compile(r"boot\(\):/boot/limine/([A-Za-z0-9_-]+)")
 
 PCI_DISCOVERED = re.compile(r"\[PCI\] Devices discovered:\s*(\d+)")
 PCI_STORED = re.compile(r"\[PCI\] Devices stored:\s*(\d+)")
@@ -171,42 +174,25 @@ def _mode_key(args):
     return "normal"
 
 
-def _free_port():
-    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-    finally:
-        probe.close()
-
-
-def _open_monitor(port, deadline):
-    while time.monotonic() < deadline:
-        try:
-            return socket.create_connection(("127.0.0.1", port), timeout=1.0)
-        except OSError:
-            time.sleep(0.2)
-
-    raise p.ToolError(
-        "QEMU monitor did not accept a connection on 127.0.0.1:"
-        + str(port)
-        + ". The menu entry could not be selected."
-    )
-
-
 def _send_monitor(monitor, command):
-    monitor.sendall((command + "\n").encode("ascii"))
+    try:
+        monitor.write((command + "\n").encode("ascii"))
+        monitor.flush()
+    except (BrokenPipeError, OSError) as error:
+        raise p.ToolError(
+            "QEMU monitor closed before the menu command could be sent: "
+            + str(error)
+        ) from error
+
     time.sleep(0.25)
 
 
-def _wait_for_menu(serial_path, deadline):
-    labels = [entry["label"] for entry in p.BOOT_ENTRIES]
-
+def _wait_for_menu(serial_path, label, deadline):
     while time.monotonic() < deadline:
         if serial_path.is_file():
             text = serial_path.read_text(encoding="utf-8", errors="replace")
             visible = ANSI_ESCAPE.sub("", text)
-            if any(label in visible for label in labels):
+            if label in visible:
                 return True
         time.sleep(0.2)
 
@@ -214,11 +200,15 @@ def _wait_for_menu(serial_path, deadline):
 
 
 def _select_menu_entry(monitor, serial_path, entry_index, deadline):
-    menu_deadline = min(deadline, time.monotonic() + 6.0)
-    if not _wait_for_menu(serial_path, menu_deadline):
-        # The serial menu is expected. Keep a bounded fallback for a slow
-        # firmware or a build whose Limine serial console is unavailable.
-        time.sleep(MENU_LABEL_FALLBACK_SECONDS)
+    entry = p.BOOT_ENTRIES[entry_index - 1]
+    menu_deadline = min(deadline, time.monotonic() + 10.0)
+
+    if not _wait_for_menu(serial_path, entry["label"], menu_deadline):
+        raise p.ToolError(
+            "The Limine serial menu did not show the target entry '"
+            + entry["label"]
+            + "' before the selection deadline."
+        )
 
     for _ in range(entry_index - 1):
         _send_monitor(monitor, "sendkey down 100")
@@ -233,6 +223,23 @@ def _temporary_vars():
     return Path(name)
 
 
+def _stop_qemu(process):
+    """Stop QEMU and wait for the process to exit."""
+    if process is None or process.poll() is not None:
+        return
+
+    process.terminate()
+
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            p.warn("QEMU did not exit after kill.")
+
+
 def _command(
     qemu,
     iso,
@@ -242,7 +249,6 @@ def _command(
     device_test=False,
     machine="q35",
     block_disk=None,
-    monitor_port=None,
 ):
     command = [
         str(qemu),
@@ -266,17 +272,11 @@ def _command(
         iso.as_posix(),
     ]
 
-    if monitor_port is None:
-        command.extend(["-monitor", "none"])
-    else:
-        command.extend(
-            [
-                "-monitor",
-                "tcp:127.0.0.1:"
-                + str(monitor_port)
-                + ",server=on,wait=off",
-            ]
-        )
+    # The monitor uses QEMU's stdin. This avoids a preallocated TCP port and
+    # a connection race on slow Windows runners. Commands are written after
+    # the serial menu is visible, and the loaded Limine kernel path is checked
+    # independently after boot.
+    command.extend(["-monitor", "stdio"])
 
     if device_test:
         # A disposable, emulated device. The test never uses host hardware.
@@ -396,6 +396,24 @@ def _check_block(text, missing, expected, image, before_hash):
         missing.append("ATA capacity")
     else:
         p.ok("ATA capacity: " + capacity.group(1) + " sectors")
+
+    storage = BLOCK_STORAGE.search(text)
+
+    if (
+        not storage
+        or int(storage.group(1)) != BLOCK_SECTORS
+        or int(storage.group(2)) != 512
+    ):
+        p.failed("The generic block reader did not report the expected geometry.")
+        missing.append("generic block reader geometry")
+    else:
+        p.ok(
+            "Generic block reader: "
+            + storage.group(1)
+            + " blocks of "
+            + storage.group(2)
+            + " bytes"
+        )
 
     checksums = {match.group(1): int(match.group(2), 16) for match in BLOCK_CHECKSUM.finditer(text)}
 
@@ -537,7 +555,7 @@ def _run_one(argv=None):
     process = None
     exited_early = False
     selection_error = None
-    monitor_port = _free_port()
+    monitor_pipe = None
 
     if args.block_test:
         block_disk, block_expected = _create_block_disk()
@@ -578,7 +596,6 @@ def _run_one(argv=None):
             args.driver_test or args.dma_test,
             "pc" if args.block_test else "q35",
             block_disk,
-            monitor_port,
         )
         p.info("Starting QEMU...")
 
@@ -586,25 +603,26 @@ def _run_one(argv=None):
             stderr_path, "w", encoding="utf-8"
         ) as err:
             process = subprocess.Popen(
-                command, cwd=str(p.ROOT), stdout=out, stderr=err
+                command,
+                cwd=str(p.ROOT),
+                stdin=subprocess.PIPE,
+                stdout=out,
+                stderr=err,
             )
+            monitor_pipe = process.stdin
+
+            if monitor_pipe is None:
+                raise p.ToolError("QEMU did not provide a monitor pipe.")
 
             try:
-                monitor = _open_monitor(
-                    monitor_port, time.monotonic() + 10.0
+                _select_menu_entry(
+                    monitor_pipe,
+                    serial_path,
+                    entry_index,
+                    time.monotonic() + 12.0,
                 )
-                try:
-                    _select_menu_entry(
-                        monitor,
-                        serial_path,
-                        entry_index,
-                        time.monotonic() + 12.0,
-                    )
-                finally:
-                    monitor.close()
             except p.ToolError as error:
                 selection_error = str(error)
-
             deadline = time.monotonic() + args.timeout
 
             while time.monotonic() < deadline:
@@ -624,24 +642,33 @@ def _run_one(argv=None):
 
         if process.poll() is None:
             p.info("Stopping QEMU...")
-            process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
+            _stop_qemu(process)
     finally:
-        if process is not None and process.poll() is None:
-            process.terminate()
+        _stop_qemu(process)
+        if monitor_pipe is not None:
+            try:
+                monitor_pipe.close()
+            except OSError:
+                pass
         if variables.exists():
             variables.unlink()
+
+    if selection_error is not None:
+        p.failed(selection_error)
+        for label, path in (
+            ("QEMU standard error", stderr_path),
+            ("QEMU standard output", stdout_path),
+        ):
+            if path.is_file():
+                text = path.read_text(encoding="utf-8", errors="replace").strip()
+                if text:
+                    p.info(label + " tail:")
+                    p.info(text[-2000:])
 
     serial = ""
     if serial_path.is_file():
         serial = serial_path.read_text(encoding="utf-8", errors="replace")
         shutil.copyfile(serial_path, latest_path)
-
-    if selection_error is not None:
-        p.failed(selection_error)
 
     if not serial:
         p.failed("QEMU produced no serial output.")
@@ -665,7 +692,24 @@ def _run_one(argv=None):
 
         return 1
 
+    visible_serial = ANSI_ESCAPE.sub("", serial)
+    expected_kernel = p.BOOT_ENTRY_BY_KEY[entry_key]["kernel"]
+    loaded_kernel = LIMINE_BOOT_PATH.search(visible_serial)
     missing = []
+
+    if not loaded_kernel or loaded_kernel.group(1) != expected_kernel:
+        actual = loaded_kernel.group(1) if loaded_kernel else "none"
+        p.failed(
+            "Limine loaded "
+            + actual
+            + " instead of the expected "
+            + expected_kernel
+            + "."
+        )
+        missing.append("expected Limine kernel " + expected_kernel)
+    else:
+        p.ok("Limine loaded menu kernel: " + expected_kernel)
+
     for text, label in markers:
         if text in serial:
             p.ok("Serial marker: " + label)
@@ -690,11 +734,11 @@ def _run_one(argv=None):
 
         if block_disk.exists():
             block_disk.unlink()
-    elif ATA_ACCESS_MARKER in serial:
-        p.failed("Ordinary boot accessed an ATA device.")
-        missing.append("no ATA access on ordinary boot")
+    elif ATA_ACCESS_MARKER in serial or STORAGE_ACCESS_MARKER in serial:
+        p.failed("Ordinary boot accessed an ATA or storage device.")
+        missing.append("no ATA or storage access on ordinary boot")
     else:
-        p.ok("No ATA access on ordinary boot.")
+        p.ok("No ATA or storage access on ordinary boot.")
 
     p.info("")
     p.info("Serial output:")

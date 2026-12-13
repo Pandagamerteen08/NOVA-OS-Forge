@@ -128,24 +128,32 @@ capacity, a 128-sector limit, zero length and overflow. Only LBA28 reads are
 issued. A drive with more than `0x0fff_ffff` sectors reports its larger
 capacity, but the test fails safely when it selects a sector outside LBA28.
 
+The transport implements `nova_storage::BlockDevice`. A `BlockReader` validates
+the geometry, request bounds, buffer size and alignment before the ATA read is
+issued. The ATA layer repeats its own LBA and count checks, so a direct call
+cannot bypass the hardware limits. The interface is portable and has no ATA
+types; see [BLOCK-DEVICE.md](../storage/BLOCK-DEVICE.md).
+
 The ATA module and its call are compiled only with the `block-test` feature.
 An ordinary kernel contains no ATA module, no ATA call and no ATA serial text.
 The block-test entry is one of four menus in the consolidated ISO at
 `build/candidate/nova-os-uefi-candidate.iso`; only that entry probes the primary
 channel.
 
-The test reads the first, middle and last sector of a disposable 1 MiB raw
-image. The host test writes known patterns, computes the expected FNV-1a
-checksum for each sector, boots the block-test menu entry on an i440fx
-machine, compares the serial checksums and verifies that the complete image
-SHA-256 is unchanged. The image is deleted after the test. The kernel has no ATA write
-command. Ordinary boot is checked for the absence of `[ATA]` output.
+The test reads the first, middle and last sector through the generic reader.
+The image is a disposable 1 MiB raw disk. The host test writes known patterns,
+computes the expected FNV-1a checksum for each sector, boots the block-test
+menu entry on an i440fx machine, compares the serial checksums and verifies
+that the complete image SHA-256 is unchanged. The image is deleted after the
+test. The kernel has no ATA write command. Ordinary boot is checked for the
+absence of `[ATA]` and `[STORAGE]` output.
 
 QEMU evidence:
 
 ```text
 [ATA] Primary master model: QEMU HARDDISK
 [ATA] Capacity: 2048 sectors (1048576 bytes).
+[STORAGE] Generic read-only block reader active: 2048 blocks of 512 bytes.
 [ATA] Sector first LBA 0 checksum: 0xe01c1dc5
 [ATA] Sector middle LBA 1024 checksum: 0xe161b9c5
 [ATA] Sector last LBA 2047 checksum: 0x2ad9bdc5
@@ -164,8 +172,9 @@ path and no physical hardware.
 
 ## Tests and commands
 
+- `nova-storage`: 12 host tests for geometry, capacity, bounds, alignment and transport errors.
 - `nova-drivers`: 60 host tests across PCI, framework, DMA and ATA.
-- Workspace: 613 tests passed.
+- Workspace: 625 tests passed.
 - `sh scripts/nova boot-test --driver-test`
 - `sh scripts/nova boot-test --dma-test`
 - `sh scripts/nova build`

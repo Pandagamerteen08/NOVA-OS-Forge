@@ -8,19 +8,20 @@ based on Linux, Unix or Windows.
 
 ## Table of contents
 
-- [Project status](#project-status)
-- [What works today](#what-works-today)
-- [What does not exist](#what-does-not-exist)
-- [Documentation](#documentation)
-- [Languages](#languages)
-- [Build and test](#build-and-test)
-- [Controlled test builds](#controlled-test-builds)
-- [Repository layout](#repository-layout)
-- [Verification and limits](#verification-and-limits)
-- [Target platform](#target-platform)
-- [Contributing](#contributing)
-- [Security](#security)
-- [Licence](#licence)
+- [NOVA OS](#nova-os)
+  - [Table of contents](#table-of-contents)
+  - [Project status](#project-status)
+  - [What works today](#what-works-today)
+  - [What does not exist](#what-does-not-exist)
+  - [Documentation](#documentation)
+  - [Languages](#languages)
+  - [Build and test](#build-and-test)
+  - [Repository layout](#repository-layout)
+  - [Verification and limits](#verification-and-limits)
+  - [Target platform](#target-platform)
+  - [Contributing](#contributing)
+  - [Security](#security)
+  - [Licence](#licence)
 
 ## Project status
 
@@ -128,6 +129,20 @@ process cannot read or write another, cannot read kernel memory, cannot write
 its read-only code, and is terminated safely on an invalid instruction or on
 execution from its NX stack. K4 is complete.
 
+Phase 3 is complete through D3.6. Validated ACPI tables, PCI Express ECAM
+reads, BAR sizing and resource claims, one matched `edu` driver with MSI,
+constrained DMA and a read-only ATA PIO demonstration are implemented and
+QEMU-verified. The Windows CI harness now drives QEMU through a stdio monitor,
+so menu selection does not depend on a preallocated TCP port. The repaired
+harness passed the complete local suite; GitHub CI has not rerun it in this
+uncommitted working tree.
+
+Phase 4 item 1 is complete. `nova-storage` provides a `no_std`, allocation-free
+read-only block-device interface with checked geometry, bounds, alignment and
+buffer validation. The block-test entry performs its first, middle and last
+sector reads through that generic reader over the real ATA transport. GPT,
+partitions, filesystems and writes are not implemented.
+
 User processes currently run one at a time on one processor. There is no
 filesystem, dynamic linking, process-creation syscall, signal, demand paging or
 concurrent multitasking, and the kernel is mapped into every user space.
@@ -139,55 +154,59 @@ uncacheable, and its inventory matches legacy enumeration. PCI BAR decoding,
 controlled size probing and resource claims are implemented and QEMU-verified.
 One QEMU `edu` device is matched through a small driver registry, mapped, given
 an MSI and used for a constrained 4 KiB DMA round trip. The consolidated test
-ISO includes a dedicated block-test entry that reads sectors from a disposable
-i440fx disk. Ordinary boot contains no ATA module and never probes ATA. These are bounded demonstrations: there is no
-general driver model, no IOMMU isolation and no writable storage.
+ISO includes a dedicated block-test entry that reads sectors through the
+generic `nova-storage` reader from a disposable i440fx disk. Ordinary boot
+contains no ATA module and never probes ATA. These are bounded demonstrations:
+there is no general driver model, no IOMMU isolation, no partition parser and
+no writable storage.
 
 ## What works today
 
-| Area | Status | Evidence |
-| --- | --- | --- |
-| UEFI boot through Limine | Verified baseline | QEMU and OVMF boot on Windows and Linux CI |
-| Serial diagnostics | Verified baseline | COM1 output checked by the boot harness |
-| Framebuffer display | Verified baseline | The kernel renders through the Limine framebuffer |
-| Memory discovery and HHDM | Verified baseline | Validated memory map and HHDM markers |
-| Physical frame allocator | Implemented, unit-tested, QEMU-verified | Allocation, release and page-zero reservation tests |
-| CPUID, GDT, TSS and IDT | Implemented, unit-tested, QEMU-verified | Live descriptor read-back and three IST gates |
-| Controlled invalid-opcode exception | Implemented, QEMU-verified | `UD2` reports vector 6 and halts safely |
-| Page-table walking and translation | Implemented, QEMU-verified | Kernel entry, HHDM root and framebuffer translated |
-| NOVA-owned page tables and CR3 switch | Implemented, QEMU-verified | 11 addresses checked in both trees before and after |
-| TLB invalidation | Implemented, host-tested, QEMU-verified | `invlpg`, CR3 reload; PCID paths host-tested only |
-| Page-fault reporting | Implemented, host-tested, QEMU-verified | Controlled #PF reports CR2 and decoded bits |
-| Kernel layout and protection | Implemented, host-tested, QEMU-verified | 667 image pages set to text, rodata, data and bss policies (K4.4 boot) |
-| Bootstrap kernel heap | Implemented, host-tested, QEMU-verified | 1 MiB window, guard pages, boot allocation self-test |
-| ACPI RSDP and MADT discovery | Implemented, host-tested, QEMU-verified | XSDT walk finds 1 local APIC and 1 I/O APIC in QEMU |
-| PAT/UC mapping and APIC register reads | Implemented, host-tested, QEMU-verified | PAT entry 4 is UC; local and I/O APIC IDs, versions and local APIC state are read |
-| Local APIC timer and I/O APIC route | Implemented, host-tested, QEMU-verified | 3 timer ticks and 10 PIT interrupts delivered; sources masked after the test |
-| General IRQ registration | Implemented, host-tested, QEMU-verified | 13 registry tests; 3 timer and 10 PIT dispatches matched handler counts; 0 unhandled |
-| Calibrated timer and scheduler | Implemented, host-tested, QEMU-verified | 628,418 counts per 100 Hz tick; 5 ticks at 97 Hz; round-robin order B C A B C with 3 tasks |
-| Kernel context switching | Implemented, QEMU-verified | 2 tasks; entry order A B A B; 4 switches; return to boot; 19 scheduler tests |
-| Interrupt-driven preemption | Implemented, QEMU-verified | 2 tasks; 8 timer switches; order B A B A B A B A; both loops advanced |
-| Syscall entry | Implemented, host-tested, QEMU-verified | 3 calls through `int 0x80`; unknown number rejected; 1952 calls under preemption; 9 dispatch tests |
-| User mode | Implemented, QEMU-verified | 1 ring-3 program on 2 user pages; 2 syscalls; exit code 7; kernel returns safely |
-| User process model | Implemented, host-tested, QEMU-verified | Private root; shared kernel mappings; scheduler user task D; exit code 7; kernel root restored; 22 scheduler tests |
-| ELF64 program loader | Implemented, host-tested, QEMU-verified | 32 validator tests; four images loaded at distinct bases; 16 KiB NX stack; malformed image rejected with no leaked frames |
-| Syscall ABI and pointer checks | Implemented, host-tested, QEMU-verified | 6 calls; 5 error classes; ring-3 rejects kernel, noncanonical, unmapped and overlong buffers; ABI `0x040d`; 9 crate tests |
-| Process lifecycle and reclamation | Implemented, host-tested, QEMU-verified | 20 lifecycle tests; map/protect/unmap/destroy; 4 processes and 3 repeated cycles return 279 to 279 frames |
-| Isolation, W^X and user faults | Implemented, QEMU-verified | Cross-process reads and writes, kernel reads, code writes, `UD2` and NX-stack execution contained; code read-only/executable; ring-0 faults fatal |
-| PCI enumeration | Implemented, QEMU-verified | Five devices found and stored in QEMU |
-| PCI Express ECAM access | Implemented, QEMU-verified | 256 buses scanned, 8209 reads, 5 devices; 5 matched legacy enumeration |
-| PCI BAR and resource validation | Implemented, host-tested, QEMU-verified | I/O and 32/64-bit BAR decode; saved, controlled and verified size probe; unknown and invalid sizes rejected; 3 QEMU resources claimed, 0 conflicts; 60 `nova-drivers` tests |
-| Driver matching and MSI | Implemented, host-tested, QEMU-verified | QEMU `edu` matched; BAR mapped with checked guards; MSI vector `0x60`; one interrupt acknowledged; cleanup complete |
-| Constrained DMA | Implemented, host-tested, QEMU-verified | 4 KiB round trip through `edu`; bus-master enable and restore; no IOMMU isolation |
-| Read-only ATA PIO | Implemented, host-tested, QEMU-verified | Block-test menu entry only; ordinary boot has no ATA access; disposable 1 MiB i440fx disk; IDENTIFY; first/middle/last sector checks; bounds and length rejection; image hash unchanged |
+| Area                                   | Status                                  | Evidence                                                                                                                                                                                |
+| -------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| UEFI boot through Limine               | Verified baseline                       | QEMU and OVMF boot on Windows and Linux CI                                                                                                                                              |
+| Serial diagnostics                     | Verified baseline                       | COM1 output checked by the boot harness                                                                                                                                                 |
+| Framebuffer display                    | Verified baseline                       | The kernel renders through the Limine framebuffer                                                                                                                                       |
+| Memory discovery and HHDM              | Verified baseline                       | Validated memory map and HHDM markers                                                                                                                                                   |
+| Physical frame allocator               | Implemented, unit-tested, QEMU-verified | Allocation, release and page-zero reservation tests                                                                                                                                     |
+| CPUID, GDT, TSS and IDT                | Implemented, unit-tested, QEMU-verified | Live descriptor read-back and three IST gates                                                                                                                                           |
+| Controlled invalid-opcode exception    | Implemented, QEMU-verified              | `UD2` reports vector 6 and halts safely                                                                                                                                                 |
+| Page-table walking and translation     | Implemented, QEMU-verified              | Kernel entry, HHDM root and framebuffer translated                                                                                                                                      |
+| NOVA-owned page tables and CR3 switch  | Implemented, QEMU-verified              | 11 addresses checked in both trees before and after                                                                                                                                     |
+| TLB invalidation                       | Implemented, host-tested, QEMU-verified | `invlpg`, CR3 reload; PCID paths host-tested only                                                                                                                                       |
+| Page-fault reporting                   | Implemented, host-tested, QEMU-verified | Controlled #PF reports CR2 and decoded bits                                                                                                                                             |
+| Kernel layout and protection           | Implemented, host-tested, QEMU-verified | 667 image pages set to text, rodata, data and bss policies (K4.4 boot)                                                                                                                  |
+| Bootstrap kernel heap                  | Implemented, host-tested, QEMU-verified | 1 MiB window, guard pages, boot allocation self-test                                                                                                                                    |
+| ACPI RSDP and MADT discovery           | Implemented, host-tested, QEMU-verified | XSDT walk finds 1 local APIC and 1 I/O APIC in QEMU                                                                                                                                     |
+| PAT/UC mapping and APIC register reads | Implemented, host-tested, QEMU-verified | PAT entry 4 is UC; local and I/O APIC IDs, versions and local APIC state are read                                                                                                       |
+| Local APIC timer and I/O APIC route    | Implemented, host-tested, QEMU-verified | 3 timer ticks and 10 PIT interrupts delivered; sources masked after the test                                                                                                            |
+| General IRQ registration               | Implemented, host-tested, QEMU-verified | 13 registry tests; 3 timer and 10 PIT dispatches matched handler counts; 0 unhandled                                                                                                    |
+| Calibrated timer and scheduler         | Implemented, host-tested, QEMU-verified | 628,418 counts per 100 Hz tick; 5 ticks at 97 Hz; round-robin order B C A B C with 3 tasks                                                                                              |
+| Kernel context switching               | Implemented, QEMU-verified              | 2 tasks; entry order A B A B; 4 switches; return to boot; 19 scheduler tests                                                                                                            |
+| Interrupt-driven preemption            | Implemented, QEMU-verified              | 2 tasks; 8 timer switches; order B A B A B A B A; both loops advanced                                                                                                                   |
+| Syscall entry                          | Implemented, host-tested, QEMU-verified | 3 calls through `int 0x80`; unknown number rejected; 1952 calls under preemption; 9 dispatch tests                                                                                      |
+| User mode                              | Implemented, QEMU-verified              | 1 ring-3 program on 2 user pages; 2 syscalls; exit code 7; kernel returns safely                                                                                                        |
+| User process model                     | Implemented, host-tested, QEMU-verified | Private root; shared kernel mappings; scheduler user task D; exit code 7; kernel root restored; 22 scheduler tests                                                                      |
+| ELF64 program loader                   | Implemented, host-tested, QEMU-verified | 32 validator tests; four images loaded at distinct bases; 16 KiB NX stack; malformed image rejected with no leaked frames                                                               |
+| Syscall ABI and pointer checks         | Implemented, host-tested, QEMU-verified | 6 calls; 5 error classes; ring-3 rejects kernel, noncanonical, unmapped and overlong buffers; ABI `0x040d`; 9 crate tests                                                               |
+| Process lifecycle and reclamation      | Implemented, host-tested, QEMU-verified | 20 lifecycle tests; map/protect/unmap/destroy; 4 processes and 3 repeated cycles return 279 to 279 frames                                                                               |
+| Isolation, W^X and user faults         | Implemented, QEMU-verified              | Cross-process reads and writes, kernel reads, code writes, `UD2` and NX-stack execution contained; code read-only/executable; ring-0 faults fatal                                       |
+| PCI enumeration                        | Implemented, QEMU-verified              | Five devices found and stored in QEMU                                                                                                                                                   |
+| PCI Express ECAM access                | Implemented, QEMU-verified              | 256 buses scanned, 8209 reads, 5 devices; 5 matched legacy enumeration                                                                                                                  |
+| PCI BAR and resource validation        | Implemented, host-tested, QEMU-verified | I/O and 32/64-bit BAR decode; saved, controlled and verified size probe; unknown and invalid sizes rejected; 3 QEMU resources claimed, 0 conflicts; 60 `nova-drivers` tests             |
+| Driver matching and MSI                | Implemented, host-tested, QEMU-verified | QEMU `edu` matched; BAR mapped with checked guards; MSI vector `0x60`; one interrupt acknowledged; cleanup complete                                                                     |
+| Constrained DMA                        | Implemented, host-tested, QEMU-verified | 4 KiB round trip through `edu`; bus-master enable and restore; no IOMMU isolation                                                                                                       |
+| Read-only ATA PIO                      | Implemented, host-tested, QEMU-verified | Block-test menu entry only; ordinary boot has no ATA access; disposable 1 MiB i440fx disk; IDENTIFY; first/middle/last sector checks; bounds and length rejection; image hash unchanged |
+| Read-only block abstraction            | Implemented, host-tested, QEMU-verified | `nova-storage` 12 host tests; checked geometry, capacity, bounds, alignment and buffer rules; ATA reads go through `BlockReader`; no writes, partitions or filesystem                   |
 
 ## What does not exist
 
 NOVA OS is not yet a usable general-purpose operating system. It has no
 general-purpose kernel allocator, general driver model, IOMMU, writable storage
-stack, filesystem, network stack or desktop environment. There is no ACPI
-namespace and no GPU driver. The DMA and ATA paths are bounded QEMU tests, not
-general device support. The framebuffer is firmware-provided.
+stack, partition parser, filesystem, network stack or desktop environment.
+There is no ACPI namespace and no GPU driver. The read-only block reader and
+ATA path are bounded QEMU demonstrations, not general device support. The
+framebuffer is firmware-provided.
 
 User-process support is a tested foundation, not a POSIX environment. There is
 no dynamic linker, libc, shell, process-creation syscall, signal, thread,
@@ -206,39 +225,41 @@ hardware** and **planned**.
 Start at the [documentation index](documentation/README.md). These are the
 documents to use now:
 
-| Document | Read it for |
-| --- | --- |
-| [PROJECT-STATUS.md](PROJECT-STATUS.md) | Current evidence, limits and recent milestones |
-| [ROADMAP.md](ROADMAP.md) | Detailed milestones, dependencies and exit criteria |
-| [CHANGELOG.md](CHANGELOG.md) | The latest rolling update |
-| [MASTER-ARCHITECTURE-AND-ROADMAP](documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md) | Operating model, phases, HAL and driver boundaries |
-| [KERNEL-VIRTUAL-LAYOUT](documentation/memory/KERNEL-VIRTUAL-LAYOUT.md) | Kernel address layout, protection boundaries and heap |
-| [ACPI-MADT](documentation/interrupts/ACPI-MADT.md) | ACPI table discovery and interrupt-controller topology |
-| [PCI-ECAM](documentation/hardware/PCI-ECAM.md) | PCI Express ECAM address math, mapping, reads and limits |
-| [PCI-RESOURCES](documentation/hardware/PCI-RESOURCES.md) | BAR decoding, controlled sizing, resource claims and limits |
-| [DEVICE-DRIVERS](documentation/hardware/DEVICE-DRIVERS.md) | Driver matching, MSI, constrained DMA and read-only ATA evidence |
-| [APIC-TIMER-IRQ](documentation/interrupts/APIC-TIMER-IRQ.md) | Local APIC timer and controlled I/O APIC routing |
-| [IRQ-FRAMEWORK](documentation/interrupts/IRQ-FRAMEWORK.md) | General IRQ registration, dispatch rules and acknowledgement |
-| [SCHEDULER](documentation/scheduling/SCHEDULER.md) | Timer calibration, scheduler policy and boot evidence |
-| [CONTEXT-SWITCH](documentation/scheduling/CONTEXT-SWITCH.md) | Kernel context switch, first frame and two-task test |
-| [PREEMPTION](documentation/scheduling/PREEMPTION.md) | Timer-driven task switches and the two-task preemption test |
-| [SYSCALL-ENTRY](documentation/syscalls/SYSCALL-ENTRY.md) | `int 0x80` gate, ABI, call table, pointer rules and boot checks |
-| [USER-MODE](documentation/usermode/USER-MODE.md) | Ring-3 segments, user pages, entry and exit |
-| [PROCESS-MODEL](documentation/processes/PROCESS-MODEL.md) | ELF64 loading, process lifecycle, address spaces, isolation and reclamation |
-| [K4-COMPLETION-REPORT](documentation/reports/K4-COMPLETION-REPORT.md) | K4.12 to K4.15 evidence, limits and formal close-out |
-| [CI-REPAIR-REPORT](documentation/reports/CI-REPAIR-REPORT.md) | The six failing CI checks, their causes, the fixes and the marker manifest |
-| [PAT-APIC-MMIO](documentation/interrupts/PAT-APIC-MMIO.md) | PAT/UC mapping and APIC register reads |
-| [APIC-GROUNDWORK](documentation/interrupts/APIC-GROUNDWORK.md) | K4.2 APIC base validation record |
-| [BOOT-PLAN](documentation/boot/BOOT-PLAN.md) | The Limine boot path and boot tests |
-| [TESTING-STRATEGY](documentation/testing/TESTING-STRATEGY.md) | Test levels, evidence and QEMU policy |
-| [DEVELOPMENT-WORKFLOW](documentation/development/DEVELOPMENT-WORKFLOW.md) | Commands, review flow and host support |
-| [LINKER-SCRIPT](documentation/development/LINKER-SCRIPT.md) | Linker script location, build wiring and layout contract |
-| [PROJECT-DECISIONS](documentation/development/NOVA-OS-PROJECT-DECISIONS.md) | Settled decisions and open questions |
-| [FUTURE-DIRECTIONS](documentation/FUTURE-DIRECTIONS.md) | Format levels, compatibility and ports |
-| [HARDWARE](documentation/hardware/HARDWARE.md) | Hardware matrix, laptop record and driver order |
-| [STORAGE-ARCHITECTURE](documentation/storage/STORAGE-ARCHITECTURE.md) | Storage layers and capacity reporting |
-| [DESKTOP](documentation/desktop/DESKTOP.md) | Desktop and application plans |
-| [SECURITY-BASELINE](documentation/security/SECURITY-BASELINE.md) | The security model |
+| Document                                                                            | Read it for                                                                 |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| [PROJECT-STATUS.md](PROJECT-STATUS.md)                                              | Current evidence, limits and recent milestones                              |
+| [ROADMAP.md](ROADMAP.md)                                                            | Detailed milestones, dependencies and exit criteria                         |
+| [CHANGELOG.md](CHANGELOG.md)                                                        | The latest rolling update                                                   |
+| [MASTER-ARCHITECTURE-AND-ROADMAP](documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md) | Operating model, phases, HAL and driver boundaries                          |
+| [KERNEL-VIRTUAL-LAYOUT](documentation/memory/KERNEL-VIRTUAL-LAYOUT.md)              | Kernel address layout, protection boundaries and heap                       |
+| [ACPI-MADT](documentation/interrupts/ACPI-MADT.md)                                  | ACPI table discovery and interrupt-controller topology                      |
+| [PCI-ECAM](documentation/hardware/PCI-ECAM.md)                                      | PCI Express ECAM address math, mapping, reads and limits                    |
+| [PCI-RESOURCES](documentation/hardware/PCI-RESOURCES.md)                            | BAR decoding, controlled sizing, resource claims and limits                 |
+| [DEVICE-DRIVERS](documentation/hardware/DEVICE-DRIVERS.md)                          | Driver matching, MSI, constrained DMA and read-only ATA evidence            |
+| [APIC-TIMER-IRQ](documentation/interrupts/APIC-TIMER-IRQ.md)                        | Local APIC timer and controlled I/O APIC routing                            |
+| [IRQ-FRAMEWORK](documentation/interrupts/IRQ-FRAMEWORK.md)                          | General IRQ registration, dispatch rules and acknowledgement                |
+| [SCHEDULER](documentation/scheduling/SCHEDULER.md)                                  | Timer calibration, scheduler policy and boot evidence                       |
+| [CONTEXT-SWITCH](documentation/scheduling/CONTEXT-SWITCH.md)                        | Kernel context switch, first frame and two-task test                        |
+| [PREEMPTION](documentation/scheduling/PREEMPTION.md)                                | Timer-driven task switches and the two-task preemption test                 |
+| [SYSCALL-ENTRY](documentation/syscalls/SYSCALL-ENTRY.md)                            | `int 0x80` gate, ABI, call table, pointer rules and boot checks             |
+| [USER-MODE](documentation/usermode/USER-MODE.md)                                    | Ring-3 segments, user pages, entry and exit                                 |
+| [PROCESS-MODEL](documentation/processes/PROCESS-MODEL.md)                           | ELF64 loading, process lifecycle, address spaces, isolation and reclamation |
+| [K4-COMPLETION-REPORT](documentation/reports/K4-COMPLETION-REPORT.md)               | K4.12 to K4.15 evidence, limits and formal close-out                        |
+| [CI-REPAIR-REPORT](documentation/reports/CI-REPAIR-REPORT.md)                       | The six failing CI checks, their causes, the fixes and the marker manifest  |
+| [PAT-APIC-MMIO](documentation/interrupts/PAT-APIC-MMIO.md)                          | PAT/UC mapping and APIC register reads                                      |
+| [APIC-GROUNDWORK](documentation/interrupts/APIC-GROUNDWORK.md)                      | K4.2 APIC base validation record                                            |
+| [BOOT-PLAN](documentation/boot/BOOT-PLAN.md)                                        | The Limine boot path and boot tests                                         |
+| [TESTING-STRATEGY](documentation/testing/TESTING-STRATEGY.md)                       | Test levels, evidence and QEMU policy                                       |
+| [DEVELOPMENT-WORKFLOW](documentation/development/DEVELOPMENT-WORKFLOW.md)           | Commands, review flow and host support                                      |
+| [LINKER-SCRIPT](documentation/development/LINKER-SCRIPT.md)                         | Linker script location, build wiring and layout contract                    |
+| [PROJECT-DECISIONS](documentation/development/NOVA-OS-PROJECT-DECISIONS.md)         | Settled decisions and open questions                                        |
+| [FUTURE-DIRECTIONS](documentation/FUTURE-DIRECTIONS.md)                             | Format levels, compatibility and ports                                      |
+| [HARDWARE](documentation/hardware/HARDWARE.md)                                      | Hardware matrix, laptop record and driver order                             |
+| [STORAGE-ARCHITECTURE](documentation/storage/STORAGE-ARCHITECTURE.md)               | Storage layers and capacity reporting                                       |
+| [BLOCK-DEVICE](documentation/storage/BLOCK-DEVICE.md)                               | Read-only block API, errors, ATA integration and tests                      |
+| [PHASE-3-CLOSEOUT](documentation/reports/PHASE-3-CLOSEOUT.md)                       | Phase 3 review findings, evidence and limits                                |
+| [DESKTOP](documentation/desktop/DESKTOP.md)                                         | Desktop and application plans                                               |
+| [SECURITY-BASELINE](documentation/security/SECURITY-BASELINE.md)                    | The security model                                                          |
 
 The repository keeps one index, not one README per folder. The only other
 README is [tools/README.md](tools/README.md), which records boot payload
@@ -253,20 +274,22 @@ vendored files out. The block is generated by `sh scripts/nova languages`
 `nova languages --check`.
 
 <!-- languages:start -->
-| Language | Files | Bytes | Share of source bytes |
-| --- | ---: | ---: | ---: |
-| Rust | 96 | 1,132,483 | 88.1% |
-| PowerShell | 11 | 36,838 | 2.9% |
-| Python | 13 | 111,424 | 8.7% |
-| Shell | 3 | 1,838 | 0.1% |
-| Linker Script | 1 | 2,735 | 0.2% |
-| **All source languages** | 124 | 1,285,318 | 100.0% |
+
+| Language                 | Files |     Bytes | Share of source bytes |
+| ------------------------ | ----: | --------: | --------------------: |
+| Rust                     |    96 | 1,152,452 |                 88.1% |
+| PowerShell               |    11 |    36,838 |                  2.8% |
+| Python                   |    13 |   113,567 |                  8.7% |
+| Shell                    |     3 |     1,838 |                  0.1% |
+| Linker Script            |     1 |     2,735 |                  0.2% |
+| **All source languages** |   124 | 1,307,430 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
 marked `linguist-detectable=false` in `.gitattributes`.
 
 Full page: [documentation/LANGUAGES.md](documentation/LANGUAGES.md).
+
 <!-- languages:end -->
 
 ## Build and test
@@ -274,12 +297,12 @@ Full page: [documentation/LANGUAGES.md](documentation/LANGUAGES.md).
 The development host is not the target. Every host builds the kernel for
 `x86_64-unknown-none`.
 
-| Host | Status |
-| --- | --- |
-| Windows 10 and 11 | Primary host |
+| Host                             | Status                            |
+| -------------------------------- | --------------------------------- |
+| Windows 10 and 11                | Primary host                      |
 | macOS on Apple silicon and Intel | Supported; host checks pass in CI |
-| Linux | Supported; host checks pass in CI |
-| FreeBSD | Shared tooling; advisory CI only |
+| Linux                            | Supported; host checks pass in CI |
+| FreeBSD                          | Shared tooling; advisory CI only  |
 
 Required tools: Python 3.8 or newer (standard library only), Rust with `rustup`,
 `xorriso` and QEMU with OVMF. The OVMF and Limine payloads are tracked in
@@ -287,30 +310,30 @@ Required tools: Python 3.8 or newer (standard library only), Rust with `rustup`,
 
 One implementation runs on every host:
 
-| Task | macOS, Linux, FreeBSD | Windows |
-| --- | --- | --- |
-| Check the environment | `sh scripts/nova env` | `.\\scripts\\nova.ps1 env` |
-| Check the workspace | `sh scripts/nova check` | `.\\scripts\\nova.ps1 check` |
-| Run workspace tests | `sh scripts/nova test` | `.\\scripts\\nova.ps1 test` |
-| Build the ISO | `sh scripts/nova build` | `.\\scripts\\nova.ps1 build` |
+| Task                    | macOS, Linux, FreeBSD             | Windows                                |
+| ----------------------- | --------------------------------- | -------------------------------------- |
+| Check the environment   | `sh scripts/nova env`             | `.\\scripts\\nova.ps1 env`             |
+| Check the workspace     | `sh scripts/nova check`           | `.\\scripts\\nova.ps1 check`           |
+| Run workspace tests     | `sh scripts/nova test`            | `.\\scripts\\nova.ps1 test`            |
+| Build the ISO           | `sh scripts/nova build`           | `.\\scripts\\nova.ps1 build`           |
 | Run the QEMU boot suite | `sh scripts/nova boot-test --all` | `.\\scripts\\nova.ps1 boot-test --all` |
-| Verify the repository | `sh scripts/nova verify` | `.\\scripts\\nova.ps1 verify` |
-| Open the graphical VM | `sh scripts/nova vm` | `.\\scripts\\nova.ps1 vm` |
+| Verify the repository   | `sh scripts/nova verify`          | `.\\scripts\\nova.ps1 verify`          |
+| Open the graphical VM   | `sh scripts/nova vm`              | `.\\scripts\\nova.ps1 vm`              |
 
 The build writes one consolidated ISO to
 `build/candidate/nova-os-uefi-candidate.iso`, with a SHA-256 file and a JSON
 manifest. It contains four independently compiled kernels and four Limine
 menu entries:
 
-| Menu entry | Kernel configuration | Purpose |
-| --- | --- | --- |
-| `NOVA OS - Normal Candidate` | No test feature | Normal boot and the driver/DMA checks |
-| `NOVA OS - CPU Exception Test` | `exception-test` | Runs `UD2` and the three IST stack gates |
-| `NOVA OS - Page-Fault Test` | `page-fault-test` | Reads one unmapped address and checks CR2 and the error code |
-| `NOVA OS - Block Device Test` | `block-test` | Reads one disposable 1 MiB i440fx disk; no writes |
+| Menu entry                     | Kernel configuration | Purpose                                                                  |
+| ------------------------------ | -------------------- | ------------------------------------------------------------------------ |
+| `NOVA OS - Normal Candidate`   | No test feature      | Normal boot and the driver/DMA checks                                    |
+| `NOVA OS - CPU Exception Test` | `exception-test`     | Runs `UD2` and the three IST stack gates                                 |
+| `NOVA OS - Page-Fault Test`    | `page-fault-test`    | Reads one unmapped address and checks CR2 and the error code             |
+| `NOVA OS - Block Device Test`  | `block-test`         | Reads one disposable 1 MiB i440fx disk through `nova-storage`; no writes |
 
-The normal kernel contains no controlled-test or ATA code. The build rejects
-a kernel with a test marker in the wrong image. A default boot selects the
+The normal kernel contains no controlled-test, ATA or generic-storage code.
+The build rejects a kernel with a test or storage marker in the wrong image. A default boot selects the
 normal entry after the Limine timeout.
 
 Use these commands:

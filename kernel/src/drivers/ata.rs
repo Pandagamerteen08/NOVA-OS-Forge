@@ -6,7 +6,10 @@
 
 use core::arch::asm;
 
-use nova_drivers::ata::{Identify, SECTOR_BYTES, SECTOR_WORDS, parse_identify, validate_read};
+use nova_drivers::ata::{
+    Identify, MAX_READ_SECTORS, SECTOR_BYTES, SECTOR_WORDS, parse_identify, validate_read,
+};
+use nova_storage::{BlockDevice, BlockReader, Geometry, ReadError};
 
 use crate::arch::x86_64::interrupts;
 
@@ -67,6 +70,23 @@ const TIMEOUT_CYCLES: u64 = 2_000_000_000;
 /// One probed read-only disk.
 struct Disk {
     identify: Identify,
+    geometry: Geometry,
+}
+
+impl BlockDevice for Disk {
+    type Error = &'static str;
+
+    fn geometry(&self) -> Geometry {
+        self.geometry
+    }
+
+    fn read_block(&mut self, lba: u64, buffer: &mut [u8]) -> Result<(), Self::Error> {
+        let sector: &mut [u8; SECTOR_BYTES] = buffer
+            .try_into()
+            .map_err(|_| "the ATA block buffer has the wrong size")?;
+
+        read_sector(self, lba, sector)
+    }
 }
 
 /// Probes the primary master and reports bounded read-only results.
@@ -102,18 +122,23 @@ pub fn report() {
         crate::serial::write_line(" bytes).");
     }
 
-    if let Err(reason) = validate_read(0, 1, disk.identify.sectors) {
-        report_failure(reason.description());
-        return;
+    let capacity = disk.geometry.block_count();
+    let mut sector = [0u8; SECTOR_BYTES];
+    let middle = capacity / 2;
+    let last = capacity - 1;
+    let mut reader = BlockReader::new(disk);
+
+    unsafe {
+        crate::serial::write_string("[STORAGE] Generic read-only block reader active: ");
+        crate::write_number(reader.geometry().block_count());
+        crate::serial::write_string(" blocks of ");
+        crate::write_number(reader.geometry().block_size() as u64);
+        crate::serial::write_line(" bytes.");
     }
 
-    let mut sector = [0u8; SECTOR_BYTES];
-    let middle = disk.identify.sectors / 2;
-    let last = disk.identify.sectors - 1;
-
     for (label, lba) in [("first", 0u64), ("middle", middle), ("last", last)] {
-        if let Err(reason) = read_sector(&disk, lba, &mut sector) {
-            report_failure(reason);
+        if let Err(error) = reader.read_blocks(lba, &mut sector) {
+            report_failure(describe_read_error(error));
             return;
         }
 
@@ -128,7 +153,7 @@ pub fn report() {
         }
     }
 
-    if validate_read(disk.identify.sectors, 1, disk.identify.sectors).is_err() {
+    if reader.read_blocks(capacity, &mut sector).is_err() {
         unsafe {
             crate::serial::write_line("[ATA] Out-of-range read rejected.");
         }
@@ -137,7 +162,7 @@ pub fn report() {
         return;
     }
 
-    if validate_read(0, 0, disk.identify.sectors).is_err() {
+    if reader.read_blocks(0, &mut []).is_err() {
         unsafe {
             crate::serial::write_line("[ATA] Invalid request rejected.");
         }
@@ -190,8 +215,10 @@ fn probe() -> Result<Disk, &'static str> {
     }
 
     let identify = parse_identify(&words).map_err(|error| error.description())?;
+    let geometry = Geometry::new(SECTOR_BYTES, identify.sectors, MAX_READ_SECTORS, 1)
+        .map_err(|error| error.description())?;
 
-    Ok(Disk { identify })
+    Ok(Disk { identify, geometry })
 }
 
 /// Reads one sector by LBA28 into `buffer`.
@@ -276,6 +303,14 @@ fn io_delay() {
         unsafe {
             let _ = inb(CONTROL_BASE);
         }
+    }
+}
+
+/// Returns the best available diagnostic for a failed generic read.
+fn describe_read_error(error: ReadError<&'static str>) -> &'static str {
+    match &error {
+        ReadError::Device { error, .. } => error,
+        _ => error.description(),
     }
 }
 

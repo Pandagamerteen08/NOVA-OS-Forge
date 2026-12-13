@@ -502,6 +502,10 @@
       "description": "ATA primary master probe"
     },
     {
+      "text": "[STORAGE] Generic read-only block reader active: ",
+      "description": "generic block reader active through ATA"
+    },
+    {
       "text": "[ATA] Primary master model: ",
       "description": "ATA identify model"
     },
