@@ -229,8 +229,8 @@ mod tests {
     #[test]
     fn rejects_an_end_address_overflow() {
         assert_eq!(
-            validate_read(u64::MAX, 2, u64::MAX),
-            Err(BlockError::OutOfRange)
+            validate_read(u64::MAX - 1, 2, u64::MAX),
+            Err(BlockError::Overflow)
         );
     }
 

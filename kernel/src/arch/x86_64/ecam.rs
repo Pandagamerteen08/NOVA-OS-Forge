@@ -91,8 +91,13 @@ pub fn probe(
         for bus in region.first_bus()..=region.last_bus() {
             if window_mapped {
                 if let Err(reason) = remap_window(table, region, bus, memory_map, paging) {
-                    let _ = unmap_window(table, paging);
-                    fail(reason);
+                    if let Err(cleanup) = unmap_window(table, paging) {
+                        fail("the ECAM remap failed and the window could not be unmapped");
+                        fail(cleanup);
+                    } else {
+                        fail(reason);
+                    }
+
                     return;
                 }
             } else {
@@ -323,10 +328,10 @@ fn map_window(
 
     match verify_mapping(table, base, paging) {
         Ok(()) => Ok(()),
-        Err(reason) => {
-            let _ = unmap_window(table, paging);
-            Err(reason)
-        }
+        Err(reason) => match unmap_window(table, paging) {
+            Ok(()) => Err(reason),
+            Err(_) => Err("ECAM verification failed and the window could not be unmapped"),
+        },
     }
 }
 
@@ -404,44 +409,50 @@ fn validate_bus_pages(
     Ok(())
 }
 
-/// Checks the first window page: physical address, PAT, read-only and 4 KiB.
+/// Checks every window page: physical address, PAT, read-only and 4 KiB.
 fn verify_mapping(
     table: &mut OwnedPageTable<PageTableFrameStore<'_>>,
     base: u64,
     paging: PagingSnapshot,
 ) -> Result<(), &'static str> {
     let width = virtual_width(paging)?;
-    let address = window_page(0, width)?;
-    let root = table.root();
-    let mut reader = PageTableEntryReader::new(table.store_mut());
 
-    let translation = translate(
-        root,
-        address,
-        paging.capabilities,
-        paging.state,
-        &mut reader,
-    )
-    .map_err(|_| "the ECAM window does not translate")?;
+    for page in 0..WINDOW_PAGES {
+        let address = window_page(page, width)?;
+        let expected = base
+            .checked_add(page as u64 * PAGE_SIZE)
+            .ok_or("an ECAM page address overflows")?;
+        let root = table.root();
+        let mut reader = PageTableEntryReader::new(table.store_mut());
 
-    if translation.physical_address.get() != base {
-        return Err("the ECAM window maps the wrong physical page");
-    }
+        let translation = translate(
+            root,
+            address,
+            paging.capabilities,
+            paging.state,
+            &mut reader,
+        )
+        .map_err(|_| "the ECAM window does not translate")?;
 
-    if !translation.pat {
-        return Err("the ECAM window is not uncacheable");
-    }
+        if translation.physical_address.get() != expected {
+            return Err("the ECAM window maps the wrong physical page");
+        }
 
-    if translation.permissions.writable {
-        return Err("the ECAM window is writable");
-    }
+        if !translation.pat {
+            return Err("the ECAM window is not uncacheable");
+        }
 
-    if translation.permissions.executable {
-        return Err("the ECAM window is executable");
-    }
+        if translation.permissions.writable {
+            return Err("the ECAM window is writable");
+        }
 
-    if translation.page_size != PageSize::Size4KiB {
-        return Err("the ECAM window is not a 4 KiB mapping");
+        if translation.permissions.executable {
+            return Err("the ECAM window is executable");
+        }
+
+        if translation.page_size != PageSize::Size4KiB {
+            return Err("the ECAM window is not a 4 KiB mapping");
+        }
     }
 
     Ok(())

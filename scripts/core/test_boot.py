@@ -9,7 +9,9 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -87,6 +89,15 @@ BLOCK_CHECKSUM = re.compile(
 BLOCK_SECTORS = 2048
 BLOCK_BYTES = BLOCK_SECTORS * 512
 
+# Ordinary boot must not touch ATA registers or print ATA progress. Only the
+# block-test menu entry may emit this prefix.
+ATA_ACCESS_MARKER = "[ATA]"
+
+# The Limine menu prints through the serial console because serial: yes is set
+# in boot/limine/limine.conf. Match a label before sending menu keys.
+MENU_LABEL_FALLBACK_SECONDS = 2.0
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
 PCI_DISCOVERED = re.compile(r"\[PCI\] Devices discovered:\s*(\d+)")
 PCI_STORED = re.compile(r"\[PCI\] Devices stored:\s*(\d+)")
 INSTRUCTION_POINTER = re.compile(r"\[EXCEPTION\] Instruction pointer: 0x([0-9a-f]+)")
@@ -132,28 +143,87 @@ def _timestamp():
     return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
-def _select_iso(argument, exception_test, page_fault_test=False):
-    if argument:
-        iso = Path(argument)
-    elif page_fault_test and p.PAGE_FAULT_ISO.is_file():
-        iso = p.PAGE_FAULT_ISO
-    elif exception_test and p.EXCEPTION_ISO.is_file():
-        iso = p.EXCEPTION_ISO
-    elif p.CANDIDATE_ISO.is_file():
-        iso = p.CANDIDATE_ISO
-    else:
-        iso = p.LEGACY_ISO
+def _select_iso(argument):
+    iso = Path(argument) if argument else p.CANDIDATE_ISO
 
     if not iso.is_file():
         raise p.ToolError(
-            "No ISO image found at "
+            "No consolidated ISO found at "
             + str(iso)
-            + ". Run 'nova build"
-            + (" --exception-test" if exception_test else "")
-            + "' first."
+            + ". Run 'nova build' first. The boot harness does not create "
+            "separate test ISOs."
         )
 
     return iso.resolve()
+
+
+def _mode_key(args):
+    if args.block_test:
+        return "block"
+    if args.page_fault_test:
+        return "page_fault"
+    if args.exception_test:
+        return "exception"
+    if args.driver_test:
+        return "driver"
+    if args.dma_test:
+        return "dma"
+    return "normal"
+
+
+def _free_port():
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+    finally:
+        probe.close()
+
+
+def _open_monitor(port, deadline):
+    while time.monotonic() < deadline:
+        try:
+            return socket.create_connection(("127.0.0.1", port), timeout=1.0)
+        except OSError:
+            time.sleep(0.2)
+
+    raise p.ToolError(
+        "QEMU monitor did not accept a connection on 127.0.0.1:"
+        + str(port)
+        + ". The menu entry could not be selected."
+    )
+
+
+def _send_monitor(monitor, command):
+    monitor.sendall((command + "\n").encode("ascii"))
+    time.sleep(0.25)
+
+
+def _wait_for_menu(serial_path, deadline):
+    labels = [entry["label"] for entry in p.BOOT_ENTRIES]
+
+    while time.monotonic() < deadline:
+        if serial_path.is_file():
+            text = serial_path.read_text(encoding="utf-8", errors="replace")
+            visible = ANSI_ESCAPE.sub("", text)
+            if any(label in visible for label in labels):
+                return True
+        time.sleep(0.2)
+
+    return False
+
+
+def _select_menu_entry(monitor, serial_path, entry_index, deadline):
+    menu_deadline = min(deadline, time.monotonic() + 6.0)
+    if not _wait_for_menu(serial_path, menu_deadline):
+        # The serial menu is expected. Keep a bounded fallback for a slow
+        # firmware or a build whose Limine serial console is unavailable.
+        time.sleep(MENU_LABEL_FALLBACK_SECONDS)
+
+    for _ in range(entry_index - 1):
+        _send_monitor(monitor, "sendkey down 100")
+
+    _send_monitor(monitor, "sendkey ret 100")
 
 
 def _temporary_vars():
@@ -172,6 +242,7 @@ def _command(
     device_test=False,
     machine="q35",
     block_disk=None,
+    monitor_port=None,
 ):
     command = [
         str(qemu),
@@ -195,7 +266,17 @@ def _command(
         iso.as_posix(),
     ]
 
-    command.extend(["-monitor", "none"])
+    if monitor_port is None:
+        command.extend(["-monitor", "none"])
+    else:
+        command.extend(
+            [
+                "-monitor",
+                "tcp:127.0.0.1:"
+                + str(monitor_port)
+                + ",server=on,wait=off",
+            ]
+        )
 
     if device_test:
         # A disposable, emulated device. The test never uses host hardware.
@@ -334,12 +415,13 @@ def _check_block(text, missing, expected, image, before_hash):
         p.ok("Disposable disk image unchanged: " + after_hash)
 
 
-def main(argv=None):
+def _run_one(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova boot-test",
         description=(
-            "Boot a NOVA ISO under OVMF in QEMU, capture the serial log and "
-            "check the required kernel markers."
+            "Boot one menu entry from the consolidated NOVA ISO under OVMF in "
+            "QEMU, capture the serial log and check the required kernel "
+            "markers."
         ),
     )
     parser.add_argument("--iso", help="ISO to boot (default: candidate ISO)")
@@ -350,10 +432,15 @@ def main(argv=None):
         help="seconds to wait for the markers (default: 90)",
     )
     parser.add_argument(
+        "--all",
+        action="store_true",
+        help="run all six boot tests against the same consolidated ISO",
+    )
+    parser.add_argument(
         "--exception-test",
         action="store_true",
         help=(
-            "boot the controlled exception test ISO and require the exception, "
+            "boot the exception-test menu entry and require the exception, "
             "IST stack and descriptor markers"
         ),
     )
@@ -361,32 +448,32 @@ def main(argv=None):
         "--page-fault-test",
         action="store_true",
         help=(
-            "boot the controlled page-fault test ISO and require the CR2, "
-            "error-code and handler markers"
+            "boot the page-fault menu entry and require the CR2, error-code "
+            "and handler markers"
         ),
     )
     parser.add_argument(
         "--driver-test",
         action="store_true",
         help=(
-            "boot the normal ISO with a QEMU edu device and require the "
-            "driver, MSI and cleanup markers"
+            "boot the normal menu entry with a QEMU edu device and require "
+            "the driver, MSI and cleanup markers"
         ),
     )
     parser.add_argument(
         "--dma-test",
         action="store_true",
         help=(
-            "boot the normal ISO with a QEMU edu device and require the "
-            "bounded DMA round-trip markers"
+            "boot the normal menu entry with a QEMU edu device and require "
+            "the bounded DMA round-trip markers"
         ),
     )
     parser.add_argument(
         "--block-test",
         action="store_true",
         help=(
-            "boot an i440fx machine with a disposable ATA disk and require "
-            "the read-only sector markers"
+            "boot the block-device menu entry on i440fx with a disposable "
+            "ATA disk and require the read-only sector markers"
         ),
     )
     args = parser.parse_args(argv)
@@ -401,7 +488,14 @@ def main(argv=None):
     if modes > 1:
         parser.error("choose only one test mode")
 
-    iso = _select_iso(args.iso, args.exception_test, args.page_fault_test)
+    iso = _select_iso(args.iso)
+    mode_key = _mode_key(args)
+    entry_key = {
+        "exception": "exception",
+        "page_fault": "page_fault",
+        "block": "block",
+    }.get(mode_key, "normal")
+    entry_index = p.BOOT_ENTRY_INDEX[entry_key]
 
     qemu = p.find_qemu()
     if not qemu:
@@ -411,7 +505,7 @@ def main(argv=None):
     p.require_file(p.OVMF_VARS, "tools/ovmf/x64/vars.fd")
 
     p.QEMU_REPORTS.mkdir(parents=True, exist_ok=True)
-    stamp = _timestamp()
+    stamp = _timestamp() + "-" + mode_key
     serial_path = p.QEMU_REPORTS / ("boot-" + stamp + ".log")
     latest_path = p.QEMU_REPORTS / "latest-boot.log"
     stdout_path = p.QEMU_REPORTS / ("qemu-stdout-" + stamp + ".log")
@@ -442,6 +536,8 @@ def main(argv=None):
     block_hash = None
     process = None
     exited_early = False
+    selection_error = None
+    monitor_port = _free_port()
 
     if args.block_test:
         block_disk, block_expected = _create_block_disk()
@@ -452,6 +548,7 @@ def main(argv=None):
     p.info("NOVA OS QEMU boot test")
     p.info("Host: " + p.host_description())
     p.info("ISO: " + str(iso))
+    p.info("Menu entry: " + str(entry_index) + " (" + entry_key + ")")
     p.info("QEMU: " + str(qemu))
     p.info("Serial log: " + str(serial_path))
     p.info("Timeout: " + str(args.timeout) + " seconds")
@@ -481,6 +578,7 @@ def main(argv=None):
             args.driver_test or args.dma_test,
             "pc" if args.block_test else "q35",
             block_disk,
+            monitor_port,
         )
         p.info("Starting QEMU...")
 
@@ -490,6 +588,22 @@ def main(argv=None):
             process = subprocess.Popen(
                 command, cwd=str(p.ROOT), stdout=out, stderr=err
             )
+
+            try:
+                monitor = _open_monitor(
+                    monitor_port, time.monotonic() + 10.0
+                )
+                try:
+                    _select_menu_entry(
+                        monitor,
+                        serial_path,
+                        entry_index,
+                        time.monotonic() + 12.0,
+                    )
+                finally:
+                    monitor.close()
+            except p.ToolError as error:
+                selection_error = str(error)
 
             deadline = time.monotonic() + args.timeout
 
@@ -526,6 +640,9 @@ def main(argv=None):
         serial = serial_path.read_text(encoding="utf-8", errors="replace")
         shutil.copyfile(serial_path, latest_path)
 
+    if selection_error is not None:
+        p.failed(selection_error)
+
     if not serial:
         p.failed("QEMU produced no serial output.")
         p.failed("The ISO did not reach the NOVA kernel.")
@@ -556,6 +673,9 @@ def main(argv=None):
             p.failed("Missing serial marker: " + label)
             missing.append(text)
 
+    if selection_error is not None:
+        missing.append("Limine menu selection")
+
     _check_pci(serial, missing)
     _check_frame_reclamation(serial, missing)
 
@@ -570,6 +690,11 @@ def main(argv=None):
 
         if block_disk.exists():
             block_disk.unlink()
+    elif ATA_ACCESS_MARKER in serial:
+        p.failed("Ordinary boot accessed an ATA device.")
+        missing.append("no ATA access on ordinary boot")
+    else:
+        p.ok("No ATA access on ordinary boot.")
 
     p.info("")
     p.info("Serial output:")
@@ -587,3 +712,89 @@ def main(argv=None):
     p.info("QEMU BOOT TEST PASSED")
     p.info("Serial log: " + str(serial_path))
     return 0
+
+
+def _run_suite(argv):
+    parser = argparse.ArgumentParser(
+        prog="nova boot-test --all",
+        description=(
+            "Boot every required entry from one consolidated ISO. The suite "
+            "writes validation evidence only after every test passes."
+        ),
+    )
+    parser.add_argument("--iso", help="ISO to boot (default: candidate ISO)")
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=90,
+        help="seconds to wait for each test's markers (default: 90)",
+    )
+    args = parser.parse_args([item for item in argv if item != "--all"])
+
+    iso = _select_iso(args.iso)
+    before = p.sha256_file(iso)
+
+    if p.VALIDATION_REPORT.exists():
+        p.VALIDATION_REPORT.unlink()
+
+    tests = (
+        ("normal", []),
+        ("exception", ["--exception-test"]),
+        ("page_fault", ["--page-fault-test"]),
+        ("block", ["--block-test"]),
+        ("driver", ["--driver-test"]),
+        ("dma", ["--dma-test"]),
+    )
+    results = {}
+
+    for name, option in tests:
+        p.section("Boot test: " + name)
+        child = [
+            "--iso",
+            str(iso),
+            "--timeout",
+            str(args.timeout),
+        ] + option
+        results[name] = "passed" if _run_one(child) == 0 else "failed"
+
+    after = p.sha256_file(iso)
+    if before != after:
+        p.failed("The consolidated ISO changed during the test suite.")
+        return 1
+
+    failed = [name for name, result in results.items() if result != "passed"]
+    if failed:
+        p.failed("Failed boot tests: " + ", ".join(failed))
+        p.info("No validation evidence was written. Promotion is blocked.")
+        return 1
+
+    evidence = {
+        "iso": str(iso),
+        "sha256": after,
+        "size": iso.stat().st_size,
+        "tests": results,
+        "required_entries": [
+            "normal",
+            "exception",
+            "page_fault",
+            "block",
+        ],
+    }
+    p.VALIDATION_REPORT.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(
+        p.VALIDATION_REPORT,
+        json.dumps(evidence, indent=2, sort_keys=True) + "\n",
+    )
+    p.info("")
+    p.info("Validation evidence: " + str(p.VALIDATION_REPORT))
+    p.info("CONSOLIDATED BOOT SUITE PASSED")
+    return 0
+
+
+def main(argv=None):
+    arguments = list(sys.argv[1:] if argv is None else argv)
+
+    if "--all" not in arguments:
+        return _run_one(arguments)
+
+    return _run_suite(arguments)

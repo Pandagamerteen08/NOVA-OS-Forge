@@ -57,8 +57,9 @@ Windows Store `python3` alias cannot mask a working `python` installation.
 | Workspace check | `sh scripts/nova check` | `.\scripts\nova.ps1 check` |
 | Workspace tests | `sh scripts/nova test` | `.\scripts\nova.ps1 test` |
 | Formatting | `sh scripts/nova format` | `.\scripts\nova.ps1 format` |
-| ISO build | `sh scripts/nova build` | `.\scripts\nova.ps1 build` |
-| QEMU boot test | `sh scripts/nova boot-test` | `.\scripts\nova.ps1 boot-test` |
+| ISO build (one consolidated image) | `sh scripts/nova build` | `.\scripts\nova.ps1 build` |
+| QEMU boot suite | `sh scripts/nova boot-test --all` | `.\scripts\nova.ps1 boot-test --all` |
+| Known-good promotion | `sh scripts/nova promote-known-good` | `.\scripts\nova.ps1 promote-known-good` |
 | Graphical VM | `sh scripts/nova vm` | `.\scripts\nova.ps1 vm` |
 | Structure verification | `sh scripts/nova verify` | `.\scripts\nova.ps1 verify` |
 | Toolchain report | `sh scripts/nova report` | `.\scripts\nova.ps1 report` |
@@ -74,7 +75,9 @@ default covers FreeBSD as well.
 - A failed build never replaces `build/candidate/nova-os-uefi-candidate.iso`.
 - The previous candidate is copied to `nova-os-uefi-previous.iso` before a
   new candidate is promoted.
-- `build/known-good/` is never written by a build.
+- `build/known-good/` is never written by a build or a boot test.
+- Promotion requires matching boot-test evidence and preserves the old
+  known-good before replacing it.
 - The tracked Limine and OVMF files are read-only inputs. A boot test copies
   `tools/ovmf/x64/vars.fd` to a temporary file and deletes the copy.
 - `clean` removes only staging paths. It refuses any path outside the
@@ -124,9 +127,9 @@ those before this document claims support.
 1. **Host checks** on Windows, Ubuntu and macOS: tooling syntax, formatting,
    host compilation, freestanding compilation, Clippy on both, workspace
    tests, `nova verify` and `nova languages --check`.
-2. **QEMU boot validation (Windows)**: the original `Build-NOVA.ps1` and
-   `Test-NOVA.ps1` path. `Test-NOVA.ps1` reads the same marker file as the
-   Python harness, `scripts/core/boot_markers.json`.
+2. **QEMU boot validation (Windows)**: the `Build-NOVA.ps1` and
+   `Test-NOVA.ps1` path. The test wrapper delegates to the same Python
+   consolidated-ISO harness and marker file.
 3. **QEMU boot validation (Linux)**: the shared tooling with `xorriso` and
    QEMU installed.
 4. **FreeBSD tooling check (advisory)**: structure and syntax only.

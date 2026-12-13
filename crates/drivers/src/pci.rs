@@ -249,7 +249,26 @@ pub unsafe fn enable_msi<C: ConfigWrite>(
     );
 
     if header & 0x1_0000 == 0 {
+        // Restore the saved fields, then leave MSI disabled. The caller has no
+        // state value to clean up and will release the vector and mapping.
+        unsafe {
+            let _ = restore_msi(config, address, state);
+            let _ = disable_msi(config, address, capability);
+        }
+
         return Err("the MSI enable bit did not set");
+    }
+
+    if msi_address_low(config, address, capability) != message_address as u32
+        || msi_address_high(config, address, capability) != 0
+        || msi_data(config, address, capability) != u16::from(vector)
+    {
+        unsafe {
+            let _ = restore_msi(config, address, state);
+            let _ = disable_msi(config, address, capability);
+        }
+
+        return Err("the MSI address or data did not read back");
     }
 
     Ok(state)
@@ -353,6 +372,13 @@ pub unsafe fn restore_msi<C: ConfigWrite>(
             capability.offset + 2,
             state.capability.control,
         );
+    }
+
+    if msi_address_low(config, address, capability) != state.address as u32
+        || msi_address_high(config, address, capability) != (state.address >> 32) as u32
+        || msi_data(config, address, capability) != state.data
+    {
+        return Err("the MSI address or data did not restore");
     }
 
     let header = config.read_u32(
@@ -886,6 +912,16 @@ pub unsafe fn probe_bars<C: ConfigWrite>(
             );
         }
 
+        if config.read_u32(
+            address.bus,
+            address.device,
+            address.function,
+            PCI_COMMAND_OFFSET,
+        ) != original_command
+        {
+            return Err(BarProbeError::CommandRestoreFailed);
+        }
+
         return Err(BarProbeError::CommandWriteFailed);
     }
 
@@ -987,7 +1023,8 @@ pub enum ResourceType {
 /// State of a claimed PCI resource.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResourceState {
-    /// Base is known, but the size could not be established safely.
+    /// Diagnostic only. The size is unknown, so the resource is never claimed
+    /// or mapped.
     UnknownSize,
     /// Base and size are validated.
     Validated,
@@ -1038,6 +1075,30 @@ impl PciResource {
     pub fn end(&self) -> Option<u64> {
         self.size.and_then(|size| self.base.checked_add(size))
     }
+
+    /// Returns the size only when this resource may be mapped.
+    ///
+    /// A resource with an unknown or invalid size cannot establish a safe
+    /// virtual mapping. Mapping code must use this gate, not `size` directly.
+    pub fn mappable_size(&self) -> Result<u64, ResourceError> {
+        if self.state != ResourceState::Validated {
+            return Err(ResourceError::UnknownSize);
+        }
+
+        let Some(size) = self.size else {
+            return Err(ResourceError::UnknownSize);
+        };
+
+        if size == 0
+            || !size.is_power_of_two()
+            || !self.base.is_multiple_of(size)
+            || size > (1u64 << 40)
+        {
+            return Err(ResourceError::InvalidSize);
+        }
+
+        Ok(size)
+    }
 }
 
 /// Errors returned by a resource claim.
@@ -1045,6 +1106,8 @@ impl PciResource {
 pub enum ResourceError {
     /// The fixed table is full.
     Full,
+    /// The size is unknown, so no safe range can be established.
+    UnknownSize,
     /// The size is zero, not a power of two or not aligned.
     InvalidSize,
     /// The address range overflows or leaves the 32-bit I/O space.
@@ -1058,6 +1121,7 @@ impl ResourceError {
     pub const fn description(self) -> &'static str {
         match self {
             Self::Full => "the PCI resource table is full",
+            Self::UnknownSize => "the PCI resource size is unknown",
             Self::InvalidSize => "the PCI resource size is invalid or unaligned",
             Self::AddressOverflow => "the PCI resource range overflows",
             Self::Conflict => "the PCI resource conflicts with another resource",
@@ -1105,30 +1169,12 @@ impl<const N: usize> ResourceTable<N> {
             return Err(ResourceError::Full);
         }
 
-        let end = match resource.size {
-            Some(size) => {
-                if size == 0
-                    || !size.is_power_of_two()
-                    || !resource.base.is_multiple_of(size)
-                    || size > (1u64 << 40)
-                {
-                    return Err(ResourceError::InvalidSize);
-                }
-
-                resource
-                    .base
-                    .checked_add(size)
-                    .ok_or(ResourceError::AddressOverflow)?
-            }
-            None => {
-                // An unknown size cannot prove a non-overlap. The entry is
-                // recorded but is never treated as a validated claim.
-                resource
-                    .base
-                    .checked_add(1)
-                    .ok_or(ResourceError::AddressOverflow)?
-            }
-        };
+        // An unknown or invalid size cannot prove a safe, conflict-free range.
+        let size = resource.mappable_size()?;
+        let end = resource
+            .base
+            .checked_add(size)
+            .ok_or(ResourceError::AddressOverflow)?;
 
         if resource.resource_type == ResourceType::Io && end > (1u64 << 32) {
             return Err(ResourceError::AddressOverflow);
@@ -1139,33 +1185,14 @@ impl<const N: usize> ResourceTable<N> {
                 continue;
             }
 
-            let existing_end = existing.end();
+            let existing_size = existing.mappable_size()?;
+            let existing_end = existing
+                .base
+                .checked_add(existing_size)
+                .ok_or(ResourceError::AddressOverflow)?;
 
-            match (existing.size, resource.size) {
-                (Some(_), Some(_)) => {
-                    let existing_end = existing_end.ok_or(ResourceError::AddressOverflow)?;
-
-                    if resource.base < existing_end && existing.base < end {
-                        return Err(ResourceError::Conflict);
-                    }
-                }
-                (Some(_), None) => {
-                    if existing.end().is_some_and(|value| {
-                        resource.base >= existing.base && resource.base < value
-                    }) {
-                        return Err(ResourceError::Conflict);
-                    }
-                }
-                (None, Some(_)) => {
-                    if resource.base <= existing.base && existing.base < end {
-                        return Err(ResourceError::Conflict);
-                    }
-                }
-                (None, None) => {
-                    if existing.base == resource.base {
-                        return Err(ResourceError::Conflict);
-                    }
-                }
+            if resource.base < existing_end && existing.base < end {
+                return Err(ResourceError::Conflict);
             }
         }
 
@@ -1510,7 +1537,7 @@ mod tests {
     }
 
     #[test]
-    fn records_an_unknown_size_without_claiming_it_validated() {
+    fn rejects_an_unknown_size_without_modifying_the_table() {
         let mut table = ResourceTable::<4>::empty();
         let resource = PciResource::from_bar(
             ADDRESS,
@@ -1523,12 +1550,11 @@ mod tests {
             None,
         );
 
-        table.claim(resource).expect("an unknown size is recorded");
-
-        assert_eq!(
-            table.iter().next().expect("one entry").state,
-            ResourceState::UnknownSize
-        );
+        assert_eq!(resource.state, ResourceState::UnknownSize);
+        assert_eq!(table.claim(resource), Err(ResourceError::UnknownSize));
+        assert_eq!(resource.mappable_size(), Err(ResourceError::UnknownSize));
+        assert!(table.is_empty());
+        assert!(table.iter().next().is_none());
     }
 
     #[test]
@@ -1573,7 +1599,37 @@ mod tests {
         );
 
         table.claim(known).expect("the known range is free");
-        assert_eq!(table.claim(unknown), Err(ResourceError::Conflict));
+        assert_eq!(table.claim(unknown), Err(ResourceError::UnknownSize));
+        assert_eq!(table.len(), 1);
+    }
+
+    #[test]
+    fn rejects_zero_and_non_power_of_two_sizes() {
+        let mut table = ResourceTable::<4>::empty();
+        let zero = PciResource::from_bar(
+            ADDRESS,
+            Bar {
+                index: 0,
+                kind: BarKind::Memory32,
+                base: 0x1000_0000,
+                prefetchable: false,
+            },
+            Some(0),
+        );
+        let non_power = PciResource::from_bar(
+            ADDRESS,
+            Bar {
+                index: 1,
+                kind: BarKind::Memory32,
+                base: 0x2000_0000,
+                prefetchable: false,
+            },
+            Some(0x3000),
+        );
+
+        assert_eq!(table.claim(zero), Err(ResourceError::InvalidSize));
+        assert_eq!(table.claim(non_power), Err(ResourceError::InvalidSize));
+        assert!(table.is_empty());
     }
 
     #[test]
@@ -1590,6 +1646,7 @@ mod tests {
         );
 
         assert_eq!(resource.mapping, MappingState::Unmapped);
+        assert_eq!(resource.mappable_size(), Ok(0x1000));
     }
 
     struct MsiMock {

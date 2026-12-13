@@ -155,7 +155,7 @@ NOVA-ELF-A
 - `kernel/src/arch/x86_64/process.rs`: range walk and `copy_from_user`.
 - `kernel/src/arch/x86_64/idt.rs`: controlled user-fault path.
 - `kernel/src/sched.rs`: exit path, loaded-process tests and checks.
-- `scripts/core/test_boot.py` and `scripts/Test-NOVA.ps1`: required markers.
+- `scripts/core/test_boot.py` (and the PowerShell wrapper that calls it): required markers.
 
 K4.8 record: [PREEMPTION](../scheduling/PREEMPTION.md).
 K4.10 record: [USER-MODE](../usermode/USER-MODE.md).

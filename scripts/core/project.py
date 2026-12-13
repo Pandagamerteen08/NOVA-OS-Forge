@@ -23,36 +23,62 @@ CANDIDATE_ISO = CANDIDATE / "nova-os-uefi-candidate.iso"
 PREVIOUS_ISO = CANDIDATE / "nova-os-uefi-previous.iso"
 BUILDING_ISO = CANDIDATE / "nova-os-uefi-building.iso"
 CHECKSUM_FILE = CANDIDATE / "nova-os-uefi-candidate.iso.sha256"
+CANDIDATE_MANIFEST = CANDIDATE / "nova-os-uefi-candidate.json"
 
-# Controlled exception test build. It is kept apart from the normal candidate
-# and from the known-good ISO.
-EXCEPTION_DIR = BUILD / "exception-test"
-EXCEPTION_ISO_ROOT = EXCEPTION_DIR / "iso-root"
-EXCEPTION_ISO = EXCEPTION_DIR / "nova-os-uefi-exception-candidate.iso"
-EXCEPTION_PREVIOUS_ISO = EXCEPTION_DIR / "nova-os-uefi-exception-previous.iso"
-EXCEPTION_BUILDING_ISO = EXCEPTION_DIR / "nova-os-uefi-exception-building.iso"
-EXCEPTION_CHECKSUM_FILE = (
-    EXCEPTION_DIR / "nova-os-uefi-exception-candidate.iso.sha256"
+# One ISO carries four independently compiled kernels. The first entry is the
+# normal candidate. The other three activate one controlled test feature each.
+BOOT_ENTRIES = (
+    {
+        "key": "normal",
+        "label": "NOVA OS - Normal Candidate",
+        "kernel": "nova-kernel-normal",
+        "features": (),
+    },
+    {
+        "key": "exception",
+        "label": "NOVA OS - CPU Exception Test",
+        "kernel": "nova-kernel-exception",
+        "features": ("exception-test",),
+    },
+    {
+        "key": "page_fault",
+        "label": "NOVA OS - Page-Fault Test",
+        "kernel": "nova-kernel-page-fault",
+        "features": ("page-fault-test",),
+    },
+    {
+        "key": "block",
+        "label": "NOVA OS - Block Device Test",
+        "kernel": "nova-kernel-block",
+        "features": ("block-test",),
+    },
 )
 
-# Controlled page-fault test build. It is kept apart from the normal candidate,
-# the known-good ISO and the exception test build.
-PAGE_FAULT_DIR = BUILD / "page-fault-test"
-PAGE_FAULT_ISO_ROOT = PAGE_FAULT_DIR / "iso-root"
-PAGE_FAULT_ISO = PAGE_FAULT_DIR / "nova-os-uefi-page-fault-candidate.iso"
-PAGE_FAULT_PREVIOUS_ISO = PAGE_FAULT_DIR / "nova-os-uefi-page-fault-previous.iso"
-PAGE_FAULT_BUILDING_ISO = PAGE_FAULT_DIR / "nova-os-uefi-page-fault-building.iso"
-PAGE_FAULT_CHECKSUM_FILE = (
-    PAGE_FAULT_DIR / "nova-os-uefi-page-fault-candidate.iso.sha256"
-)
+BOOT_ENTRY_BY_KEY = {entry["key"]: entry for entry in BOOT_ENTRIES}
+BOOT_ENTRY_INDEX = {
+    entry["key"]: index + 1 for index, entry in enumerate(BOOT_ENTRIES)
+}
 
 LEGACY_ISO = BUILD / "nova-os-uefi.iso"
-KNOWN_GOOD_ISO = BUILD / "known-good" / "nova-os-uefi-working.iso"
+KNOWN_GOOD_DIR = BUILD / "known-good"
+KNOWN_GOOD_ISO = KNOWN_GOOD_DIR / "nova-os-uefi-working.iso"
+KNOWN_GOOD_PREVIOUS_ISO = KNOWN_GOOD_DIR / "nova-os-uefi-previous.iso"
+KNOWN_GOOD_CHECKSUM_FILE = (
+    KNOWN_GOOD_DIR / "nova-os-uefi-working.iso.sha256"
+)
+KNOWN_GOOD_BUILDING_ISO = (
+    CANDIDATE / "nova-os-uefi-known-good-building.iso"
+)
+KNOWN_GOOD_BUILDING_CHECKSUM = (
+    CANDIDATE / "nova-os-uefi-known-good-building.iso.sha256"
+)
 
 REPORTS = BUILD / "reports"
 HISTORY = REPORTS / "history"
 LATEST_BUILD_REPORT = REPORTS / "latest-build.txt"
 QEMU_REPORTS = REPORTS / "qemu"
+VALIDATION_REPORT = QEMU_REPORTS / "consolidated-validation.json"
+PROMOTION_REPORT = REPORTS / "known-good-promotion.txt"
 
 OVMF_DIR = ROOT / "tools" / "ovmf" / "x64"
 OVMF_CODE = OVMF_DIR / "code.fd"

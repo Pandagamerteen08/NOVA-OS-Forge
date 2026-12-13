@@ -128,10 +128,10 @@ pub fn run(
     hhdm: HhdmSummary,
     dma_physical: u64,
 ) -> Outcome {
-    let size = match resource.size {
-        Some(size) if size != 0 && size <= MAX_BAR_BYTES => size,
-        Some(_) => return Outcome::Failed("the BAR size is outside the supported range"),
-        None => return Outcome::Failed("the BAR size is unknown"),
+    let size = match resource.mappable_size() {
+        Ok(size) if size <= MAX_BAR_BYTES => size,
+        Ok(_) => return Outcome::Failed("the BAR size is outside the supported range"),
+        Err(error) => return Outcome::Failed(error.description()),
     };
 
     if resource.resource_type != ResourceType::Memory {
@@ -210,6 +210,15 @@ pub fn run(
     let state = match unsafe { enable_msi(&LegacyPciConfig, device.address, capability, vector) } {
         Ok(state) => state,
         Err(reason) => {
+            // A failed enable may still leave the source active. Retry the
+            // mask and retain the vector and BAR if it cannot be proven off.
+            let masked =
+                unsafe { disable_msi(&LegacyPciConfig, device.address, capability) }.is_ok();
+
+            if !masked {
+                return Outcome::Failed("MSI enable failed and could not be masked; BAR retained");
+            }
+
             let _ = interrupts::release_driver_vector();
             let _ = unmap_pages(table, pages, paging);
             return Outcome::Failed(reason);
@@ -418,18 +427,51 @@ fn run_dma(
         return Err("the bus-master enable bit did not set");
     }
 
-    lease.begin().map_err(|error| error.description())?;
+    if let Err(error) = lease.begin() {
+        // No device command was issued. Restore the command register before
+        // the caller can release the frame.
+        unsafe {
+            LegacyPciConfig.write_u16(
+                device.address.bus,
+                device.address.device,
+                device.address.function,
+                0x04,
+                command,
+            );
+        }
+
+        if (LegacyPciConfig.read_u32(
+            device.address.bus,
+            device.address.device,
+            device.address.function,
+            0x04,
+        ) & 0xffff) as u16
+            != command
+        {
+            unsafe {
+                crate::serial::write_line("[DMA] Bus-master restore failed; halting.");
+            }
+
+            crate::halt();
+        }
+
+        return Err(error.description());
+    }
+
     let result = dma_round_trip(base, region.physical(), virtual_address);
 
     // Both device commands have ended (a timeout halts before this point), so
     // the buffer may move to Complete even when the data check failed. Keep
     // the state transition independent of the transfer result so bus-master
     // restoration always follows it.
-    let bookkeeping = lease
-        .complete()
-        .and_then(|()| lease.release())
-        .map_err(|error| error.description());
-    let result = result.and(bookkeeping.map(|_| ()));
+    let bookkeeping = match lease.complete() {
+        Ok(()) => lease
+            .release()
+            .map(|_| ())
+            .map_err(|error| error.description()),
+        Err(error) => Err(error.description()),
+    };
+    let result = result.and(bookkeeping);
 
     // Safety: the device is quiescent after a completed or failed transfer.
     unsafe {

@@ -160,6 +160,10 @@ class codes cannot come from the MCFG alone. All three boot configurations
 - No resource allocation, device initialization, DMA or driver binding.
 - One 1 MiB window is mapped at a time; the full aperture is never mapped.
 - The MCFG parser keeps at most 16 regions.
+- Each mapped page must be fully covered by one reserved memory-map region; a
+  partial page is rejected.
+- A failed unmap is reported, but the read-only window can remain mapped. This
+  needs an active page-table store failure and was not observed in QEMU.
 - Only 32-bit aligned configuration reads are used.
 - The probe runs on the single boot processor with interrupts disabled.
 - ACPI MCFG overrides and expanded (non-standard) ECAM layouts are not handled.

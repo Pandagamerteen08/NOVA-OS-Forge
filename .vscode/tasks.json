@@ -118,7 +118,8 @@
             "command": "sh",
             "args": [
                 "${workspaceFolder}/scripts/nova",
-                "boot-test"
+                "boot-test",
+                "--all"
             ],
             "windows": {
                 "command": "powershell.exe",
@@ -128,7 +129,8 @@
                     "Bypass",
                     "-File",
                     "${workspaceFolder}\\scripts\\nova.ps1",
-                    "boot-test"
+                    "boot-test",
+                    "--all"
                 ]
             },
             "problemMatcher": []

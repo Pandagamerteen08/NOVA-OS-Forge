@@ -1,11 +1,18 @@
-"""Build the NOVA kernel and a validated UEFI ISO candidate."""
+"""Build one consolidated NOVA UEFI test ISO.
+
+The ISO contains four independently compiled kernels and one Limine menu.
+It is written to build/candidate/ only. The build never writes known-good.
+"""
 
 from __future__ import annotations
 
 import argparse
 import datetime
+import json
 import os
 import shutil
+import tempfile
+from pathlib import Path
 
 import project as p
 
@@ -22,54 +29,36 @@ REQUIRED_FILES = [
 
 MINIMUM_ISO_SIZE = 34816
 
+NORMAL_FORBIDDEN_MARKERS = (
+    b"[ATA]",
+    b"[TEST] Controlled CPU exception test build.",
+    b"[TEST] Controlled page-fault test build.",
+    b"[TEST] Triggering invalid opcode (UD2).",
+    b"[TEST] Triggering page fault at ",
+    b"[TEST] IST 1 stack check: PASS",
+)
+
 
 def _timestamp():
     return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
 class _Output:
-    """Output locations for one build mode."""
+    """Output locations for the one consolidated build."""
 
-    def __init__(self, mode):
-        if mode == "exception":
-            self.label = "controlled exception test"
-            self.root = p.EXCEPTION_DIR
-            self.iso_root = p.EXCEPTION_ISO_ROOT
-            self.iso = p.EXCEPTION_ISO
-            self.previous = p.EXCEPTION_PREVIOUS_ISO
-            self.building = p.EXCEPTION_BUILDING_ISO
-            self.checksum = p.EXCEPTION_CHECKSUM_FILE
-            self.features = ["--features", "exception-test"]
-        elif mode == "page-fault":
-            self.label = "controlled page-fault test"
-            self.root = p.PAGE_FAULT_DIR
-            self.iso_root = p.PAGE_FAULT_ISO_ROOT
-            self.iso = p.PAGE_FAULT_ISO
-            self.previous = p.PAGE_FAULT_PREVIOUS_ISO
-            self.building = p.PAGE_FAULT_BUILDING_ISO
-            self.checksum = p.PAGE_FAULT_CHECKSUM_FILE
-            self.features = ["--features", "page-fault-test"]
-        else:
-            self.label = "normal"
-            self.root = p.CANDIDATE
-            self.iso_root = p.ISO_ROOT
-            self.iso = p.CANDIDATE_ISO
-            self.previous = p.PREVIOUS_ISO
-            self.building = p.BUILDING_ISO
-            self.checksum = p.CHECKSUM_FILE
-            self.features = []
-
-    def as_arguments(self):
-        return [p.relative_posix(item) for item in (self.building, self.iso_root)]
+    def __init__(self):
+        self.label = "consolidated four-entry test"
+        self.root = p.CANDIDATE
+        self.iso_root = p.ISO_ROOT
+        self.iso = p.CANDIDATE_ISO
+        self.previous = p.PREVIOUS_ISO
+        self.building = p.BUILDING_ISO
+        self.checksum = p.CHECKSUM_FILE
+        self.manifest = p.CANDIDATE_MANIFEST
 
 
 def _tools():
-    """Find the host tools the build needs, before any compile work starts.
-
-    A missing tool stops the build with the tool name and every location that
-    was searched, so the failing stage and the missing dependency are both
-    identifiable from the message alone.
-    """
+    """Find the host tools before any compile work starts."""
     cargo = p.find_tool("cargo")
     rustup = p.find_tool("rustup")
     xorriso = p.find_xorriso()
@@ -121,7 +110,7 @@ def _kernel_binary():
     return kernel
 
 
-def _stage_iso(kernel, iso_root):
+def _stage_static(iso_root):
     if iso_root.exists():
         shutil.rmtree(iso_root)
 
@@ -134,9 +123,110 @@ def _stage_iso(kernel, iso_root):
         p.LIMINE_CONF,
         iso_root / "boot" / "limine" / "limine.conf",
     )
-    shutil.copy2(kernel, iso_root / "boot" / "limine" / "nova-kernel")
 
     p.ok("ISO staging files prepared")
+
+
+def _kernel_contains(path, marker):
+    return marker in path.read_bytes()
+
+
+def _validate_kernel_isolation(entry, kernel):
+    """Fail when a test feature leaks into the wrong kernel."""
+    key = entry["key"]
+
+    if key == "normal":
+        for marker in NORMAL_FORBIDDEN_MARKERS:
+            if _kernel_contains(kernel, marker):
+                raise p.ToolError(
+                    "The normal kernel contains test-only code: "
+                    + marker.decode("ascii", errors="replace")
+                )
+        return
+
+    required = {
+        "exception": b"[TEST] Controlled CPU exception test build.",
+        "page_fault": b"[TEST] Controlled page-fault test build.",
+        "block": b"[ATA] Primary master probe started.",
+    }[key]
+    forbidden = {
+        "exception": (
+            b"[TEST] Controlled page-fault test build.",
+            b"[ATA] Primary master probe started.",
+        ),
+        "page_fault": (
+            b"[TEST] Controlled CPU exception test build.",
+            b"[ATA] Primary master probe started.",
+        ),
+        "block": (
+            b"[TEST] Controlled CPU exception test build.",
+            b"[TEST] Controlled page-fault test build.",
+        ),
+    }[key]
+
+    if not _kernel_contains(kernel, required):
+        raise p.ToolError(
+            "The " + key + " kernel does not contain its required test marker."
+        )
+
+    for marker in forbidden:
+        if _kernel_contains(kernel, marker):
+            raise p.ToolError(
+                "The " + key + " kernel contains another test configuration: "
+                + marker.decode("ascii", errors="replace")
+            )
+
+
+def _build_kernels(cargo, output):
+    kernels = {}
+    seen = {}
+
+    for entry in p.BOOT_ENTRIES:
+        arguments = [
+            cargo,
+            "build",
+            "-p",
+            "nova-kernel",
+            "--target",
+            p.KERNEL_TARGET,
+        ]
+
+        for feature in entry["features"]:
+            arguments.extend(["--features", feature])
+
+        p.section("Kernel: " + entry["label"])
+        p.run(arguments)
+
+        kernel = _kernel_binary()
+        _validate_kernel_isolation(entry, kernel)
+
+        digest = p.sha256_file(kernel)
+        if digest in seen and seen[digest] != entry["key"]:
+            raise p.ToolError(
+                "Two kernels have the same hash: "
+                + seen[digest]
+                + " and "
+                + entry["key"]
+            )
+
+        seen[digest] = entry["key"]
+        destination = output.iso_root / "boot" / "limine" / entry["kernel"]
+        shutil.copy2(kernel, destination)
+
+        kernels[entry["key"]] = {
+            "key": entry["key"],
+            "label": entry["label"],
+            "kernel": entry["kernel"],
+            "features": list(entry["features"]),
+            "sha256": digest,
+            "size": destination.stat().st_size,
+        }
+
+        p.ok("Kernel compiled and staged: " + entry["kernel"])
+        p.info("Kernel size: " + str(destination.stat().st_size) + " bytes")
+        p.info("Kernel SHA-256: " + digest)
+
+    return kernels
 
 
 def _generate_iso(xorriso, output):
@@ -168,8 +258,8 @@ def _generate_iso(xorriso, output):
         )
 
 
-def _validate_iso(xorriso, output):
-    iso = output.building
+def _validate_iso(xorriso, iso):
+    """Validate an ISO image and its consolidated menu."""
 
     if iso.stat().st_size < MINIMUM_ISO_SIZE:
         raise p.ToolError("Generated ISO is unexpectedly small.")
@@ -196,12 +286,66 @@ def _validate_iso(xorriso, output):
     if listing.returncode != 0:
         raise p.ToolError("Unable to list the ISO contents.")
 
-    if "nova-kernel" not in (listing.stdout or ""):
-        raise p.ToolError(
-            "The generated ISO does not contain boot/limine/nova-kernel."
+    listing_text = listing.stdout or ""
+    for entry in p.BOOT_ENTRIES:
+        if entry["kernel"] not in listing_text:
+            raise p.ToolError(
+                "The generated ISO does not contain boot/limine/"
+                + entry["kernel"]
+            )
+
+    if "limine.conf" not in listing_text:
+        raise p.ToolError("The generated ISO has no Limine configuration.")
+
+    p.ok("All four kernel binaries are present in the ISO")
+
+    config_text = p.LIMINE_CONF.read_text(encoding="utf-8")
+    for entry in p.BOOT_ENTRIES:
+        expected = "boot():/boot/limine/" + entry["kernel"]
+        if expected not in config_text:
+            raise p.ToolError(
+                "The Limine configuration does not point at " + entry["kernel"]
+            )
+
+    extracted_text = ""
+    with tempfile.TemporaryDirectory(prefix="nova-iso-config-") as temporary:
+        extracted = p.run(
+            [
+                xorriso,
+                "-osirrox",
+                "on",
+                "-indev",
+                Path(iso).resolve().as_posix(),
+                "-extract",
+                "/boot/limine/limine.conf",
+                "limine.conf",
+            ],
+            cwd=temporary,
+            capture=True,
+            check=False,
         )
 
-    p.ok("Kernel present in ISO")
+        if extracted.returncode != 0:
+            raise p.ToolError("Unable to extract limine.conf from the ISO.")
+
+        extracted_path = Path(temporary) / "limine.conf"
+        if not extracted_path.is_file():
+            raise p.ToolError("The extracted Limine configuration is missing.")
+
+        extracted_text = extracted_path.read_text(encoding="utf-8")
+
+    for entry in p.BOOT_ENTRIES:
+        if entry["label"] not in extracted_text:
+            raise p.ToolError(
+                "The ISO Limine menu is missing entry: " + entry["label"]
+            )
+        expected = "boot():/boot/limine/" + entry["kernel"]
+        if expected not in extracted_text:
+            raise p.ToolError(
+                "The ISO Limine menu does not point at " + entry["kernel"]
+            )
+
+    p.ok("ISO Limine menu has four entries and correct kernel paths")
 
     el_torito = p.run(
         [xorriso, "-indev", iso_argument, "-report_el_torito", "plain"],
@@ -223,6 +367,10 @@ def _validate_iso(xorriso, output):
     p.ok("El Torito UEFI boot record present")
 
 
+# The promotion command uses the same structural validator as the build.
+validate_iso = _validate_iso
+
+
 def _write_report(stamp):
     try:
         p.HISTORY.mkdir(parents=True, exist_ok=True)
@@ -238,40 +386,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova build",
         description=(
-            "Check formatting, build the freestanding kernel, generate a UEFI "
-            "ISO, validate it and promote it to the candidate location."
+            "Check formatting, build four isolated kernels, generate one "
+            "consolidated UEFI ISO, validate it and promote it to the "
+            "candidate location. The known-good ISO is never written."
         ),
     )
-    parser.add_argument(
-        "--exception-test",
-        action="store_true",
-        help=(
-            "build the controlled CPU exception test ISO. It is written to "
-            "build/exception-test/ and never replaces the normal candidate"
-        ),
-    )
-    parser.add_argument(
-        "--page-fault-test",
-        action="store_true",
-        help=(
-            "build the controlled page-fault test ISO. It is written to "
-            "build/page-fault-test/ and never replaces the normal candidate"
-        ),
-    )
-    args = parser.parse_args(argv)
-
-    if args.exception_test and args.page_fault_test:
-        parser.error("choose only one test build")
-
-    if args.page_fault_test:
-        mode = "page-fault"
-    elif args.exception_test:
-        mode = "exception"
-    else:
-        mode = "normal"
+    parser.parse_args(argv)
 
     stamp = _timestamp()
-    output = _Output(mode)
+    output = _Output()
     p.clear_log()
 
     try:
@@ -313,31 +436,29 @@ def main(argv=None):
             )
         p.ok("Rust formatting")
 
-        p.section("Kernel compilation")
-        p.run(
-            [cargo, "build", "-p", "nova-kernel", "--target", p.KERNEL_TARGET]
-            + output.features
-        )
-        kernel = _kernel_binary()
-        p.ok("Kernel compilation")
-        p.info("Kernel: " + str(kernel))
-        p.info("Kernel size: " + str(kernel.stat().st_size) + " bytes")
-
         p.section("ISO staging")
         output.root.mkdir(parents=True, exist_ok=True)
-        _stage_iso(kernel, output.iso_root)
+        _stage_static(output.iso_root)
+
+        p.section("Kernel compilation")
+        kernels = _build_kernels(cargo, output)
 
         p.section("ISO generation")
         _generate_iso(xorriso, output)
 
         p.section("ISO validation")
-        _validate_iso(xorriso, output)
+        _validate_iso(xorriso, output.building)
 
         digest = p.sha256_file(output.building)
 
         p.section("Promote validated ISO")
         if output.iso.is_file():
+            old_digest = p.sha256_file(output.iso)
             shutil.copy2(output.iso, output.previous)
+            if p.sha256_file(output.previous) != old_digest:
+                raise p.ToolError(
+                    "The previous candidate backup does not match the original."
+                )
             p.info("[KEPT] Previous candidate: " + str(output.previous))
 
         os.replace(output.building, output.iso)
@@ -348,14 +469,32 @@ def main(argv=None):
                 "location."
             )
 
+        if p.sha256_file(output.iso) != digest:
+            raise p.ToolError(
+                "The candidate ISO does not match the validated temporary ISO."
+            )
+
         checksum = digest + "  " + output.iso.name + "\n"
         p.write_text(output.checksum, checksum)
 
-        p.ok("Candidate ISO created")
+        manifest = {
+            "kind": "consolidated-test-iso",
+            "iso": output.iso.name,
+            "sha256": digest,
+            "size": output.iso.stat().st_size,
+            "entries": [kernels[entry["key"]] for entry in p.BOOT_ENTRIES],
+        }
+        p.write_text(
+            output.manifest,
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        )
+
+        p.ok("Consolidated ISO created")
         p.info("Candidate ISO: " + str(output.iso))
         p.info("Size: " + str(output.iso.stat().st_size) + " bytes")
         p.info("SHA-256: " + digest)
         p.info("Checksum file: " + str(output.checksum))
+        p.info("Manifest: " + str(output.manifest))
         p.info("")
         p.info("BUILD COMPLETED")
         return 0
@@ -374,3 +513,244 @@ def main(argv=None):
             except OSError:
                 pass
         _write_report(stamp)
+
+
+def _promotion_read_json(path, label):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise p.ToolError(label + " is missing: " + str(path))
+    except ValueError as error:
+        raise p.ToolError(label + " is not valid JSON: " + str(error))
+
+
+def _verify_promotion_file(path, expected_hash, expected_size, label):
+    if not path.is_file():
+        raise p.ToolError(label + " is missing: " + str(path))
+
+    actual_hash = p.sha256_file(path)
+    actual_size = path.stat().st_size
+
+    if actual_hash != expected_hash:
+        raise p.ToolError(
+            label + " hash mismatch: expected " + expected_hash
+            + ", got " + actual_hash
+        )
+
+    if actual_size != expected_size:
+        raise p.ToolError(
+            label + " size mismatch: expected " + str(expected_size)
+            + ", got " + str(actual_size)
+        )
+
+
+def _promotion_backup_path(old_hash):
+    fixed = p.KNOWN_GOOD_PREVIOUS_ISO
+
+    if not fixed.exists():
+        return fixed
+
+    if p.sha256_file(fixed) == old_hash:
+        return fixed
+
+    # Never overwrite a different recoverable version. Keep a hash-named copy.
+    return p.KNOWN_GOOD_DIR / (
+        "nova-os-uefi-previous-" + old_hash[:12] + ".iso"
+    )
+
+
+def _restore_known_good(backup, old_hash, old_size):
+    restore = p.CANDIDATE / "nova-os-uefi-known-good-restore.iso"
+
+    shutil.copy2(backup, restore)
+    _verify_promotion_file(restore, old_hash, old_size, "Known-good restore copy")
+    os.replace(restore, p.KNOWN_GOOD_ISO)
+    _verify_promotion_file(
+        p.KNOWN_GOOD_ISO,
+        old_hash,
+        old_size,
+        "Restored known-good ISO",
+    )
+
+
+def promote_main(argv=None):
+    """Promote only a structurally valid and fully boot-tested candidate."""
+    parser = argparse.ArgumentParser(
+        prog="nova promote-known-good",
+        description=(
+            "Promote the consolidated candidate only after all four required "
+            "boot tests and the full suite have passed."
+        ),
+    )
+    parser.parse_args(argv)
+
+    p.info("")
+    p.info("NOVA OS known-good promotion")
+    p.info("Host: " + p.host_description())
+
+    candidate = p.CANDIDATE_ISO
+    if not candidate.is_file():
+        raise p.ToolError(
+            "The consolidated candidate is missing: " + str(candidate)
+        )
+
+    candidate_hash = p.sha256_file(candidate)
+    candidate_size = candidate.stat().st_size
+
+    p.section("Candidate identity")
+    p.ok("Candidate exists: " + str(candidate))
+    p.info("SHA-256: " + candidate_hash)
+    p.info("Size: " + str(candidate_size) + " bytes")
+
+    checksum_text = (
+        p.CHECKSUM_FILE.read_text(encoding="utf-8", errors="replace").strip()
+        if p.CHECKSUM_FILE.is_file()
+        else ""
+    )
+
+    if candidate_hash not in checksum_text:
+        raise p.ToolError(
+            "The candidate checksum file is missing or does not match."
+        )
+    p.ok("Candidate checksum file matches")
+
+    manifest = _promotion_read_json(p.CANDIDATE_MANIFEST, "Candidate manifest")
+    if manifest.get("sha256") != candidate_hash:
+        raise p.ToolError("The candidate manifest hash does not match.")
+    if manifest.get("size") != candidate_size:
+        raise p.ToolError("The candidate manifest size does not match.")
+    p.ok("Candidate manifest matches")
+
+    evidence = _promotion_read_json(
+        p.VALIDATION_REPORT, "Boot-test evidence"
+    )
+    if evidence.get("sha256") != candidate_hash:
+        raise p.ToolError("The boot-test evidence belongs to a different ISO.")
+    if evidence.get("size") != candidate_size:
+        raise p.ToolError(
+            "The boot-test evidence size belongs to a different ISO."
+        )
+
+    tests = evidence.get("tests")
+    if not isinstance(tests, dict):
+        raise p.ToolError("The boot-test evidence has no test results.")
+
+    for name in ("normal", "exception", "page_fault", "block"):
+        if tests.get(name) != "passed":
+            raise p.ToolError("Required boot test did not pass: " + name)
+    p.ok("All four required boot tests passed for this ISO")
+
+    xorriso = p.find_xorriso()
+    if not xorriso:
+        raise p.ToolError(
+            "xorriso was not found. ISO structure cannot be checked."
+        )
+
+    p.section("Independent ISO validation")
+    validate_iso(xorriso, candidate)
+    p.ok("ISO structure, UEFI boot record and four menu entries validated")
+
+    p.section("Preserve current known-good")
+    if not p.KNOWN_GOOD_ISO.is_file():
+        raise p.ToolError(
+            "The existing known-good ISO is missing: " + str(p.KNOWN_GOOD_ISO)
+        )
+
+    old_hash = p.sha256_file(p.KNOWN_GOOD_ISO)
+    old_size = p.KNOWN_GOOD_ISO.stat().st_size
+    p.info("Current known-good: " + str(p.KNOWN_GOOD_ISO))
+    p.info("Current SHA-256: " + old_hash)
+    p.info("Current size: " + str(old_size) + " bytes")
+
+    backup = _promotion_backup_path(old_hash)
+
+    if backup.exists():
+        _verify_promotion_file(
+            backup, old_hash, old_size, "Existing known-good backup"
+        )
+        p.ok(
+            "Existing known-good backup is byte-for-byte valid: "
+            + str(backup)
+        )
+    else:
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p.KNOWN_GOOD_ISO, backup)
+        _verify_promotion_file(backup, old_hash, old_size, "Known-good backup")
+        p.ok("Known-good backup verified: " + str(backup))
+
+    p.section("Stage validated candidate")
+    if p.KNOWN_GOOD_BUILDING_ISO.exists():
+        p.KNOWN_GOOD_BUILDING_ISO.unlink()
+
+    shutil.copy2(candidate, p.KNOWN_GOOD_BUILDING_ISO)
+    _verify_promotion_file(
+        p.KNOWN_GOOD_BUILDING_ISO,
+        candidate_hash,
+        candidate_size,
+        "Staged known-good candidate",
+    )
+    p.ok("Staged candidate matches the validated ISO")
+
+    p.section("Replace known-good")
+    os.replace(p.KNOWN_GOOD_BUILDING_ISO, p.KNOWN_GOOD_ISO)
+
+    try:
+        _verify_promotion_file(
+            p.KNOWN_GOOD_ISO,
+            candidate_hash,
+            candidate_size,
+            "Promoted known-good ISO",
+        )
+
+        checksum_text = candidate_hash + "  " + p.KNOWN_GOOD_ISO.name + "\n"
+        p.write_text(p.KNOWN_GOOD_BUILDING_CHECKSUM, checksum_text)
+        os.replace(
+            p.KNOWN_GOOD_BUILDING_CHECKSUM,
+            p.KNOWN_GOOD_CHECKSUM_FILE,
+        )
+        p.ok("Promoted known-good checksum written")
+    except Exception as error:
+        _restore_known_good(backup, old_hash, old_size)
+        p.failed("Promotion verification failed. The previous known-good was restored.")
+        raise p.ToolError(
+            "Known-good promotion failed after replacement: " + str(error)
+        ) from error
+
+    _verify_promotion_file(
+        backup, old_hash, old_size, "Preserved previous known-good"
+    )
+    _verify_promotion_file(
+        p.KNOWN_GOOD_ISO,
+        candidate_hash,
+        candidate_size,
+        "Final known-good ISO",
+    )
+    p.ok("Previous known-good remains recoverable: " + str(backup))
+    p.ok("Final known-good ISO matches the validated candidate")
+
+    report = [
+        "NOVA OS known-good promotion",
+        "time: " + _timestamp(),
+        "candidate: " + str(candidate),
+        "candidate_sha256: " + candidate_hash,
+        "candidate_size: " + str(candidate_size),
+        "previous_known_good: " + str(backup),
+        "previous_sha256: " + old_hash,
+        "previous_size: " + str(old_size),
+        "known_good: " + str(p.KNOWN_GOOD_ISO),
+        "known_good_sha256: " + candidate_hash,
+        "known_good_size: " + str(candidate_size),
+        "required_tests: normal, exception, page_fault, block",
+        "driver_test: " + str(tests.get("driver")),
+        "dma_test: " + str(tests.get("dma")),
+    ]
+    p.write_text(p.PROMOTION_REPORT, "\n".join(report) + "\n")
+
+    p.info("")
+    p.info("KNOWN-GOOD PROMOTION PASSED")
+    p.info("Known-good ISO: " + str(p.KNOWN_GOOD_ISO))
+    p.info("Known-good SHA-256: " + candidate_hash)
+    p.info("Previous version: " + str(backup))
+    p.info("Previous SHA-256: " + old_hash)
+    p.info("Report: " + str(p.PROMOTION_REPORT))
+    return 0

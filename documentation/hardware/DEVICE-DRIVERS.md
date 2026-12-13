@@ -79,8 +79,9 @@ PCI bus mastering only for the test, and performs two 4096-byte transfers
 through the device-local buffer. It clears the CPU buffer between transfers so
 the second transfer must refill it from the device.
 
-A host-tested `DmaLease` tracks `Prepared`, `InFlight` and `Complete`. The buffer
-can be released only from `Complete`; a timeout leaves it in flight. Bus
+A host-tested `DmaLease` tracks `Prepared`, `InFlight` and `Complete`. The lease
+is not `Copy`, so `release` consumes it. The buffer can be released only from
+`Complete`; a timeout leaves it in flight. Bus
 mastering starts in a known masked state: if QEMU left it enabled, the test
 first disables it, verifies the clear, then enables it and verifies the set. The
 original command value is restored and read back. A restore failure halts.
@@ -123,13 +124,22 @@ The block path uses the legacy primary ATA channel on an i440fx machine:
 
 `nova-drivers::ata` parses IDENTIFY, validates the ATA signature, reports 28-bit
 or 48-bit capacity, extracts the model string and validates every read against
-capacity, a 128-sector limit, zero length and overflow. It has host tests.
+capacity, a 128-sector limit, zero length and overflow. Only LBA28 reads are
+issued. A drive with more than `0x0fff_ffff` sectors reports its larger
+capacity, but the test fails safely when it selects a sector outside LBA28.
 
-The kernel reads the first, middle and last sector of a disposable 1 MiB raw
+The ATA module and its call are compiled only with the `block-test` feature.
+An ordinary kernel contains no ATA module, no ATA call and no ATA serial text.
+The block-test entry is one of four menus in the consolidated ISO at
+`build/candidate/nova-os-uefi-candidate.iso`; only that entry probes the primary
+channel.
+
+The test reads the first, middle and last sector of a disposable 1 MiB raw
 image. The host test writes known patterns, computes the expected FNV-1a
-checksum for each sector, boots the normal ISO on an i440fx machine, compares
-the serial checksums and verifies that the complete image SHA-256 is unchanged.
-The image is deleted after the test. The kernel has no ATA write command.
+checksum for each sector, boots the block-test menu entry on an i440fx
+machine, compares the serial checksums and verifies that the complete image
+SHA-256 is unchanged. The image is deleted after the test. The kernel has no ATA write
+command. Ordinary boot is checked for the absence of `[ATA]` output.
 
 QEMU evidence:
 
@@ -154,12 +164,14 @@ path and no physical hardware.
 
 ## Tests and commands
 
-- `nova-drivers`: 59 host tests across PCI, framework, DMA and ATA.
-- Workspace: 612 tests passed.
+- `nova-drivers`: 60 host tests across PCI, framework, DMA and ATA.
+- Workspace: 613 tests passed.
 - `sh scripts/nova boot-test --driver-test`
 - `sh scripts/nova boot-test --dma-test`
+- `sh scripts/nova build`
 - `sh scripts/nova boot-test --block-test`
-- Normal, exception and page-fault builds and boots pass.
+- All four consolidated boot entries pass from the same ISO.
+- Ordinary boot reports: `[PASS] No ATA access on ordinary boot.`
 
 ## What is not claimed
 

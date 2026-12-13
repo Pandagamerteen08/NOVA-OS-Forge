@@ -14,7 +14,7 @@ jobs:
   # ----------------------------------------------------------------
   # Host validation on every developer-host operating system that has
   # a native GitHub runner. The freestanding target is checked on each
-  # host: the host operating system is not the target architecture.
+  # host; the host operating system is not the target architecture.
   # ----------------------------------------------------------------
   host-checks:
     name: Host checks (${{ matrix.os }})
@@ -92,15 +92,14 @@ jobs:
         run: cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
 
   # ----------------------------------------------------------------
-  # QEMU boot validation. xorriso and QEMU are not part of the runner
-  # image, so this job installs both, builds the ISO and boots it with
-  # OVMF. It is separate so a boot regression is distinct from a lint
-  # failure.
+  # QEMU boot validation. One ISO contains four independently compiled
+  # kernels. The suite selects all four Limine menu entries plus the
+  # existing driver and DMA checks, all from the same image.
   # ----------------------------------------------------------------
   boot-windows:
-    name: QEMU boot validation (Windows)
+    name: Consolidated QEMU boot validation (Windows)
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -111,8 +110,8 @@ jobs:
           targets: x86_64-unknown-none
 
       # setup-msys2 installs MSYS2 under RUNNER_TEMP and only puts its
-      # own wrapper on PATH. Build-NOVA.ps1 looks for xorriso.exe on PATH
-      # and in C:\msys64\usr\bin, so add the real bin directory here.
+      # own wrapper on PATH. The Python build searches PATH and the
+      # documented MSYS2 fallback for xorriso.exe.
       - name: Install xorriso
         id: msys2
         uses: msys2/setup-msys2@v2
@@ -137,22 +136,18 @@ jobs:
       - name: Install QEMU
         run: choco install qemu --version=2026.8.11 --yes --no-progress
 
-      - name: Build NOVA ISO
+      - name: Build consolidated test ISO
         shell: pwsh
-        run: ./scripts/Build-NOVA.ps1
+        run: python scripts/core/cli.py build
 
-      - name: Boot NOVA in QEMU
+      - name: Run all consolidated boot tests
         shell: pwsh
-        run: ./scripts/Test-NOVA.ps1
+        run: python scripts/core/cli.py boot-test --all
 
-  # ----------------------------------------------------------------
-  # Linux boot validation. It uses the OVMF payloads that the repository
-  # tracks, so the firmware matches the one the Windows job uses.
-  # ----------------------------------------------------------------
   boot-linux:
-    name: QEMU boot validation (Linux)
+    name: Consolidated QEMU boot validation (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -165,153 +160,11 @@ jobs:
         with:
           targets: x86_64-unknown-none
 
-      - name: Build NOVA ISO
+      - name: Build consolidated test ISO
         run: python3 scripts/core/cli.py build
 
-      - name: Boot NOVA in QEMU
-        run: python3 scripts/core/cli.py boot-test
-
-  # ----------------------------------------------------------------
-  # Controlled exception validation. It builds a separate ISO with the
-  # `exception-test` kernel feature and boots it. The ISO is written to
-  # build/exception-test/, so the normal candidate and known-good ISO
-  # are never touched. The test fails if the deliberate #UD never fires.
-  # ----------------------------------------------------------------
-  exception-test-windows:
-    name: Controlled exception validation (Windows)
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-none
-
-      - name: Install xorriso
-        id: msys2
-        uses: msys2/setup-msys2@v2
-        with:
-          update: false
-          install: xorriso
-
-      - name: Put xorriso on PATH
-        shell: pwsh
-        run: |
-          $MsysBin = Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'usr\bin'
-          $Xorriso = Join-Path $MsysBin 'xorriso.exe'
-          if (-not (Test-Path -LiteralPath $Xorriso -PathType Leaf)) {
-              throw "xorriso.exe was not found at $Xorriso"
-          }
-
-          $MsysBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-      - name: Install QEMU
-        run: choco install qemu --version=2026.8.11 --yes --no-progress
-
-      - name: Build controlled exception ISO
-        shell: pwsh
-        run: ./scripts/Build-NOVA.ps1 -ExceptionTest
-
-      - name: Run controlled exception test
-        shell: pwsh
-        run: ./scripts/Test-NOVA.ps1 -ExceptionTest
-
-  exception-test-linux:
-    name: Controlled exception validation (Linux)
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Install xorriso and QEMU
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xorriso qemu-system-x86
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-none
-
-      - name: Build controlled exception ISO
-        run: python3 scripts/core/cli.py build --exception-test
-
-      - name: Run controlled exception test
-        run: python3 scripts/core/cli.py boot-test --exception-test
-
-  # ----------------------------------------------------------------
-  # Controlled page-fault validation. It builds a separate ISO with the
-  # `page-fault-test` kernel feature and boots it. The test reads one
-  # canonical address that the active tree does not map, so the ISO is
-  # written to build/page-fault-test/ and never replaces the candidate.
-  # The test fails if the deliberate #PF never fires or if CR2 and the
-  # decoded error code do not match the controlled fault.
-  # ----------------------------------------------------------------
-  page-fault-test-windows:
-    name: Controlled page-fault validation (Windows)
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-none
-
-      - name: Install xorriso
-        id: msys2
-        uses: msys2/setup-msys2@v2
-        with:
-          update: false
-          install: xorriso
-
-      - name: Put xorriso on PATH
-        shell: pwsh
-        run: |
-          $MsysBin = Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'usr\bin'
-          $Xorriso = Join-Path $MsysBin 'xorriso.exe'
-          if (-not (Test-Path -LiteralPath $Xorriso -PathType Leaf)) {
-              throw "xorriso.exe was not found at $Xorriso"
-          }
-
-          $MsysBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-      - name: Install QEMU
-        run: choco install qemu --version=2026.8.11 --yes --no-progress
-
-      - name: Build controlled page-fault ISO
-        shell: pwsh
-        run: ./scripts/Build-NOVA.ps1 -PageFaultTest
-
-      - name: Run controlled page-fault test
-        shell: pwsh
-        run: ./scripts/Test-NOVA.ps1 -PageFaultTest
-
-  page-fault-test-linux:
-    name: Controlled page-fault validation (Linux)
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Install xorriso and QEMU
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xorriso qemu-system-x86
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-none
-
-      - name: Build controlled page-fault ISO
-        run: python3 scripts/core/cli.py build --page-fault-test
-
-      - name: Run controlled page-fault test
-        run: python3 scripts/core/cli.py boot-test --page-fault-test
+      - name: Run all consolidated boot tests
+        run: python3 scripts/core/cli.py boot-test --all
 
   # ----------------------------------------------------------------
   # FreeBSD has no native GitHub runner. This job runs the repository

@@ -101,7 +101,7 @@ preemption test and confirms that the timer still works with preemption off.
 - `kernel/src/sched.rs`: `on_tick` result, `preempt`, task loops and the boot
   test.
 - `kernel/src/arch/x86_64/context.rs`: the K4.7 switch used by preemption.
-- `scripts/core/test_boot.py` and `scripts/Test-NOVA.ps1`: required markers.
+- `scripts/core/test_boot.py` (and the PowerShell wrapper that calls it): required markers.
 
 K4.7 record: [CONTEXT-SWITCH](CONTEXT-SWITCH.md).
 K4.9 record: [SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md).

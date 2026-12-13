@@ -111,9 +111,9 @@ message:
 - `tools/limine/limine.c` is the protected C source. It may be read and
   described. It must not be reformatted.
 - `licenses/` and `LICENSE`: legal text is preserved exactly.
-- `build/known-good/`, `build/candidate/`, `build/ovmf-vars.fd` and
-  `build/reports/latest-build.txt` are local, untracked and preserved. A
-  failed build must never remove them.
+- `build/known-good/`, `build/candidate/`, `build/tests/` and
+  `build/ovmf-vars.fd` are local, untracked and preserved. A failed build must
+  never remove them.
 - `Cargo.lock`: change only when a dependency change is intended.
 
 If a protected file contains a factual error, record the error in the audit or
@@ -166,7 +166,7 @@ cargo check --workspace --exclude nova-kernel
 cargo check --workspace --target x86_64-unknown-none
 ./scripts/Verify-Project.ps1
 ./scripts/Build-NOVA.ps1
-./scripts/Test-NOVA.ps1
+./scripts/Test-NOVA.ps1 -All
 ```
 
 For documentation-only changes:
@@ -245,7 +245,8 @@ metadata without owner approval.
 - A failed build never removes or replaces the previous candidate ISO.
 - `build/candidate/nova-os-uefi-candidate.iso` is only replaced after the new
   image passes ISO9660 and El Torito validation.
-- `build/known-good/` is never written by a build.
+- `build/known-good/` is never written by a build or a boot test. Promotion
+  is a separate command that preserves the previous image first.
 - `build/ovmf-vars.fd` and `tools/ovmf/x64/vars.fd` are never modified by a
   test; every run uses a temporary copy.
 - The build writes a SHA-256 next to the candidate.

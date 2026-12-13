@@ -802,9 +802,9 @@ pub extern "C" fn _start() -> ! {
         run_driver_test(memory_map, hhdm, paging);
     }
 
-    // The legacy ATA path is read-only and skips itself when the primary
-    // master is absent. The block test boots an i440fx machine with a
-    // disposable disk image.
+    // The read-only ATA path is compiled only into the dedicated block-test
+    // build. Ordinary boot never probes or reads an ATA device.
+    #[cfg(feature = "block-test")]
     drivers::ata::report();
 
     let framebuffer_response =
@@ -948,8 +948,8 @@ static mut PCI_INVENTORY_COUNT: usize = 0;
 
 /// Returns whether every page of one memory BAR is firmware-reserved.
 ///
-/// An unknown size checks only the first page. The resource is still recorded
-/// as `UnknownSize` and is never mapped by this milestone.
+/// The caller rejects an unknown size before this check, because an unknown
+/// range cannot prove that every page is safe.
 fn memory_resource_is_reserved(
     memory_map: *mut MemoryMapResponse,
     resource: &drivers::pci::PciResource,
@@ -965,7 +965,9 @@ fn memory_resource_is_reserved(
         return false;
     }
 
-    let size = resource.size.unwrap_or(nova_memory::PAGE_SIZE);
+    let Some(size) = resource.size else {
+        return false;
+    };
 
     if size == 0 || size > 64 * 1024 * 1024 {
         return false;
@@ -1018,6 +1020,26 @@ fn claim_device_resources(
 
     for entry in probed.bars.iter().flatten() {
         let resource = PciResource::from_bar(device.address, entry.bar, entry.size);
+
+        if entry.size.is_none() {
+            unsafe {
+                serial::write_string("[RES] Rejected: ");
+                write_number(device.address.segment as u64);
+                serial::write_string(":");
+                write_number(device.address.bus as u64);
+                serial::write_string(":");
+                write_number(device.address.device as u64);
+                serial::write_string(".");
+                write_number(device.address.function as u64);
+                serial::write_string(" BAR");
+                write_number(entry.bar.index as u64);
+                serial::write_string(": ");
+                serial::write_line("the PCI resource size is unknown.");
+            }
+
+            *rejected += 1;
+            continue;
+        }
 
         if !memory_resource_is_reserved(memory_map, &resource) {
             unsafe {
@@ -1082,7 +1104,7 @@ fn claim_device_resources(
                 });
             },
             Err(error) => unsafe {
-                serial::write_string("[RES] Conflict: ");
+                serial::write_string("[RES] Rejected: ");
                 write_number(device.address.segment as u64);
                 serial::write_string(":");
                 write_number(device.address.bus as u64);

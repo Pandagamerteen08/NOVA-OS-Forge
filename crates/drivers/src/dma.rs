@@ -84,7 +84,7 @@ pub enum DmaState {
 /// [`complete`](DmaLease::complete) after the device reports completion and
 /// [`release`](DmaLease::release) before freeing the memory. A timeout leaves
 /// the lease in `InFlight` and must not release it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct DmaLease {
     region: DmaRegion,
     state: DmaState,
@@ -269,17 +269,20 @@ mod tests {
     #[test]
     fn releases_a_buffer_only_after_completion() {
         let region = DmaRegion::new(0x1000_0000, 4096, CONSTRAINTS).expect("range is valid");
-        let mut lease = DmaLease::new(region);
+        let prepared = DmaLease::new(region);
 
-        assert_eq!(lease.state(), DmaState::Prepared);
-        assert_eq!(lease.release(), Err(DmaError::InvalidState));
+        assert_eq!(prepared.state(), DmaState::Prepared);
+        assert_eq!(prepared.release(), Err(DmaError::InvalidState));
 
-        lease.begin().expect("a prepared lease starts");
-        assert_eq!(lease.state(), DmaState::InFlight);
-        assert_eq!(lease.release(), Err(DmaError::InvalidState));
+        let mut in_flight = DmaLease::new(region);
+        in_flight.begin().expect("a prepared lease starts");
+        assert_eq!(in_flight.state(), DmaState::InFlight);
+        assert_eq!(in_flight.release(), Err(DmaError::InvalidState));
 
-        lease.complete().expect("an in-flight lease completes");
-        assert_eq!(lease.release(), Ok(region));
+        let mut complete = DmaLease::new(region);
+        complete.begin().expect("a prepared lease starts");
+        complete.complete().expect("an in-flight lease completes");
+        assert_eq!(complete.release(), Ok(region));
     }
 
     #[test]

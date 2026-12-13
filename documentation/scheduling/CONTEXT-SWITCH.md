@@ -106,7 +106,7 @@ The boot harness requires the switch-order and pass markers.
   frame builder.
 - `crates/sched/src/lib.rs`: initial stack pointer and its tests.
 - `kernel/src/sched.rs`: task entries, switch test and boot verification.
-- `scripts/core/test_boot.py` and `scripts/Test-NOVA.ps1`: required markers.
+- `scripts/core/test_boot.py` (and the PowerShell wrapper that calls it): required markers.
 
 K4.6 record: [SCHEDULER](SCHEDULER.md).
 K4.8 record: [PREEMPTION](PREEMPTION.md).

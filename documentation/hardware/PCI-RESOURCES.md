@@ -98,8 +98,10 @@ A fixed resource table rejects:
 - A resource when the table is full.
 
 I/O and memory are separate address spaces, so equal numeric addresses in the
-two spaces do not conflict. An unknown-size resource is recorded as
-`UnknownSize`; it is not treated as a validated claim and cannot be mapped.
+two spaces do not conflict. A BAR with an unknown or invalid size is rejected
+before the table is changed. It is never claimed, allocated or mapped. The
+rejection reports the device, BAR index and reason. Mapping code uses
+`mappable_size`, which also rejects an unknown or invalid resource.
 
 ## Memory-map validation
 
@@ -145,8 +147,11 @@ SATA and SMBus command registers and BARs were restored and read back.
 - Failed restoration.
 - Invalid masks and unknown sizes.
 - Size alignment.
+- Zero and non-power-of-two sizes.
+- Unknown-size rejection without a table change.
+- Unknown-size mapping rejection.
 - Conflicting, overlapping and overflowing resources.
-- Unknown-size resources and full tables.
+- Full tables.
 - Separate I/O and memory spaces.
 
 ## Limits
@@ -158,4 +163,5 @@ SATA and SMBus command registers and BARs were restored and read back.
 - D3.3 maps, initializes and assigns no BAR.
 - D3.3 adds no driver, interrupt or DMA ownership. The bounded later tests are
   documented in [DEVICE-DRIVERS](DEVICE-DRIVERS.md).
-- Unknown sizes are reported, not guessed.
+- Unknown and invalid sizes are rejected, not guessed. They are never claimed
+  or mapped.

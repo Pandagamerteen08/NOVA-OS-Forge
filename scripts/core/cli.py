@@ -21,8 +21,12 @@ import verify
 import vm
 
 COMMANDS = {
-    "build": (build.main, "build the kernel and a validated ISO candidate"),
-    "boot-test": (test_boot.main, "boot the ISO in QEMU and check serial markers"),
+    "build": (build.main, "build one validated consolidated test ISO"),
+    "boot-test": (test_boot.main, "boot a consolidated ISO menu entry in QEMU"),
+    "promote-known-good": (
+        build.promote_main,
+        "promote a fully validated consolidated ISO to known-good",
+    ),
     "check": (check.main, "check the host and freestanding workspaces"),
     "clean": (clean.main, "remove disposable build staging safely"),
     "env": (environment.main, "check host tools, payloads and source files"),
@@ -44,8 +48,9 @@ The same Python implementation runs on every supported host. Python 3 is
 required; no third-party package is used.
 
 Commands:
-  build       build the kernel and a validated ISO candidate
-  boot-test   boot the ISO in QEMU and check the serial markers
+  build                 build one validated consolidated test ISO
+  boot-test             boot a menu entry from that ISO in QEMU
+  promote-known-good    promote only after all required tests pass
   check       check the host and freestanding workspaces
   clean       remove disposable build staging safely
   env         check host tools, payloads and source files
@@ -59,7 +64,8 @@ Commands:
 Examples:
   sh scripts/nova env
   sh scripts/nova build
-  sh scripts/nova boot-test
+  sh scripts/nova boot-test --all
+  sh scripts/nova promote-known-good
   sh scripts/nova clean --preview
 
 Run a command with --help for its own options.

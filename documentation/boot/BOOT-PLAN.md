@@ -70,11 +70,10 @@ A normal build never raises an exception. The dedicated test build adds the
    missing. The list is `scripts/core/boot_markers.json`; both the PowerShell
    and the Python harness read that one file.
 
-Build and run it with `nova build --exception-test` and
-`nova boot-test --exception-test` on every host, or with
-`Build-NOVA.ps1 -ExceptionTest` and `Test-NOVA.ps1 -ExceptionTest` on Windows.
-The ISO is written to `build/exception-test/` and never replaces the normal
-candidate or the known-good image.
+Build the consolidated ISO with `nova build`, then run
+`nova boot-test --exception-test` on every host. The exception kernel is a
+separate Limine menu entry in the same ISO; the normal entry does not contain
+the exception test.
 
 These tests prove the IST stack-selection mechanism. They do not prove real
 NMI, double-fault or machine-check delivery.
@@ -87,12 +86,11 @@ adds the `page-fault-test` Cargo feature and reads the canonical address
 handler must report CR2, the raw error code and every decoded bit: not present,
 write, user, reserved bit, instruction fetch and protection violation.
 
-Build and run it with `nova build --page-fault-test` and
-`nova boot-test --page-fault-test` on every host, or with
-`Build-NOVA.ps1 -PageFaultTest` and `Test-NOVA.ps1 -PageFaultTest` on Windows.
-The ISO is written to `build/page-fault-test/` and never replaces the normal
-candidate or the known-good image. The harness fails when the fault does not
-happen or when CR2 and the error code do not match.
+Build the consolidated ISO with `nova build`, then run
+`nova boot-test --page-fault-test` on every host. The page-fault kernel is a
+separate Limine menu entry in the same ISO; the normal entry does not contain
+the fault. The harness fails when the fault does not happen or when CR2 and
+the error code do not match.
 
 Required sequence:
 
@@ -140,7 +138,7 @@ Use the repository scripts from the project root:
 cargo fmt --all -- --check
 cargo check -p nova-kernel --target x86_64-unknown-none
 .\scripts\Build-NOVA.ps1
-.\scripts\Test-NOVA.ps1
+.\scripts\Test-NOVA.ps1 -All
 ```
 
 Run the exact checks required by the current milestone. Do not infer that a successful `cargo check` proves runtime exception handling or safe descriptor-table activation.

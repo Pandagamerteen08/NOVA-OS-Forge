@@ -1,8 +1,8 @@
 # NOVA OS Roadmap
 
 **Status:** Active development roadmap
-**Last reviewed:** 2026-12-12
-**Repository baseline:** `main` at the K4.15 close-out milestone. K4 is complete.
+**Last reviewed:** 2026-12-13
+**Repository baseline:** `main` at `f1bc1b5` (Phase 3 D3.1 through D3.6). K4 is complete. Phase 3 is implemented and QEMU-verified; close-out awaits review of the current working-tree corrections.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -25,7 +25,7 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 0     | Workspace, scripts, tracked boot inputs                       | Verified baseline                           |
 | 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline                           |
 | 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues  |
-| 3     | ACPI, PCI, device resources and drivers                       | Complete in QEMU through D3.6; no physical hardware |
+| 3     | ACPI, PCI, device resources and drivers                       | QEMU-verified through D3.6; close-out pending review; no physical hardware |
 | 4     | Storage, filesystems and core services                        | Planned                                     |
 | 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only                   |
 | 6     | Desktop environment                                           | Planned                                     |
@@ -322,7 +322,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 ## 4. Interrupts, timers and scheduling
 
-**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The next architectural work is the Phase 3 device-resource foundation.
+**Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The Phase 3 device-resource foundation is also complete; Phase 4 planning is next.
 
 Dependencies:
 
@@ -339,8 +339,8 @@ Sequence:
 5. Single-core scheduler and kernel threads. Complete in K4.6.
 6. Context switching, preemption, syscall entry, user mode, ELF64 loading, a
    syscall ABI, process lifecycle, reclamation and isolation. Complete in K4.7
-   through K4.15. K4 is complete. The Phase 3 device-resource foundation is
-   next.
+   through K4.15. K4 is complete. Phase 3 implementation is QEMU-verified and
+   its close-out awaits review; Phase 4 storage work is next after that review.
 7. SMP only after per-CPU state and synchronization are designed.
 
 Keep IF disabled until all required interrupt gates and controller paths are installed and tested.
@@ -919,21 +919,21 @@ Verified:
 - ACPI RSDP revision 2 is validated, the XSDT is walked, and the MADT reports 1 local APIC, 1 I/O APIC and 5 interrupt source overrides in QEMU.
 - D3.1 validates the FADT, the MCFG and the DSDT. QEMU reports a 244-byte FADT at revision 3, a 8428-byte DSDT, and one ECAM region for segment 0, buses 0 through 255 at `0xe0000000`.
 - D3.2 maps one 1 MiB ECAM bus window at a time as read-only uncacheable memory, remaps it in place for each bus, and reads configuration space through it. QEMU: 256 buses, 8209 reads and 5 devices found; all 5 match legacy enumeration.
-- D3.3 decodes I/O, 32-bit and 64-bit BARs, probes sizes with a saved and verified restore, and claims non-overlapping resources. QEMU: SATA and SMBus BARs validated, 3 resources claimed, display BAR skipped, no BAR mapped.
-- D3.4 matches QEMU `edu` through a fixed driver registry, maps its BAR, verifies ID and liveness, enables MSI vector `0x60`, acknowledges one interrupt and cleans up. D3.5 adds a validated 4 KiB DMA round trip; D3.6 reads three sectors from a disposable i440fx ATA disk and rejects bounds and length errors.
+- D3.3 decodes I/O, 32-bit and 64-bit BARs, probes sizes with a saved and verified restore, and claims non-overlapping resources. Unknown and invalid sizes are rejected and never enter the table. QEMU: SATA and SMBus BARs validated, 3 resources claimed, display BAR skipped, no BAR mapped.
+- D3.4 matches QEMU `edu` through a fixed driver registry, maps its BAR, verifies ID and liveness, enables MSI vector `0x60`, acknowledges one interrupt and cleans up. D3.5 adds a validated 4 KiB DMA round trip. D3.6 is built only in the dedicated block-test feature: ordinary boot has no ATA module or call, while the test reads three sectors from a disposable i440fx disk.
 - PCI Configuration Mechanism #1 reads configuration space through ports 0xCF8 and 0xCFC.
 - Buses 0 through 255, devices 0 through 31 and multifunction functions 0 through 7 are enumerated.
 - Vendor, device, revision, class, subclass and programming interface are reported.
 - QEMU reports 5 PCI devices in the boot test.
-- The `nova-acpi` crate has 47 host tests; `nova-drivers` has 59 host tests across BAR, framework, DMA and ATA.
-- Workspace tests: 612 passed.
+- The `nova-acpi` crate has 47 host tests; `nova-drivers` has 60 host tests across BAR, framework, DMA and ATA.
+- Workspace tests: 613 passed.
 
 Not implemented:
 
 - The ACPI namespace (AML). The DSDT is validated and not interpreted.
 - General resource assignment and a general driver model. One QEMU device is matched and initialized.
 - IOMMU isolation. DMA addresses are physical and the device is not confined.
-- Writable storage, partitions or a filesystem. ATA is read-only.
+- Writable storage, partitions or a filesystem. ATA is read-only and exists only in the block-test menu entry.
 
 Next work:
 
@@ -1161,8 +1161,8 @@ Limits: one primary master, LBA28, one sector per command, polling, no device
 error injection, no partitions, no filesystem and no writes. QEMU only. The
 record is [documentation/hardware/DEVICE-DRIVERS.md](documentation/hardware/DEVICE-DRIVERS.md).
 
-Milestone complete. Phase 3 is complete in QEMU; physical hardware is not
-verified.
+Milestone implemented and QEMU-verified. Phase 3 close-out awaits review;
+physical hardware is not verified.
 
 ## 6. Driver framework
 
@@ -1205,7 +1205,7 @@ No GPU reset, firmware loading or register programming should be attempted durin
 ## 8. Storage and filesystems
 
 **Status:** Scaffold plus a read-only ATA PIO demonstration. No partition or
-filesystem layer exists.
+filesystem layer exists. Phase 4 has not started.
 
 Sequence:
 
@@ -1239,23 +1239,21 @@ Prerequisites:
 
 A multi-language application ecosystem is a long-term product goal, not a kernel prerequisite.
 
-## 11. Next milestone after K4
+## 11. Phase 3 device-resource foundation
 
-**Status:** In progress. D3.1, D3.2 and D3.3 are complete; D3.4 is next.
+**Status:** Complete in QEMU through D3.6 at `f1bc1b5`; no physical-hardware
+verification. Phase 4 has not started.
 
-The Phase 3 device-resource and driver foundation started with D3.1, the
-validated ACPI FADT/MCFG/DSDT foundation, continued with D3.2 ECAM
-configuration access, and now includes D3.3 BAR validation and resource
-claims. An interrupt-resource handoff to a minimal driver framework, a
-constrained DMA policy and one read-only block-device path on a disposable
-QEMU disk remain.
+The phase covers D3.1 validated ACPI tables, D3.2 ECAM reads, D3.3 BAR
+validation and resource claims, D3.4 one matched driver with MSI, D3.5
+constrained DMA and D3.6 read-only ATA PIO. It does not cover the ACPI
+namespace, a general driver model, IOMMU isolation, writable storage or a
+filesystem.
 
 It depends on the completed K4 foundations: frame allocation, NOVA-owned page
 tables, kernel protection and heap, APIC/IOAPIC routing, the IRQ registry,
 timer and preemption, and the user-process boundary. It is the prerequisite for
 the Phase 4 storage and filesystem sequence.
-
-Do not start it as part of the K4 close-out.
 
 ## 12. Architecture portability
 

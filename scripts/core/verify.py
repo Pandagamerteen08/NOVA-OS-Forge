@@ -128,7 +128,7 @@ def _broken_task_paths(tasks_text):
 
 
 MARKER_MANIFEST = p.ROOT / "scripts" / "core" / "boot_markers.json"
-MARKER_SECTIONS = ("normal", "exception", "page_fault")
+MARKER_SECTIONS = ("normal", "exception", "page_fault", "driver", "dma", "block")
 MARKER_HARNESSES = ("scripts/core/test_boot.py", "scripts/Test-NOVA.ps1")
 
 

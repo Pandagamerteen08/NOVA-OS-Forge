@@ -19,12 +19,12 @@ data or vendored files marked `linguist-detectable=false` in
 
 | Language | Files | Bytes | Share of source bytes |
 | --- | ---: | ---: | ---: |
-| Rust | 96 | 1,127,709 | 87.6% |
-| PowerShell | 11 | 63,742 | 4.9% |
-| Python | 13 | 92,026 | 7.1% |
+| Rust | 96 | 1,132,483 | 88.1% |
+| PowerShell | 11 | 36,838 | 2.9% |
+| Python | 13 | 111,424 | 8.7% |
 | Shell | 3 | 1,838 | 0.1% |
 | Linker Script | 1 | 2,735 | 0.2% |
-| **All source languages** | 124 | 1,288,050 | 100.0% |
+| **All source languages** | 124 | 1,285,318 | 100.0% |
 
 GitHub groups every language below 1% of counted bytes under
 the name "Other". That covers Shell (0.1%), Linker Script (0.2%) here. GitHub
@@ -35,12 +35,12 @@ accurate view.
 
 | Group | Files | Bytes | Share of tracked bytes | Main types |
 | --- | ---: | ---: | ---: | --- |
-| Kernel code | 96 | 1,127,709 | 8.8% | `.rs` |
-| Host tooling | 27 | 157,606 | 1.2% | `.py`, `.ps1`, `.sh` |
-| Build and configuration | 41 | 60,025 | 0.5% | `.toml`, `.json`, `no extension` |
+| Kernel code | 96 | 1,132,483 | 8.8% | `.rs` |
+| Host tooling | 27 | 150,100 | 1.2% | `.py`, `.ps1`, `.sh` |
+| Build and configuration | 41 | 55,941 | 0.4% | `.toml`, `.json`, `no extension` |
 | Third-party payloads | 16 | 10,855,368 | 84.6% | `.efi`, `.bin`, `.fd` |
-| Documentation | 64 | 628,593 | 4.9% | `.md`, `.txt`, `no extension` |
-| **All counted files** | 244 | 12,829,301 | 100.0% | |
+| Documentation | 64 | 634,259 | 4.9% | `.md`, `.txt`, `no extension` |
+| **All counted files** | 244 | 12,828,151 | 100.0% | |
 
 ## Without binary payloads
 
@@ -50,12 +50,12 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group | Files | Bytes | Share of tracked bytes |
 | --- | ---: | ---: | ---: |
-| Kernel code | 96 | 1,127,709 | 51.1% |
-| Host tooling | 27 | 157,606 | 7.1% |
-| Build and configuration | 41 | 60,025 | 2.7% |
+| Kernel code | 96 | 1,132,483 | 51.3% |
+| Host tooling | 27 | 150,100 | 6.8% |
+| Build and configuration | 41 | 55,941 | 2.5% |
 | Third-party payloads | 16 | 234,338 | 10.6% |
-| Documentation | 64 | 628,593 | 28.5% |
-| **All text and source** | 244 | 2,208,271 | 100.0% |
+| Documentation | 64 | 634,259 | 28.7% |
+| **All text and source** | 244 | 2,207,121 | 100.0% |
 
 ## What each group holds
 

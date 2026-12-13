@@ -24,7 +24,9 @@ use nova_memory::paging::capabilities::{ActivePagingState, PagingCapabilities};
 use nova_memory::paging::levels::PagingLevels;
 use nova_memory::paging::reader::PageTableEntryReader;
 use nova_memory::paging::walker::translate;
-use nova_memory::{HhdmSummary, MAX_MEMORY_MAP_ENTRIES, MemoryType, PAGE_SIZE};
+use nova_memory::{
+    HhdmSummary, MAX_MEMORY_MAP_ENTRIES, MemoryType, PAGE_SIZE, region_contains_page,
+};
 
 use super::paging::capabilities::PagingSnapshot;
 use super::paging::reader::HhdmPageTableReader;
@@ -860,10 +862,10 @@ const fn is_mmio_memory(kind: MemoryType) -> bool {
     matches!(kind, MemoryType::Reserved | MemoryType::ReservedMapped)
 }
 
-/// Returns the memory-map type of the page that contains the address.
+/// Returns the memory-map type of the region that fully contains the page.
 ///
-/// `Ok(None)` means that no memory-map entry covers the page. That is normal
-/// for a PCI MMIO hole, but callers must not treat it as RAM.
+/// `Ok(None)` means that no single memory-map entry covers the complete page.
+/// That is normal for a PCI MMIO hole, but callers must not treat it as RAM.
 pub(crate) fn page_kind_optional(
     memory_map: *mut MemoryMapResponse,
     page: u64,
@@ -903,7 +905,7 @@ pub(crate) fn page_kind_optional(
             continue;
         }
 
-        if page >= base && page - base < length {
+        if region_contains_page(base, length, page) {
             return MemoryType::from_raw(raw_type)
                 .ok_or("an ACPI page has an unknown memory-map type")
                 .map(Some);

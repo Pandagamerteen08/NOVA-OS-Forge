@@ -81,10 +81,12 @@ tasks select the correct entry point for the host automatically.
 ## Build and test
 
 1. Check the environment: `sh scripts/nova env`.
-2. Build the ISO: `sh scripts/nova build`. The result is
-   `build/candidate/nova-os-uefi-candidate.iso` with a SHA-256 file.
-3. Boot it: `sh scripts/nova boot-test`. The command checks the kernel serial
-   markers and the PCI inventory.
+2. Build the consolidated ISO: `sh scripts/nova build`. The result is
+   `build/candidate/nova-os-uefi-candidate.iso` with a SHA-256 file and four
+   Limine menu entries.
+3. Boot all required entries: `sh scripts/nova boot-test --all`. The command
+   checks the normal, exception, page-fault and block entries, plus the driver
+   and DMA checks, from the same ISO.
 4. Run the host tests: `sh scripts/nova test`.
 
 A failed build never removes the previous candidate ISO. The known-good ISO

@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
-**Status date:** 2026-12-12
-**Repository baseline:** `main` at `d224dfd` (D3.1). D3.2 through D3.6 are local, uncommitted work. K4 is complete.
+**Status date:** 2026-12-13
+**Repository baseline:** `main` at `f1bc1b5` (Phase 3 D3.1 through D3.6). K4 is complete. Phase 3 is implemented and QEMU-verified; close-out awaits review of the current working-tree corrections.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -33,10 +33,10 @@ NOVA OS is an independent operating-system research and development project. It 
 | PCI/ACPI discovery | Partial: D3.1 through D3.6 complete in QEMU; no ACPI namespace | Legacy PCI and ECAM both report 5 devices in QEMU. ACPI discovery passes. SATA and SMBus BARs are decoded, sized and claimed; the display BAR is skipped. One QEMU `edu` device is matched, mapped, given an MSI and used for constrained DMA; a read-only ATA path reads a disposable disk. There is no ACPI namespace, general driver model or IOMMU. |
 | ACPI table foundation (D3.1) | Complete and QEMU-verified | Validated table view, FADT, MCFG and DSDT. 47 `nova-acpi` tests. QEMU: FADT revision 3 (244 bytes), DSDT 8428 bytes with a valid streamed checksum, one ECAM region for segment 0 buses 0 through 255 at `0xe0000000`. AML is not interpreted. |
 | PCI Express ECAM access (D3.2) | Complete and QEMU-verified | One 1 MiB bus window at `0xffffb00000000000`, read-only, no-execute and uncacheable through PAT, between guard pages. All 256 pages are checked as reserved before mapping; later buses remap the leaves in place and invalidate them. QEMU: 256 buses, 8209 reads, 5 devices; all 5 match legacy enumeration. The window is unmapped after the probe. No writes, BARs, bus mastering, DMA or driver claims. |
-| PCI BAR and resource validation (D3.3) | Complete and QEMU-verified | `nova-drivers` decodes I/O, 32-bit and 64-bit BARs. Sizes use a controlled all-ones probe with command decode disabled, full restore and read-back checks. A failed restore halts boot. A fixed resource table rejects overlaps, misalignment and overflow; memory BARs may not overlap RAM, ACPI, kernel or framebuffer. QEMU: SATA BAR4 I/O 0x6040/32, SATA BAR5 memory 0x81010000/4096, SMBus BAR4 I/O 0x6000/64; 3 claimed, 0 rejected. Display skipped. D3.3 itself maps or initializes no BAR. |
+| PCI BAR and resource validation (D3.3) | Complete and QEMU-verified | `nova-drivers` decodes I/O, 32-bit and 64-bit BARs. Sizes use a controlled all-ones probe with command decode disabled, full restore and read-back checks. A failed restore halts boot. A fixed resource table rejects unknown sizes, invalid sizes, overlaps, misalignment and overflow; memory BARs may not overlap RAM, ACPI, kernel or framebuffer. QEMU: SATA BAR4 I/O 0x6040/32, SATA BAR5 memory 0x81010000/4096, SMBus BAR4 I/O 0x6000/64; 3 claimed, 0 rejected. Display skipped. D3.3 itself maps or initializes no BAR. |
 | Driver matching and MSI (D3.4) | Complete and QEMU-verified | Fixed descriptor registry matches QEMU `edu` `1234:11e8`; claimed BAR0 is mapped read/write uncacheable with checked guards; MSI capability is bounded, saved and restored; vector `0x60` delivers one interrupt that the handler acknowledges. QEMU: ID `0x10000ed`, liveness `0x5a5aa5a5`, one interrupt, cleanup complete. |
 | Constrained DMA (D3.5) | Complete and QEMU-verified | Host-tested range validation checks address limit, transfer size, alignment, zero length, capacity and overflow. One 4 KiB page was round-tripped through `edu`; bus mastering was masked, enabled and restored; completion was polled with a timeout. No IOMMU and no isolation claim. |
-| Read-only ATA PIO (D3.6) | Complete and QEMU-verified | i440fx primary master, IDENTIFY and LBA28 READ SECTOR, 512-byte sectors, polling. A disposable 1 MiB image produced matching first/middle/last checksums, bounds and length checks, and an unchanged SHA-256. No write command and no filesystem. |
+| Read-only ATA PIO (D3.6) | Complete and QEMU-verified | Dedicated `block-test` build only. Ordinary boot has no ATA module or call. i440fx primary master, IDENTIFY and LBA28 READ SECTOR, 512-byte sectors, polling. A disposable 1 MiB image produced matching first/middle/last checksums, bounds and length checks, and an unchanged SHA-256. No write command and no filesystem. |
 | Driver framework | Minimal, one QEMU driver | Descriptor registration and matching, one BAR handoff, one MSI route and one DMA policy exist. No unload, general resource manager, MSI-X, INTx fallback, IOMMU or physical-hardware support. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
 | Storage/filesystems | Read-only ATA demonstration only | One primary master, LBA28, one sector per polled command. No partitions, filesystem, write path or physical disk. |
@@ -111,41 +111,75 @@ SMP and no physical-hardware verification.
 
 ## Phase 3 close-out
 
-D3.1 through D3.6 are implemented and QEMU-verified on 2026-12-12. D3.2 through
-D3.6 remain local, uncommitted work for review.
+D3.1 through D3.6 are implemented and QEMU-verified on 2026-12-12. They are
+committed and pushed on `main` at `f1bc1b5`. The failure-path audit fixes,
+the ATA/unknown-BAR corrections and the rebuilt ISO candidates below are
+uncommitted working-tree changes. Close-out awaits review of those changes.
+The full QEMU suite and host checks were revalidated on 2026-12-13.
 
 | Check | Result |
 | --- | --- |
-| `cargo test --workspace` | 612 passed, 0 failed |
-| `nova-drivers` host tests | 59 passed |
+| `cargo test --workspace` | 613 passed, 0 failed |
+| `nova-drivers` host tests | 60 passed |
 | Host and freestanding Clippy, `-D warnings` | Pass |
 | `nova check` | Pass |
 | `nova verify` | Pass |
 | Language summary check | Pass |
-| Normal, exception and page-fault builds and boots | Pass |
-| Driver, DMA and block QEMU modes | Pass |
+| Consolidated four-entry build and boot suite | Pass |
+| Driver and DMA QEMU modes from the normal entry | Pass |
 
-Final ISO candidates:
+The current consolidated test ISO is:
 
 | Build | Size | SHA-256 |
 | --- | ---: | --- |
-| Normal | 7,733,248 bytes | `23efbd89acba506f2fbc54c41608f5fa3f866de4e3870d538dc4c73729c97d7b` |
-| Exception | 7,747,584 bytes | `e3ee204aaae2973e59e838df75f81c645604602e02b7137f519bc3ea8f7f275c` |
-| Page fault | 7,733,248 bytes | `ceb080e8ca6d82beed65113de01eb29a5fa09ce27779c773d6a323130861045a` |
+| Consolidated four-entry ISO | 18,962,432 bytes (18.08 MiB) | `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` |
+
+It contains four independently compiled kernels:
+
+| Kernel | Size | SHA-256 |
+| --- | ---: | --- |
+| `nova-kernel-normal` | 3,734,744 bytes | `89c2c7931029e183b8c6ed48c21e92d1b3a4d5eefac9955edb498e5439c7869c` |
+| `nova-kernel-exception` | 3,750,256 bytes | `5513cfb645ca55e6e3bdc039100c6dd695542bacd11c2bea2387fa20bb0a90a9` |
+| `nova-kernel-page-fault` | 3,734,936 bytes | `e3cc4818979873d8344ba64fcba2a51002c158da85c45cf2fbef976575e4e67c` |
+| `nova-kernel-block` | 3,803,024 bytes | `2a99ee48661e1d3b70628142523a8b4529ee142105cf805b80e997de77ba1b8b` |
+
+The ISO contains the Limine UEFI boot files, one Limine configuration with four
+menu entries, and the four kernels. The build rejects a normal kernel that
+contains test-only markers or ATA code.
 
 QEMU evidence:
 
+- All four Limine entries boot from the same ISO: normal, exception,
+  page-fault and block device.
 - q35 normal: 5 PCI devices; ECAM 256 buses and 5 matching devices; 3 BAR
-  resources claimed; no ATA master.
+  resources claimed; no ATA access. The harness requires the absence of
+  `[ATA]` serial output.
 - q35 `edu`: ID `0x10000ed`, liveness `0x5a5aa5a5`, MSI vector `0x60`, one
   acknowledged interrupt, 4096-byte DMA round trip, bus master restored and
   frame released.
-- i440fx disposable disk: 2048 sectors; first, middle and last sector
-  checksums matched; bounds and empty requests rejected; image SHA-256
-  unchanged.
+- i440fx disposable disk from the block entry: 2048 sectors; first, middle
+  and last sector checksums matched; bounds and empty requests rejected; image
+  SHA-256 unchanged.
+
+Known-good promotion:
+
+- Previous known-good: 4,675,584 bytes, SHA-256
+  `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676`.
+- Preserved previous version: `build/known-good/nova-os-uefi-previous.iso`,
+  with the same hash and size.
+- Current known-good: `build/known-good/nova-os-uefi-working.iso`,
+  18,962,432 bytes, SHA-256
+  `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+
+The promotion command independently validates the ISO structure, checks the
+candidate hash and boot-test evidence, copies the previous known-good to the
+backup path, verifies that copy, stages the candidate, replaces the working
+ISO and verifies the final hash. A failed promotion restores the previous
+known-good.
 
 Limits: one `edu` device, one MSI route, no IOMMU, one 4 KiB DMA buffer, one
-ATA primary master, no writes, no filesystem and no physical-hardware test.
+ATA primary master in the block-test menu entry, no writes, no filesystem and
+no physical-hardware test.
 
 ## Earlier verified baseline
 
@@ -940,9 +974,10 @@ New code:
 - The #PF path in `kernel/src/arch/x86_64/idt.rs` reports CR2, the raw error
   code and one named line for each bit: not present, write access, user
   access, reserved-bit violation, instruction fetch and protection violation.
-- The `page-fault-test` kernel feature builds a separate ISO. It reads the
-  canonical address `0xffffc80000000000`, whose PML4 entry 400 no active table
-  uses. The normal build contains no deliberate fault.
+- The `page-fault-test` kernel is a separate kernel and Limine menu entry in
+  the consolidated ISO. It reads the canonical address `0xffffc80000000000`,
+  whose PML4 entry 400 no active table uses. The normal build contains no
+  deliberate fault.
 
 The controlled fault proved:
 
