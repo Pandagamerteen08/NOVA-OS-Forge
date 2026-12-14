@@ -34,3 +34,5 @@ The main entry point is `nova.ps1`.
 | `Verify-Project.ps1` | Verify the repository structure |
 
 Put new Windows scripts in this folder.
+
+[Back to top](#windows-scripts)

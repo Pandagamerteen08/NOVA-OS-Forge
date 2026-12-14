@@ -49,3 +49,5 @@ Use QEMU with disposable virtual disks for early development. Do not point
 Limine's disk installation command or a kernel image at the Windows system
 disk. OVMF's `vars.fd` is writable virtual-machine state; keep a working copy
 for each VM rather than editing the firmware code image.
+
+[Back to top](#local-development-tools)

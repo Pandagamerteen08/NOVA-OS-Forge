@@ -100,6 +100,12 @@ including the README mark, uses the same licence. Software is licensed under
 GPL-3.0-or-later; the exact text is [`LICENSE`](../LICENSE). Third-party
 components keep their own notices.
 
+The temporary NOVA mark is in [`assets/branding/`](../assets/branding/README.md)
+and the temporary documentation badges are in
+[`assets/badges/`](../assets/badges/README.md). The ISO build validates an exact
+boot-file allowlist, so documentation, branding and badge assets stay out of the
+bootable image.
+
 See [`LICENSES.md`](../LICENSES.md) for the scope and
 [`licenses/README.md`](../licenses/README.md) for the canonical file guide.
 
@@ -121,3 +127,5 @@ without a review.
 
 When you add, move or remove a document, update this index and the document map
 in the root README in the same change. A stale index is worse than no index.
+
+[Back to top](#documentation-index)

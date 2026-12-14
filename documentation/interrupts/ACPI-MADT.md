@@ -27,7 +27,7 @@ boot continues with interrupts disabled.
 
 ## Validation rules
 
-- RSDP signature is `RSD PTR `.
+- RSDP signature is `RSD PTR` followed by one trailing space byte.
 - The ACPI 1.0 checksum covers the first 20 bytes.
 - Revision 2 or later also requires the extended checksum and the XSDT field.
 - The root table must be `RSDT` or `XSDT`, with a matching entry width.
@@ -104,3 +104,5 @@ topology markers.
 - `kernel/src/arch/x86_64/acpi.rs`: HHDM reads, memory-map checks, page-table
   checks and boot report.
 - `crates/boot-protocol/src/lib.rs`: Limine RSDP request.
+
+[Back to top](#acpi-madt-discovery-and-interrupt-groundwork-k41)

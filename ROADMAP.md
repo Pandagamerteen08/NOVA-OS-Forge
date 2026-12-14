@@ -26,7 +26,7 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline                                                    |
 | 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues                           |
 | 3     | ACPI, PCI, device resources and drivers                       | Complete through D3.6; QEMU-verified; no physical hardware           |
-| 4     | Storage, filesystems and core services                        | In progress: block devices, GPT validation, the bounded partition view, storage hardening, read-only FAT metadata validation, and FAT table and cluster-chain validation complete; directory and file access next |
+| 4     | Storage, filesystems and core services                        | In progress: read-only storage foundation; directory parsing next    |
 | 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only                                            |
 | 6     | Desktop environment                                           | Planned                                                              |
 | 7     | Applications, SDK and user-space runtimes                     | Planned                                                              |
@@ -1335,3 +1335,5 @@ No standalone language-integration milestone is required before K2, memory manag
 A milestone is not complete until its exit criteria are met and the relevant checks have been run. Record the exact command, target, test result and commit. Local uncommitted code must be labelled separately from the GitHub baseline.
 
 Do not commit K2 or later changes until they have been reviewed, formatted, compiled, boot-tested in QEMU and explicitly approved by the project owner.
+
+[Back to top](#nova-os-roadmap)

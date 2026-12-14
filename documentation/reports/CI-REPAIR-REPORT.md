@@ -115,7 +115,7 @@ This is the guard that the duplicated list did not have.
 GitHub reported `Rust 84.1%`, `Python 8.2%`, `PowerShell 7.2%` and
 `Other 0.5%` in the screenshot. The repository languages endpoint returns:
 
-```
+```text
 Rust 813064, Python 79625, PowerShell 69753, Linker Script 2735, Shell 1805
 ```
 
@@ -179,3 +179,5 @@ command the Windows CI job runs.
 
 - A local pass is not a GitHub Actions pass. Read the run for the exact commit.
 - Shell and Linker Script stay below GitHub's 1% display threshold.
+
+[Back to top](#ci-repair-and-language-accounting-report)

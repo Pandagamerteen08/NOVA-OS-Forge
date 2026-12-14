@@ -157,3 +157,5 @@ Add a row to section 1 and a section for the component. Record:
 
 If the license cannot be verified, do not add the file. Record it as an open
 question instead.
+
+[Back to top](#nova-os-third-party-inventory)

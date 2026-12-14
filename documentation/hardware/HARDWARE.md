@@ -150,3 +150,5 @@ kernel module repository. The full source list is in Git history.
 
 Record the exact tested hardware, firmware and software revision. A QEMU result
 is not physical-hardware validation.
+
+[Back to top](#nova-os-hardware-and-drivers)

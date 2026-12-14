@@ -1,6 +1,7 @@
 # NOVA OS branding assets
 
-This folder holds the original NOVA OS visual identity files.
+This folder holds the original NOVA OS visual identity files. The temporary
+README badges live in [`assets/badges/`](../badges/README.md).
 
 ## Contents
 
@@ -27,5 +28,10 @@ Third-party names, marks, firmware and other third-party material keep their
 own terms. Nothing in this folder grants rights to them.
 
 These files are tracked so that GitHub can display the README mark. The ISO
-build copies only the Limine configuration and the compiled kernels, so this
-folder and its files are not added to the ISO.
+build copies only the Limine configuration, the Limine boot files and the
+compiled kernels. It validates an exact staging allowlist and the final ISO file
+list, so this folder, the badge folder and the documentation cannot enter the
+ISO. See [`assets/badges/README.md`](../badges/README.md) for the badge set and
+its provenance.
+
+[Back to top](#nova-os-branding-assets)

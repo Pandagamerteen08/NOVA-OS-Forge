@@ -23,6 +23,7 @@ import argparse
 import fnmatch
 import os
 import subprocess
+from urllib.parse import quote
 
 import project as p
 
@@ -287,6 +288,64 @@ LANGUAGE_NAMES = [
     "C",
     "C++",
 ]
+
+# Badge metadata for the languages that are actually counted in README.md.
+# The label and link for a language that is not listed here are generated from
+# the same language table, so a newly added language never needs a second
+# inventory. The badge is only rendered when the language has tracked files.
+LANGUAGE_BADGES = {
+    "Rust": ("000000", "rust", "white", "https://www.rust-lang.org/"),
+    "Assembly": ("6E4C13", None, None, "documentation/LANGUAGES.md"),
+    "PowerShell": (
+        "5391FE",
+        "powershell",
+        "white",
+        "https://learn.microsoft.com/powershell/",
+    ),
+    "Python": ("3776AB", "python", "white", "https://www.python.org/"),
+    "Shell": (
+        "4EAA25",
+        "gnubash",
+        "white",
+        "https://www.gnu.org/software/bash/",
+    ),
+    "Makefile": ("427819", None, None, "documentation/LANGUAGES.md"),
+    "Linker Script": (
+        "6E4C13",
+        None,
+        None,
+        "documentation/development/LINKER-SCRIPT.md",
+    ),
+    "C": (
+        "A8B9CC",
+        "c",
+        "white",
+        "documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md",
+    ),
+    "C++": (
+        "00599C",
+        "cplusplus",
+        "white",
+        "documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md",
+    ),
+}
+
+
+def _language_badge(name):
+    """Return one large shields.io badge for a current language."""
+    colour, logo, logo_colour, link = LANGUAGE_BADGES.get(
+        name, ("101C3D", None, None, "documentation/LANGUAGES.md")
+    )
+    label = quote(name, safe="")
+    url = "https://img.shields.io/badge/" + label + "-" + colour
+    url += "?style=for-the-badge"
+
+    if logo:
+        url += "&logo=" + logo
+    if logo_colour:
+        url += "&logoColor=" + logo_colour
+
+    return "[![" + name + "](" + url + ")](" + link + ")"
 
 
 def _ordered_groups(totals):
@@ -676,6 +735,8 @@ def render_page(totals, languages, placeholders):
             "- This page measures the repository. It does not describe how far",
             "  each subsystem is implemented. See `PROJECT-STATUS.md` for that.",
             "",
+            "[Back to top](#languages-in-this-repository)",
+            "",
         ]
     )
     return "\n".join(lines)
@@ -683,6 +744,13 @@ def render_page(totals, languages, placeholders):
 
 def render_readme_block(languages):
     lines = [START_MARKER, ""]
+
+    for name in LANGUAGE_NAMES:
+        if languages[name]["files"] == 0:
+            continue
+        lines.append(_language_badge(name))
+
+    lines.append("")
     lines.extend(render_languages(languages))
     lines.append("")
     lines.append(

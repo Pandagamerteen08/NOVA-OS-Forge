@@ -84,3 +84,5 @@ full GPU acceleration.
 Do not claim Vulkan, OpenGL, OpenCL, or vendor GPU support merely because
 headers, libraries, shader compilers, or directories exist. A working native
 driver and validated backend are required.
+
+[Back to top](#nova-os-graphics-architecture)

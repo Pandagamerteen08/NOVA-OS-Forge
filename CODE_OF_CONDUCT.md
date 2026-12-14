@@ -70,3 +70,5 @@ this code.
 
 This document was written for NOVA OS. If you reuse it, keep this notice and
 check that its terms suit your project.
+
+[Back to top](#nova-os-code-of-conduct)

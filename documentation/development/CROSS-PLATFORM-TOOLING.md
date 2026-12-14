@@ -157,3 +157,5 @@ Host compilation is not a substitute for that check.
 - Two implementations of one test can drift. The boot markers no longer can:
   both harnesses read `core/boot_markers.json`, and `nova verify`
   rejects a manifest that is missing, malformed or ignored by a harness.
+
+[Back to top](#nova-os-cross-platform-development-tooling)

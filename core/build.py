@@ -29,6 +29,16 @@ REQUIRED_FILES = [
 
 MINIMUM_ISO_SIZE = 34816
 
+# Exact files that may enter the ISO staging tree. Documentation, branding and
+# badge assets are deliberately absent. A future OS asset must be added here
+# on purpose; a broad exclusion cannot hide it.
+ISO_STATIC_FILES = {
+    "EFI/BOOT/BOOTX64.EFI",
+    "boot/limine-uefi-cd.bin",
+    "boot/limine/limine.conf",
+}
+ISO_GENERATED_FILES = {"boot.catalog"}
+
 NORMAL_FORBIDDEN_MARKERS = (
     b"[ATA]",
     b"[GPT]",
@@ -112,6 +122,66 @@ def _kernel_binary():
         raise p.ToolError("The compiled kernel binary is empty.")
 
     return kernel
+
+
+def _expected_iso_paths():
+    """Return the exact files an ISO stage may contain."""
+    paths = set(ISO_STATIC_FILES)
+    for entry in p.BOOT_ENTRIES:
+        paths.add("boot/limine/" + entry["kernel"])
+    return paths
+
+
+def _parent_paths(paths):
+    parents = set()
+    for path in paths:
+        parts = path.split("/")[:-1]
+        for index in range(1, len(parts) + 1):
+            parents.add("/".join(parts[:index]))
+    return parents
+
+
+def _validate_iso_staging(iso_root):
+    """Reject any staged file that is not part of the boot image.
+
+    This is the packaging boundary. It runs after the four kernels are staged
+    and before xorriso reads the tree. The allowlist is exact, so assets,
+    documentation and badges cannot enter the ISO unless a future change adds
+    them here on purpose.
+    """
+    allowed = _expected_iso_paths()
+    files = {
+        path.relative_to(iso_root).as_posix()
+        for path in iso_root.rglob("*")
+        if path.is_file()
+    }
+    directories = {
+        path.relative_to(iso_root).as_posix()
+        for path in iso_root.rglob("*")
+        if path.is_dir()
+    }
+
+    extra_files = sorted(files - allowed)
+    missing_files = sorted(allowed - files)
+    extra_directories = sorted(directories - _parent_paths(allowed))
+
+    if extra_files:
+        raise p.ToolError(
+            "ISO staging contains files that are not part of the boot image: "
+            + ", ".join(extra_files)
+        )
+    if missing_files:
+        raise p.ToolError(
+            "ISO staging is missing required boot files: "
+            + ", ".join(missing_files)
+        )
+    if extra_directories:
+        raise p.ToolError(
+            "ISO staging contains directories that are not part of the boot image: "
+            + ", ".join(extra_directories)
+        )
+
+    p.ok("ISO staging contains only boot and kernel files")
 
 
 def _stage_static(iso_root):
@@ -290,6 +360,59 @@ def _generate_iso(xorriso, output):
         )
 
 
+def _iso_files(xorriso, iso):
+    """Return the regular-file paths that xorriso sees in one ISO."""
+    listing = p.run(
+        [
+            xorriso,
+            "-indev",
+            p.relative_posix(iso),
+            "-find",
+            "/",
+            "-type",
+            "f",
+        ],
+        capture=True,
+        check=False,
+    )
+
+    if listing.returncode != 0:
+        raise p.ToolError("Unable to enumerate the ISO files.")
+
+    files = set()
+    for line in (listing.stdout or "").splitlines():
+        line = line.strip()
+        if line.startswith("'") and line.endswith("'"):
+            files.add(line[1:-1].lstrip("/"))
+
+    if not files:
+        raise p.ToolError("The ISO file enumeration is empty.")
+
+    return files
+
+
+def _validate_iso_files(xorriso, iso):
+    """Verify that the ISO contains only boot, kernel and catalogue files."""
+    files = _iso_files(xorriso, iso)
+    expected = _expected_iso_paths()
+    allowed = expected | ISO_GENERATED_FILES
+
+    missing = sorted(expected - files)
+    unexpected = sorted(files - allowed)
+
+    if missing:
+        raise p.ToolError(
+            "The ISO is missing required boot files: " + ", ".join(missing)
+        )
+    if unexpected:
+        raise p.ToolError(
+            "The ISO contains files that are not part of the boot image: "
+            + ", ".join(unexpected)
+        )
+
+    p.ok("ISO contains only boot, kernel and boot-catalogue files")
+
+
 def _validate_iso(xorriso, iso):
     """Validate an ISO image and its consolidated menu."""
 
@@ -306,6 +429,8 @@ def _validate_iso(xorriso, iso):
         )
 
     p.ok("ISO9660 signature validation")
+
+    _validate_iso_files(xorriso, iso)
 
     iso_argument = p.relative_posix(iso)
 
@@ -474,6 +599,9 @@ def main(argv=None):
 
         p.section("Kernel compilation")
         kernels = _build_kernels(cargo, output)
+
+        p.section("ISO staging boundary")
+        _validate_iso_staging(output.iso_root)
 
         p.section("ISO generation")
         _generate_iso(xorriso, output)

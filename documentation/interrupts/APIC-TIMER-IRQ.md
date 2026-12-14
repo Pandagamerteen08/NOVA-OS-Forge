@@ -142,3 +142,5 @@ and cleanup marker.
 - `kernel/src/main.rs`: initialization and test call after APIC register reads.
 
 K4.3 record: [PAT-APIC-MMIO](PAT-APIC-MMIO.md).
+
+[Back to top](#local-apic-timer-and-controlled-io-apic-routing-k44)

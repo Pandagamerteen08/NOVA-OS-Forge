@@ -160,3 +160,5 @@ NOVA-ELF-A
 K4.8 record: [PREEMPTION](../scheduling/PREEMPTION.md).
 K4.10 record: [USER-MODE](../usermode/USER-MODE.md).
 K4.12 record: [PROCESS-MODEL](../processes/PROCESS-MODEL.md).
+
+[Back to top](#syscall-entry-and-abi-k49-to-k413)

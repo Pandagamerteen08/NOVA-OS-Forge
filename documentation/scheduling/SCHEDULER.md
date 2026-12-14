@@ -124,3 +124,5 @@ cleanup markers.
 K4.5 record: [IRQ-FRAMEWORK](../interrupts/IRQ-FRAMEWORK.md).
 K4.7 adds a cooperative context switch on these task records:
 [CONTEXT-SWITCH](CONTEXT-SWITCH.md).
+
+[Back to top](#calibrated-timer-and-single-core-scheduler-k46)

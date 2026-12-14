@@ -1166,3 +1166,5 @@ express Statement of Purpose.
     party to this document and has no duty or obligation with respect to
     this CC0 or use of the Work.
 ```
+
+[Back to top](#3rd-party-software-acknowledgments)

@@ -8,6 +8,23 @@ and runtime path. Dotted arrows show supporting relationships. The storage path
 is read-only and stops at FAT table and chain validation. It does not enumerate
 directories, open files or write storage.
 
+## GitDiagram freshness
+
+GitDiagram stores a cached diagram. Its public documentation states that the
+diagram shows the repository as it was when it was made and that **Regenerate**
+in the page menu draws a fresh one. It has no GitHub App, webhook, API or other
+supported automatic refresh after commits. Its MCP server is read-only.
+
+After each engineering commit:
+
+1. Open the GitDiagram page for this repository.
+2. Check the repository name and the generated date.
+3. Regenerate only when the source structure changed and the diagram is stale.
+4. Verify the main components and their file links after regeneration.
+
+Do not regenerate a diagram that is already current. Do not add an external
+service, token, self-hosted instance or credential without owner approval.
+
 ## Theme behavior
 
 GitHub renders Mermaid with the reader's active theme. This source sets no fixed
@@ -100,3 +117,5 @@ click node_partition "https://github.com/pandagamerteen08/nova-os-forge/blob/mai
 click node_fat "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/storage/src/fat.rs"
 click node_fat_table "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/filesystem/src/fat.rs"
 ```
+
+[Back to top](#nova-os-architecture-diagram)

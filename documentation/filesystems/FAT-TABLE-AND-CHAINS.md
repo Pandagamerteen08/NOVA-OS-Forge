@@ -230,3 +230,5 @@ page-fault boots emit no `[FAT]` marker.
   `block-test` feature.
 - Read-only directory and file access remains the next milestone. It must add
   its own directory-entry and cluster-content bounds checks.
+
+[Back to top](#read-only-fat-table-and-cluster-chain-validation)

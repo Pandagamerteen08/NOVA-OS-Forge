@@ -175,7 +175,7 @@ malformed table. Partition mounting, filesystems and writes do not exist yet.
 | 1     | First boot and framebuffer                                | Baseline complete                                                                  |
 | 2     | CPU foundations, memory management, exceptions/interrupts | Complete through K4; maintenance continues                                         |
 | 3     | ACPI, PCI, device resources and drivers                   | Complete in QEMU through D3.6; general driver model and ACPI namespace remain      |
-| 4     | Storage and core services                                 | In progress: read-only block devices, GPT validation, the partition view and the storage trust-boundary hardening complete; filesystem next |
+| 4     | Storage and core services                                 | In progress: read-only storage foundation; directory parsing next                  |
 | 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                                             |
 | 6     | Desktop environment                                       | Planned                                                                            |
 | 7     | Applications and SDK                                      | Planned                                                                            |
@@ -207,3 +207,5 @@ malformed table. Partition mounting, filesystems and writes do not exist yet.
 - `development/NOVA-OS-PROJECT-DECISIONS.md`: decision record.
 - `hardware/HARDWARE.md`: hardware matrix, development machine and driver order.
 - `FUTURE-DIRECTIONS.md`: compatibility, format levels and architecture ports.
+
+[Back to top](#nova-os-master-architecture-and-roadmap)

@@ -61,7 +61,6 @@ NOVA OS is an independent operating-system research and development project. It 
 | Desktop environment | Planned | No compositor, window manager or desktop shell. |
 | Physical hardware compatibility | Not verified | QEMU validation does not establish laptop hardware support. |
 
-
 ## Read-only FAT table and chain close-out
 
 Read-only FAT12, FAT16 and FAT32 allocation-table entry decoding and bounded
@@ -1476,3 +1475,5 @@ See `documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`.
 - `documentation/development/NOVA-OS-PROJECT-DECISIONS.md`: settled decisions and open questions.
 
 Update implementation claims only from code and test evidence. Do not describe local uncommitted work as merged, verified or released.
+
+[Back to top](#nova-os-project-status)

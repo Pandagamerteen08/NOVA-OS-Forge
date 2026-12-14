@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="250" height="40" viewBox="0 0 250 40" role="img" aria-labelledby="nova-qemu-tested-title nova-qemu-tested-desc">
+  <title id="nova-qemu-tested-title">Tested in QEMU</title>
+  <desc id="nova-qemu-tested-desc">Dark navy badge with a coral monitor and check icon and the text Tested in QEMU.</desc>
+  <rect width="250" height="40" rx="6" fill="#101C3D"/>
+  <rect x="6" y="6" width="28" height="28" rx="6" fill="#F05A47" fill-opacity="0.2"/>
+  <g fill="none" stroke="#F05A47" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="11" y="12" width="18" height="12" rx="2"/>
+    <path d="M16 28h8M20 24v4M15 18l3 3 5-6"/>
+  </g>
+  <text x="42" y="25" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, sans-serif" font-size="13" font-weight="700">Tested in QEMU</text>
+</svg>

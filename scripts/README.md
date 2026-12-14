@@ -26,3 +26,5 @@ Windows:
 ```
 
 Each platform folder has its own README. The shared code has its own README in `../core/`.
+
+[Back to top](#nova-os-scripts)
