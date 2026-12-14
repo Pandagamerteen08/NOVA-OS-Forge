@@ -676,8 +676,6 @@ def render_page(totals, languages, placeholders):
             "- This page measures the repository. It does not describe how far",
             "  each subsystem is implemented. See `PROJECT-STATUS.md` for that.",
             "",
-            "[Back to top](#languages-in-this-repository)",
-            "",
         ]
     )
     return "\n".join(lines)

@@ -171,5 +171,3 @@ version and spurious-vector markers, I/O APIC read count and completion marker.
 - `kernel/src/arch/x86_64/paging/switch.rs`: window mapping before CR3 load.
 
 K4.2 record: [APIC-GROUNDWORK](APIC-GROUNDWORK.md).
-
-[Back to top](#patuc-mapping-and-apic-register-access-k43)

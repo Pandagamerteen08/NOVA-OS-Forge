@@ -14,6 +14,7 @@ keeps them. A removed document is not current guidance.
 | [PROJECT-STATUS](../PROJECT-STATUS.md) | What works today, with evidence and limits |
 | [ROADMAP](../ROADMAP.md) | Detailed milestones, dependencies and exit criteria |
 | [CHANGELOG](../CHANGELOG.md) | The latest rolling update |
+| [ARCHITECTURE-DIAGRAM](ARCHITECTURE-DIAGRAM.md) | Theme-neutral Mermaid overview of the boot, runtime and storage path |
 | [CONTRIBUTING](../CONTRIBUTING.md) | How to build, test and send a change |
 | [LICENSES](../LICENSES.md) | Software, documentation and artwork licence summary |
 | [licenses/README](../licenses/README.md) | Canonical licence texts and their scope |
@@ -120,5 +121,3 @@ without a review.
 
 When you add, move or remove a document, update this index and the document map
 in the root README in the same change. A stale index is worse than no index.
-
-[Back to top](#documentation-index)

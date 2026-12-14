@@ -87,5 +87,3 @@ committing.
 Do not copy source code, binaries, assets, or documentation into the project
 without recording origin, license, and required notices in
 [`../../third-party/INVENTORY.md`](../../third-party/INVENTORY.md).
-
-[Back to top](#nova-os-development-workflow)

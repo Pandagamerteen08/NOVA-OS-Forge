@@ -165,5 +165,3 @@ SATA and SMBus command registers and BARs were restored and read back.
   documented in [DEVICE-DRIVERS](DEVICE-DRIVERS.md).
 - Unknown and invalid sizes are rejected, not guessed. They are never claimed
   or mapped.
-
-[Back to top](#pci-bars-and-device-resources)

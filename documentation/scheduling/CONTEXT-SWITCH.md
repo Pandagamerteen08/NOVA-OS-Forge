@@ -110,5 +110,3 @@ The boot harness requires the switch-order and pass markers.
 
 K4.6 record: [SCHEDULER](SCHEDULER.md).
 K4.8 record: [PREEMPTION](PREEMPTION.md).
-
-[Back to top](#kernel-context-switching-k47)

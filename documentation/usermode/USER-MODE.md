@@ -119,5 +119,3 @@ the kernel, not by the harness.
 K4.9 record: [SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md).
 K4.11 adds the first process address space:
 [PROCESS-MODEL](../processes/PROCESS-MODEL.md).
-
-[Back to top](#user-mode-k410)

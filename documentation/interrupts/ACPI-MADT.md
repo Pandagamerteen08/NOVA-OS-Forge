@@ -104,5 +104,3 @@ topology markers.
 - `kernel/src/arch/x86_64/acpi.rs`: HHDM reads, memory-map checks, page-table
   checks and boot report.
 - `crates/boot-protocol/src/lib.rs`: Limine RSDP request.
-
-[Back to top](#acpi-madt-discovery-and-interrupt-groundwork-k41)

@@ -1335,5 +1335,3 @@ No standalone language-integration milestone is required before K2, memory manag
 A milestone is not complete until its exit criteria are met and the relevant checks have been run. Record the exact command, target, test result and commit. Local uncommitted code must be labelled separately from the GitHub baseline.
 
 Do not commit K2 or later changes until they have been reviewed, formatted, compiled, boot-tested in QEMU and explicitly approved by the project owner.
-
-[Back to top](#nova-os-roadmap)

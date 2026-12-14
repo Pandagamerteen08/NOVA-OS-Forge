@@ -192,5 +192,3 @@ The next storage milestone may add bounded read-only directory and file access
 on this table/chain layer.
 It must use a validated FAT volume, check every FAT entry and cluster chain,
 and must not add a write path or mount a volume that this layer rejected.
-
-[Back to top](#read-only-block-device-abstraction)

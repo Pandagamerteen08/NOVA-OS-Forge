@@ -308,5 +308,3 @@ installer path searches found no asset reference.
 | None | `assets/cursors/` | Runtime cursors | README, standards, this report |
 | None | `media/screenshots/<area>/` | Screenshot taxonomy | README, standards, this report |
 | None | `media/videos/<area>/` | Recording taxonomy | README, standards, this report |
-
-[Back to top](#asset-and-media-organization-report)

@@ -24,5 +24,3 @@ trademarks, or other third-party materials that NOVA OS may seek to support.
 
 A guide to the canonical licence files is in
 [licenses/README.md](licenses/README.md).
-
-[Back to top](#nova-os-licensing)

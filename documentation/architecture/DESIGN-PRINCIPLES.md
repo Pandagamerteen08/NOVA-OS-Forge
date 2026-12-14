@@ -83,5 +83,3 @@ efficient. Customization must not require users to understand kernel internals.
 - Use QEMU for early boot testing.
 - Review third-party dependencies and licenses.
 - Do not equate a generated folder tree with working functionality.
-
-[Back to top](#nova-os-design-principles)

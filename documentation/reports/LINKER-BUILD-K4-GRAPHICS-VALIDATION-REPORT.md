@@ -470,5 +470,3 @@ Final state after staging and language regeneration:
 The 18 staged files are the files in section 13 excluding `NOTICE`. The
 language page and README block were regenerated after staging, and
 `nova languages --check` passes.
-
-[Back to top](#linker-build-k4-and-graphics-validation-report)

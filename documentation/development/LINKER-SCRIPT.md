@@ -119,5 +119,3 @@ correct.
 - There is no init-array or constructor support.
 - The relative linker argument assumes Cargo is invoked from the repository
   root, as the documented commands do.
-
-[Back to top](#kernel-linker-script)

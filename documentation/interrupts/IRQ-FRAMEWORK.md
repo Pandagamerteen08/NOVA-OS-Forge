@@ -120,5 +120,3 @@ unhandled-count and dispatch-check markers.
 - `core/test_boot.py` (and the PowerShell wrapper that calls it): required markers.
 
 K4.4 record: [APIC-TIMER-IRQ](APIC-TIMER-IRQ.md).
-
-[Back to top](#general-irq-registration-and-dispatch-k45)

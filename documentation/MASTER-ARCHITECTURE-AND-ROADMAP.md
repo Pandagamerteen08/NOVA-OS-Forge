@@ -207,5 +207,3 @@ malformed table. Partition mounting, filesystems and writes do not exist yet.
 - `development/NOVA-OS-PROJECT-DECISIONS.md`: decision record.
 - `hardware/HARDWARE.md`: hardware matrix, development machine and driver order.
 - `FUTURE-DIRECTIONS.md`: compatibility, format levels and architecture ports.
-
-[Back to top](#nova-os-master-architecture-and-roadmap)

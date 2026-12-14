@@ -8,6 +8,11 @@ This folder holds the original NOVA OS visual identity files.
   hand-built vector drawing: an open blue orbit, a coral four-point star and a
   gold endpoint on a 160 x 160 grid.
 
+## Status
+
+The current mark is temporary. A logo designer will create the final NOVA OS
+mark. The temporary mark is original NOVA artwork and remains under CC BY 4.0.
+
 ## Licence
 
 The original NOVA OS mark and other NOVA-authored artwork in this folder are
@@ -24,5 +29,3 @@ own terms. Nothing in this folder grants rights to them.
 These files are tracked so that GitHub can display the README mark. The ISO
 build copies only the Limine configuration and the compiled kernels, so this
 folder and its files are not added to the ISO.
-
-[Back to top](#nova-os-branding-assets)

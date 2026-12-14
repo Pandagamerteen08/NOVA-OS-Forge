@@ -29,5 +29,3 @@ keep the attribution and notice required by the licence.
 GPL-3.0-or-later covers NOVA-authored software source, including the kernel,
 workspace crates and development scripts. It does not cover third-party
 components that carry their own terms.
-
-[Back to top](#nova-os-licence-files)

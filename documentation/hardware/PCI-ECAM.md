@@ -168,5 +168,3 @@ class codes cannot come from the MCFG alone. All three boot configurations
 - The probe runs on the single boot processor with interrupts disabled.
 - ACPI MCFG overrides and expanded (non-standard) ECAM layouts are not handled.
 - Legacy PCI access is retained and is the fallback when ECAM is unavailable.
-
-[Back to top](#pci-express-ecam-configuration-access)

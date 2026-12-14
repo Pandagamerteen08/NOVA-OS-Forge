@@ -479,5 +479,3 @@ The read-only FAT table and chain layer is complete; see
 milestone may add read-only directory and file access. It must build on this
 validated geometry, use the checked table layer with its own directory bounds,
 and must not add a write path or mount a volume that this layer rejected.
-
-[Back to top](#read-only-fat12-fat16-and-fat32-validation)

@@ -154,5 +154,3 @@ Run the exact checks required by the current milestone. Do not infer that a succ
 ## 8. Future architecture ports
 
 The x86-64 Limine workflow is not assumed to work unchanged on other architectures. Each future port needs its own boot and firmware plan, CPU initialization, memory management, exception and timer handling, device discovery, tests and recovery procedure.
-
-[Back to top](#nova-os-boot-plan)

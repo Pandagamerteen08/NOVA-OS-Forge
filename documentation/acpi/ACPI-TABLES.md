@@ -136,5 +136,3 @@ read-only ATA demonstrations; see
 [hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md). The next ACPI step is
 namespace evaluation; the next PCI step is a general driver model, not another
 single-device demonstration.
-
-[Back to top](#acpi-table-foundation-fadt-mcfg-and-the-dsdt-boundary-d31)

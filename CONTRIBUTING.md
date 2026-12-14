@@ -165,5 +165,3 @@ in [`LICENSES.md`](LICENSES.md): GPL-3.0-or-later for software, and CC BY 4.0
 for documentation and original artwork. Do not add third-party code or artwork
 without recording its origin, licence and notices in
 [`third-party/INVENTORY.md`](third-party/INVENTORY.md).
-
-[Back to top](#contributing-to-nova-os)

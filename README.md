@@ -12,6 +12,10 @@
 </p>
 
 <p align="center">
+  <sub>The current mark is temporary; a logo designer will create the final mark.</sub>
+</p>
+
+<p align="center">
   <a href="https://gitdiagram.com/pandagamerteen08/nova-os-forge?utm_source=readme&amp;utm_medium=badge"><img src="https://gitdiagram.com/diagram-badge.svg" alt="Architecture diagram"></a>
   <a href="https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml"><img src="https://img.shields.io/github/actions/workflow/status/Pandagamerteen08/NOVA-OS-Forge/rust-check.yml?branch=main&amp;style=flat-square&amp;label=validation" alt="NOVA OS Validation"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0--or--later-4B7BEC?style=flat-square" alt="Licence: GPL-3.0-or-later"></a>
@@ -53,14 +57,23 @@ The detailed capability table, evidence and milestone history are in [PROJECT-ST
 
 ## Table of contents
 
+**Overview**
+
 - [Project status](#project-status)
 - [What works today](#what-works-today)
 - [Major limitations](#major-limitations)
+
+**Project details**
+
 - [Documentation](#documentation)
+- [Architecture diagram](documentation/ARCHITECTURE-DIAGRAM.md)
 - [Languages](#languages)
 - [Build and test](#build-and-test)
 - [Repository layout](#repository-layout)
 - [Target platform](#target-platform)
+
+**Community and terms**
+
 - [Contributing](#contributing)
 - [Security](#security)
 - [Licence](#licence)
@@ -103,6 +116,7 @@ Start at the [documentation index](documentation/README.md). The main entry poin
 | [ROADMAP.md](ROADMAP.md) | Detailed milestones, dependencies and exit criteria |
 | [CHANGELOG.md](CHANGELOG.md) | The latest meaningful change and its validation |
 | [documentation/README.md](documentation/README.md) | The complete technical documentation index |
+| [ARCHITECTURE-DIAGRAM](documentation/ARCHITECTURE-DIAGRAM.md) | Theme-neutral Mermaid overview of the boot, runtime and storage path |
 | [STORAGE-ARCHITECTURE](documentation/storage/STORAGE-ARCHITECTURE.md) | The read-only storage layers and trust boundaries |
 | [FAT-TABLE-AND-CHAINS](documentation/filesystems/FAT-TABLE-AND-CHAINS.md) | The latest storage milestone, tests and limits |
 | [TESTING-STRATEGY](documentation/testing/TESTING-STRATEGY.md) | Test levels, evidence rules and QEMU policy |
@@ -122,10 +136,10 @@ Only a language with tracked source files is listed. Markdown, README and plain-
 | ------------------------ | ----: | --------: | --------------------: |
 | Rust                     |   102 | 1,454,462 |                 88.6% |
 | PowerShell               |    11 |    39,577 |                  2.4% |
-| Python                   |    13 |   141,174 |                  8.6% |
+| Python                   |    13 |   141,098 |                  8.6% |
 | Shell                    |    15 |     4,395 |                  0.3% |
 | Linker Script            |     1 |     2,735 |                  0.2% |
-| **All source languages** |   142 | 1,642,343 |                100.0% |
+| **All source languages** |   142 | 1,642,267 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files

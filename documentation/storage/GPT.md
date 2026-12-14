@@ -367,5 +367,3 @@ harness reject `[GPT]`, `[PARTITION]` and `[FAT]` output from ordinary boot.
 - No physical-hardware validation. All runtime evidence is from QEMU.
 - The parser is compiled into the kernel only through the `block-test` feature.
   Ordinary boot does not invoke it.
-
-[Back to top](#read-only-gpt-validation)

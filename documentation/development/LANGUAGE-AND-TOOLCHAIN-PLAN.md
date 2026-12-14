@@ -293,5 +293,3 @@ Lua, WebAssembly, GLSL, HLSL, WGSL, SPIR-V or ASL as kernel languages.
 languages, shader languages and platform-description work remain possible when
 a subsystem justifies them. No broad language ecosystem is promised before NOVA
 has a stable user-space ABI, runtime model and application architecture.
-
-[Back to top](#nova-os-language-and-toolchain-plan)
