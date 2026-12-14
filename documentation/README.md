@@ -61,6 +61,7 @@ keeps them. A removed document is not current guidance.
 | [storage/GPT](storage/GPT.md) | Read-only GPT validation, bounded enumeration, recovery policy, CRC, errors, tests and limits |
 | [storage/PARTITION-VIEW](storage/PARTITION-VIEW.md) | Validated-entry partition device, generic bounded range, geometry, bounds, errors, tests and limits |
 | [storage/FAT-VALIDATION](storage/FAT-VALIDATION.md) | Read-only FAT12, FAT16 and FAT32 metadata validation, capacity, FSInfo, backup boot sector, errors, tests and limits |
+| [filesystems/FAT-TABLE-AND-CHAINS](filesystems/FAT-TABLE-AND-CHAINS.md) | Read-only FAT entry decoding, copy selection, bounded cluster chains, errors, tests, QEMU fixture and limits |
 | [hardware/HARDWARE](hardware/HARDWARE.md) | Hardware matrix, development machine and driver order |
 | [desktop/DESKTOP](desktop/DESKTOP.md) | Desktop layers, components, applications and packaging |
 | [FUTURE-DIRECTIONS](FUTURE-DIRECTIONS.md) | Format support levels, foreign compatibility and ports |

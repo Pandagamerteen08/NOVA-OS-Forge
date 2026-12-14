@@ -1,10 +1,12 @@
 # Read-Only FAT12, FAT16 and FAT32 Validation
 
-**Status:** Phase 5 is implemented, host-tested, QEMU-verified and CI-verified.
-It validates the metadata of one FAT volume through the existing bounded
-partition view. It
-does not mount the volume, read a FAT table, traverse a directory or access a
-file. No write path exists.
+**Status:** The metadata layer is complete, host-tested, QEMU-verified and
+CI-verified. It validates the metadata of one FAT volume through the existing
+bounded partition view. It does not read a FAT table, traverse a chain,
+enumerate a directory, access a file or mount the volume. The separate
+read-only table and chain layer is documented in
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md). No write path
+exists.
 **Last reviewed:** 2026-12-14
 
 ## 1. Purpose and scope
@@ -18,13 +20,14 @@ This is filesystem **metadata validation**, not a filesystem implementation:
 - no mount or volume handle;
 - no directory traversal or directory-entry parsing;
 - no file opening, reading, writing, creation or deletion;
-- no cluster-chain traversal;
-- no FAT-table reads;
+- no cluster-chain traversal in this layer;
+- no FAT-table reads in this layer;
 - no FAT mirroring, repair, recovery or formatting;
 - no write trait, no block-write command and no modification of any sector.
 
-The result is a trustworthy input for a later read-only directory milestone.
-It is not proof that a volume contains a usable file tree.
+The result is a trustworthy input for the read-only `nova_filesystem::fat`
+table layer and a later read-only directory milestone. It is not proof that a
+volume contains a usable file tree.
 
 ## 2. Position in the storage stack
 
@@ -35,6 +38,8 @@ ATA PIO transport (block-test only)
   -> PartitionView for one validated entry
   -> fat::validate(&mut view)
   -> FatVolume (validated metadata)
+  -> FatTable::new(&mut view, volume)      (nova-filesystem table layer)
+  -> entry decoding and bounded chains
 ```
 
 `fat::validate` accepts a `&mut PartitionView<D>`, never a raw disk or a plain
@@ -407,11 +412,12 @@ The GPT usable range is 34 through 81,886. The backup entry array starts at
 81,887 and the backup header is at 81,919. The existing `NOVA-BOOT` and
 `NOVA-DATA` payloads and checksums are unchanged.
 
-The three FAT fixtures contain only the metadata that this validator reads:
-the boot sectors, and for FAT32 the FSInfo sector at relative sector 1 and a
-copy of the boot sector at relative sector 6. The FAT tables are not read and
-are not trusted. The harness has its own expected geometry table, independent
-of the Python image generator.
+The three FAT fixtures contain the metadata that this validator reads: the
+boot sectors, and for FAT32 the FSInfo sector at relative sector 1 and a copy
+of the boot sector at relative sector 6. They also now contain deterministic
+FAT tables for the separate table-and-chain layer; this metadata validator does
+not read or trust those tables. The harness has its own expected geometry
+table, independent of the Python image generator.
 
 Observed serial output from the passing block test:
 
@@ -427,8 +433,9 @@ Observed serial output from the passing block test:
 [FAT] Partition NOVA-FAT32 validated as FAT32.
 [FAT] FAT32 geometry: total sectors=66581, bytes per sector=512, sectors per cluster=1, clusters=65525.
 [FAT] FAT32 layout: reserved=32, FATs=2, FAT sectors=512, root entries=0, root sectors=0, first data sector=1056, data sectors=65525, FAT entry capacity=65536.
-[FAT] FAT32 extensions: root cluster=2, active FAT=none, FSInfo=valid free=65500 next=2, backup boot sector=valid at 6.
+[FAT] FAT32 extensions: root cluster=2, active FAT=1, FSInfo=valid free=65500 next=2, backup boot sector=valid at 6.
 [FAT] Read-only FAT validation complete.
+[FAT] Read-only FAT table and chain validation complete.
 ```
 
 The kernel validates each volume through its own bounded `PartitionView`. It
@@ -438,17 +445,21 @@ variant, compares every field with its expected table and requires the existing
 GPT, partition and payload checksums. It also verifies that the image SHA-256
 is identical before and after boot.
 
-The full `nova boot-test --all` suite passed all six entries. The ordinary,
-exception and page-fault kernels emitted no `[FAT]`, `[ATA]`, `[STORAGE]`,
-`[GPT]` or `[PARTITION]` marker. The build and boot harness reject those
-prefixes on ordinary boot. GitHub Actions run `49385055055` at `b4c73bc`
-passed all six jobs, including both QEMU jobs.
+At the metadata close-out, the full `nova boot-test --all` suite passed all six
+entries. The ordinary, exception and page-fault kernels emitted no `[FAT]`,
+`[ATA]`, `[STORAGE]`, `[GPT]` or `[PARTITION]` marker. The build and boot
+harness reject those prefixes on ordinary boot. GitHub Actions run
+`49385055055` at `b4c73bc` passed all six jobs, including both QEMU jobs. The
+table-and-chain layer has its own evidence in
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md).
 
 ## 14. Known limitations
 
-- FAT12, FAT16 and FAT32 metadata only; not exFAT or any other filesystem.
-- No mount, directory enumeration, file access, cluster-chain traversal or FAT
-  table validation.
+- This layer validates FAT12, FAT16 and FAT32 metadata only; not exFAT or any
+  other filesystem.
+- No mount, directory enumeration or file access.
+- The separate table layer validates entries and chains but does not mount or
+  enumerate directories.
 - No FAT mirroring, repair, reconstruction, formatting or recovery.
 - No write support.
 - No FAT32 FSInfo update and no backup boot-sector repair.
@@ -463,7 +474,8 @@ passed all six jobs, including both QEMU jobs.
 
 ## 15. Next step
 
-A later milestone may add read-only directory and file access. It must build on
-this validated geometry, read FAT entries and cluster chains with their own
-bounds checks, and must not add a write path or mount a volume that this layer
-rejected.
+The read-only FAT table and chain layer is complete; see
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md). A later
+milestone may add read-only directory and file access. It must build on this
+validated geometry, use the checked table layer with its own directory bounds,
+and must not add a write path or mount a volume that this layer rejected.

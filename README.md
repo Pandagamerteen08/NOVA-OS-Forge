@@ -157,13 +157,23 @@ check passes. It reads no FAT table, directory entry or file data. GitHub
 Actions run `49385055055` at `b4c73bc` passed all six jobs, including both QEMU
 jobs.
 
+The next storage submilestone adds read-only FAT table access in
+`nova_filesystem`. It decodes packed FAT12 entries across sector boundaries,
+FAT16 little-endian entries and FAT32 low-28-bit values; uses the first FAT
+copy for FAT12/FAT16 and mirrored FAT32 and the validated active copy when
+mirroring is disabled; and validates chains with a strict bound equal to the
+validated data-cluster count. A cycle returns a traversal-limit error. It does
+not mount, enumerate a directory, read a file or write storage.
+
 The block-test entry reads a disposable 40 MiB GPT image through the real ATA
 transport, confirms that five partitions are valid, reads `NOVA-DATA` through
-its partition view, validates the three FAT volumes and confirms that the image
-is unchanged. Partition mounting, directory and file access, and writes are not
-implemented. The design and limits are in [GPT.md](documentation/storage/GPT.md),
-[PARTITION-VIEW.md](documentation/storage/PARTITION-VIEW.md) and
-[FAT-VALIDATION.md](documentation/storage/FAT-VALIDATION.md).
+its partition view, validates the three FAT volumes, reads and validates their
+FAT entries and chains and confirms that the image is unchanged. Partition
+mounting, directory and file access, and writes are not implemented. The design
+and limits are in [GPT.md](documentation/storage/GPT.md),
+[PARTITION-VIEW.md](documentation/storage/PARTITION-VIEW.md),
+[FAT-VALIDATION.md](documentation/storage/FAT-VALIDATION.md) and
+[FAT-TABLE-AND-CHAINS.md](documentation/filesystems/FAT-TABLE-AND-CHAINS.md).
 
 User processes currently run one at a time on one processor. There is no
 filesystem, dynamic linking, process-creation syscall, signal, demand paging or
@@ -181,8 +191,9 @@ generic `nova-storage` reader from a disposable i440fx disk. Ordinary boot
 contains no ATA module and never probes ATA. These are bounded demonstrations:
 there is no general driver model, no IOMMU isolation, no partition-mount layer
 and no writable storage. The GPT parser validates table metadata, the partition
-view exposes one partition as a block device, and the FAT validator checks
-volume metadata. None of these mounts a volume or reads a directory or file.
+view exposes one partition as a block device, the FAT validator checks volume
+metadata, and the filesystem layer reads FAT entries and validates bounded
+chains. None of these mounts a volume or reads a directory or file.
 
 ## What works today
 
@@ -225,16 +236,18 @@ volume metadata. None of these mounts a volume or reads a directory or file.
 | Read-only GPT validation               | Implemented, host-tested, QEMU-verified | Protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names; entries have private fields and only the parser builds them; 43 GPT tests; both copy read failures preserved; no partial table published |
 | Bounded read-only partition view       | Implemented, host-tested, QEMU-verified | One constructor takes a parser-produced entry; relative-to-absolute LBA translation with checked arithmetic; request bounds, alignment and transfer limit inherited; recorded-LBA proof that no read leaves the partition; 21 partition tests; QEMU reads `NOVA-DATA` and matches the image payload |
 | Generic bounded read-only range        | Implemented, host-tested, QEMU-verified | `nova_storage::range::BlockRange` accepts any bounded device range, including LBA 0 and LBA 2; it makes no GPT claim and cannot become a partition view; 12 range tests; QEMU reads LBA 2 through it and prints a marker that names the metadata |
-| Read-only FAT volume validation        | Implemented, host-tested, QEMU-verified | `nova_storage::fat` validates FAT12, FAT16 and FAT32 metadata through a partition view: variant thresholds, BPB, checked geometry, FAT capacity, FAT32 extended fields, FSInfo and backup boot sector; 67 FAT tests; QEMU validates all three variants with expected geometry; no mount, FAT-table read, directory, file or write |
+| Read-only FAT volume validation        | Implemented, host-tested, QEMU-verified | `nova_storage::fat` validates FAT12, FAT16 and FAT32 metadata through a partition view: variant thresholds, BPB, checked geometry, FAT capacity, FAT32 extended fields, FSInfo and backup boot sector; 67 FAT tests; QEMU validates all three variants with expected geometry; no mount, directory, file or write |
+| Read-only FAT table and chains         | Implemented, host-tested, QEMU-verified locally | `nova_filesystem::fat` decodes packed FAT12 entries, FAT16 and low-28-bit FAT32 entries, selects copy 0 or the validated active FAT32 copy deterministically, and bounds every chain by the data-cluster count; 23 host tests; QEMU checks table/entry/chain output for all three variants; no mount, directory, file or write |
 
 ## What does not exist
 
 NOVA OS is not yet a usable general-purpose operating system. It has no
 general-purpose kernel allocator, general driver model, IOMMU, writable storage
-stack, partition-mount layer, FAT-table reader, directory reader, file access,
-network stack or desktop environment. The GPT parser validates a table, the
-partition view reads its blocks, and the FAT validator checks volume metadata;
-none mounts a partition or reads a directory or file. There is no ACPI
+stack, partition-mount layer, directory reader, file access, network stack or
+desktop environment. The GPT parser validates a table, the partition view reads
+its blocks, the FAT validator checks volume metadata and the filesystem layer
+reads FAT entries and chains; none mounts a partition or reads a directory or
+file. There is no ACPI
 namespace and no GPU driver. The read-only block reader, ATA path, GPT parser,
 partition view and FAT validator are bounded QEMU demonstrations, not general
 device support. The framebuffer is firmware-provided.
@@ -314,12 +327,12 @@ vendored files out. The block is generated by `sh scripts/unix/nova.sh languages
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   100 | 1,393,672 |                 88.6% |
-| PowerShell               |    11 |    39,577 |                  2.5% |
-| Python                   |    13 |   132,438 |                  8.4% |
+| Rust                     |   102 | 1,454,462 |                 88.6% |
+| PowerShell               |    11 |    39,577 |                  2.4% |
+| Python                   |    13 |   140,671 |                  8.6% |
 | Shell                    |    15 |     4,395 |                  0.3% |
 | Linker Script            |     1 |     2,735 |                  0.2% |
-| **All source languages** |   140 | 1,572,817 |                100.0% |
+| **All source languages** |   142 | 1,641,840 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files

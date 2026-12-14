@@ -21,7 +21,7 @@ exception-test = []
 
 # Enables the read-only ATA PIO block test. Only this test build probes the
 # primary ATA channel; a normal boot never touches ATA registers.
-block-test = ["dep:nova-storage"]
+block-test = ["dep:nova-storage", "dep:nova-filesystem"]
 
 # Enables the controlled page-fault test. The kernel reads one canonical
 # address that the active tree does not map. A normal boot never faults.
@@ -38,6 +38,7 @@ nova-process = { path = "../crates/process" }
 nova-graphics = { path = "../crates/graphics" }
 nova-irq = { path = "../crates/irq" }
 nova-memory = { path = "../crates/memory" }
+nova-filesystem = { path = "../crates/filesystem", optional = true }
 nova-sched = { path = "../crates/sched" }
 nova-storage = { path = "../crates/storage", optional = true }
 nova-syscall = { path = "../crates/syscall" }

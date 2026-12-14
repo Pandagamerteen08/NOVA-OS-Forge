@@ -7,6 +7,56 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Read-only FAT table and cluster-chain validation
+
+### Added
+
+- `nova_filesystem::fat`, a `no_std`, allocation-free, read-only FAT12, FAT16
+  and FAT32 table layer. It decodes packed FAT12 entries across sector
+  boundaries, FAT16 little-endian entries and FAT32 low-28-bit entries.
+- `FatTable`, `Cluster`, `FatEntry`, `FatEntryKind`, `ChainSummary` and typed
+  `FatTableError`, `FatEntryError`, `ClusterError` and `ChainError` values. The
+  validated entry, cluster and chain fields are private.
+- `FatTable::validate_chain`, which reads one entry at a time and never takes
+  more steps than the validated data-cluster count. End-of-chain is a normal
+  summary; free, reserved, bad, invalid-next, wrong-volume, transport and
+  traversal-limit failures are distinct errors.
+- 23 `nova-filesystem` host tests covering FAT12 even/odd and sector-crossing
+  entries, FAT16 and FAT32 boundaries, low-28-bit masking, active-copy
+  selection, marker classes, exact reads, valid chains and malformed chains.
+- Deterministic FAT tables in the disposable QEMU FAT12, FAT16 and FAT32
+  partitions, plus harness checks for every selected table, reported entry and
+  chain result.
+
+### Changed
+
+- The deterministic copy policy is copy 0 for FAT12, FAT16 and mirrored FAT32,
+  and the validated active FAT when FAT32 mirroring is disabled. Copies are
+  never compared, synchronized or repaired.
+- The FAT32 QEMU fixture disables mirroring, selects active FAT 1 and makes
+  copy 0 differ. The block test reports `active FAT=1` and selected copy 1.
+- The block test now reports table, entry and bounded-chain results after the
+  existing metadata checks. The normal, exception and page-fault kernels still
+  contain no FAT code and no `[FAT]` output.
+- Documentation now separates FAT metadata validation in `nova-storage` from
+  table and chain validation in `nova-filesystem`.
+
+### Validation
+
+- `cargo test -p nova-filesystem`: 23 passed, 0 failed.
+- `cargo test --workspace --exclude nova-kernel`: 795 passed, 0 failed.
+- Local `nova boot-test --all`: all six entries passed. The block log reports
+  selected copy 0 for FAT12 and FAT16 and selected copy 1 for FAT32, with
+  expected entries and chains, including a traversal-limit failure. The
+  disposable image SHA-256 was unchanged.
+- Candidate ISO: 7,563,264 bytes, SHA-256
+  `afd3cfceb0d36c488f2b416e411d59c081c2c24414053ad68d278784bb72ec6b`. It was
+  not promoted. The known-good ISO remains at 18,962,432 bytes, SHA-256
+  `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+- The six-job GitHub Actions record is appended after the push. Physical
+  hardware is not verified. Directory access, file access, mounting, FAT copy
+  repair and writes do not exist.
+
 ## Phase 5 - read-only FAT12, FAT16 and FAT32 validation
 
 ### Added

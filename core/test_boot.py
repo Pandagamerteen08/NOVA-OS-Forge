@@ -166,7 +166,7 @@ FAT_EXPECTED = {
         "data_sectors": 65525,
         "fat_entry_capacity": 65536,
         "root_cluster": "2",
-        "active_fat": "none",
+        "active_fat": "1",
         "fsinfo": "valid free=65500 next=2",
         "backup": "valid at 6",
     },
@@ -186,6 +186,97 @@ FAT_EXTENSIONS = re.compile(
     r"active FAT=(none|\d+), FSInfo=(absent|valid free=(?:\d+|unknown) "
     r"next=(?:\d+|unknown)), backup boot sector=(absent|valid at \d+)\."
 )
+FAT_TABLE = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) table: selected=(\d+), first sector=(\d+)\."
+)
+FAT_ENTRY = re.compile(r"\[FAT\] (FAT12|FAT16|FAT32) entry (\d+): (.+)\.")
+FAT_CHAIN_OK = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) chain (\d+): length=(\d+) last=(\d+)\."
+)
+FAT_CHAIN_FAIL = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) chain (\d+): failed ([a-z-]+)\."
+)
+
+FAT_TABLE_EXPECTED = {
+    "FAT12": (0, 1),
+    "FAT16": (0, 1),
+    "FAT32": (1, 544),
+}
+
+FAT_ENTRY_EXPECTED = {
+    "FAT12": {
+        2: "next=3",
+        3: "next=4",
+        4: "end-of-chain",
+        5: "free",
+        6: "reserved",
+        7: "bad",
+        8: "next=8",
+        12: "invalid-next=50",
+        48: "end-of-chain",
+    },
+    "FAT16": {
+        2: "next=3",
+        3: "next=4",
+        4: "end-of-chain",
+        5: "free",
+        6: "reserved",
+        7: "bad",
+        8: "next=8",
+        12: "invalid-next=5000",
+        4097: "end-of-chain",
+    },
+    "FAT32": {
+        2: "next=3",
+        3: "next=4",
+        4: "end-of-chain",
+        5: "free",
+        6: "reserved",
+        7: "bad",
+        12: "invalid-next=70000",
+        13: "next=2",
+        65526: "end-of-chain",
+    },
+}
+
+FAT_CHAIN_EXPECTED = {
+    "FAT12": {
+        2: (3, 4),
+        4: (1, 4),
+        48: (1, 48),
+        5: "free-cluster",
+        6: "reserved-cluster",
+        7: "bad-cluster",
+        8: "traversal-limit",
+        9: "traversal-limit",
+        12: "invalid-next-cluster",
+        14: "free-cluster",
+        16: "reserved-cluster",
+        18: "bad-cluster",
+    },
+    "FAT16": {
+        2: (3, 4),
+        4097: (1, 4097),
+        5: "free-cluster",
+        6: "reserved-cluster",
+        7: "bad-cluster",
+        12: "invalid-next-cluster",
+        14: "free-cluster",
+        16: "reserved-cluster",
+        18: "bad-cluster",
+    },
+    "FAT32": {
+        2: (3, 4),
+        65526: (1, 65526),
+        5: "free-cluster",
+        6: "reserved-cluster",
+        7: "bad-cluster",
+        12: "invalid-next-cluster",
+        14: "free-cluster",
+        16: "reserved-cluster",
+        18: "bad-cluster",
+    },
+}
 
 # Ordinary boot must not touch ATA registers or print ATA, storage, GPT,
 # partition or FAT progress. Only the block-test menu entry may emit these
@@ -517,6 +608,7 @@ def _fat_boot_sector(
     reserved=1,
     fats=2,
     sectors_per_cluster=1,
+    ext_flags=0,
 ):
     """Build one deterministic 512-byte FAT boot sector from explicit fields."""
     sector = bytearray(512)
@@ -531,6 +623,7 @@ def _fat_boot_sector(
     struct.pack_into("<I", sector, 28, 0)
     struct.pack_into("<I", sector, 32, total32)
     struct.pack_into("<I", sector, 36, fat32)
+    struct.pack_into("<H", sector, 40, ext_flags)
     sector[510:512] = b"\x55\xaa"
     return sector
 
@@ -544,8 +637,8 @@ def _fat32_boot_sector():
         total32=66581,
         fat32=512,
         reserved=32,
+        ext_flags=0x0081,
     )
-    struct.pack_into("<H", sector, 40, 0)
     struct.pack_into("<H", sector, 42, 0)
     struct.pack_into("<I", sector, 44, 2)
     struct.pack_into("<H", sector, 48, 1)
@@ -564,14 +657,94 @@ def _fat32_fsinfo_sector():
     return sector
 
 
+def _set_fat12_entry(table, index, value):
+    """Write one packed FAT12 entry without changing its neighbour."""
+    offset = index + index // 2
+
+    if index & 1:
+        table[offset] = (table[offset] & 0x0F) | ((value & 0x0F) << 4)
+        table[offset + 1] = (value >> 4) & 0xFF
+    else:
+        table[offset] = value & 0xFF
+        table[offset + 1] = (table[offset + 1] & 0xF0) | ((value >> 8) & 0x0F)
+
+
+def _set_fat16_entry(table, index, value):
+    """Write one little-endian FAT16 entry."""
+    struct.pack_into("<H", table, index * 2, value)
+
+
+def _set_fat32_entry(table, index, value):
+    """Write one little-endian FAT32 entry."""
+    struct.pack_into("<I", table, index * 4, value)
+
+
+def _fat12_tables():
+    """Return the two FAT12 copies used by the chain fixture."""
+    valid = bytearray(512)
+    _set_fat12_entry(valid, 0, 0xFF8)
+    _set_fat12_entry(valid, 1, 0xFFF)
+    for index, value in (
+        (2, 3), (3, 4), (4, 0xFFF), (5, 0), (6, 0xFF0), (7, 0xFF7),
+        (8, 8), (9, 10), (10, 9), (12, 50), (14, 15), (15, 0),
+        (16, 17), (17, 0xFF2), (18, 19), (19, 0xFF7), (48, 0xFFF),
+    ):
+        _set_fat12_entry(valid, index, value)
+
+    other = bytearray(512)
+    _set_fat12_entry(other, 0, 0xFF8)
+    _set_fat12_entry(other, 1, 0xFFF)
+    _set_fat12_entry(other, 2, 0xFF7)
+    return valid, other
+
+
+def _fat16_tables():
+    """Return the two FAT16 copies used by the chain fixture."""
+    valid = bytearray(17 * 512)
+    _set_fat16_entry(valid, 0, 0xFFF8)
+    _set_fat16_entry(valid, 1, 0xFFFF)
+    for index, value in (
+        (2, 3), (3, 4), (4, 0xFFFF), (5, 0), (6, 0xFFF0),
+        (7, 0xFFF7), (8, 8), (12, 5000), (14, 15), (15, 0),
+        (16, 17), (17, 0xFFF2), (18, 19), (19, 0xFFF7),
+        (4097, 0xFFFF),
+    ):
+        _set_fat16_entry(valid, index, value)
+
+    other = bytearray(valid)
+    _set_fat16_entry(other, 2, 0xFFF7)
+    return valid, other
+
+
+def _fat32_tables():
+    """Return the two FAT32 copies; the active copy is copy one."""
+    inactive = bytearray(512 * 512)
+    _set_fat32_entry(inactive, 0, 0x0FFFFFF8)
+    _set_fat32_entry(inactive, 1, 0x0FFFFFFF)
+    _set_fat32_entry(inactive, 2, 0x0FFFFFF7)
+
+    active = bytearray(512 * 512)
+    _set_fat32_entry(active, 0, 0x0FFFFFF8)
+    _set_fat32_entry(active, 1, 0x0FFFFFFF)
+    for index, value in (
+        (2, 3), (3, 4), (4, 0x0FFFFFFF), (5, 0), (6, 0x0FFFFFF0),
+        (7, 0x0FFFFFF7), (12, 70000), (13, 0xA0000002),
+        (14, 15), (15, 0), (16, 17), (17, 0x0FFFFFF2),
+        (18, 19), (19, 0x0FFFFFF7), (65526, 0x0FFFFFFF),
+    ):
+        _set_fat32_entry(active, index, value)
+
+    return inactive, active
+
+
 def _create_block_disk():
     """Create a disposable 40 MiB GPT disk with FAT12, FAT16 and FAT32 volumes.
 
     NOVA-BOOT and NOVA-DATA keep their deterministic payloads. The three FAT
-    partitions carry only the metadata that volume validation reads: boot
-    sectors, plus the FSInfo sector and backup boot sector for FAT32. The
-    caller recomputes every expected checksum from the image, and the expected
-    FAT geometry comes from the independent fixture table above.
+    partitions carry boot sectors, the FAT32 FSInfo and backup sectors, and
+    deterministic FAT-table chains. The caller recomputes every expected
+    checksum from the image, and the expected geometry and chain results come
+    from independent fixture tables above.
     """
     handle, name = tempfile.mkstemp(prefix="nova-block-", suffix=".img")
     os.close(handle)
@@ -665,6 +838,20 @@ def _create_block_disk():
     data[FAT32_FIRST_LBA * 512:(FAT32_FIRST_LBA + 1) * 512] = fat32_boot
     data[(FAT32_FIRST_LBA + 1) * 512:(FAT32_FIRST_LBA + 2) * 512] = fat32_fsinfo
     data[(FAT32_FIRST_LBA + 6) * 512:(FAT32_FIRST_LBA + 7) * 512] = fat32_boot
+
+    fat12_valid, fat12_other = _fat12_tables()
+    data[(FAT12_FIRST_LBA + 1) * 512:(FAT12_FIRST_LBA + 2) * 512] = fat12_valid
+    data[(FAT12_FIRST_LBA + 2) * 512:(FAT12_FIRST_LBA + 3) * 512] = fat12_other
+
+    fat16_valid, fat16_other = _fat16_tables()
+    fat16_start = (FAT16_FIRST_LBA + 1) * 512
+    data[fat16_start:fat16_start + len(fat16_valid)] = fat16_valid
+    data[fat16_start + len(fat16_valid):fat16_start + len(fat16_valid) + len(fat16_other)] = fat16_other
+
+    fat32_inactive, fat32_active = _fat32_tables()
+    fat32_start = (FAT32_FIRST_LBA + 32) * 512
+    data[fat32_start:fat32_start + len(fat32_inactive)] = fat32_inactive
+    data[fat32_start + len(fat32_inactive):fat32_start + len(fat32_inactive) + len(fat32_active)] = fat32_active
 
     image.write_bytes(data)
 
@@ -781,6 +968,86 @@ def _check_fat(text, missing):
                 )
 
 
+def _check_fat_tables(text, missing):
+    """Compare table, entry and chain results with independent literals."""
+    for variant in ("FAT12", "FAT16", "FAT32"):
+        tables = [
+            match for match in FAT_TABLE.finditer(text) if match.group(1) == variant
+        ]
+        desired_table = FAT_TABLE_EXPECTED[variant]
+
+        if len(tables) != 1 or (
+            int(tables[0].group(2)), int(tables[0].group(3))
+        ) != desired_table:
+            p.failed("The " + variant + " selected FAT table is not the fixture value.")
+            missing.append(variant + " selected FAT table")
+        else:
+            p.ok(
+                variant
+                + " selected FAT copy "
+                + str(desired_table[0])
+                + " at sector "
+                + str(desired_table[1])
+            )
+
+        entries = {}
+        duplicate_entry = False
+
+        for match in FAT_ENTRY.finditer(text):
+            if match.group(1) != variant:
+                continue
+
+            index = int(match.group(2))
+            if index in entries:
+                duplicate_entry = True
+            entries[index] = match.group(3)
+
+        desired_entries = FAT_ENTRY_EXPECTED[variant]
+        if duplicate_entry or entries != desired_entries:
+            p.failed("The " + variant + " FAT entry results do not match the fixture.")
+            missing.append(variant + " FAT entries")
+        else:
+            p.ok(
+                variant
+                + " FAT entries matched: "
+                + str(len(desired_entries))
+                + " values"
+            )
+
+        chains = {}
+        duplicate_chain = False
+
+        for match in FAT_CHAIN_OK.finditer(text):
+            if match.group(1) != variant:
+                continue
+
+            start = int(match.group(2))
+            if start in chains:
+                duplicate_chain = True
+            chains[start] = (int(match.group(3)), int(match.group(4)))
+
+        for match in FAT_CHAIN_FAIL.finditer(text):
+            if match.group(1) != variant:
+                continue
+
+            start = int(match.group(2))
+            if start in chains:
+                duplicate_chain = True
+            chains[start] = match.group(3)
+
+        desired_chains = FAT_CHAIN_EXPECTED[variant]
+        if duplicate_chain or chains != desired_chains:
+            p.failed("The " + variant + " chain results do not match the fixture.")
+            missing.append(variant + " cluster chains")
+        else:
+            p.ok(
+                variant
+                + " cluster chains matched: "
+                + str(len(desired_chains))
+                + " cases"
+            )
+
+
 def _check_block(text, missing, expected, image, before_hash):
     capacity = BLOCK_CAPACITY.search(text)
 
@@ -849,6 +1116,7 @@ def _check_block(text, missing, expected, image, before_hash):
         )
 
     _check_fat(text, missing)
+    _check_fat_tables(text, missing)
 
     after_hash = hashlib.sha256(image.read_bytes()).hexdigest()
 

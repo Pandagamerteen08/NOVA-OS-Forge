@@ -112,6 +112,8 @@ The block-test entry:
 - Builds three further views from parser-produced entries and validates the
   FAT12, FAT16 and FAT32 boot sectors and declared FAT32 metadata through
   `nova_storage::fat`.
+- Reuses each view to read representative FAT table entries and validate
+  bounded chains through `nova_filesystem::fat`.
 - Never sends a write command.
 
 Ordinary boot has no ATA module, no ATA call and no `[ATA]`, `[STORAGE]`,
@@ -139,7 +141,9 @@ verification. They cover:
 GPT, 21 for the partition view, 12 for the generic bounded range and 67 for FAT
 validation, plus three `compile_fail` doctests that prove a caller cannot build
 a `PartitionEntry`, reach a range-based `PartitionView` or fabricate a
-`FatVolume`.
+`FatVolume`. `cargo test -p nova-filesystem` adds 23 tests for packed FAT12,
+FAT16 and FAT32 entry decoding, copy selection, exact reads, marker classes and
+bounded chain validation.
 
 QEMU exercises the same generic reader through the real ATA transport on the
 disposable 40 MiB disk. The boot log contains:
@@ -155,7 +159,10 @@ and the protective MBR. See [GPT.md](GPT.md) for its fixtures and limits. The
 partition portion reads `NOVA-DATA` at partition-relative LBAs and checks the
 payload against the generated image; see [PARTITION-VIEW.md](PARTITION-VIEW.md).
 The FAT portion validates the FAT12, FAT16 and FAT32 volumes and checks every
-reported geometry field; see [FAT-VALIDATION.md](FAT-VALIDATION.md).
+reported geometry field; see [FAT-VALIDATION.md](FAT-VALIDATION.md). It then
+selects a FAT copy, decodes representative entries and validates bounded
+chains, including malformed cases, through `nova_filesystem::fat`; see
+[FAT-TABLE-AND-CHAINS.md](../filesystems/FAT-TABLE-AND-CHAINS.md).
 
 ## Why read-only
 
@@ -174,13 +181,14 @@ be reviewed separately.
   [GPT.md](GPT.md). No MBR-only or hybrid-MBR fallback.
 - One partition view at a time per transport; see
   [PARTITION-VIEW.md](PARTITION-VIEW.md).
-- Read-only FAT metadata validation only. No FAT-table read, directory
-  traversal, file access or partition mounting.
+- Read-only FAT metadata and table/chain validation only. No directory
+  traversal, file access, partition mounting or FAT copy repair.
 - No write support, GPT repair, recovery or hotplug.
 - No physical-hardware validation.
 
 ## Next step
 
-The next storage milestone may add bounded read-only directory and file access.
+The next storage milestone may add bounded read-only directory and file access
+on this table/chain layer.
 It must use a validated FAT volume, check every FAT entry and cluster chain,
 and must not add a write path or mount a volume that this layer rejected.

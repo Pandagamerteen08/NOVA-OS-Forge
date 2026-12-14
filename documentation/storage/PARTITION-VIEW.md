@@ -286,7 +286,7 @@ reported geometry; see [FAT-VALIDATION.md](FAT-VALIDATION.md).
 ## 10. Ordinary-boot isolation
 
 The partition view is compiled into the kernel only through the `block-test`
-feature, together with the ATA transport and FAT validator. The build rejects a
+feature, together with the ATA transport, FAT validator and FAT table layer. The build rejects a
 normal kernel that contains `[ATA]`, `[GPT]`, `[PARTITION]`, `[FAT]` or the
 storage reader marker. The boot harness rejects those prefixes on every
 non-block entry.
@@ -295,15 +295,17 @@ non-block entry.
 
 - One partition view at a time per transport. The transport moves into the
   view; the kernel borrows one disk for each view in turn.
-- No partition mounting and no directory or file access. FAT metadata
-  validation is a separate read-only layer.
+- No partition mounting and no directory or file access. FAT metadata and
+  table/chain validation are separate read-only layers.
 - No partition type or attribute interpretation.
-- No writable view and no GPT repair.
+- No writable view, no GPT repair and no FAT copy repair.
 - No cache: every read reaches the transport.
 - No physical-hardware validation. All runtime evidence is from QEMU.
 
 ## 12. Next step
 
-A later milestone may add bounded read-only directory and file access on a
-validated FAT volume. It must not accept a volume or partition view that the
-earlier layers rejected, and it must not add a write path.
+The bounded read-only FAT table layer now uses this view; see
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md). A later
+milestone may add bounded read-only directory and file access on a validated
+FAT volume. It must not accept a volume or partition view that the earlier
+layers rejected, and it must not add a write path.

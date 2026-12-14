@@ -37,6 +37,9 @@ version = "0.0.1"
 [[package]]
 name = "nova-filesystem"
 version = "0.0.1"
+dependencies = [
+ "nova-storage",
+]
 
 [[package]]
 name = "nova-graphics"
@@ -67,6 +70,7 @@ dependencies = [
  "nova-cpu",
  "nova-drivers",
  "nova-elf",
+ "nova-filesystem",
  "nova-graphics",
  "nova-irq",
  "nova-memory",

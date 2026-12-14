@@ -9,6 +9,7 @@ use core::arch::asm;
 use nova_drivers::ata::{
     Identify, MAX_READ_SECTORS, SECTOR_BYTES, SECTOR_WORDS, parse_identify, validate_read,
 };
+use nova_filesystem::fat::{ChainError, FatEntry, FatEntryKind, FatTable};
 use nova_storage::fat::{self, BackupBootSectorStatus, FatVariant, FatVolume, FsInfoStatus};
 use nova_storage::gpt::{self, CopyStatus, Guid, PartitionEntry, PartitionList};
 use nova_storage::partition::{PartitionReadError, PartitionView};
@@ -231,6 +232,7 @@ pub fn report() {
 
     unsafe {
         crate::serial::write_line("[FAT] Read-only FAT validation complete.");
+        crate::serial::write_line("[FAT] Read-only FAT table and chain validation complete.");
         crate::serial::write_line("[ATA] Read-only test complete; no write command issued.");
     }
 }
@@ -563,7 +565,156 @@ fn report_fat_volume(disk: &mut Disk, entry: &PartitionEntry, expected: FatVaria
     }
 
     write_fat_extensions(&volume);
+
+    report_fat_table(&mut view, volume)
+}
+
+/// Reads representative FAT entries and validates bounded chains.
+fn report_fat_table(view: &mut PartitionView<BorrowedDisk<'_>>, volume: FatVolume) -> bool {
+    let mut table = match FatTable::new(view, volume) {
+        Ok(table) => table,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[FAT] Table setup failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            return false;
+        }
+    };
+
+    let variant = volume.variant();
+
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(variant.name());
+        crate::serial::write_string(" table: selected=");
+        crate::write_number(u64::from(table.selected_fat()));
+        crate::serial::write_string(", first sector=");
+        crate::write_number(table.fat_start_sector());
+        crate::serial::write_line(".");
+    }
+
+    let entries: &[u32] = match variant {
+        FatVariant::Fat12 => &[2, 3, 4, 5, 6, 7, 8, 12, 48],
+        FatVariant::Fat16 => &[2, 3, 4, 5, 6, 7, 8, 12, 4097],
+        FatVariant::Fat32 => &[2, 3, 4, 5, 6, 7, 12, 13, 65526],
+    };
+
+    for index in entries {
+        let cluster = match table.cluster(*index) {
+            Ok(cluster) => cluster,
+            Err(error) => {
+                report_fat_entry_failure(variant, *index, error.description());
+                return false;
+            }
+        };
+
+        let entry = match table.read_entry(cluster) {
+            Ok(entry) => entry,
+            Err(error) => {
+                report_fat_entry_failure(variant, *index, error.description());
+                return false;
+            }
+        };
+
+        write_fat_entry(variant, &entry);
+    }
+
+    let chains: &[u32] = match variant {
+        FatVariant::Fat12 => &[2, 4, 48, 5, 6, 7, 8, 9, 12, 14, 16, 18],
+        FatVariant::Fat16 => &[2, 4097, 5, 6, 7, 12, 14, 16, 18],
+        FatVariant::Fat32 => &[2, 65526, 5, 6, 7, 12, 14, 16, 18],
+    };
+
+    for start in chains {
+        let cluster = match table.cluster(*start) {
+            Ok(cluster) => cluster,
+            Err(error) => {
+                report_fat_entry_failure(variant, *start, error.description());
+                return false;
+            }
+        };
+
+        match table.validate_chain(cluster) {
+            Ok(summary) => unsafe {
+                crate::serial::write_string("[FAT] ");
+                crate::serial::write_string(variant.name());
+                crate::serial::write_string(" chain ");
+                crate::write_number(u64::from(*start));
+                crate::serial::write_string(": length=");
+                crate::write_number(summary.length());
+                crate::serial::write_string(" last=");
+                crate::write_number(u64::from(summary.last().number()));
+                crate::serial::write_line(".");
+            },
+            Err(error) => unsafe {
+                crate::serial::write_string("[FAT] ");
+                crate::serial::write_string(variant.name());
+                crate::serial::write_string(" chain ");
+                crate::write_number(u64::from(*start));
+                crate::serial::write_string(": failed ");
+                crate::serial::write_string(chain_reason(&error));
+                crate::serial::write_line(".");
+            },
+        }
+    }
+
     true
+}
+
+/// Prints one decoded entry using the harness's stable vocabulary.
+fn write_fat_entry(variant: FatVariant, entry: &FatEntry) {
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(variant.name());
+        crate::serial::write_string(" entry ");
+        crate::write_number(u64::from(entry.index()));
+        crate::serial::write_string(": ");
+
+        match entry.kind() {
+            FatEntryKind::NextCluster => {
+                crate::serial::write_string("next=");
+                let next = match entry.next_cluster() {
+                    Some(cluster) => cluster.number(),
+                    None => entry.index(),
+                };
+                crate::write_number(u64::from(next));
+            }
+            FatEntryKind::EndOfChain => crate::serial::write_string("end-of-chain"),
+            FatEntryKind::Free => crate::serial::write_string("free"),
+            FatEntryKind::Reserved => crate::serial::write_string("reserved"),
+            FatEntryKind::Bad => crate::serial::write_string("bad"),
+            FatEntryKind::InvalidNextCluster => {
+                crate::serial::write_string("invalid-next=");
+                crate::write_number(u64::from(entry.value()));
+            }
+        }
+
+        crate::serial::write_line(".");
+    }
+}
+
+fn report_fat_entry_failure(variant: FatVariant, index: u32, reason: &'static str) {
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(variant.name());
+        crate::serial::write_string(" entry ");
+        crate::write_number(u64::from(index));
+        crate::serial::write_string(" failed: ");
+        crate::serial::write_line(reason);
+    }
+}
+
+fn chain_reason(error: &ChainError<&'static str>) -> &'static str {
+    match error {
+        ChainError::FreeCluster { .. } => "free-cluster",
+        ChainError::ReservedCluster { .. } => "reserved-cluster",
+        ChainError::BadCluster { .. } => "bad-cluster",
+        ChainError::InvalidNextCluster { .. } => "invalid-next-cluster",
+        ChainError::TraversalLimit { .. } => "traversal-limit",
+        ChainError::Entry(_) => "read-error",
+    }
 }
 
 /// Prints the FAT32-only metadata that was actually validated.

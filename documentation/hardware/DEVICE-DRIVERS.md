@@ -10,7 +10,7 @@ stack.
 | --- | --- | --- |
 | D3.4 driver matching and MSI | Implemented, host-tested, QEMU-verified | QEMU `edu`: ID, liveness, MSI vector `0x60`, one acknowledged interrupt |
 | D3.5 constrained DMA | Implemented, host-tested, QEMU-verified | QEMU `edu`: 4096-byte RAM-to-device-to-RAM round trip, bus master enabled and restored |
-| D3.6 read-only ATA PIO | Implemented, host-tested, QEMU-verified | i440fx disposable 40 MiB disk: IDENTIFY, three checked reads, GPT and partition validation, FAT12/FAT16/FAT32 metadata validation, rejected bounds and length, unchanged image hash |
+| D3.6 read-only ATA PIO | Implemented, host-tested, QEMU-verified | i440fx disposable 40 MiB disk: IDENTIFY, three checked reads, GPT and partition validation, FAT12/FAT16/FAT32 metadata and FAT table/chain validation, rejected bounds and length, unchanged image hash |
 
 All three were exercised in QEMU only. No physical device was used.
 
@@ -147,9 +147,10 @@ and backup headers, primary and backup entry arrays, and five named partitions:
 test writes the image deterministically, computes the expected FNV-1a checksum
 for the selected sectors, boots the block-test menu entry on an i440fx machine,
 compares the serial checksums and verifies that the complete image SHA-256 is
-unchanged. The image is deleted after the test. The kernel has no ATA write
-command. Ordinary boot is checked for the absence of `[ATA]`, `[STORAGE]`,
-`[GPT]`, `[PARTITION]` and `[FAT]` output.
+unchanged. The three FAT volumes also contain deterministic table data for the
+read-only entry and chain checks. The image is deleted after the test. The
+kernel has no ATA write command. Ordinary boot is checked for the absence of
+`[ATA]`, `[STORAGE]`, `[GPT]`, `[PARTITION]` and `[FAT]` output.
 
 QEMU evidence:
 
@@ -200,8 +201,18 @@ QEMU evidence:
 [FAT] Partition NOVA-FAT32 validated as FAT32.
 [FAT] FAT32 geometry: total sectors=66581, bytes per sector=512, sectors per cluster=1, clusters=65525.
 [FAT] FAT32 layout: reserved=32, FATs=2, FAT sectors=512, root entries=0, root sectors=0, first data sector=1056, data sectors=65525, FAT entry capacity=65536.
-[FAT] FAT32 extensions: root cluster=2, active FAT=none, FSInfo=valid free=65500 next=2, backup boot sector=valid at 6.
+[FAT] FAT32 extensions: root cluster=2, active FAT=1, FSInfo=valid free=65500 next=2, backup boot sector=valid at 6.
 [FAT] Read-only FAT validation complete.
+[FAT] FAT12 table: selected=0, first sector=1.
+[FAT] FAT12 entry 2: next=3.
+[FAT] FAT12 chain 2: length=3 last=4.
+[FAT] FAT12 chain 8: failed traversal-limit.
+[FAT] FAT16 table: selected=0, first sector=1.
+[FAT] FAT16 chain 4097: length=1 last=4097.
+[FAT] FAT32 table: selected=1, first sector=544.
+[FAT] FAT32 entry 13: next=2.
+[FAT] FAT32 chain 65526: length=1 last=65526.
+[FAT] Read-only FAT table and chain validation complete.
 [ATA] Read-only test complete; no write command issued.
 ```
 
@@ -239,21 +250,30 @@ method. Full design and limits are in
 Phase 5 adds read-only FAT12, FAT16 and FAT32 metadata validation over three
 more bounded partition views. The kernel validates each volume through
 `nova_storage::fat`, and the harness independently checks every reported
-geometry field. No FAT table, directory or file is read. Full design and limits
-are in [FAT-VALIDATION.md](../storage/FAT-VALIDATION.md).
+geometry field. The same views then feed `nova_filesystem::fat`: the kernel
+reports the selected FAT copy, representative decoded entries and bounded chain
+results. The harness checks each against an independent table. The FAT32
+fixture disables mirroring and selects active FAT 1, while copy 0 differs, so
+the serial line proves deterministic selection. No directory or file is read.
+Full designs and limits are in [FAT-VALIDATION.md](../storage/FAT-VALIDATION.md)
+and
+[FAT-TABLE-AND-CHAINS.md](../filesystems/FAT-TABLE-AND-CHAINS.md).
 
 Limits: one controller, one master, LBA28, one sector per command, polling,
 no hotplug, no error recovery, one bounded partition view at a time per
-transport, no partition mount, no FAT-table read, no directory or file access,
-no write path and no physical hardware. GPT revision 1.0 only.
+transport, no partition mount, no directory or file access, no FAT copy
+comparison or repair, no write path and no physical hardware. GPT revision 1.0
+only.
 
 ## Tests and commands
 
 - `nova-storage`: 159 host tests for geometry, capacity, bounds, alignment,
   transport errors, GPT structures, CRC32, recovery, partition validation and
   FAT12/FAT16/FAT32 volume validation.
+- `nova-filesystem`: 23 host tests for packed FAT12, FAT16 and FAT32 entry
+  decoding, copy selection, marker classes, exact reads and bounded chains.
 - `nova-drivers`: 60 host tests across PCI, framework, DMA and ATA.
-- Workspace: 772 tests passed, 0 failed.
+- Workspace: 795 tests passed, 0 failed.
 - `sh scripts/unix/nova.sh boot-test --driver-test`
 - `sh scripts/unix/nova.sh boot-test --dma-test`
 - `sh scripts/unix/nova.sh build`
@@ -267,6 +287,7 @@ no write path and no physical hardware. GPT revision 1.0 only.
 - DMA isolation without an IOMMU.
 - Bus-master safety for arbitrary devices.
 - Storage support from one read-only ATA path or one GPT validator.
-- Partition mounting, directory access or file access from FAT metadata
-  validation.
+- Partition mounting, directory access or file access from FAT metadata or
+  table/chain validation.
+- FAT copy comparison, repair or recovery.
 - Physical-hardware validation.

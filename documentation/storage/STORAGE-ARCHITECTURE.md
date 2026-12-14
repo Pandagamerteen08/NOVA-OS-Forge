@@ -1,14 +1,16 @@
 # NOVA OS Storage Architecture
 
-**Status:** Phase 4 items 1 to 4 and Phase 5 are complete: a `no_std`,
-allocation-free read-only block-device API, an ATA backend, a read-only GPT
-validator, a bounded read-only partition view, a trust-boundary hardening pass
-and read-only FAT12, FAT16 and FAT32 volume validation. No filesystem is
-mounted and no partition, directory or file is accessible. The block API is in
+**Status:** Phase 4 items 1 to 4 and the FAT storage milestones are complete: a
+`no_std`, allocation-free read-only block-device API, an ATA backend, a
+read-only GPT validator, a bounded read-only partition view, a trust-boundary
+hardening pass, read-only FAT12, FAT16 and FAT32 volume validation, and
+read-only FAT table entry and cluster-chain validation. No filesystem is
+mounted and no directory or file is accessible. The block API is in
 [BLOCK-DEVICE.md](BLOCK-DEVICE.md), the GPT design is in [GPT.md](GPT.md), the
-partition view is in [PARTITION-VIEW.md](PARTITION-VIEW.md), FAT validation is
-in [FAT-VALIDATION.md](FAT-VALIDATION.md), and the QEMU evidence is in
-[hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
+partition view is in [PARTITION-VIEW.md](PARTITION-VIEW.md), FAT metadata is in
+[FAT-VALIDATION.md](FAT-VALIDATION.md), table and chain access is in
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md), and the QEMU
+evidence is in [hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
 **Last reviewed:** 2026-12-14
 
 NOVA OS should use storage efficiently and explain where every meaningful
@@ -140,6 +142,17 @@ after every structural check passes. It reads no FAT table, directory entry or
 file data. FAT12, FAT16 and FAT32 are supported; exFAT and mounting are not.
 See [FAT-VALIDATION.md](FAT-VALIDATION.md).
 
+`nova_filesystem::fat::FatTable` consumes the same view and validated volume.
+It selects copy 0 for FAT12, FAT16 and mirrored FAT32, and the validated active
+copy for FAT32 without mirroring. It decodes FAT12 packed entries (including a
+sector-crossing pair), FAT16 little-endian entries and FAT32 low-28-bit values.
+`validate_chain` reads one entry at a time and never takes more steps than the
+validated data-cluster count. A cycle therefore returns a traversal-limit error
+instead of looping. The layer allocates no memory, has no write method and
+exposes only private-field validated entry and cluster types. It does not
+compare or repair FAT copies. See
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md).
+
 ## 4. Partitioning
 
 - GPT is the preferred modern partition table.
@@ -155,10 +168,12 @@ See [FAT-VALIDATION.md](FAT-VALIDATION.md).
 
 ## 5. Filesystems
 
-Read-only FAT12, FAT16 and FAT32 volume metadata validation is implemented.
-It does not mount a volume, read a FAT table, enumerate a directory or open a
-file. The design, policy and limits are in
-[FAT-VALIDATION.md](FAT-VALIDATION.md).
+Read-only FAT12, FAT16 and FAT32 volume metadata validation is implemented in
+`nova-storage`. Read-only FAT table entries and bounded cluster chains are
+implemented in `nova-filesystem`. These layers do not mount a volume,
+enumerate a directory or open a file. The designs and limits are in
+[FAT-VALIDATION.md](FAT-VALIDATION.md) and
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md).
 
 Potential later read/write support:
 
@@ -202,7 +217,11 @@ snapshots and other storage-heavy features optional.
   transport-error shape and isolation between neighbouring partitions.
 - FAT volume metadata: variant thresholds, checked geometry, BPB consistency,
   FAT capacity, FAT32 extended fields, FSInfo, backup boot sector and transport
-  failures. The parser must not read a FAT table or leave the partition.
+  failures. The metadata parser must not read a FAT table or leave the
+  partition.
+- FAT table and chains: packed FAT12 boundary crossings, low-28-bit FAT32,
+  selected-copy determinism, marker classes, exact sector reads, cycle bounds,
+  mid-chain transport failures and invalid next clusters.
 - GPT enumeration: no partition published when a later entry is malformed, when
   the copies disagree or when the entry array changes during collection.
 - Transport errors: both failures kept when neither copy reads, and an

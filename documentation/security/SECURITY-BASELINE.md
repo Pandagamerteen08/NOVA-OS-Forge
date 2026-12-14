@@ -61,8 +61,19 @@ no MAC or capability model. Every process has the same syscall rights.
   FAT32 extended fields, FSInfo and backup boot sector through a bounded
   partition view, and returns a private-field result only on success; see
   [../storage/FAT-VALIDATION.md](../storage/FAT-VALIDATION.md).
-- Do not treat FAT metadata validation as mounting. The FAT validator reads no
-  FAT table, directory entry or file data, and has no write method.
+- Read FAT entries only through the validated table layer. Every table read
+  uses the same bounded partition view, is checked against the declared FAT
+  region and entry capacity, and preserves partition-relative and absolute
+  LBAs plus the original transport error.
+- Bound every cluster chain by the validated data-cluster count. A cycle or an
+  over-long chain must return a traversal-limit error, never loop or allocate a
+  visited set proportional to attacker-controlled input. Free, reserved, bad
+  and out-of-range next clusters are errors, not chain continuations.
+- Select a FAT copy deterministically: copy 0 for FAT12, FAT16 and mirrored
+  FAT32; the validated active copy when FAT32 mirroring is disabled. Do not
+  compare, trust or repair copies silently.
+- Do not treat FAT metadata or table validation as mounting. Neither layer reads
+  a directory entry or file data, and neither has a write method.
 - Preserve device failures. A transport error keeps its failing LBA and the
   original device error, and is never reported as a malformed table.
 - Keep the storage path read-only until writes have power-loss, partial-write

@@ -323,7 +323,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 ## 4. Interrupts, timers and scheduling
 
 **Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The Phase 3 device-resource foundation is complete; Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete.
-Phase 5 read-only FAT12, FAT16 and FAT32 metadata validation is complete, host-tested and passed the local six-entry QEMU suite. It reads no FAT table, directory or file and has no write path.
+Read-only FAT12, FAT16 and FAT32 metadata validation is complete, host-tested and passed the local six-entry QEMU suite. The following filesystem submilestone adds read-only FAT table entries and bounded cluster chains; it reads no directory or file and has no write path.
 
 Dependencies:
 
@@ -1160,15 +1160,18 @@ Evidence:
   checksums matched, out-of-range and empty requests rejected, read-only test
   complete, image hash unchanged.
 - `nova-storage` has 159 host tests: 13 block, 43 GPT, 21 partition, 12
-  generic-range and 67 FAT, plus three compile-fail doctests. ATA parser and
-  request tests pass. QEMU block boot passes, validates the disposable 40 MiB
-  GPT, reads `NOVA-DATA` through its bounded partition view and validates the
-  FAT12, FAT16 and FAT32 volumes.
+  generic-range and 67 FAT, plus three compile-fail doctests. `nova-filesystem`
+  adds 23 FAT table and chain tests. ATA parser and request tests pass. QEMU
+  block boot passes, validates the disposable 40 MiB GPT, reads `NOVA-DATA`
+  through its bounded partition view, validates the FAT12, FAT16 and FAT32
+  volumes, and reads their FAT entries and bounded chains.
 
 Limits: one primary master, LBA28, one sector per command, polling, no device
-error injection, no partition mount, no FAT-table read, no directory or file
-access and no writes. QEMU only. The record is
-[documentation/hardware/DEVICE-DRIVERS.md](documentation/hardware/DEVICE-DRIVERS.md).
+error injection, no partition mount, no directory or file access and no
+writes. QEMU only. The record is
+[documentation/hardware/DEVICE-DRIVERS.md](documentation/hardware/DEVICE-DRIVERS.md)
+and
+[documentation/filesystems/FAT-TABLE-AND-CHAINS.md](documentation/filesystems/FAT-TABLE-AND-CHAINS.md).
 
 Milestone complete and QEMU-verified. Phase 3 closed on 2026-12-13. Physical
 hardware is not verified.
@@ -1214,11 +1217,12 @@ No GPU reset, firmware loading or register programming should be attempted durin
 ## 8. Storage and filesystems
 
 **Status:** Read-only block-device foundation, read-only GPT validation, a
-bounded read-only partition view, the storage trust-boundary hardening and
-read-only FAT12/FAT16/FAT32 volume metadata validation are complete. No
-partition-mount layer, FAT-table reader, directory reader or file access
-exists. Phase 4 items 1 to 4 and Phase 5 are complete; bounded read-only
-directory and file access is next.
+bounded read-only partition view, the storage trust-boundary hardening,
+read-only FAT12/FAT16/FAT32 volume metadata validation, and read-only FAT table
+entry and bounded cluster-chain validation are complete. No partition-mount
+layer, directory reader or file access exists. Phase 4 items 1 to 4 and the FAT
+submilestones are complete; bounded read-only directory and file access is
+next.
 
 Sequence:
 
@@ -1240,11 +1244,17 @@ Sequence:
    and returns a private-field `FatVolume`. It reads no FAT table, directory or
    file and has no write path; see
    [documentation/storage/FAT-VALIDATION.md](documentation/storage/FAT-VALIDATION.md).
-6. Read-only directory and file access on a validated FAT volume. Next; not
+6. Read-only FAT table entries and bounded cluster chains. Complete:
+   `nova_filesystem::fat` decodes FAT12 packed, FAT16 little-endian and FAT32
+   low-28-bit entries, selects the deterministic FAT copy, and bounds every
+   chain by the validated data-cluster count. It does not compare or repair
+   copies and has no write path; see
+   [documentation/filesystems/FAT-TABLE-AND-CHAINS.md](documentation/filesystems/FAT-TABLE-AND-CHAINS.md).
+7. Read-only directory and file access on a validated FAT volume. Next; not
    started.
-7. Write support only after power-loss and corruption behaviour are tested.
+8. Write support only after power-loss and corruption behaviour are tested.
    Not started.
-8. NOVA-native filesystem only after requirements are established. Not
+9. NOVA-native filesystem only after requirements are established. Not
    started.
 
 Item 4 hardened steps 2 to 4: a `PartitionEntry` has private fields, the
@@ -1253,10 +1263,17 @@ the caller's list empty on every error, both copy read failures are kept, and
 entry extension bytes have an explicit policy. GitHub Actions run
 `49174625686` at `5de02ce` passed all six jobs.
 
-Phase 5 adds the FAT metadata layer on top of the same view. It is host-tested,
-passed the local six-entry QEMU suite on a 40 MiB disposable GPT image with
-FAT12, FAT16 and FAT32 partitions, and is CI-verified. GitHub Actions run
-`49385055055` at `b4c73bc` passed all six jobs.
+The FAT metadata layer on top of the same view is host-tested, passed the local
+six-entry QEMU suite on a 40 MiB disposable GPT image with FAT12, FAT16 and
+FAT32 partitions, and is CI-verified. GitHub Actions run `49385055055` at
+`b4c73bc` passed all six jobs.
+
+The read-only table and chain submilestone adds 23 `nova-filesystem` tests and
+populates the disposable FAT tables with valid and malformed chains. The block
+entry compares each table, entry and chain result with independent expected
+values. Copy selection is deterministic and every chain is bounded. It is a
+filesystem-layer milestone below the roadmap's Phase 5 graphics work, not a
+mount or directory implementation.
 
 Never use the host's primary Windows disk for early storage experiments.
 
@@ -1275,7 +1292,8 @@ Prerequisites:
 - Stable memory management. Exists through K4.
 - Scheduler, user/kernel boundary and syscalls. Exists through K4.
 - Storage and filesystem interfaces. The read-only block interface, GPT
-  validator and bounded partition view exist; filesystems are missing.
+  validator, bounded partition view, FAT metadata and FAT table/chain layers
+  exist; directory and file access are missing.
 - Input and display abstractions. Missing.
 - Native executable format and ABI decisions. The static ELF64 loader and
   syscall ABI exist; a stable application ABI and dynamic linking do not.
@@ -1286,7 +1304,8 @@ A multi-language application ecosystem is a long-term product goal, not a kernel
 
 **Status:** Complete in QEMU through D3.6; committed at `413e4a3` and present
 on `main` at `46a9b17`. No physical-hardware verification. Phase 4 items 1 to
-4 are complete; read-only FAT is next.
+4 and the read-only FAT metadata and table/chain milestones are complete;
+read-only directory and file access is next.
 
 The phase covers D3.1 validated ACPI tables, D3.2 ECAM reads, D3.3 BAR
 validation and resource claims, D3.4 one matched driver with MSI, D3.5

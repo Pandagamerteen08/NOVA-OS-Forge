@@ -642,6 +642,10 @@
       "description": "read-only FAT validation completion"
     },
     {
+      "text": "[FAT] Read-only FAT table and chain validation complete.",
+      "description": "read-only FAT table and chain validation completion"
+    },
+    {
       "text": "[ATA] Read-only test complete; no write command issued.",
       "description": "ATA read-only completion"
     }
