@@ -90,8 +90,10 @@ BLOCK_STORAGE = re.compile(
 BLOCK_CHECKSUM = re.compile(
     r"\[ATA\] Sector (first|middle|last) LBA \d+ checksum: 0x([0-9a-f]+)"
 )
-BLOCK_SECTORS = 2048
+BLOCK_SECTORS = 81920
 BLOCK_BYTES = BLOCK_SECTORS * 512
+GPT_LAST_USABLE_LBA = BLOCK_SECTORS - 34
+GPT_BACKUP_ENTRIES_LBA = BLOCK_SECTORS - 33
 
 # The partition-view test reads NOVA-DATA through its bounded view. The harness
 # knows the image payload, so it recomputes every expected checksum instead of
@@ -103,12 +105,96 @@ PARTITION_CONTENT = re.compile(r"\[PARTITION\] Partition content checksum: 0x([0
 PARTITION_FIRST_LBA = 513
 PARTITION_LAST_LBA = 1023
 
-# Ordinary boot must not touch ATA registers or print ATA, storage, GPT or
-# partition progress. Only the block-test menu entry may emit these prefixes.
+# The three disposable FAT fixtures live in their own GPT partitions. These
+# expected geometries are independent of the image generator: the harness
+# compares every printed field against these literals.
+FAT12_FIRST_LBA = 2048
+FAT12_LAST_LBA = 2111
+FAT16_FIRST_LBA = 2176
+FAT16_LAST_LBA = 6338
+FAT32_FIRST_LBA = 8192
+FAT32_LAST_LBA = 74772
+
+FAT_EXPECTED = {
+    "FAT12": {
+        "total_sectors": 64,
+        "bytes_per_sector": 512,
+        "sectors_per_cluster": 1,
+        "clusters": 47,
+        "reserved": 1,
+        "fats": 2,
+        "fat_sectors": 1,
+        "root_entries": 224,
+        "root_sectors": 14,
+        "first_data_sector": 17,
+        "data_sectors": 47,
+        "fat_entry_capacity": 341,
+        "root_cluster": "none",
+        "active_fat": "none",
+        "fsinfo": "absent",
+        "backup": "absent",
+    },
+    "FAT16": {
+        "total_sectors": 4163,
+        "bytes_per_sector": 512,
+        "sectors_per_cluster": 1,
+        "clusters": 4096,
+        "reserved": 1,
+        "fats": 2,
+        "fat_sectors": 17,
+        "root_entries": 512,
+        "root_sectors": 32,
+        "first_data_sector": 67,
+        "data_sectors": 4096,
+        "fat_entry_capacity": 4352,
+        "root_cluster": "none",
+        "active_fat": "none",
+        "fsinfo": "absent",
+        "backup": "absent",
+    },
+    "FAT32": {
+        "total_sectors": 66581,
+        "bytes_per_sector": 512,
+        "sectors_per_cluster": 1,
+        "clusters": 65525,
+        "reserved": 32,
+        "fats": 2,
+        "fat_sectors": 512,
+        "root_entries": 0,
+        "root_sectors": 0,
+        "first_data_sector": 1056,
+        "data_sectors": 65525,
+        "fat_entry_capacity": 65536,
+        "root_cluster": "2",
+        "active_fat": "none",
+        "fsinfo": "valid free=65500 next=2",
+        "backup": "valid at 6",
+    },
+}
+
+FAT_GEOMETRY = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) geometry: total sectors=(\d+), "
+    r"bytes per sector=(\d+), sectors per cluster=(\d+), clusters=(\d+)\."
+)
+FAT_LAYOUT = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) layout: reserved=(\d+), FATs=(\d+), "
+    r"FAT sectors=(\d+), root entries=(\d+), root sectors=(\d+), "
+    r"first data sector=(\d+), data sectors=(\d+), FAT entry capacity=(\d+)\."
+)
+FAT_EXTENSIONS = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) extensions: root cluster=(none|\d+), "
+    r"active FAT=(none|\d+), FSInfo=(absent|valid free=(?:\d+|unknown) "
+    r"next=(?:\d+|unknown)), backup boot sector=(absent|valid at \d+)\."
+)
+
+# Ordinary boot must not touch ATA registers or print ATA, storage, GPT,
+# partition or FAT progress. Only the block-test menu entry may emit these
+# prefixes.
 ATA_ACCESS_MARKER = "[ATA]"
 STORAGE_ACCESS_MARKER = "[STORAGE]"
 GPT_ACCESS_MARKER = "[GPT]"
 PARTITION_ACCESS_MARKER = "[PARTITION]"
+FAT_ACCESS_MARKER = "[FAT]"
 
 # The Limine menu prints through the serial console because serial: yes is set
 # in boot/limine/limine.conf. Wait for the target label before sending keys.
@@ -392,7 +478,7 @@ def _gpt_header(current_lba, backup_lba, entries_lba, entries_crc):
         current_lba,
         backup_lba,
         34,
-        2014,
+        GPT_LAST_USABLE_LBA,
         bytes([0x42]) * 16,
         entries_lba,
         128,
@@ -411,12 +497,81 @@ def _partition_payload(lba, multiplier, step, bias):
     )
 
 
-def _create_block_disk():
-    """Create a disposable 1 MiB disk with a valid primary and backup GPT.
+def _add_gpt_partition(entries, index, type_guid, unique_guid, first_lba, last_lba, label):
+    """Write one GPT entry into the 128-entry array."""
+    offset = index * 128
+    entries[offset:offset + 16] = type_guid
+    entries[offset + 16:offset + 32] = unique_guid
+    struct.pack_into("<QQQ", entries, offset + 32, first_lba, last_lba, 0)
+    encoded = label.encode("utf-16le")
+    entries[offset + 56:offset + 56 + len(encoded)] = encoded
 
-    Both partitions carry a deterministic payload at known absolute LBAs. The
-    partition-view test reads NOVA-DATA, and the caller recomputes the expected
-    checksums from these bytes.
+
+def _fat_boot_sector(
+    *,
+    total16,
+    fat16,
+    root_entries,
+    total32=0,
+    fat32=0,
+    reserved=1,
+    fats=2,
+    sectors_per_cluster=1,
+):
+    """Build one deterministic 512-byte FAT boot sector from explicit fields."""
+    sector = bytearray(512)
+    struct.pack_into("<H", sector, 11, 512)
+    sector[13] = sectors_per_cluster
+    struct.pack_into("<H", sector, 14, reserved)
+    sector[16] = fats
+    struct.pack_into("<H", sector, 17, root_entries)
+    struct.pack_into("<H", sector, 19, total16)
+    sector[21] = 0xF8
+    struct.pack_into("<H", sector, 22, fat16)
+    struct.pack_into("<I", sector, 28, 0)
+    struct.pack_into("<I", sector, 32, total32)
+    struct.pack_into("<I", sector, 36, fat32)
+    sector[510:512] = b"\x55\xaa"
+    return sector
+
+
+def _fat32_boot_sector():
+    """Build the FAT32 fixture's primary boot sector."""
+    sector = _fat_boot_sector(
+        total16=0,
+        fat16=0,
+        root_entries=0,
+        total32=66581,
+        fat32=512,
+        reserved=32,
+    )
+    struct.pack_into("<H", sector, 40, 0)
+    struct.pack_into("<H", sector, 42, 0)
+    struct.pack_into("<I", sector, 44, 2)
+    struct.pack_into("<H", sector, 48, 1)
+    struct.pack_into("<H", sector, 50, 6)
+    return sector
+
+
+def _fat32_fsinfo_sector():
+    """Build the FAT32 fixture's FSInfo sector with valid cached values."""
+    sector = bytearray(512)
+    struct.pack_into("<I", sector, 0, 0x41615252)
+    struct.pack_into("<I", sector, 484, 0x61417272)
+    struct.pack_into("<I", sector, 488, 65500)
+    struct.pack_into("<I", sector, 492, 2)
+    struct.pack_into("<I", sector, 508, 0xAA550000)
+    return sector
+
+
+def _create_block_disk():
+    """Create a disposable 40 MiB GPT disk with FAT12, FAT16 and FAT32 volumes.
+
+    NOVA-BOOT and NOVA-DATA keep their deterministic payloads. The three FAT
+    partitions carry only the metadata that volume validation reads: boot
+    sectors, plus the FSInfo sector and backup boot sector for FAT32. The
+    caller recomputes every expected checksum from the image, and the expected
+    FAT geometry comes from the independent fixture table above.
     """
     handle, name = tempfile.mkstemp(prefix="nova-block-", suffix=".img")
     os.close(handle)
@@ -431,39 +586,85 @@ def _create_block_disk():
     data[0:512] = mbr
 
     entries = bytearray(128 * 128)
-    entries[0:16] = bytes(
-        [0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47, 0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4]
+    _add_gpt_partition(
+        entries,
+        0,
+        bytes(
+            [0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47, 0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4]
+        ),
+        bytes([0x11]) * 16,
+        34,
+        511,
+        "NOVA-BOOT",
     )
-    entries[16:32] = bytes([0x11]) * 16
-    struct.pack_into("<QQQ", entries, 32, 34, 511, 0)
-    name = "NOVA-BOOT".encode("utf-16le")
-    entries[56:56 + len(name)] = name
-
-    second = 128
-    entries[second:second + 16] = bytes(
-        [0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44, 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7]
+    _add_gpt_partition(
+        entries,
+        1,
+        bytes(
+            [0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44, 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7]
+        ),
+        bytes([0x22]) * 16,
+        PARTITION_FIRST_LBA,
+        PARTITION_LAST_LBA,
+        "NOVA-DATA",
     )
-    entries[second + 16:second + 32] = bytes([0x22]) * 16
-    struct.pack_into("<QQQ", entries, second + 32, 513, 1023, 0)
-    name = "NOVA-DATA".encode("utf-16le")
-    entries[second + 56:second + 56 + len(name)] = name
+    _add_gpt_partition(
+        entries,
+        2,
+        bytes([0x33]) * 16,
+        bytes([0x43]) * 16,
+        FAT12_FIRST_LBA,
+        FAT12_LAST_LBA,
+        "NOVA-FAT12",
+    )
+    _add_gpt_partition(
+        entries,
+        3,
+        bytes([0x44]) * 16,
+        bytes([0x54]) * 16,
+        FAT16_FIRST_LBA,
+        FAT16_LAST_LBA,
+        "NOVA-FAT16",
+    )
+    _add_gpt_partition(
+        entries,
+        4,
+        bytes([0x55]) * 16,
+        bytes([0x65]) * 16,
+        FAT32_FIRST_LBA,
+        FAT32_LAST_LBA,
+        "NOVA-FAT32",
+    )
 
     entries_crc = binascii.crc32(entries) & 0xFFFFFFFF
     primary = _gpt_header(1, BLOCK_SECTORS - 1, 2, entries_crc)
-    backup = _gpt_header(BLOCK_SECTORS - 1, 1, 2015, entries_crc)
+    backup = _gpt_header(BLOCK_SECTORS - 1, 1, GPT_BACKUP_ENTRIES_LBA, entries_crc)
 
     data[1 * 512:2 * 512] = primary
     data[2 * 512:2 * 512 + len(entries)] = entries
-    data[2015 * 512:2015 * 512 + len(entries)] = entries
-    data[2047 * 512:2048 * 512] = backup
+    backup_entries_offset = GPT_BACKUP_ENTRIES_LBA * 512
+    data[backup_entries_offset:backup_entries_offset + len(entries)] = entries
+    data[(BLOCK_SECTORS - 1) * 512:BLOCK_SECTORS * 512] = backup
 
-    # Deterministic payloads inside both partitions. The two formulas differ so
-    # a view that reads the wrong partition shows a different checksum.
+    # Deterministic payloads inside NOVA-BOOT and NOVA-DATA. The two formulas
+    # differ so a view that reads the wrong partition shows a different checksum.
     for lba in range(34, 512):
         data[lba * 512:(lba + 1) * 512] = _partition_payload(lba, 31, 7, 0x11)
 
     for lba in range(PARTITION_FIRST_LBA, PARTITION_LAST_LBA + 1):
         data[lba * 512:(lba + 1) * 512] = _partition_payload(lba, 53, 3, 0x5A)
+
+    fat12_boot = _fat_boot_sector(total16=64, fat16=1, root_entries=224)
+    data[FAT12_FIRST_LBA * 512:(FAT12_FIRST_LBA + 1) * 512] = fat12_boot
+
+    fat16_boot = _fat_boot_sector(total16=4163, fat16=17, root_entries=512)
+    data[FAT16_FIRST_LBA * 512:(FAT16_FIRST_LBA + 1) * 512] = fat16_boot
+
+    fat32_boot = _fat32_boot_sector()
+    fat32_fsinfo = _fat32_fsinfo_sector()
+    data[FAT32_FIRST_LBA * 512:(FAT32_FIRST_LBA + 1) * 512] = fat32_boot
+    data[(FAT32_FIRST_LBA + 1) * 512:(FAT32_FIRST_LBA + 2) * 512] = fat32_fsinfo
+    data[(FAT32_FIRST_LBA + 6) * 512:(FAT32_FIRST_LBA + 7) * 512] = fat32_boot
 
     image.write_bytes(data)
 
@@ -473,10 +674,11 @@ def _create_block_disk():
         start = (PARTITION_FIRST_LBA + relative) * 512
         return _fnv1a(bytes(data[start:start + 512]))
 
+    middle_lba = BLOCK_SECTORS // 2
     expected = {
         "first": _fnv1a(data[0:512]),
-        "middle": _fnv1a(data[1024 * 512:1024 * 512 + 512]),
-        "last": _fnv1a(data[2047 * 512:2048 * 512]),
+        "middle": _fnv1a(data[middle_lba * 512:middle_lba * 512 + 512]),
+        "last": _fnv1a(data[(BLOCK_SECTORS - 1) * 512:BLOCK_SECTORS * 512]),
         "partition_blocks": blocks,
         "partition_first": partition_block(0),
         "partition_middle": partition_block(blocks // 2),
@@ -487,6 +689,96 @@ def _create_block_disk():
     }
 
     return image, expected
+
+
+def _fat_match(pattern, variant, description, text, missing):
+    matches = [match for match in pattern.finditer(text) if match.group(1) == variant]
+
+    if len(matches) != 1:
+        p.failed(
+            "The FAT log does not report exactly one "
+            + description
+            + " line for "
+            + variant
+            + "."
+        )
+        missing.append(variant + " " + description)
+        return None
+
+    return matches[0]
+
+
+def _check_fat(text, missing):
+    for variant, expected in FAT_EXPECTED.items():
+        geometry = _fat_match(FAT_GEOMETRY, variant, "geometry", text, missing)
+        if geometry is not None:
+            observed = tuple(int(value) for value in geometry.groups()[1:])
+            desired = (
+                expected["total_sectors"],
+                expected["bytes_per_sector"],
+                expected["sectors_per_cluster"],
+                expected["clusters"],
+            )
+            if observed != desired:
+                p.failed("The " + variant + " geometry does not match the fixture.")
+                missing.append(variant + " geometry")
+            else:
+                p.ok(
+                    variant
+                    + " geometry: "
+                    + str(desired[0])
+                    + " sectors, "
+                    + str(desired[3])
+                    + " clusters"
+                )
+
+        layout = _fat_match(FAT_LAYOUT, variant, "layout", text, missing)
+        if layout is not None:
+            observed = tuple(int(value) for value in layout.groups()[1:])
+            desired = (
+                expected["reserved"],
+                expected["fats"],
+                expected["fat_sectors"],
+                expected["root_entries"],
+                expected["root_sectors"],
+                expected["first_data_sector"],
+                expected["data_sectors"],
+                expected["fat_entry_capacity"],
+            )
+            if observed != desired:
+                p.failed("The " + variant + " layout does not match the fixture.")
+                missing.append(variant + " layout")
+            else:
+                p.ok(
+                    variant
+                    + " layout: first data sector "
+                    + str(desired[5])
+                    + ", FAT entry capacity "
+                    + str(desired[7])
+                )
+
+        extensions = _fat_match(FAT_EXTENSIONS, variant, "extensions", text, missing)
+        if extensions is not None:
+            observed = extensions.groups()[1:]
+            desired = (
+                expected["root_cluster"],
+                expected["active_fat"],
+                expected["fsinfo"],
+                expected["backup"],
+            )
+            if observed != desired:
+                p.failed("The " + variant + " extensions do not match the fixture.")
+                missing.append(variant + " extensions")
+            else:
+                p.ok(
+                    variant
+                    + " extensions: root cluster "
+                    + desired[0]
+                    + ", FSInfo "
+                    + desired[2]
+                    + ", backup boot sector "
+                    + desired[3]
+                )
 
 
 def _check_block(text, missing, expected, image, before_hash):
@@ -555,6 +847,8 @@ def _check_block(text, missing, expected, image, before_hash):
             + str(expected["partition_blocks"])
             + " blocks"
         )
+
+    _check_fat(text, missing)
 
     after_hash = hashlib.sha256(image.read_bytes()).hexdigest()
 
@@ -871,9 +1165,10 @@ def _run_one(argv=None):
         or STORAGE_ACCESS_MARKER in serial
         or GPT_ACCESS_MARKER in serial
         or PARTITION_ACCESS_MARKER in serial
+        or FAT_ACCESS_MARKER in serial
     ):
-        p.failed("Ordinary boot accessed an ATA, storage, GPT or partition device.")
-        missing.append("no ATA, storage, GPT or partition access on ordinary boot")
+        p.failed("Ordinary boot accessed an ATA, storage, GPT, partition or FAT device.")
+        missing.append("no ATA, storage, GPT, partition or FAT access on ordinary boot")
     else:
         p.ok("No ATA or storage access on ordinary boot.")
 

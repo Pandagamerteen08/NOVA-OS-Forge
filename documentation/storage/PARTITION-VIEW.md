@@ -2,8 +2,10 @@
 
 **Status:** Phase 4 item 4 is implemented, host-tested and QEMU-verified. This
 page records the partition layer between GPT validation and a future
-filesystem. FAT, mounting, directory traversal and writes do not exist.
-**Last reviewed:** 2026-12-13
+filesystem. Phase 5 uses this view to validate FAT12, FAT16 and FAT32 metadata;
+see [FAT-VALIDATION.md](FAT-VALIDATION.md). Mounting, directory traversal and
+writes do not exist.
+**Last reviewed:** 2026-12-14
 
 ## 1. Purpose and scope
 
@@ -21,7 +23,8 @@ The view sits on the existing stack:
 | `gpt` | Validates the protective MBR, both headers, both entry arrays and every entry. |
 | `PartitionView` | Owns one validated partition address space and translates relative to absolute LBAs. |
 | `range::BlockRange` | Separate generic bounded range. Makes no GPT claim. |
-| Future filesystem | Interprets the partition payload. Not implemented. |
+| `fat` | Validates FAT12, FAT16 or FAT32 volume metadata through one view. |
+| Future filesystem | Reads directories and files. Not implemented. |
 
 The implementation is in `crates/storage/src/partition.rs`. The generic range is
 in `crates/storage/src/range.rs`. The QEMU integration is in
@@ -196,9 +199,9 @@ so a serial log can name both the partition block and the device block.
 
 ## 8. Host tests
 
-`cargo test -p nova-storage` runs 91 tests: 13 block-device, 43 GPT, 21
-partition-view and 12 generic-range tests, plus two `compile_fail` doctests.
-The partition tests cover:
+`cargo test -p nova-storage` runs 159 tests: 13 block-device, 43 GPT, 21
+partition-view, 12 generic-range and 67 FAT-validation tests, plus three
+`compile_fail` doctests. The partition tests cover:
 
 - construction from a parser-produced entry;
 - partition geometry, block count and byte capacity;
@@ -230,11 +233,14 @@ a real controller or disk.
 
 ## 9. QEMU integration
 
-The existing disposable GPT image carries deterministic payloads:
+The disposable 40 MiB GPT image carries deterministic payloads:
 
 - `NOVA-BOOT`, LBA 34 through 511;
 - `NOVA-DATA`, LBA 513 through 1023;
-- unpartitioned gap and both GPT copies unchanged.
+- `NOVA-FAT12`, LBA 2048 through 2111;
+- `NOVA-FAT16`, LBA 2176 through 6338;
+- `NOVA-FAT32`, LBA 8192 through 74,772;
+- unpartitioned gaps and both GPT copies unchanged.
 
 After GPT validation the block-test kernel builds a `BlockRange` over LBA 2
 through 511, reads its first block, and then builds the partition view for
@@ -242,7 +248,8 @@ entry 1. It wraps the view in `BlockReader` and reads partition-relative blocks
 0, 255 and 510. It then streams every partition block into one FNV-1a
 checksum. The harness recomputes the same checksums from the image it
 generated, so a wrong mapping fails the boot test even when every read
-succeeds.
+succeeds. The same boot then builds one view per FAT entry and validates each
+volume through `nova_storage::fat`; the FAT layer never sees an absolute LBA.
 
 Required serial output for the block entry:
 
@@ -262,7 +269,7 @@ Required serial output for the block entry:
 ```
 
 The kernel prints the four checksums and the harness compares them with the
-image. The observed values for the current image are:
+image. The observed values for the current `NOVA-DATA` payload are:
 
 ```text
 [PARTITION] Relative LBA 0 checksum: 0x12541dc5
@@ -272,19 +279,24 @@ image. The observed values for the current image are:
 ```
 
 The harness records the image SHA-256 before and after boot and fails if the
-file changes. The image is deleted after the test.
+file changes. The image is deleted after the test. The same block boot then
+validates all three FAT volumes through their own bounded views and checks the
+reported geometry; see [FAT-VALIDATION.md](FAT-VALIDATION.md).
 
 ## 10. Ordinary-boot isolation
 
 The partition view is compiled into the kernel only through the `block-test`
-feature, together with the ATA transport. The build rejects a normal kernel
-that contains `[ATA]`, `[GPT]`, `[PARTITION]` or the storage reader marker. The
-boot harness rejects those prefixes on every non-block entry.
+feature, together with the ATA transport and FAT validator. The build rejects a
+normal kernel that contains `[ATA]`, `[GPT]`, `[PARTITION]`, `[FAT]` or the
+storage reader marker. The boot harness rejects those prefixes on every
+non-block entry.
 
 ## 11. Explicit limitations
 
-- One partition view per transport. The transport moves into the view.
-- No partition mounting and no filesystem. FAT is a separate milestone.
+- One partition view at a time per transport. The transport moves into the
+  view; the kernel borrows one disk for each view in turn.
+- No partition mounting and no directory or file access. FAT metadata
+  validation is a separate read-only layer.
 - No partition type or attribute interpretation.
 - No writable view and no GPT repair.
 - No cache: every read reaches the transport.
@@ -292,7 +304,6 @@ boot harness rejects those prefixes on every non-block entry.
 
 ## 12. Next step
 
-Read-only FAT validation on disposable images, built on this view. That
-milestone must reuse the view instead of absolute device LBAs, must not add a
-write path, and must not accept a partition table that the GPT validator
-rejected.
+A later milestone may add bounded read-only directory and file access on a
+validated FAT volume. It must not accept a volume or partition view that the
+earlier layers rejected, and it must not add a write path.

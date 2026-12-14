@@ -33,6 +33,7 @@ NORMAL_FORBIDDEN_MARKERS = (
     b"[ATA]",
     b"[GPT]",
     b"[PARTITION]",
+    b"[FAT]",
     b"[STORAGE] Generic read-only block reader active: ",
     b"[TEST] Controlled CPU exception test build.",
     b"[TEST] Controlled page-fault test build.",
@@ -158,12 +159,14 @@ def _validate_kernel_isolation(entry, kernel):
             b"[ATA] Primary master probe started.",
             b"[STORAGE] Generic read-only block reader active: ",
             b"[PARTITION]",
+            b"[FAT]",
         ),
         "page_fault": (
             b"[TEST] Controlled CPU exception test build.",
             b"[ATA] Primary master probe started.",
             b"[STORAGE] Generic read-only block reader active: ",
             b"[PARTITION]",
+            b"[FAT]",
         ),
         "block": (
             b"[TEST] Controlled CPU exception test build.",
@@ -192,6 +195,11 @@ def _validate_kernel_isolation(entry, kernel):
         raise p.ToolError(
             "The block kernel does not contain the partition-view marker."
         )
+
+    if key == "block" and not _kernel_contains(
+        kernel, b"[FAT] Read-only FAT validation complete."
+    ):
+        raise p.ToolError("The block kernel does not contain the FAT validation marker.")
 
     for marker in forbidden:
         if _kernel_contains(kernel, marker):

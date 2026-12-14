@@ -518,11 +518,11 @@
       "description": "first sector read"
     },
     {
-      "text": "[ATA] Sector middle LBA 1024 checksum: ",
+      "text": "[ATA] Sector middle LBA 40960 checksum: ",
       "description": "middle sector read"
     },
     {
-      "text": "[ATA] Sector last LBA 2047 checksum: ",
+      "text": "[ATA] Sector last LBA 81919 checksum: ",
       "description": "last sector read"
     },
     {
@@ -550,7 +550,7 @@
       "description": "both GPT copies validated"
     },
     {
-      "text": "[GPT] Partition count: 2",
+      "text": "[GPT] Partition count: 5",
       "description": "GPT partition count"
     },
     {
@@ -560,6 +560,18 @@
     {
       "text": "[GPT] Partition 1 name: NOVA-DATA",
       "description": "second GPT partition name"
+    },
+    {
+      "text": "[GPT] Partition 2 name: NOVA-FAT12",
+      "description": "third GPT partition name"
+    },
+    {
+      "text": "[GPT] Partition 3 name: NOVA-FAT16",
+      "description": "fourth GPT partition name"
+    },
+    {
+      "text": "[GPT] Partition 4 name: NOVA-FAT32",
+      "description": "fifth GPT partition name"
     },
     {
       "text": "[GPT] GPT validation complete; no write command issued.",
@@ -612,6 +624,22 @@
     {
       "text": "[PARTITION] Read-only partition validation complete.",
       "description": "read-only partition validation completion"
+    },
+    {
+      "text": "[FAT] Partition NOVA-FAT12 validated as FAT12.",
+      "description": "FAT12 volume validation"
+    },
+    {
+      "text": "[FAT] Partition NOVA-FAT16 validated as FAT16.",
+      "description": "FAT16 volume validation"
+    },
+    {
+      "text": "[FAT] Partition NOVA-FAT32 validated as FAT32.",
+      "description": "FAT32 volume validation"
+    },
+    {
+      "text": "[FAT] Read-only FAT validation complete.",
+      "description": "read-only FAT validation completion"
     },
     {
       "text": "[ATA] Read-only test complete; no write command issued.",

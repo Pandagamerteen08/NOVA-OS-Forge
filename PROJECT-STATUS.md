@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
-**Status date:** 2026-12-13
-**Repository baseline:** `main` at `5de02ce` (Phase 4 item 4 storage trust-boundary hardening, its documentation and the refreshed language summary). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4, the read-only block-device abstraction, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening, are complete, host-tested, QEMU-verified and CI-verified. GitHub Actions run `49174625686` passed all six jobs; the previous run `49169834381` at `99a0456` also passed all six.
+**Status date:** 2026-12-14
+**Repository baseline:** `main` at `ad1473a` (Phase 4 item 4 documentation and CI record) plus the Phase 5 read-only FAT validation change. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 are complete, host-tested, QEMU-verified and CI-verified; they remain the latest complete CI-verified baseline at `5de02ce` (run `49174625686`). Phase 5 adds FAT12, FAT16 and FAT32 volume metadata validation. It is host-tested and passed the local six-entry QEMU suite; its push and CI result are recorded in the follow-up CI-record commit.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -40,10 +40,11 @@ NOVA OS is an independent operating-system research and development project. It 
 | Read-only block abstraction (Phase 4 item 1) | Implemented, host-tested, QEMU-verified | `nova-storage` provides `Geometry`, `BlockDevice` and `BlockReader` with checked capacity, range, alignment, size and transfer-limit rules. 13 block tests use an in-memory device. The ATA backend implements `BlockDevice`; block-test reads first/middle/last sectors through the generic reader. No write API, allocation or filesystem. |
 | Read-only GPT validation (Phase 4 item 2) | Implemented, host-tested, QEMU-verified | `nova_storage::gpt` validates the protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names. Entries are published only through a caller-owned `PartitionList`, and transport errors outrank malformed-table results when both copies fail. 43 GPT tests. The block-test boot validates a two-partition disposable GPT through ATA and confirms both copies and an unchanged image. No write, repair, mount or physical-hardware test. |
 | Bounded partition view (Phase 4 item 3) | Implemented, host-tested, QEMU-verified | `nova_storage::partition::PartitionView` exposes one parser-validated GPT entry as a bounded read-only block device. Logical block zero is the partition start; block count, block size, transfer limit and alignment describe the partition only. Relative LBAs use checked arithmetic. 21 partition tests record every absolute LBA the transport sees. The block-test boot reads `NOVA-DATA`, and the harness compares the payload checksums with the image. No filesystem, mount or write. |
-| Storage trust-boundary hardening (Phase 4 item 4) | Implemented, host-tested, QEMU-verified | `PartitionEntry` has private fields and read-only getters, and only the parser builds it, so a fabricated range cannot become a partition. `PartitionView::from_range` was removed and `nova_storage::range::BlockRange` is a separate generic range that makes no GPT claim. `gpt::parse` fills a caller-owned `PartitionList` and leaves it empty on every error; `GptError::BothCopiesFailed` keeps both read failures and `GptError::EntryArrayChanged` reports a changed array. Entry extension bytes have an explicit policy. 91 storage tests. |
+| Storage trust-boundary hardening (Phase 4 item 4) | Implemented, host-tested, QEMU-verified | `PartitionEntry` has private fields and read-only getters, and only the parser builds it, so a fabricated range cannot become a partition. `PartitionView::from_range` was removed and `nova_storage::range::BlockRange` is a separate generic range that makes no GPT claim. `gpt::parse` fills a caller-owned `PartitionList` and leaves it empty on every error; `GptError::BothCopiesFailed` keeps both read failures and `GptError::EntryArrayChanged` reports a changed array. Entry extension bytes have an explicit policy. 91 storage tests at that close-out. |
+| Read-only FAT volume validation (Phase 5) | Implemented, host-tested, QEMU-verified | `nova_storage::fat` validates FAT12, FAT16 and FAT32 boot sectors through a parser-validated `PartitionView`. It checks the variant thresholds, BPB consistency, checked geometry, FAT entry capacity, FAT32 extended flags and root cluster, FSInfo, and a declared backup boot sector. `FatVolume` has private fields and no public constructor. 67 FAT tests; QEMU reports the expected geometry for all three variants on a 40 MiB disposable GPT image. No mount, FAT-table read, directory or file access, or write. |
 | Driver framework | Minimal, one QEMU driver | Descriptor registration and matching, one BAR handoff, one MSI route and one DMA policy exist. No unload, general resource manager, MSI-X, INTx fallback, IOMMU or physical-hardware support. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
-| Storage/filesystems | Read-only block, GPT and partition foundation | One generic read-only reader over one ATA primary master in QEMU. LBA28, one sector per polled command. GPT revision 1.0 validation is complete, and one parser-validated partition can be read through its own bounded device. The public API cannot fabricate a partition and cannot publish a partial table. No partition mount, filesystem, write path, repair or physical disk. |
+| Storage/filesystems | Read-only block, GPT, partition and FAT metadata foundation | One generic read-only reader over one ATA primary master in QEMU. LBA28, one sector per polled command. GPT revision 1.0 validation is complete, one parser-validated partition can be read through its own bounded device, and FAT12, FAT16 and FAT32 volume metadata can be validated through that view. The public API cannot fabricate a partition or a FAT volume and cannot publish a partial table. No partition mount, FAT-table read, directory access, file access, write path, repair or physical disk. |
 | Context switching (K4.7) | Complete and QEMU-verified | A cooperative switch saves the callee-saved registers and changes the stack. Two tasks entered in the order `A B A B` with four switches and returned to boot. Preemption is not included. |
 | User process model (K4.11) | Complete and QEMU-verified | Private page-table root with shared kernel mappings; user code and stack frames; scheduler task D of kind User; exit code 7; kernel root restored. K4.12 to K4.15 replaced the one-off process with the general path below. |
 | ELF64 user-program loader (K4.12) | Complete and QEMU-verified | `nova-elf` validates static x86-64 `ET_EXEC` images with checked arithmetic and a 64 MiB user window. Loader maps per-segment permissions, zero-fills memory, creates a 16 KiB NX stack and validates the entry. 32 host tests. Four images load and run in QEMU. |
@@ -56,6 +57,60 @@ NOVA OS is an independent operating-system research and development project. It 
 | Scheduler, processes and user mode | Implemented and QEMU-verified | Round-robin policy, kernel task records, cooperative switching, timer preemption, ring 3, ELF64 loading, validated syscalls, process lifecycle, reclamation and isolation exist. User processes run sequentially on one processor; this is not concurrent multitasking. |
 | Desktop environment | Planned | No compositor, window manager or desktop shell. |
 | Physical hardware compatibility | Not verified | QEMU validation does not establish laptop hardware support. |
+
+## Phase 5 close-out
+
+Read-only FAT12, FAT16 and FAT32 volume metadata validation is implemented and
+host-tested. The local six-entry QEMU suite passed, including the new FAT
+checks; CI validation is recorded in the follow-up CI-record commit.
+
+What changed:
+
+- `crates/storage/src/fat.rs` adds `validate(&mut PartitionView<D>)`. It reads
+  the boot sector and, for a declared FAT32 volume, the FSInfo and backup boot
+  sectors. It reads no FAT table, directory entry or file data.
+- The FAT variant comes only from the calculated data-cluster count: below
+  4,085 is FAT12, 4,085 through 65,524 is FAT16, and 65,525 or more is FAT32.
+  A BPB layout that disagrees with the calculated variant is rejected.
+- Geometry uses checked `u64` arithmetic. A volume larger than its partition,
+  empty metadata, an empty data region, a zero cluster count or any overflow
+  fails with a specific error.
+- FAT entry capacity is calculated for packed 12-bit, 16-bit and 32-bit
+  entries and must cover `cluster_count + 2` entries.
+- FAT32 checks cover `RootEntCnt == 0`, `TotSec16 == 0`, FAT32 size, version
+  0.0, root cluster range, reserved BPB bytes, extended flags and active FAT
+  when mirroring is disabled.
+- A declared FSInfo sector is read and checked for its three signatures, free
+  count and next-free value. The values are cached hints, not proof of free
+  space. The absent sentinel is not read.
+- A declared backup boot sector is read, checked for its signature and compared
+  with the primary structural BPB bytes 11 through 63. Boot code and other
+  non-structural bytes may differ. A malformed or unreadable declared backup
+  rejects the volume; no repair is attempted.
+- `FatVolume` has private fields, read-only getters and no public constructor.
+  `FatError` keeps transport errors with the metadata region, partition-relative
+  LBA and absolute LBA.
+
+Evidence:
+
+- `cargo test -p nova-storage`: 159 passed (13 block, 43 GPT, 21 partition, 12
+  generic range, 67 FAT, plus 3 compile-fail doctests).
+- `cargo test --workspace --exclude nova-kernel`: 772 passed, 0 failed.
+- Local `nova boot-test --all` passed all six entries. The block entry reported
+  FAT12 with 47 clusters, FAT16 with 4,096 clusters and FAT32 with 65,525
+  clusters; the harness matched every geometry field with its independent
+  expected table. The disposable 40 MiB image SHA-256 was unchanged.
+- The normal, exception and page-fault kernels emitted no `[FAT]`, `[ATA]`,
+  `[STORAGE]`, `[GPT]` or `[PARTITION]` marker.
+- Candidate ISO: 7,528,448 bytes, SHA-256
+  `b69d2f723af001b3b6b35403ba62e24608db1eff7cf5ab3b6198a2d55743e615`. It was
+  not promoted. The known-good ISO remains at 18,962,432 bytes, SHA-256
+  `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+
+The design, policy and limits are in
+[documentation/storage/FAT-VALIDATION.md](documentation/storage/FAT-VALIDATION.md).
+No volume is mounted, no FAT table is read, no directory or file is accessible
+and no write command exists. Physical hardware has not verified this change.
 
 ## Phase 4 item 4 close-out
 

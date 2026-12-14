@@ -1,14 +1,15 @@
 # NOVA OS Storage Architecture
 
-**Status:** Phase 4 items 1 to 4 are complete: a `no_std`, allocation-free
-read-only block-device API, an ATA backend, a read-only GPT validator, a
-bounded read-only partition view and a trust-boundary hardening pass over the
-last two. No filesystem, partition mounting or write path exists. The block API
-is in [BLOCK-DEVICE.md](BLOCK-DEVICE.md), the GPT design is in
-[GPT.md](GPT.md), the partition view is in
-[PARTITION-VIEW.md](PARTITION-VIEW.md), and the QEMU evidence is in
+**Status:** Phase 4 items 1 to 4 and Phase 5 are complete: a `no_std`,
+allocation-free read-only block-device API, an ATA backend, a read-only GPT
+validator, a bounded read-only partition view, a trust-boundary hardening pass
+and read-only FAT12, FAT16 and FAT32 volume validation. No filesystem is
+mounted and no partition, directory or file is accessible. The block API is in
+[BLOCK-DEVICE.md](BLOCK-DEVICE.md), the GPT design is in [GPT.md](GPT.md), the
+partition view is in [PARTITION-VIEW.md](PARTITION-VIEW.md), FAT validation is
+in [FAT-VALIDATION.md](FAT-VALIDATION.md), and the QEMU evidence is in
 [hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
-**Last reviewed:** 2026-12-13
+**Last reviewed:** 2026-12-14
 
 NOVA OS should use storage efficiently and explain where every meaningful
 category of space goes. It must not hide arbitrary or unexplained fixed
@@ -131,6 +132,14 @@ validated entry; a separate `range::BlockRange` type covers arbitrary bounded
 ranges, makes no GPT claim and can legally include LBA 0 or the GPT entry
 array.
 
+`nova_storage::fat::validate` consumes one partition view. It reads the volume
+boot sector and, on a declared FAT32 volume, the FSInfo sector and backup boot
+sector. It calculates the FAT variant from the cluster count, checks the BPB,
+geometry and FAT-entry capacity, and returns a private-field `FatVolume` only
+after every structural check passes. It reads no FAT table, directory entry or
+file data. FAT12, FAT16 and FAT32 are supported; exFAT and mounting are not.
+See [FAT-VALIDATION.md](FAT-VALIDATION.md).
+
 ## 4. Partitioning
 
 - GPT is the preferred modern partition table.
@@ -146,7 +155,12 @@ array.
 
 ## 5. Filesystems
 
-Potential read/write support:
+Read-only FAT12, FAT16 and FAT32 volume metadata validation is implemented.
+It does not mount a volume, read a FAT table, enumerate a directory or open a
+file. The design, policy and limits are in
+[FAT-VALIDATION.md](FAT-VALIDATION.md).
+
+Potential later read/write support:
 
 - FAT variants, including FAT32.
 - exFAT.
@@ -155,7 +169,7 @@ Potential read/write support:
 
 Filesystem support must be tested for correctness, recovery, permissions,
 large volumes and power loss. Read-only support must be labelled separately
-from full read/write support.
+from full read/write support. Metadata validation is not mounting.
 
 NOVA filesystem research topics: crash consistency or journaling, metadata and
 data checksums, permissions and ownership, compression, snapshots, encryption,
@@ -186,6 +200,9 @@ snapshots and other storage-heavy features optional.
   MBR-only layouts are rejected.
 - Partition views: relative-to-absolute mapping, boundary rejection,
   transport-error shape and isolation between neighbouring partitions.
+- FAT volume metadata: variant thresholds, checked geometry, BPB consistency,
+  FAT capacity, FAT32 extended fields, FSInfo, backup boot sector and transport
+  failures. The parser must not read a FAT table or leave the partition.
 - GPT enumeration: no partition published when a later entry is malformed, when
   the copies disagree or when the entry array changes during collection.
 - Transport errors: both failures kept when neither copy reads, and an

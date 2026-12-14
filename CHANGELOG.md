@@ -7,6 +7,47 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Phase 5 - read-only FAT12, FAT16 and FAT32 validation
+
+### Added
+
+- `nova_storage::fat::validate`, a `no_std`, allocation-free read-only
+  validator for one FAT12, FAT16 or FAT32 volume through a parser-validated
+  `PartitionView`. It reads the boot sector and, when declared, the FAT32
+  FSInfo and backup boot sector. It reads no FAT table.
+- `FatVolume` with private fields and read-only getters, and `FatError` with
+  specific structural errors plus `FatReadError` region, relative-LBA and
+  absolute-LBA transport detail.
+- A 40 MiB disposable QEMU GPT image with `NOVA-FAT12`, `NOVA-FAT16` and
+  `NOVA-FAT32` partitions. The block test validates all three volumes and the
+  harness checks every reported geometry field against an independent table.
+
+### Changed
+
+- The block-test kernel reuses one read-only disk through a borrowed wrapper,
+  one bounded partition view at a time, and validates the FAT entries after
+  the existing GPT, range and `NOVA-DATA` checks.
+- The GPT fixture grows from 2,048 to 81,920 sectors and from two to five
+  partitions. The existing `NOVA-BOOT` and `NOVA-DATA` payloads and checksums
+  are unchanged.
+- The build forbids `[FAT]` in the normal, exception and page-fault kernels.
+  The boot harness rejects the prefix outside the block entry.
+
+### Validation
+
+- `cargo test -p nova-storage`: 159 passed (13 block, 43 GPT, 21 partition, 12
+  generic range, 67 FAT, plus 3 compile-fail doctests).
+- `cargo test --workspace --exclude nova-kernel`: 772 passed, 0 failed.
+- Local `nova boot-test --all`: all six entries passed. The block log reports
+  FAT12 with 47 clusters, FAT16 with 4,096 clusters and FAT32 with 65,525
+  clusters. The disposable image SHA-256 was unchanged.
+- Candidate ISO: 7,528,448 bytes, SHA-256
+  `b69d2f723af001b3b6b35403ba62e24608db1eff7cf5ab3b6198a2d55743e615`. It was
+  not promoted over the known-good ISO.
+- The CI result for this change is recorded in the follow-up CI-record commit.
+  Physical hardware is not verified. FAT-table reads, directory access, file
+  access, mounting and writes do not exist.
+
 ## Phase 4 item 4 - storage trust-boundary hardening
 
 ### Added

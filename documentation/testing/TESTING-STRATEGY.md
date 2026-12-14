@@ -7,16 +7,16 @@ passing result means. A successful build is not proof of runtime correctness.
 
 ## Current automated checks
 
-As of 2026-12-13, after the consolidated test-ISO change:
+As of 2026-12-14, after the read-only FAT validation change:
 
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
 - Host and freestanding Clippy with `-D warnings`: available, run, and in CI.
-- Unit tests: 704 in total across 44 suites, 0 failed. Relevant suites:
+- Unit tests: 772 in total across 44 suites, 0 failed. Relevant suites:
   `nova-elf` 32, `nova-process` 20, `nova-syscall` 9, `nova-sched` 22,
-  `nova-storage` 91 (13 block-device, 43 GPT, 21 partition view and 12 generic
-  range tests, plus 2 compile-fail doctests), `nova-drivers` 60 and
-  `nova-acpi` 47.
+  `nova-storage` 159 (13 block-device, 43 GPT, 21 partition view, 12 generic
+  range and 67 FAT-validation tests, plus 3 compile-fail doctests),
+  `nova-drivers` 60 and `nova-acpi` 47.
 - Structure verification: available and run.
 - One consolidated ISO with four menu entries: available and run locally.
   The normal entry checks the ELF loader, syscalls, process lifecycle,
@@ -28,15 +28,19 @@ As of 2026-12-13, after the consolidated test-ISO change:
   drifted once; see `documentation/reports/CI-REPAIR-REPORT.md`.
 - The free-frame count before and after the process tests must be equal. A
   leak now fails the boot test instead of passing quietly.
-- The block entry validates a disposable GPT with primary and backup copies,
-  two named partitions and an unchanged image SHA-256. The parser publishes
-  partitions only into a bounded caller-owned list, and the list stays empty
-  on every error. The entry then reads `NOVA-DATA` through its bounded
-  partition view at partition-relative LBAs and the harness compares the
-  payload checksums with the generated image. The normal kernel must emit no
-  `[ATA]`, `[STORAGE]`, `[GPT]` or `[PARTITION]` marker.
-- `nova boot-test --all` passed all six entries locally for the storage
-  hardening change at `5de02ce`, and CI agreed.
+- The block entry validates a disposable 40 MiB GPT with primary and backup
+  copies, five named partitions and an unchanged image SHA-256. The parser
+  publishes partitions only into a bounded caller-owned list, and the list
+  stays empty on every error. The entry then reads `NOVA-DATA` through its
+  bounded partition view at partition-relative LBAs and the harness compares
+  the payload checksums with the generated image. It validates FAT12, FAT16
+  and FAT32 volumes through three more bounded views; the harness compares
+  every reported geometry field with an independent expected table. The normal
+  kernel must emit no `[ATA]`, `[STORAGE]`, `[GPT]`, `[PARTITION]` or `[FAT]`
+  marker.
+- The Phase 5 local `nova boot-test --all` passed all six entries. The block
+  log reported the three FAT variants and the expected geometry; the image
+  SHA-256 was unchanged. CI results are recorded after the pushed commit.
 - The latest inspected CI run is `49174625686` at `5de02ce`: Windows, Ubuntu
   and macOS host checks, Windows and Linux QEMU, and the advisory FreeBSD job
   all passed. The previous run `49169246574` at `de29482` also passed all six. The previous run `49138511818` passed QEMU and FreeBSD but failed
@@ -142,7 +146,11 @@ single-core and sequential; the tests do not prove concurrent isolation.
   absolute LBA the transport sees, plus a QEMU payload comparison. The 12
   generic-range tests show that an arbitrary range makes no GPT claim. Two
   compile-fail doctests prove that a caller cannot build a validated entry or
-  use a removed range constructor. FAT metadata validation is next.
+  use a removed range constructor. Phase 5 adds 67 FAT tests for variant
+  classification, checked geometry, FAT capacity, FAT32 fields, FSInfo,
+  backup boot sectors, transport failures and partition bounds. FAT-table
+  reads
+  and directory or file access remain unimplemented.
 - Large disks above 2 TB.
 - Hybrid-MBR rejection and non-512-byte logical-block fixtures are covered;
   MBR-only layouts remain unsupported.

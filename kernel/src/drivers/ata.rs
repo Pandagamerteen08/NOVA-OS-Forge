@@ -9,6 +9,7 @@ use core::arch::asm;
 use nova_drivers::ata::{
     Identify, MAX_READ_SECTORS, SECTOR_BYTES, SECTOR_WORDS, parse_identify, validate_read,
 };
+use nova_storage::fat::{self, BackupBootSectorStatus, FatVariant, FatVolume, FsInfoStatus};
 use nova_storage::gpt::{self, CopyStatus, Guid, PartitionEntry, PartitionList};
 use nova_storage::partition::{PartitionReadError, PartitionView};
 use nova_storage::range::BlockRange;
@@ -70,6 +71,11 @@ const DRIVE_MASTER: u8 = 0xa0;
 /// Entry index of the partition used by the bounded partition-view test.
 const PARTITION_INDEX: u32 = 1;
 
+/// Entry indexes of the three disposable FAT test volumes.
+const FAT12_PARTITION_INDEX: u32 = 2;
+const FAT16_PARTITION_INDEX: u32 = 3;
+const FAT32_PARTITION_INDEX: u32 = 4;
+
 /// Bounded storage for one validated partition set.
 ///
 /// 128 entries of about 136 bytes do not fit comfortably on the 32 KiB kernel
@@ -98,6 +104,27 @@ impl BlockDevice for Disk {
             .map_err(|_| "the ATA block buffer has the wrong size")?;
 
         read_sector(self, lba, sector)
+    }
+}
+
+/// Borrowed view of the same read-only disk.
+///
+/// The storage views take ownership of their transport. This adapter lends the
+/// one probed disk to each view in turn without adding a second transport or
+/// exposing the parent geometry to the FAT layer.
+struct BorrowedDisk<'a> {
+    disk: &'a mut Disk,
+}
+
+impl BlockDevice for BorrowedDisk<'_> {
+    type Error = &'static str;
+
+    fn geometry(&self) -> Geometry {
+        self.disk.geometry()
+    }
+
+    fn read_block(&mut self, lba: u64, buffer: &mut [u8]) -> Result<(), Self::Error> {
+        self.disk.read_block(lba, buffer)
     }
 }
 
@@ -183,19 +210,27 @@ pub fn report() {
         return;
     }
 
-    let Some(target) = report_gpt(&mut reader) else {
+    let partitions: &'static mut PartitionList =
+        unsafe { &mut *core::ptr::addr_of_mut!(PARTITIONS) };
+
+    let Some(target) = report_gpt(&mut reader, &mut *partitions) else {
         return;
     };
 
-    let Some(disk) = report_generic_range(reader.into_inner()) else {
+    let Some(mut disk) = report_generic_range(reader.into_inner()) else {
         return;
     };
 
-    if !report_partition_view(disk, &target) {
+    if !report_partition_view(&mut disk, &target) {
+        return;
+    }
+
+    if !report_fat_volumes(&mut disk, &*partitions) {
         return;
     }
 
     unsafe {
+        crate::serial::write_line("[FAT] Read-only FAT validation complete.");
         crate::serial::write_line("[ATA] Read-only test complete; no write command issued.");
     }
 }
@@ -205,10 +240,10 @@ pub fn report() {
 /// Returns the entry selected for the partition-view test. The parser writes
 /// into one bounded list and publishes nothing when validation fails, so a
 /// partial table can never be reported as a success.
-fn report_gpt(reader: &mut BlockReader<Disk>) -> Option<PartitionEntry> {
-    let partitions: &'static mut PartitionList =
-        unsafe { &mut *core::ptr::addr_of_mut!(PARTITIONS) };
-
+fn report_gpt(
+    reader: &mut BlockReader<Disk>,
+    partitions: &mut PartitionList,
+) -> Option<PartitionEntry> {
     let info = match gpt::parse(reader, partitions) {
         Ok(info) => info,
         Err(error) => {
@@ -325,8 +360,8 @@ fn report_generic_range(disk: Disk) -> Option<Disk> {
 /// The kernel prints checksums only. The QEMU harness compares them with the
 /// disposable image it generated, so a wrong relative-to-absolute mapping
 /// fails the boot test.
-fn report_partition_view(disk: Disk, entry: &PartitionEntry) -> bool {
-    let view = match PartitionView::new(disk, entry) {
+fn report_partition_view(disk: &mut Disk, entry: &PartitionEntry) -> bool {
+    let view = match PartitionView::new(BorrowedDisk { disk }, entry) {
         Ok(view) => view,
         Err(error) => {
             unsafe {
@@ -428,6 +463,192 @@ fn report_partition_view(disk: Disk, entry: &PartitionEntry) -> bool {
     }
 
     true
+}
+
+/// Validates every disposable FAT volume through its own bounded view.
+///
+/// The three target entries come from the same parser-validated list as the
+/// partition-view test. Each view borrows the one read-only disk in turn, so
+/// the FAT layer never sees an absolute device LBA or the parent geometry.
+fn report_fat_volumes(disk: &mut Disk, partitions: &PartitionList) -> bool {
+    let mut fat12 = None;
+    let mut fat16 = None;
+    let mut fat32 = None;
+
+    for entry in partitions.iter() {
+        match entry.index() {
+            FAT12_PARTITION_INDEX => fat12 = Some(*entry),
+            FAT16_PARTITION_INDEX => fat16 = Some(*entry),
+            FAT32_PARTITION_INDEX => fat32 = Some(*entry),
+            _ => {}
+        }
+    }
+
+    let (Some(fat12), Some(fat16), Some(fat32)) = (fat12, fat16, fat32) else {
+        unsafe {
+            crate::serial::write_line(
+                "[FAT] A FAT test partition is missing from the validated list.",
+            );
+        }
+
+        return false;
+    };
+
+    report_fat_volume(disk, &fat12, FatVariant::Fat12)
+        && report_fat_volume(disk, &fat16, FatVariant::Fat16)
+        && report_fat_volume(disk, &fat32, FatVariant::Fat32)
+}
+
+/// Validates one FAT volume and prints the geometry for the host harness.
+fn report_fat_volume(disk: &mut Disk, entry: &PartitionEntry, expected: FatVariant) -> bool {
+    let mut view = match PartitionView::new(BorrowedDisk { disk }, entry) {
+        Ok(view) => view,
+        Err(error) => {
+            report_fat_failure(entry, error.description());
+            return false;
+        }
+    };
+
+    let volume = match fat::validate(&mut view) {
+        Ok(volume) => volume,
+        Err(error) => {
+            report_fat_failure(entry, describe_fat_error(&error));
+            return false;
+        }
+    };
+
+    if volume.variant() != expected {
+        report_fat_failure(entry, "the validated variant is not the expected variant");
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_string("[FAT] Partition ");
+        write_partition_name(entry);
+        crate::serial::write_string(" validated as ");
+        crate::serial::write_string(volume.variant().name());
+        crate::serial::write_line(".");
+
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(volume.variant().name());
+        crate::serial::write_string(" geometry: total sectors=");
+        crate::write_number(volume.total_sectors());
+        crate::serial::write_string(", bytes per sector=");
+        crate::write_number(u64::from(volume.bytes_per_sector()));
+        crate::serial::write_string(", sectors per cluster=");
+        crate::write_number(u64::from(volume.sectors_per_cluster()));
+        crate::serial::write_string(", clusters=");
+        crate::write_number(volume.cluster_count());
+        crate::serial::write_line(".");
+
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(volume.variant().name());
+        crate::serial::write_string(" layout: reserved=");
+        crate::write_number(u64::from(volume.reserved_sector_count()));
+        crate::serial::write_string(", FATs=");
+        crate::write_number(u64::from(volume.fat_count()));
+        crate::serial::write_string(", FAT sectors=");
+        crate::write_number(u64::from(volume.fat_size_sectors()));
+        crate::serial::write_string(", root entries=");
+        crate::write_number(u64::from(volume.root_entry_count()));
+        crate::serial::write_string(", root sectors=");
+        crate::write_number(volume.root_dir_sectors());
+        crate::serial::write_string(", first data sector=");
+        crate::write_number(volume.first_data_sector());
+        crate::serial::write_string(", data sectors=");
+        crate::write_number(volume.data_sector_count());
+        crate::serial::write_string(", FAT entry capacity=");
+        crate::write_number(volume.fat_entry_capacity());
+        crate::serial::write_line(".");
+    }
+
+    write_fat_extensions(&volume);
+    true
+}
+
+/// Prints the FAT32-only metadata that was actually validated.
+fn write_fat_extensions(volume: &FatVolume) {
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(volume.variant().name());
+        crate::serial::write_string(" extensions: root cluster=");
+
+        match volume.root_cluster() {
+            Some(cluster) => crate::write_number(u64::from(cluster)),
+            None => crate::serial::write_string("none"),
+        }
+
+        crate::serial::write_string(", active FAT=");
+
+        match volume.active_fat() {
+            Some(index) => crate::write_number(u64::from(index)),
+            None => crate::serial::write_string("none"),
+        }
+
+        crate::serial::write_string(", FSInfo=");
+
+        match volume.fsinfo_status() {
+            FsInfoStatus::Absent => crate::serial::write_string("absent"),
+            FsInfoStatus::Valid {
+                free_count,
+                next_free_cluster,
+            } => {
+                crate::serial::write_string("valid free=");
+
+                match free_count {
+                    Some(value) => crate::write_number(u64::from(value)),
+                    None => crate::serial::write_string("unknown"),
+                }
+
+                crate::serial::write_string(" next=");
+
+                match next_free_cluster {
+                    Some(value) => crate::write_number(u64::from(value)),
+                    None => crate::serial::write_string("unknown"),
+                }
+            }
+        }
+
+        crate::serial::write_string(", backup boot sector=");
+
+        match volume.backup_boot_sector_status() {
+            BackupBootSectorStatus::Absent => crate::serial::write_string("absent"),
+            BackupBootSectorStatus::Valid { sector } => {
+                crate::serial::write_string("valid at ");
+                crate::write_number(u64::from(sector));
+            }
+        }
+
+        crate::serial::write_line(".");
+    }
+}
+
+/// Returns the transport message for a FAT read failure, or the FAT error text.
+fn describe_fat_error(error: &fat::FatError<&'static str>) -> &'static str {
+    match error {
+        fat::FatError::Read {
+            error:
+                ReadError::Device {
+                    error:
+                        PartitionReadError::Device {
+                            error: transport, ..
+                        },
+                    ..
+                },
+            ..
+        } => transport,
+        other => other.description(),
+    }
+}
+
+/// Reports one failed FAT volume check.
+fn report_fat_failure(entry: &PartitionEntry, reason: &'static str) {
+    unsafe {
+        crate::serial::write_string("[FAT] Validation failed for partition ");
+        write_partition_name(entry);
+        crate::serial::write_string(": ");
+        crate::serial::write_line(reason);
+    }
 }
 
 /// Writes a partition name, or `<invalid>` when it cannot be decoded.

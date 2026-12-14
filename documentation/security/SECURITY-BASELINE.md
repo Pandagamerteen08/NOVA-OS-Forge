@@ -56,6 +56,13 @@ no MAC or capability model. Every process has the same syscall rights.
   private fields and only the parser builds it, so a caller cannot pass an
   arbitrary range off as a partition. A separate generic `BlockRange` makes no
   GPT claim and may cover GPT metadata; it must not be used as a partition.
+- Validate FAT volume metadata before it can be used. The read-only FAT
+  validator checks the boot sector, variant, checked geometry, FAT capacity,
+  FAT32 extended fields, FSInfo and backup boot sector through a bounded
+  partition view, and returns a private-field result only on success; see
+  [../storage/FAT-VALIDATION.md](../storage/FAT-VALIDATION.md).
+- Do not treat FAT metadata validation as mounting. The FAT validator reads no
+  FAT table, directory entry or file data, and has no write method.
 - Preserve device failures. A transport error keeps its failing LBA and the
   original device error, and is never reported as a malformed table.
 - Keep the storage path read-only until writes have power-loss, partial-write

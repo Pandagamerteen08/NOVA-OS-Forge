@@ -14,8 +14,10 @@
 //!    caller-provided [`gpt::PartitionList`].
 //! 4. [`partition::PartitionView`] turns one parser-validated partition into
 //!    its own bounded block device. It also implements [`BlockDevice`], so a
-//!    future filesystem can read a partition without knowing absolute device
-//!    LBAs.
+//!    filesystem can read a partition without knowing absolute device LBAs.
+//! 5. [`fat::validate`] validates a FAT12, FAT16 or FAT32 volume through a
+//!    `PartitionView`. It reads only the boot sector and declared FAT32
+//!    metadata, never writes, and returns a read-only [`fat::FatVolume`].
 //!
 //! [`range::BlockRange`] is a separate, lower-level abstraction: an arbitrary
 //! bounded block range. It makes no GPT claim and can include the protective
@@ -25,6 +27,7 @@
 //! There is deliberately no write interface. A future write API must add
 //! power-loss and corruption tests before it is exposed.
 
+pub mod fat;
 pub mod gpt;
 pub mod partition;
 pub mod range;

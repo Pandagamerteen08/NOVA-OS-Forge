@@ -10,7 +10,7 @@ stack.
 | --- | --- | --- |
 | D3.4 driver matching and MSI | Implemented, host-tested, QEMU-verified | QEMU `edu`: ID, liveness, MSI vector `0x60`, one acknowledged interrupt |
 | D3.5 constrained DMA | Implemented, host-tested, QEMU-verified | QEMU `edu`: 4096-byte RAM-to-device-to-RAM round trip, bus master enabled and restored |
-| D3.6 read-only ATA PIO | Implemented, host-tested, QEMU-verified | i440fx disposable 1 MiB disk: IDENTIFY, three checked reads, rejected bounds and length, unchanged image hash |
+| D3.6 read-only ATA PIO | Implemented, host-tested, QEMU-verified | i440fx disposable 40 MiB disk: IDENTIFY, three checked reads, GPT and partition validation, FAT12/FAT16/FAT32 metadata validation, rejected bounds and length, unchanged image hash |
 
 All three were exercised in QEMU only. No physical device was used.
 
@@ -141,33 +141,37 @@ The block-test entry is one of four menus in the consolidated ISO at
 channel.
 
 The test reads the first, middle and last sector through the generic reader.
-The image is a disposable 1 MiB GPT disk with a pure protective MBR, primary
-and backup headers, primary and backup entry arrays, and two named partitions.
-The host test writes the image deterministically, computes the expected FNV-1a
-checksum for the selected sectors, boots the block-test menu entry on an
-i440fx machine, compares the serial checksums and verifies that the complete
-image SHA-256 is unchanged. The image is deleted after the test. The kernel has
-no ATA write command. Ordinary boot is checked for the absence of `[ATA]`,
-`[STORAGE]`, `[GPT]` and `[PARTITION]` output.
+The image is a disposable 40 MiB GPT disk with a pure protective MBR, primary
+and backup headers, primary and backup entry arrays, and five named partitions:
+`NOVA-BOOT`, `NOVA-DATA`, `NOVA-FAT12`, `NOVA-FAT16` and `NOVA-FAT32`. The host
+test writes the image deterministically, computes the expected FNV-1a checksum
+for the selected sectors, boots the block-test menu entry on an i440fx machine,
+compares the serial checksums and verifies that the complete image SHA-256 is
+unchanged. The image is deleted after the test. The kernel has no ATA write
+command. Ordinary boot is checked for the absence of `[ATA]`, `[STORAGE]`,
+`[GPT]`, `[PARTITION]` and `[FAT]` output.
 
 QEMU evidence:
 
 ```text
 [ATA] Primary master model: QEMU HARDDISK
-[ATA] Capacity: 2048 sectors (1048576 bytes).
-[STORAGE] Generic read-only block reader active: 2048 blocks of 512 bytes.
-[ATA] Sector first LBA 0 checksum: 0xe01c1dc5
-[ATA] Sector middle LBA 1024 checksum: 0x4d7705c5
-[ATA] Sector last LBA 2047 checksum: 0x94b323ed
+[ATA] Capacity: 81920 sectors (41943040 bytes).
+[STORAGE] Generic read-only block reader active: 81920 blocks of 512 bytes.
+[ATA] Sector first LBA 0 checksum: 0x32775d62
+[ATA] Sector middle LBA 40960 checksum: 0x4d7705c5
+[ATA] Sector last LBA 81919 checksum: 0x2965b6
 [ATA] Out-of-range read rejected.
 [ATA] Invalid request rejected.
 [GPT] Protective MBR valid.
 [GPT] Primary header valid.
 [GPT] Backup header valid.
 [GPT] Copy status: both valid.
-[GPT] Partition count: 2
+[GPT] Partition count: 5
 [GPT] Partition 0 name: NOVA-BOOT
 [GPT] Partition 1 name: NOVA-DATA
+[GPT] Partition 2 name: NOVA-FAT12
+[GPT] Partition 3 name: NOVA-FAT16
+[GPT] Partition 4 name: NOVA-FAT32
 [GPT] GPT validation complete; no write command issued.
 [PARTITION] Generic range accepted: 510 blocks from LBA 2.
 [PARTITION] Generic range covers GPT metadata; it is not a partition.
@@ -185,6 +189,19 @@ QEMU evidence:
 [PARTITION] Out-of-range read rejected.
 [PARTITION] Cross-boundary read rejected.
 [PARTITION] Read-only partition validation complete.
+[FAT] Partition NOVA-FAT12 validated as FAT12.
+[FAT] FAT12 geometry: total sectors=64, bytes per sector=512, sectors per cluster=1, clusters=47.
+[FAT] FAT12 layout: reserved=1, FATs=2, FAT sectors=1, root entries=224, root sectors=14, first data sector=17, data sectors=47, FAT entry capacity=341.
+[FAT] FAT12 extensions: root cluster=none, active FAT=none, FSInfo=absent, backup boot sector=absent.
+[FAT] Partition NOVA-FAT16 validated as FAT16.
+[FAT] FAT16 geometry: total sectors=4163, bytes per sector=512, sectors per cluster=1, clusters=4096.
+[FAT] FAT16 layout: reserved=1, FATs=2, FAT sectors=17, root entries=512, root sectors=32, first data sector=67, data sectors=4096, FAT entry capacity=4352.
+[FAT] FAT16 extensions: root cluster=none, active FAT=none, FSInfo=absent, backup boot sector=absent.
+[FAT] Partition NOVA-FAT32 validated as FAT32.
+[FAT] FAT32 geometry: total sectors=66581, bytes per sector=512, sectors per cluster=1, clusters=65525.
+[FAT] FAT32 layout: reserved=32, FATs=2, FAT sectors=512, root entries=0, root sectors=0, first data sector=1056, data sectors=65525, FAT entry capacity=65536.
+[FAT] FAT32 extensions: root cluster=2, active FAT=none, FSInfo=valid free=65500 next=2, backup boot sector=valid at 6.
+[FAT] Read-only FAT validation complete.
 [ATA] Read-only test complete; no write command issued.
 ```
 
@@ -212,23 +229,31 @@ visible in the serial log. No write path exists on either type.
 Phase 4 item 3 adds the bounded read-only partition view in
 `nova_storage::partition`. The kernel selects `NOVA-DATA`, moves the ATA
 transport out of the GPT reader and reads partition-relative blocks 0, 255 and
-510 plus the whole 511-block payload. The harness recomputes the four checksums
-from the image, so a wrong relative-to-absolute mapping fails the boot test.
-The view reports 511 blocks, not 2048, and it rejects a read at the partition
-block count and a request that crosses the end. It has no write method. Full
-design and limits are in [PARTITION-VIEW.md](../storage/PARTITION-VIEW.md).
+510 plus the whole 511-block payload. The harness recomputes the four
+checksums from the image, so a wrong relative-to-absolute mapping fails the boot
+test. The view reports 511 blocks, not 81920, and it rejects a read at the
+partition block count and a request that crosses the end. It has no write
+method. Full design and limits are in
+[PARTITION-VIEW.md](../storage/PARTITION-VIEW.md).
+
+Phase 5 adds read-only FAT12, FAT16 and FAT32 metadata validation over three
+more bounded partition views. The kernel validates each volume through
+`nova_storage::fat`, and the harness independently checks every reported
+geometry field. No FAT table, directory or file is read. Full design and limits
+are in [FAT-VALIDATION.md](../storage/FAT-VALIDATION.md).
 
 Limits: one controller, one master, LBA28, one sector per command, polling,
-no hotplug, no error recovery, one bounded partition view per transport, no
-partition mount, no filesystem, no write path and no physical hardware. GPT
-revision 1.0 only.
+no hotplug, no error recovery, one bounded partition view at a time per
+transport, no partition mount, no FAT-table read, no directory or file access,
+no write path and no physical hardware. GPT revision 1.0 only.
 
 ## Tests and commands
 
-- `nova-storage`: 34 host tests for geometry, capacity, bounds, alignment,
-  transport errors, GPT structures, CRC32, recovery and partition validation.
+- `nova-storage`: 159 host tests for geometry, capacity, bounds, alignment,
+  transport errors, GPT structures, CRC32, recovery, partition validation and
+  FAT12/FAT16/FAT32 volume validation.
 - `nova-drivers`: 60 host tests across PCI, framework, DMA and ATA.
-- Workspace: 647 tests passed.
+- Workspace: 772 tests passed, 0 failed.
 - `sh scripts/unix/nova.sh boot-test --driver-test`
 - `sh scripts/unix/nova.sh boot-test --dma-test`
 - `sh scripts/unix/nova.sh build`
@@ -242,5 +267,6 @@ revision 1.0 only.
 - DMA isolation without an IOMMU.
 - Bus-master safety for arbitrary devices.
 - Storage support from one read-only ATA path or one GPT validator.
-- Partition mounting or filesystem support from sector reads.
+- Partition mounting, directory access or file access from FAT metadata
+  validation.
 - Physical-hardware validation.

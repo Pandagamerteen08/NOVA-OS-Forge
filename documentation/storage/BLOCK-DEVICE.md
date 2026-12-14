@@ -5,9 +5,11 @@ read-only GPT validator from Phase 4 item 2 consumes this API and is covered in
 [GPT.md](GPT.md). The bounded partition view from Phase 4 item 3 also
 implements this trait; see [PARTITION-VIEW.md](PARTITION-VIEW.md). Phase 4 item
 4 hardened those two layers: a partition entry cannot be forged, enumeration is
-transactional and transport errors are preserved. Partition mounting,
-filesystems and writes do not exist.
-**Last reviewed:** 2026-12-13
+transactional and transport errors are preserved. Phase 5 adds read-only FAT12,
+FAT16 and FAT32 metadata validation over the partition view; see
+[FAT-VALIDATION.md](FAT-VALIDATION.md). No filesystem is mounted and no write
+path exists.
+**Last reviewed:** 2026-12-14
 
 ## Purpose
 
@@ -107,11 +109,14 @@ The block-test entry:
   generic range is not a partition view and can cover GPT metadata.
 - Builds a bounded view over `NOVA-DATA` from the parser-produced entry and
   reads partition-relative blocks through a second `BlockReader`.
+- Builds three further views from parser-produced entries and validates the
+  FAT12, FAT16 and FAT32 boot sectors and declared FAT32 metadata through
+  `nova_storage::fat`.
 - Never sends a write command.
 
 Ordinary boot has no ATA module, no ATA call and no `[ATA]`, `[STORAGE]`,
-`[GPT]` or `[PARTITION]` output. The build and the boot harness both reject
-those prefixes outside the block entry.
+`[GPT]`, `[PARTITION]` or `[FAT]` output. The build and the boot harness both
+reject those prefixes outside the block entry.
 
 ## What is tested
 
@@ -130,24 +135,27 @@ verification. They cover:
 - Capacity overflow and transport errors.
 - Returning the wrapped transport through `into_inner`.
 
-`cargo test -p nova-storage` runs 91 tests in total: 13 for this layer, 43 for
-GPT, 21 for the partition view and 12 for the generic bounded range, plus two
-`compile_fail` doctests that prove a caller cannot build a `PartitionEntry` or
-reach a range-based `PartitionView`.
+`cargo test -p nova-storage` runs 159 tests in total: 13 for this layer, 43 for
+GPT, 21 for the partition view, 12 for the generic bounded range and 67 for FAT
+validation, plus three `compile_fail` doctests that prove a caller cannot build
+a `PartitionEntry`, reach a range-based `PartitionView` or fabricate a
+`FatVolume`.
 
 QEMU exercises the same generic reader through the real ATA transport on the
-disposable 1 MiB disk. The boot log contains:
+disposable 40 MiB disk. The boot log contains:
 
 ```text
-[STORAGE] Generic read-only block reader active: 2048 blocks of 512 bytes.
+[STORAGE] Generic read-only block reader active: 81920 blocks of 512 bytes.
 ```
 
 The test also verifies the ATA model, capacity, first/middle/last checksums,
 out-of-range rejection, empty-request rejection and an unchanged disk SHA-256.
-The GPT portion validates both headers, both entry arrays, two partition names
+The GPT portion validates both headers, both entry arrays, five partition names
 and the protective MBR. See [GPT.md](GPT.md) for its fixtures and limits. The
 partition portion reads `NOVA-DATA` at partition-relative LBAs and checks the
 payload against the generated image; see [PARTITION-VIEW.md](PARTITION-VIEW.md).
+The FAT portion validates the FAT12, FAT16 and FAT32 volumes and checks every
+reported geometry field; see [FAT-VALIDATION.md](FAT-VALIDATION.md).
 
 ## Why read-only
 
@@ -164,13 +172,15 @@ be reviewed separately.
 - No IOMMU, cache maintenance or DMA storage path.
 - GPT revision 1.0 only, through the separate read-only validator in
   [GPT.md](GPT.md). No MBR-only or hybrid-MBR fallback.
-- One partition view per transport; see [PARTITION-VIEW.md](PARTITION-VIEW.md).
-- No FAT or filesystem parser and no partition mounting.
+- One partition view at a time per transport; see
+  [PARTITION-VIEW.md](PARTITION-VIEW.md).
+- Read-only FAT metadata validation only. No FAT-table read, directory
+  traversal, file access or partition mounting.
 - No write support, GPT repair, recovery or hotplug.
 - No physical-hardware validation.
 
 ## Next step
 
-Add read-only FAT validation on disposable images through the bounded
-partition view. That step may not add a write path, and it may not accept a
-partition table that the validator rejected.
+The next storage milestone may add bounded read-only directory and file access.
+It must use a validated FAT volume, check every FAT entry and cluster chain,
+and must not add a write path or mount a volume that this layer rejected.

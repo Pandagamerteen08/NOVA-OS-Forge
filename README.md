@@ -146,12 +146,22 @@ caller-owned bounded list that stays empty on every error. A partition entry has
 private fields, so only the parser can create one, and
 `nova_storage::partition` turns such an entry into a bounded read-only device
 whose logical block zero is the partition start. `nova_storage::range` is a
-separate generic bounded range that makes no GPT claim. The block-test entry
-reads a disposable GPT image through the real ATA transport, confirms that both
-partitions are valid, reads `NOVA-DATA` through its partition view and confirms
-that the image is unchanged. Partition mounting, filesystems and writes are not
-implemented. The design and limits are in [GPT.md](documentation/storage/GPT.md)
-and [PARTITION-VIEW.md](documentation/storage/PARTITION-VIEW.md).
+separate generic bounded range that makes no GPT claim.
+
+Phase 5 adds `nova_storage::fat`, which validates FAT12, FAT16 and FAT32 volume
+metadata through a parser-validated partition view. It calculates the variant
+from the data-cluster count, checks the BPB and checked geometry, verifies FAT
+entry capacity, and validates FAT32 extended fields, FSInfo and a declared
+backup boot sector. It returns a private-field `FatVolume` only after every
+check passes. It reads no FAT table, directory entry or file data.
+
+The block-test entry reads a disposable 40 MiB GPT image through the real ATA
+transport, confirms that five partitions are valid, reads `NOVA-DATA` through
+its partition view, validates the three FAT volumes and confirms that the image
+is unchanged. Partition mounting, directory and file access, and writes are not
+implemented. The design and limits are in [GPT.md](documentation/storage/GPT.md),
+[PARTITION-VIEW.md](documentation/storage/PARTITION-VIEW.md) and
+[FAT-VALIDATION.md](documentation/storage/FAT-VALIDATION.md).
 
 User processes currently run one at a time on one processor. There is no
 filesystem, dynamic linking, process-creation syscall, signal, demand paging or
@@ -168,9 +178,9 @@ ISO includes a dedicated block-test entry that reads sectors through the
 generic `nova-storage` reader from a disposable i440fx disk. Ordinary boot
 contains no ATA module and never probes ATA. These are bounded demonstrations:
 there is no general driver model, no IOMMU isolation, no partition-mount layer
-and no writable storage. The GPT parser validates table metadata, and the
-partition view exposes one partition as a block device; neither interprets a
-filesystem.
+and no writable storage. The GPT parser validates table metadata, the partition
+view exposes one partition as a block device, and the FAT validator checks
+volume metadata. None of these mounts a volume or reads a directory or file.
 
 ## What works today
 
@@ -208,22 +218,24 @@ filesystem.
 | PCI BAR and resource validation        | Implemented, host-tested, QEMU-verified | I/O and 32/64-bit BAR decode; saved, controlled and verified size probe; unknown and invalid sizes rejected; 3 QEMU resources claimed, 0 conflicts; 60 `nova-drivers` tests             |
 | Driver matching and MSI                | Implemented, host-tested, QEMU-verified | QEMU `edu` matched; BAR mapped with checked guards; MSI vector `0x60`; one interrupt acknowledged; cleanup complete                                                                     |
 | Constrained DMA                        | Implemented, host-tested, QEMU-verified | 4 KiB round trip through `edu`; bus-master enable and restore; no IOMMU isolation                                                                                                       |
-| Read-only ATA PIO                      | Implemented, host-tested, QEMU-verified | Block-test menu entry only; ordinary boot has no ATA access; disposable 1 MiB i440fx disk; IDENTIFY; first/middle/last sector checks; bounds and length rejection; image hash unchanged |
+| Read-only ATA PIO                      | Implemented, host-tested, QEMU-verified | Block-test menu entry only; ordinary boot has no ATA access; disposable 40 MiB i440fx disk; IDENTIFY; first/middle/last sector checks; bounds and length rejection; image hash unchanged |
 | Read-only block abstraction            | Implemented, host-tested, QEMU-verified | `nova-storage` 13 block tests; checked geometry, capacity, bounds, alignment and buffer rules; ATA reads go through `BlockReader`; no writes or filesystem                                 |
 | Read-only GPT validation               | Implemented, host-tested, QEMU-verified | Protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names; entries have private fields and only the parser builds them; 43 GPT tests; both copy read failures preserved; no partial table published |
 | Bounded read-only partition view       | Implemented, host-tested, QEMU-verified | One constructor takes a parser-produced entry; relative-to-absolute LBA translation with checked arithmetic; request bounds, alignment and transfer limit inherited; recorded-LBA proof that no read leaves the partition; 21 partition tests; QEMU reads `NOVA-DATA` and matches the image payload |
 | Generic bounded read-only range        | Implemented, host-tested, QEMU-verified | `nova_storage::range::BlockRange` accepts any bounded device range, including LBA 0 and LBA 2; it makes no GPT claim and cannot become a partition view; 12 range tests; QEMU reads LBA 2 through it and prints a marker that names the metadata |
+| Read-only FAT volume validation        | Implemented, host-tested, QEMU-verified | `nova_storage::fat` validates FAT12, FAT16 and FAT32 metadata through a partition view: variant thresholds, BPB, checked geometry, FAT capacity, FAT32 extended fields, FSInfo and backup boot sector; 67 FAT tests; QEMU validates all three variants with expected geometry; no mount, FAT-table read, directory, file or write |
 
 ## What does not exist
 
 NOVA OS is not yet a usable general-purpose operating system. It has no
 general-purpose kernel allocator, general driver model, IOMMU, writable storage
-stack, partition-mount layer, filesystem, network stack or desktop environment.
-The GPT parser validates a table, and the partition view reads its blocks;
-neither mounts a partition or interprets a filesystem. There is no ACPI
-namespace and no GPU driver. The read-only block reader, ATA path, GPT parser
-and partition view are bounded QEMU demonstrations, not general device support.
-The framebuffer is firmware-provided.
+stack, partition-mount layer, FAT-table reader, directory reader, file access,
+network stack or desktop environment. The GPT parser validates a table, the
+partition view reads its blocks, and the FAT validator checks volume metadata;
+none mounts a partition or reads a directory or file. There is no ACPI
+namespace and no GPU driver. The read-only block reader, ATA path, GPT parser,
+partition view and FAT validator are bounded QEMU demonstrations, not general
+device support. The framebuffer is firmware-provided.
 
 User-process support is a tested foundation, not a POSIX environment. There is
 no dynamic linker, libc, shell, process-creation syscall, signal, thread,
@@ -276,6 +288,7 @@ documents to use now:
 | [BLOCK-DEVICE](documentation/storage/BLOCK-DEVICE.md)                               | Read-only block API, errors, ATA integration and tests                      |
 | [GPT](documentation/storage/GPT.md)                                                 | Read-only GPT validation, recovery policy, CRC, tests, limits and QEMU evidence |
 | [PARTITION-VIEW](documentation/storage/PARTITION-VIEW.md)                          | Bounded read-only partition device, geometry, bounds, errors and QEMU evidence |
+| [FAT-VALIDATION](documentation/storage/FAT-VALIDATION.md)                           | Read-only FAT12/FAT16/FAT32 metadata, FSInfo, backup boot sector and limits |
 | [PHASE-3-CLOSEOUT](documentation/reports/PHASE-3-CLOSEOUT.md)                       | Phase 3 review findings, evidence and limits                                |
 | [DESKTOP](documentation/desktop/DESKTOP.md)                                         | Desktop and application plans                                               |
 | [SECURITY-BASELINE](documentation/security/SECURITY-BASELINE.md)                    | The security model                                                          |
@@ -299,12 +312,12 @@ vendored files out. The block is generated by `sh scripts/unix/nova.sh languages
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |    99 | 1,289,480 |                 88.4% |
-| PowerShell               |    11 |    39,577 |                  2.7% |
-| Python                   |    13 |   122,726 |                  8.4% |
+| Rust                     |   100 | 1,393,672 |                 88.6% |
+| PowerShell               |    11 |    39,577 |                  2.5% |
+| Python                   |    13 |   132,438 |                  8.4% |
 | Shell                    |    15 |     4,395 |                  0.3% |
 | Linker Script            |     1 |     2,735 |                  0.2% |
-| **All source languages** |   139 | 1,458,913 |                100.0% |
+| **All source languages** |   140 | 1,572,817 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
@@ -352,9 +365,10 @@ menu entries:
 | `NOVA OS - Normal Candidate`   | No test feature      | Normal boot and the driver/DMA checks                                    |
 | `NOVA OS - CPU Exception Test` | `exception-test`     | Runs `UD2` and the three IST stack gates                                 |
 | `NOVA OS - Page-Fault Test`    | `page-fault-test`    | Reads one unmapped address and checks CR2 and the error code             |
-| `NOVA OS - Block Device Test`  | `block-test`         | Reads and validates one disposable 1 MiB GPT disk through `nova-storage`; no writes |
+| `NOVA OS - Block Device Test`  | `block-test`         | Reads and validates one disposable 40 MiB GPT disk and its FAT12/FAT16/FAT32 volumes through `nova-storage`; no writes |
 
-The normal kernel contains no controlled-test, ATA, generic-storage or GPT code.
+The normal kernel contains no controlled-test, ATA, generic-storage, GPT,
+partition or FAT code.
 The build rejects a kernel with a test or storage marker in the wrong image. A default boot selects the
 normal entry after the Limine timeout.
 
@@ -414,10 +428,10 @@ The local gate is `nova check`, `nova test`, `nova verify`,
 `nova languages --check`, the ISO build and the QEMU boot test. CI also runs
 the host checks on Windows, Ubuntu and macOS, the normal and controlled boots
 on Windows and Linux, and an advisory FreeBSD tooling check. The current local
-suite has 704 tests, including 91 in `nova-storage`. The last CI-verified
-baseline is `99a0456`, where GitHub Actions run `49169834381` passed all six
-jobs. The GitHub Actions result for this change is recorded in the follow-up CI
-record commit.
+suite has 772 tests, including 159 in `nova-storage`. The latest complete
+CI-verified storage baseline is `5de02ce`, where GitHub Actions run
+`49174625686` passed all six jobs. The GitHub Actions result for the Phase 5
+change is recorded in the follow-up CI record commit.
 
 Current verified limits:
 

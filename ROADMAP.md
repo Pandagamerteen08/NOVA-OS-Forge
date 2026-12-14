@@ -1,8 +1,8 @@
 # NOVA OS Roadmap
 
 **Status:** Active development roadmap
-**Last reviewed:** 2026-12-13
-**Repository baseline:** `main` at `5de02ce` (Phase 4 item 4 storage trust-boundary hardening). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified. GitHub Actions run `49174625686` passed all six jobs; the previous run `49169834381` at `99a0456` also passed all six.
+**Last reviewed:** 2026-12-14
+**Repository baseline:** `main` at `ad1473a` (Phase 4 item 4 documentation and CI record) plus the Phase 5 read-only FAT validation change. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. Phase 5 adds FAT12, FAT16 and FAT32 metadata validation; it is host-tested and passed the local six-entry QEMU suite, with CI recorded in the follow-up CI-record commit.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -26,7 +26,7 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline                                                    |
 | 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues                           |
 | 3     | ACPI, PCI, device resources and drivers                       | Complete through D3.6; QEMU-verified; no physical hardware           |
-| 4     | Storage, filesystems and core services                        | In progress: block devices, GPT validation, the bounded partition view and storage hardening complete; filesystem next |
+| 4     | Storage, filesystems and core services                        | In progress: block devices, GPT validation, the bounded partition view, storage hardening and read-only FAT metadata validation complete; directory and file access next |
 | 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only                                            |
 | 6     | Desktop environment                                           | Planned                                                              |
 | 7     | Applications, SDK and user-space runtimes                     | Planned                                                              |
@@ -323,6 +323,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 ## 4. Interrupts, timers and scheduling
 
 **Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The Phase 3 device-resource foundation is complete; Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete.
+Phase 5 read-only FAT12, FAT16 and FAT32 metadata validation is complete, host-tested and passed the local six-entry QEMU suite. It reads no FAT table, directory or file and has no write path.
 
 Dependencies:
 
@@ -339,8 +340,8 @@ Sequence:
 5. Single-core scheduler and kernel threads. Complete in K4.6.
 6. Context switching, preemption, syscall entry, user mode, ELF64 loading, a
    syscall ABI, process lifecycle, reclamation and isolation. Complete in K4.7
-   through K4.15. K4 is complete. Phase 3 is closed; Phase 4 items 1 to 4 are
-   complete and read-only FAT is the next storage milestone.
+   through K4.15. K4 is complete. Phase 3 is closed. Phase 4 items 1 to 4 are
+   complete, and Phase 5 read-only FAT metadata validation is complete.
 7. SMP only after per-CPU state and synchronization are designed.
 
 Keep IF disabled until all required interrupt gates and controller paths are installed and tested.
@@ -1158,14 +1159,16 @@ Evidence:
 - QEMU: `QEMU HARDDISK`, 2048 sectors, generic reader active, first/middle/last
   checksums matched, out-of-range and empty requests rejected, read-only test
   complete, image hash unchanged.
-- `nova-storage` has 91 host tests: 13 block, 43 GPT, 21 partition and 12
-  generic-range, plus two compile-fail doctests. ATA parser and request tests
-  pass. QEMU block boot passes, validates the
-  disposable GPT and reads `NOVA-DATA` through its bounded partition view.
+- `nova-storage` has 159 host tests: 13 block, 43 GPT, 21 partition, 12
+  generic-range and 67 FAT, plus three compile-fail doctests. ATA parser and
+  request tests pass. QEMU block boot passes, validates the disposable 40 MiB
+  GPT, reads `NOVA-DATA` through its bounded partition view and validates the
+  FAT12, FAT16 and FAT32 volumes.
 
 Limits: one primary master, LBA28, one sector per command, polling, no device
-error injection, no partition mount, no filesystem and no writes. QEMU only. The
-record is [documentation/hardware/DEVICE-DRIVERS.md](documentation/hardware/DEVICE-DRIVERS.md).
+error injection, no partition mount, no FAT-table read, no directory or file
+access and no writes. QEMU only. The record is
+[documentation/hardware/DEVICE-DRIVERS.md](documentation/hardware/DEVICE-DRIVERS.md).
 
 Milestone complete and QEMU-verified. Phase 3 closed on 2026-12-13. Physical
 hardware is not verified.
@@ -1211,9 +1214,11 @@ No GPU reset, firmware loading or register programming should be attempted durin
 ## 8. Storage and filesystems
 
 **Status:** Read-only block-device foundation, read-only GPT validation, a
-bounded read-only partition view and the storage trust-boundary hardening are
-complete. No partition-mount or filesystem layer exists. Phase 4 items 1 to 4
-are complete; read-only FAT is next.
+bounded read-only partition view, the storage trust-boundary hardening and
+read-only FAT12/FAT16/FAT32 volume metadata validation are complete. No
+partition-mount layer, FAT-table reader, directory reader or file access
+exists. Phase 4 items 1 to 4 and Phase 5 are complete; bounded read-only
+directory and file access is next.
 
 Sequence:
 
@@ -1229,11 +1234,17 @@ Sequence:
    `nova_storage::range` offers a separate generic range that makes no GPT
    claim; see
    [documentation/storage/PARTITION-VIEW.md](documentation/storage/PARTITION-VIEW.md).
-5. Read-only FAT validation on disposable disk images through the partition
-   view. Next; not started.
-6. Write support only after power-loss and corruption behaviour are tested.
+5. Read-only FAT12, FAT16 and FAT32 volume metadata validation through the
+   partition view. Complete: `nova_storage::fat` checks the BPB, variant,
+   geometry, FAT capacity, FAT32 extended fields, FSInfo and backup boot sector
+   and returns a private-field `FatVolume`. It reads no FAT table, directory or
+   file and has no write path; see
+   [documentation/storage/FAT-VALIDATION.md](documentation/storage/FAT-VALIDATION.md).
+6. Read-only directory and file access on a validated FAT volume. Next; not
+   started.
+7. Write support only after power-loss and corruption behaviour are tested.
    Not started.
-7. NOVA-native filesystem only after requirements are established. Not
+8. NOVA-native filesystem only after requirements are established. Not
    started.
 
 Item 4 hardened steps 2 to 4: a `PartitionEntry` has private fields, the
@@ -1241,6 +1252,11 @@ partition view has no range constructor, the parser has no callback and leaves
 the caller's list empty on every error, both copy read failures are kept, and
 entry extension bytes have an explicit policy. GitHub Actions run
 `49174625686` at `5de02ce` passed all six jobs.
+
+Phase 5 adds the FAT metadata layer on top of the same view. It is host-tested
+and passed the local six-entry QEMU suite on a 40 MiB disposable GPT image with
+FAT12, FAT16 and FAT32 partitions. The CI result is recorded in the follow-up
+CI-record commit.
 
 Never use the host's primary Windows disk for early storage experiments.
 

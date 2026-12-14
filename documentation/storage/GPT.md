@@ -3,10 +3,11 @@
 **Status:** Phase 4 items 2 and 4 are implemented, host-tested and
 QEMU-verified. The parser publishes partitions only through a bounded,
 caller-owned list, so a partial table is never reported as a valid one. GPT
-recovery writes, partition mounting, filesystems and general writable storage do
-not exist. This parser feeds the bounded partition view in
-[PARTITION-VIEW.md](PARTITION-VIEW.md).
-**Last reviewed:** 2026-12-13
+recovery writes, partition mounting and general writable storage do not exist.
+This parser feeds the bounded partition view in
+[PARTITION-VIEW.md](PARTITION-VIEW.md), which in turn feeds read-only FAT
+metadata validation in [FAT-VALIDATION.md](FAT-VALIDATION.md).
+**Last reviewed:** 2026-12-14
 
 ## 1. Purpose and scope
 
@@ -268,9 +269,9 @@ at the last LBA. The parser does not reconstruct, rewrite or promote a copy.
 
 ## 10. Host tests
 
-`cargo test -p nova-storage` runs 91 tests: 13 block-device, 43 GPT, 21
-partition-view and 12 generic-range tests, plus two `compile_fail` doctests.
-The GPT tests include:
+`cargo test -p nova-storage` runs 159 tests: 13 block-device, 43 GPT, 21
+partition-view, 12 generic-range and 67 FAT-validation tests, plus three
+`compile_fail` doctests. The GPT tests include:
 
 - valid primary and backup copies;
 - empty partition arrays and unused entries;
@@ -309,15 +310,18 @@ real controller or physical disk.
 ## 11. QEMU validation
 
 The `block-test` kernel boots from the consolidated ISO with a disposable
-1 MiB i440fx disk. `core/test_boot.py` builds this image deterministically:
+40 MiB i440fx disk. `core/test_boot.py` builds this image deterministically:
 
-- 2048 logical blocks of 512 bytes;
+- 81,920 logical blocks of 512 bytes;
 - a pure protective MBR;
 - primary header at LBA 1 and entry array at LBA 2;
-- backup entry array at LBA 2015 and header at LBA 2047;
-- usable range 34 through 2014;
+- backup entry array at LBA 81,887 and header at LBA 81,919;
+- usable range 34 through 81,886;
 - `NOVA-BOOT` at LBA 34 through 511;
 - `NOVA-DATA` at LBA 513 through 1023;
+- `NOVA-FAT12` at LBA 2048 through 2111;
+- `NOVA-FAT16` at LBA 2176 through 6338;
+- `NOVA-FAT32` at LBA 8192 through 74,772;
 - valid header and entry-array CRCs for both copies.
 
 The ATA transport reads the disk through `BlockReader`; the kernel parses the
@@ -329,27 +333,31 @@ one static `PartitionList`. The serial log must contain:
 [GPT] Primary header valid.
 [GPT] Backup header valid.
 [GPT] Copy status: both valid.
-[GPT] Partition count: 2
+[GPT] Partition count: 5
 [GPT] Partition 0 name: NOVA-BOOT
 [GPT] Partition 1 name: NOVA-DATA
+[GPT] Partition 2 name: NOVA-FAT12
+[GPT] Partition 3 name: NOVA-FAT16
+[GPT] Partition 4 name: NOVA-FAT32
 [GPT] GPT validation complete; no write command issued.
 ```
 
-The same boot then reads LBA 2 through a generic `BlockRange` and reads
-`NOVA-DATA` through the bounded partition view, which is described in
-[PARTITION-VIEW.md](PARTITION-VIEW.md).
+The same boot then reads LBA 2 through a generic `BlockRange`, reads
+`NOVA-DATA` through the bounded partition view described in
+[PARTITION-VIEW.md](PARTITION-VIEW.md), and validates the three FAT volumes
+through separate bounded views. See [FAT-VALIDATION.md](FAT-VALIDATION.md).
 
 The harness computes the image SHA-256 before and after boot and fails if it
 changes. The image is deleted after the test. The normal, exception and
-page-fault kernels contain no GPT marker; the build and boot harness reject
-`[GPT]` output from ordinary boot.
+page-fault kernels contain no GPT, partition or FAT marker; the build and boot
+harness reject `[GPT]`, `[PARTITION]` and `[FAT]` output from ordinary boot.
 
 ## 12. Explicit limitations
 
 - No GPT writes, repair, restore, promotion or backup reconstruction.
 - No hybrid MBR support and no MBR-only partition fallback.
-- No partition mounting and no filesystem. The bounded partition view is a
-  separate read-only layer.
+- No partition mounting and no directory or file access. The bounded
+  partition view and FAT metadata validator are separate read-only layers.
 - No interpretation of partition-type semantics, attribute bits or entry
   extension bytes.
 - No support for GPT revision other than 1.0.
