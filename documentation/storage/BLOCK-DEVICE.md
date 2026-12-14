@@ -181,16 +181,18 @@ be reviewed separately.
   [GPT.md](GPT.md). No MBR-only or hybrid-MBR fallback.
 - One partition view at a time per transport; see
   [PARTITION-VIEW.md](PARTITION-VIEW.md).
-- Read-only FAT metadata and table/chain validation only. No directory
-  traversal, file access, partition mounting or FAT copy repair.
+- Read-only FAT metadata, table/chain validation and short directory
+  enumeration only. No file-content access, partition mounting or FAT copy
+  repair.
 - No write support, GPT repair, recovery or hotplug.
 - No physical-hardware validation.
 
 ## Next step
 
-The next storage milestone may add bounded read-only directory and file access
-on this table/chain layer.
-It must use a validated FAT volume, check every FAT entry and cluster chain,
-and must not add a write path or mount a volume that this layer rejected.
+Bounded read-only directory enumeration now builds on this block layer. The
+next milestone is read-only file-content access. It must use a validated FAT
+volume, check every FAT entry and cluster chain, bound every data read, and
+must not add a write path or mount a volume that this layer rejected. See
+[FAT-DIRECTORIES](../filesystems/FAT-DIRECTORIES.md).
 
 [Back to top](#read-only-block-device-abstraction)

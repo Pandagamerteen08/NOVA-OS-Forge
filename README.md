@@ -35,7 +35,7 @@ The current mark is temporary; a logo designer will create the final mark.
 [![UEFI + Limine](assets/badges/nova-uefi-limine.svg)](#current-boot-method)
 [![Rust no_std](assets/badges/nova-rust-no-std.svg)](documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md)
 [![Read-only storage](assets/badges/nova-read-only-storage.svg)](documentation/storage/STORAGE-ARCHITECTURE.md)
-[![FAT12, FAT16 and FAT32](assets/badges/nova-fat-directories.svg)](documentation/filesystems/FAT-TABLE-AND-CHAINS.md)
+[![FAT12, FAT16 and FAT32](assets/badges/nova-fat-directories.svg)](documentation/filesystems/FAT-DIRECTORIES.md)
 
 ### Documentation and community
 
@@ -87,12 +87,12 @@ The current mark is temporary; a logo designer will create the final mark.
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   102 | 1,454,462 |                 88.2% |
-| PowerShell               |    11 |    39,577 |                  2.4% |
-| Python                   |    13 |   146,950 |                  8.9% |
+| Rust                     |   103 | 1,494,274 |                 88.1% |
+| PowerShell               |    11 |    39,577 |                  2.3% |
+| Python                   |    13 |   155,788 |                  9.2% |
 | Shell                    |    15 |     4,395 |                  0.3% |
 | Linker Script            |     1 |     2,735 |                  0.2% |
-| **All source languages** |   142 | 1,648,119 |                100.0% |
+| **All source languages** |   143 | 1,696,769 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
@@ -185,9 +185,10 @@ not claim compatibility with them.
 
 The kernel owns its page tables, runs isolated ELF64 test processes in ring 3,
 and has a read-only storage path from ATA through GPT, a bounded partition view
-and FAT12/FAT16/FAT32 metadata, allocation-table entries and bounded cluster
-chains. NOVA OS is not usable yet: there is no mounted filesystem,
-file-content access, writable storage, network stack or desktop.
+and FAT12/FAT16/FAT32 metadata, allocation-table entries, bounded cluster
+chains and short directory enumeration. NOVA OS is not usable yet: there is no
+mounted filesystem, file-content access, writable storage, network stack or
+desktop.
 
 The detailed capability table, evidence and limits are in
 [PROJECT-STATUS.md](PROJECT-STATUS.md).
@@ -206,7 +207,8 @@ The detailed capability table, evidence and limits are in
   entry.
 - Validates GPT, exposes one bounded partition view, and validates
   FAT12/FAT16/FAT32 metadata, allocation-table entries and bounded cluster
-  chains. All storage paths are read-only and bounded.
+  chains. It enumerates short root and subdirectory entries with checked bounds.
+  All storage paths are read-only.
 - Host tests, the six-entry QEMU suite and the six-job GitHub Actions workflow
   pass. Physical hardware has not been tested.
 
@@ -214,8 +216,8 @@ The detailed capability table, evidence and limits are in
 
 ## Known limitations
 
-- No mounted filesystem, directory enumeration, file opening or file-content
-  access.
+- No mounted filesystem, file opening or file-content access. Directory
+  enumeration returns short 8.3 entries only; long names are not reconstructed.
 - No writable storage, formatting, repair or FAT copy comparison. The ATA path is
   read-only.
 - QEMU and OVMF only; physical hardware has not been validated.
@@ -245,6 +247,7 @@ are:
 | [ARCHITECTURE-DIAGRAM](documentation/ARCHITECTURE-DIAGRAM.md) | Theme-neutral Mermaid overview of the boot, runtime and storage path |
 | [STORAGE-ARCHITECTURE](documentation/storage/STORAGE-ARCHITECTURE.md) | The read-only storage layers and trust boundaries |
 | [FAT-TABLE-AND-CHAINS](documentation/filesystems/FAT-TABLE-AND-CHAINS.md) | The read-only FAT table and cluster-chain milestone |
+| [FAT-DIRECTORIES](documentation/filesystems/FAT-DIRECTORIES.md) | The read-only short-entry root and subdirectory milestone |
 | [TESTING-STRATEGY](documentation/testing/TESTING-STRATEGY.md) | Test levels, evidence rules and QEMU policy |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, commands and review flow |
 | [SECURITY.md](SECURITY.md) | Private vulnerability reporting |

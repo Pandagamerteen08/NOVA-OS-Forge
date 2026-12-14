@@ -7,17 +7,18 @@ passing result means. A successful build is not proof of runtime correctness.
 
 ## Current automated checks
 
-As of 2026-12-14, after the read-only FAT table and chain change:
+As of 2026-12-14, after the read-only FAT directory change:
 
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
 - Host and freestanding Clippy with `-D warnings`: available, run, and in CI.
-- Unit tests: 795 in total across 44 suites, 0 failed. Relevant suites:
+- Unit tests: 803 in total across 44 suites, 0 failed. Relevant suites:
   `nova-elf` 32, `nova-process` 20, `nova-syscall` 9, `nova-sched` 22,
   `nova-storage` 159 (13 block-device, 43 GPT, 21 partition view, 12 generic
   range and 67 FAT-validation tests, plus 3 compile-fail doctests),
-  `nova-filesystem` 23 (FAT12/FAT16/FAT32 entry decoding, copy selection,
-  chain traversal, malformed chains and recorded reads), `nova-drivers` 60 and
+  `nova-filesystem` 31 (FAT12/FAT16/FAT32 entry decoding, copy selection,
+  chain traversal, malformed chains, recorded reads and short directory
+  enumeration), `nova-drivers` 60 and
   `nova-acpi` 47.
 - Structure verification: available and run.
 - One consolidated ISO with four menu entries: available and run locally.
@@ -40,15 +41,18 @@ As of 2026-12-14, after the read-only FAT table and chain change:
   reported geometry field with an independent expected table. It then decodes
   representative table entries and validates bounded chains, including a
   traversal-limit failure, through `nova-filesystem`; the harness compares each
-  result with independent expectations. The FAT32 fixture disables mirroring
+  result with independent expectations. It then enumerates root and
+  subdirectory short entries, including fixed roots, FAT32 root chains and
+  multi-cluster subdirectories, and the harness compares every entry and
+  summary with independent expectations. The FAT32 fixture disables mirroring
   and uses active FAT 1. The normal kernel must emit no `[ATA]`, `[STORAGE]`,
   `[GPT]`, `[PARTITION]` or `[FAT]` marker.
-- The FAT table/chain local `nova boot-test --all` passed all six entries. The
-  block log reported selected copy 0 for FAT12 and FAT16, selected copy 1 for
-  FAT32, the expected entries and chains and a traversal-limit failure; the
-  image SHA-256 was unchanged. The table/chain CI run `49395599140` at
-  `8a33bae` passed all six jobs. The earlier metadata CI run `49385055055` at
-  `b4c73bc` also passed all six.
+- The FAT directory local `nova boot-test --all` passed all six entries at
+  `caf0f38`. The block log reported selected copy 0 for FAT12 and FAT16,
+  selected copy 1 for FAT32, expected entries and chains, a traversal-limit
+  failure, and expected root and subdirectory entries and summaries; the image
+  SHA-256 was unchanged. The table/chain CI run `49395599140` at `8a33bae` and
+  the earlier metadata run `49385055055` at `b4c73bc` each passed all six jobs.
 - The latest inspected CI run is `49395599140` at `8a33bae`: Windows, Ubuntu
   and macOS host checks, Windows and Linux QEMU, and the advisory FreeBSD job
   all passed. The previous run `49385055055` at `b4c73bc` also passed all six.
@@ -158,11 +162,14 @@ single-core and sequential; the tests do not prove concurrent isolation.
   use a removed range constructor. The FAT metadata layer adds 67 tests for
   variant classification, checked geometry, FAT capacity, FAT32 fields, FSInfo,
   backup boot sectors, transport failures and partition bounds. The
-  `nova-filesystem` layer adds 23 tests for packed FAT12 even/odd and
+  `nova-filesystem` layer adds 31 tests for packed FAT12 even/odd and
   sector-crossing entries, FAT16 and FAT32 decoding, low-28-bit masking, copy
   selection, marker classes, exact reads, valid chains, malformed chains,
-  cycles and mid-chain transport failures. Directory or file access remains
-  unimplemented.
+  cycles and mid-chain transport failures. Its directory tests cover fixed
+  roots, FAT32 root chains, multi-cluster subdirectories, early terminators,
+  wrong-volume starts, malformed chains before data reads, reserved attributes,
+  invalid clusters, directory sizes and exact sector reads. File-content access
+  remains unimplemented.
 - Large disks above 2 TB.
 - Hybrid-MBR rejection and non-512-byte logical-block fixtures are covered;
   MBR-only layouts remain unsupported.

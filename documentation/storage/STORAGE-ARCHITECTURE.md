@@ -153,6 +153,15 @@ exposes only private-field validated entry and cluster types. It does not
 compare or repair FAT copies. See
 [FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md).
 
+`nova_filesystem::fat::directory` extends the selected table with read-only
+short-entry enumeration. FAT12 and FAT16 roots use their fixed root regions;
+FAT32 roots and all subdirectories use validated cluster chains. The layer
+stops at `0x00`, skips deleted, long-name and volume-label slots, reports `.`
+and `..`, and bounds every fixed-root and data-cluster read by the validated
+geometry and partition view. It does not read file content, mount a volume or
+write. See
+[FAT-DIRECTORIES](../filesystems/FAT-DIRECTORIES.md).
+
 ## 4. Partitioning
 
 - GPT is the preferred modern partition table.
@@ -169,11 +178,12 @@ compare or repair FAT copies. See
 ## 5. Filesystems
 
 Read-only FAT12, FAT16 and FAT32 volume metadata validation is implemented in
-`nova-storage`. Read-only FAT table entries and bounded cluster chains are
-implemented in `nova-filesystem`. These layers do not mount a volume,
-enumerate a directory or open a file. The designs and limits are in
-[FAT-VALIDATION.md](FAT-VALIDATION.md) and
-[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md).
+`nova-storage`. Read-only FAT table entries, bounded cluster chains and short
+directory enumeration are implemented in `nova-filesystem`. These layers do
+not mount a volume or open file content. The designs and limits are in
+[FAT-VALIDATION.md](FAT-VALIDATION.md),
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md) and
+[FAT-DIRECTORIES](../filesystems/FAT-DIRECTORIES.md).
 
 Potential later read/write support:
 

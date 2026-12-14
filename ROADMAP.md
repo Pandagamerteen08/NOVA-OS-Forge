@@ -26,7 +26,7 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline                                                    |
 | 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues                           |
 | 3     | ACPI, PCI, device resources and drivers                       | Complete through D3.6; QEMU-verified; no physical hardware           |
-| 4     | Storage, filesystems and core services                        | In progress: read-only storage foundation; directory parsing next    |
+| 4     | Storage, filesystems and core services                        | In progress: directory enumeration complete; file access next        |
 | 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only                                            |
 | 6     | Desktop environment                                           | Planned                                                              |
 | 7     | Applications, SDK and user-space runtimes                     | Planned                                                              |
@@ -323,7 +323,10 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 ## 4. Interrupts, timers and scheduling
 
 **Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The Phase 3 device-resource foundation is complete; Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete.
-Read-only FAT12, FAT16 and FAT32 metadata validation, table entries and bounded cluster chains are complete, host-tested and passed the local six-entry QEMU suite. They read no directory or file and have no write path.
+Read-only FAT12, FAT16 and FAT32 metadata validation, table entries, bounded
+cluster chains and short directory enumeration are complete, host-tested and
+passed the local six-entry QEMU suite. They read no file content and have no
+write path.
 
 Dependencies:
 
@@ -1219,11 +1222,11 @@ No GPU reset, firmware loading or register programming should be attempted durin
 
 **Status:** Read-only block-device foundation, read-only GPT validation, a
 bounded read-only partition view, the storage trust-boundary hardening,
-read-only FAT12/FAT16/FAT32 volume metadata validation, and read-only FAT table
-entry and bounded cluster-chain validation are complete. No partition-mount
-layer, directory reader or file access exists. Phase 4 items 1 to 4 and the FAT
-submilestones are complete; bounded read-only directory and file access is
-next.
+read-only FAT12/FAT16/FAT32 volume metadata validation, read-only FAT table
+entry and bounded cluster-chain validation, and read-only short-entry directory
+enumeration are complete. No partition-mount layer or file-content access
+exists. Phase 4 items 1 to 4 and the FAT submilestones are complete; bounded
+read-only file-content access is next.
 
 Sequence:
 
@@ -1251,8 +1254,12 @@ Sequence:
    chain by the validated data-cluster count. It does not compare or repair
    copies and has no write path; see
    [documentation/filesystems/FAT-TABLE-AND-CHAINS.md](documentation/filesystems/FAT-TABLE-AND-CHAINS.md).
-7. Read-only directory and file access on a validated FAT volume. Next; not
-   started.
+7. Read-only directory enumeration on a validated FAT volume. Complete:
+   `nova_filesystem::fat` enumerates fixed FAT12/FAT16 roots, FAT32 root chains
+   and subdirectory chains, parses short 8.3 entries and rejects malformed
+   slots with typed errors; see
+   [documentation/filesystems/FAT-DIRECTORIES.md](documentation/filesystems/FAT-DIRECTORIES.md).
+   Read-only file-content access is next.
 8. Write support only after power-loss and corruption behaviour are tested.
    Not started.
 9. NOVA-native filesystem only after requirements are established. Not
@@ -1274,8 +1281,17 @@ populates the disposable FAT tables with valid and malformed chains. The block
 entry compares each table, entry and chain result with independent expected
 values. Copy selection is deterministic and every chain is bounded. It is a
 filesystem-layer milestone below the roadmap's Phase 5 graphics work, not a
-mount or directory implementation. GitHub Actions run `49395599140` at
+mount or file-content implementation. GitHub Actions run `49395599140` at
 `8a33bae` passed all six jobs.
+
+The read-only directory submilestone adds fixed FAT12/FAT16 root enumeration,
+FAT32 root-chain enumeration and subdirectory-chain enumeration. It reports
+short 8.3 entries, skips deleted, long-name and volume-label slots, and rejects
+malformed entries with typed errors. The QEMU fixture now contains root and
+subdirectory entries for all three variants. The full local six-entry suite
+passed at `caf0f38`; 31 `nova-filesystem` tests and 803 workspace tests pass.
+See
+[documentation/filesystems/FAT-DIRECTORIES.md](documentation/filesystems/FAT-DIRECTORIES.md).
 
 Never use the host's primary Windows disk for early storage experiments.
 
@@ -1295,7 +1311,7 @@ Prerequisites:
 - Scheduler, user/kernel boundary and syscalls. Exists through K4.
 - Storage and filesystem interfaces. The read-only block interface, GPT
   validator, bounded partition view, FAT metadata and FAT table/chain layers
-  exist; directory and file access are missing.
+  exist; file-content access is missing.
 - Input and display abstractions. Missing.
 - Native executable format and ABI decisions. The static ELF64 loader and
   syscall ABI exist; a stable application ABI and dynamic linking do not.
@@ -1307,7 +1323,7 @@ A multi-language application ecosystem is a long-term product goal, not a kernel
 **Status:** Complete in QEMU through D3.6; committed at `413e4a3` and present
 on `main` at `46a9b17`. No physical-hardware verification. Phase 4 items 1 to
 4 and the read-only FAT metadata and table/chain milestones are complete;
-read-only directory and file access is next.
+read-only file-content access is next.
 
 The phase covers D3.1 validated ACPI tables, D3.2 ECAM reads, D3.3 BAR
 validation and resource claims, D3.4 one matched driver with MSI, D3.5

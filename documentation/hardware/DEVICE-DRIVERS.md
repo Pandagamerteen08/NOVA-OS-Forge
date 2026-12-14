@@ -251,29 +251,30 @@ Phase 5 adds read-only FAT12, FAT16 and FAT32 metadata validation over three
 more bounded partition views. The kernel validates each volume through
 `nova_storage::fat`, and the harness independently checks every reported
 geometry field. The same views then feed `nova_filesystem::fat`: the kernel
-reports the selected FAT copy, representative decoded entries and bounded chain
-results. The harness checks each against an independent table. The FAT32
-fixture disables mirroring and selects active FAT 1, while copy 0 differs, so
-the serial line proves deterministic selection. No directory or file is read.
-Full designs and limits are in [FAT-VALIDATION.md](../storage/FAT-VALIDATION.md)
-and
-[FAT-TABLE-AND-CHAINS.md](../filesystems/FAT-TABLE-AND-CHAINS.md).
+reports the selected FAT copy, representative decoded entries, bounded chain
+results and short root and subdirectory entries. The harness checks each
+against an independent table. The FAT32 fixture disables mirroring and selects
+active FAT 1, while copy 0 differs, so the serial line proves deterministic
+selection. No file content is read. Full designs and limits are in
+[FAT-VALIDATION.md](../storage/FAT-VALIDATION.md),
+[FAT-TABLE-AND-CHAINS.md](../filesystems/FAT-TABLE-AND-CHAINS.md) and
+[FAT-DIRECTORIES.md](../filesystems/FAT-DIRECTORIES.md).
 
 Limits: one controller, one master, LBA28, one sector per command, polling,
 no hotplug, no error recovery, one bounded partition view at a time per
-transport, no partition mount, no directory or file access, no FAT copy
-comparison or repair, no write path and no physical hardware. GPT revision 1.0
-only.
+transport, no partition mount, no file-content access, no FAT copy comparison
+or repair, no write path and no physical hardware. GPT revision 1.0 only.
 
 ## Tests and commands
 
 - `nova-storage`: 159 host tests for geometry, capacity, bounds, alignment,
   transport errors, GPT structures, CRC32, recovery, partition validation and
   FAT12/FAT16/FAT32 volume validation.
-- `nova-filesystem`: 23 host tests for packed FAT12, FAT16 and FAT32 entry
-  decoding, copy selection, marker classes, exact reads and bounded chains.
+- `nova-filesystem`: 31 host tests for packed FAT12, FAT16 and FAT32 entry
+  decoding, copy selection, marker classes, exact reads, bounded chains and
+  short root and subdirectory enumeration.
 - `nova-drivers`: 60 host tests across PCI, framework, DMA and ATA.
-- Workspace: 795 tests passed, 0 failed.
+- Workspace: 803 tests passed, 0 failed.
 - `sh scripts/unix/nova.sh boot-test --driver-test`
 - `sh scripts/unix/nova.sh boot-test --dma-test`
 - `sh scripts/unix/nova.sh build`
@@ -287,8 +288,8 @@ only.
 - DMA isolation without an IOMMU.
 - Bus-master safety for arbitrary devices.
 - Storage support from one read-only ATA path or one GPT validator.
-- Partition mounting, directory access or file access from FAT metadata or
-  table/chain validation.
+- Partition mounting or file-content access from FAT metadata, table/chain
+  validation or short directory enumeration.
 - FAT copy comparison, repair or recovery.
 - Physical-hardware validation.
 

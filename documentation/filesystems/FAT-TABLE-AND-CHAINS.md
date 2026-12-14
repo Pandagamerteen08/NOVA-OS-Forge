@@ -217,8 +217,9 @@ page-fault boots emit no `[FAT]` marker.
 
 ## 10. Limits
 
-- No directory enumeration, root-directory parsing, subdirectory traversal,
-  file opening or file-content reads.
+- This table layer does not enumerate a directory or read file content. The
+  later directory layer is in
+  [FAT-DIRECTORIES](FAT-DIRECTORIES.md).
 - No mount, VFS, cache, write, repair, mirroring, format or recovery.
 - Only FAT12, FAT16 and FAT32; not exFAT or NTFS.
 - No FAT copy comparison or synchronization.
@@ -228,7 +229,8 @@ page-fault boots emit no `[FAT]` marker.
   traversal limit for cycles rather than identifying the cycle members.
 - The filesystem parser is compiled into the kernel only through the
   `block-test` feature.
-- Read-only directory and file access remains the next milestone. It must add
-  its own directory-entry and cluster-content bounds checks.
+- Read-only file-content access remains the next milestone. Directory
+  enumeration is complete in [FAT-DIRECTORIES](FAT-DIRECTORIES.md); file
+  content must add its own cluster-content bounds checks.
 
 [Back to top](#read-only-fat-table-and-cluster-chain-validation)

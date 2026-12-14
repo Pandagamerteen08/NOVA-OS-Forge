@@ -7,6 +7,52 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Read-only FAT directory enumeration
+
+### Added
+
+- `nova_filesystem::fat::directory`, a `no_std`, allocation-free, read-only
+  directory layer over the validated `FatTable`. It enumerates fixed FAT12 and
+  FAT16 roots, FAT32 root chains and subdirectory chains through a callback.
+- `ShortName`, `DirectoryEntry`, `DirectorySummary`, `DirectoryEntryError` and
+  `DirectoryError` values. Short names are returned as OEM bytes with trailing
+  padding removed; the `0x05` escape becomes `0xE5`.
+- Root and subdirectory entries for FAT12, FAT16 and FAT32 in the disposable
+  QEMU fixture. The harness checks every name, attribute, first cluster, size
+  and summary against independent expected tables.
+
+### Changed
+
+- Directory enumeration stops at `0x00`, skips deleted, long-name and
+  volume-label slots, and reports `.` and `..` as short entries. Long names are
+  not reconstructed.
+- Fixed roots and cluster data are bounded by the validated volume and the
+  partition view. A directory chain is validated before its data is read, and
+  every read goes through a fresh `BlockReader`.
+- First clusters, directory sizes and reserved attributes are checked. A
+  malformed slot returns a specific `DirectoryError::Entry`; a malformed chain
+  returns `DirectoryError::Chain`.
+- The block entry now reports root and subdirectory enumeration results after
+  the existing table and chain results. The normal, exception and page-fault
+  kernels still contain no FAT code.
+
+### Validation
+
+- `cargo test -p nova-filesystem`: 31 passed, 0 failed.
+- `cargo test --workspace --exclude nova-kernel`: 803 passed, 0 failed, in 44
+  suites.
+- Host and freestanding Clippy with `-D warnings`: pass.
+- Local `nova boot-test --all`: all six entries passed. The block log reports
+  the expected root and subdirectory entries and summaries, and the disposable
+  image SHA-256 was unchanged.
+- Candidate ISO: 19,605,504 bytes, SHA-256
+  `3f56b32f091c8bdfea880d7e6552bc2f95f594940eaeb0263d2a105439bc50ad`. It was
+  not promoted. The known-good ISO remains at 18,962,432 bytes, SHA-256
+  `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+- The implementation commit is `caf0f38`; the CI record is added after its six
+  jobs complete. Physical hardware is not verified. File-content access,
+  mounting, FAT copy repair and writes do not exist.
+
 ## Read-only FAT table and cluster-chain validation
 
 ### Added

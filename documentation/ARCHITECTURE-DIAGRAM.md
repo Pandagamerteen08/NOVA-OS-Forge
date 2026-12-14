@@ -5,8 +5,8 @@ interactive version is on [GitDiagram](https://gitdiagram.com/pandagamerteen08/n
 
 The diagram is a system map, not a call graph. Solid arrows show the main boot
 and runtime path. Dotted arrows show supporting relationships. The storage path
-is read-only and stops at FAT table and chain validation. It does not enumerate
-directories, open files or write storage.
+is read-only and reaches FAT root and subdirectory enumeration. It does not open
+files or write storage.
 
 ## GitDiagram freshness
 
@@ -68,6 +68,7 @@ subgraph group_storage["Read-only Storage"]
   node_partition["Bounded Partition<br/>[partition.rs]"]
   node_fat["FAT Metadata<br/>[fat.rs]"]
   node_fat_table["FAT Table and Chains<br/>[fat.rs]"]
+  node_fat_directories["FAT Directories<br/>[directory.rs]"]
   node_block_disk[("Block Device")]
 end
 
@@ -95,6 +96,7 @@ node_ata -->|"provides blocks"| node_gpt
 node_gpt -->|"bounds"| node_partition
 node_partition -->|"provides view"| node_fat
 node_fat -->|"supplies entries"| node_fat_table
+node_fat_table -->|"enumerates"| node_fat_directories
 
 click node_kernel_entry "https://github.com/pandagamerteen08/nova-os-forge/blob/main/kernel/src/main.rs"
 click node_serial "https://github.com/pandagamerteen08/nova-os-forge/blob/main/kernel/src/serial.rs"
@@ -116,6 +118,7 @@ click node_gpt "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crat
 click node_partition "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/storage/src/partition.rs"
 click node_fat "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/storage/src/fat.rs"
 click node_fat_table "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/filesystem/src/fat.rs"
+click node_fat_directories "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/filesystem/src/fat/directory.rs"
 ```
 
 [Back to top](#nova-os-architecture-diagram)

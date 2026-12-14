@@ -457,7 +457,8 @@ table-and-chain layer has its own evidence in
 
 - This layer validates FAT12, FAT16 and FAT32 metadata only; not exFAT or any
   other filesystem.
-- No mount, directory enumeration or file access.
+- This metadata layer does not mount, enumerate a directory or read file data.
+  The separate filesystem layer now enumerates short directory entries.
 - The separate table layer validates entries and chains but does not mount or
   enumerate directories.
 - No FAT mirroring, repair, reconstruction, formatting or recovery.
@@ -474,10 +475,11 @@ table-and-chain layer has its own evidence in
 
 ## 15. Next step
 
-The read-only FAT table and chain layer is complete; see
-[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md). A later
-milestone may add read-only directory and file access. It must build on this
-validated geometry, use the checked table layer with its own directory bounds,
-and must not add a write path or mount a volume that this layer rejected.
+The read-only table, chain and directory layers are complete; see
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md) and
+[FAT-DIRECTORIES](../filesystems/FAT-DIRECTORIES.md). Read-only file-content
+access is next. It must build on this validated geometry, use the checked table
+and directory layers with its own data bounds, and must not add a write path or
+mount a volume that this layer rejected.
 
 [Back to top](#read-only-fat12-fat16-and-fat32-validation)

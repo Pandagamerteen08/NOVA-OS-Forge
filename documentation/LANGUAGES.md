@@ -19,12 +19,12 @@ data or vendored files marked `linguist-detectable=false` in
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   102 | 1,454,462 |                 88.2% |
-| PowerShell               |    11 |    39,577 |                  2.4% |
-| Python                   |    13 |   146,950 |                  8.9% |
+| Rust                     |   103 | 1,494,274 |                 88.1% |
+| PowerShell               |    11 |    39,577 |                  2.3% |
+| Python                   |    13 |   155,788 |                  9.2% |
 | Shell                    |    15 |     4,395 |                  0.3% |
 | Linker Script            |     1 |     2,735 |                  0.2% |
-| **All source languages** |   142 | 1,648,119 |                100.0% |
+| **All source languages** |   143 | 1,696,769 |                100.0% |
 
 GitHub groups every language below 1% of counted bytes under
 the name "Other". That covers Shell (0.3%), Linker Script (0.2%) here. GitHub
@@ -35,12 +35,12 @@ accurate view.
 
 | Group                   | Files |      Bytes | Share of tracked bytes | Main types                       |
 | ----------------------- | ----: | ---------: | ---------------------: | -------------------------------- |
-| Kernel code             |   102 |  1,454,462 |                  10.9% | `.rs`                            |
-| Host tooling            |    39 |    190,922 |                   1.4% | `.sh`, `.py`, `.ps1`             |
-| Build and configuration |    41 |     60,018 |                   0.4% | `.toml`, `.json`, `no extension` |
-| Third-party payloads    |    16 | 10,855,368 |                  81.3% | `.efi`, `.bin`, `.fd`            |
-| Documentation           |    86 |    791,404 |                   5.9% | `.md`, `.svg`, `.txt`            |
-| **All counted files**   |   284 | 13,352,174 |                 100.0% |                                  |
+| Kernel code             |   103 |  1,494,274 |                  11.1% | `.rs`                            |
+| Host tooling            |    39 |    199,760 |                   1.5% | `.sh`, `.py`, `.ps1`             |
+| Build and configuration |    41 |     60,170 |                   0.4% | `.toml`, `.json`, `no extension` |
+| Third-party payloads    |    16 | 10,855,368 |                  80.9% | `.efi`, `.bin`, `.fd`            |
+| Documentation           |    87 |    811,018 |                   6.0% | `.md`, `.svg`, `.txt`            |
+| **All counted files**   |   286 | 13,420,590 |                 100.0% |                                  |
 
 ## Without binary payloads
 
@@ -50,12 +50,12 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group                   | Files |     Bytes | Share of tracked bytes |
 | ----------------------- | ----: | --------: | ---------------------: |
-| Kernel code             |   102 | 1,454,462 |                  53.4% |
-| Host tooling            |    39 |   190,922 |                   7.0% |
-| Build and configuration |    41 |    60,018 |                   2.2% |
-| Third-party payloads    |    16 |   234,338 |                   8.6% |
-| Documentation           |    86 |   784,743 |                  28.8% |
-| **All text and source** |   284 | 2,724,483 |                 100.0% |
+| Kernel code             |   103 | 1,494,274 |                  53.5% |
+| Host tooling            |    39 |   199,760 |                   7.2% |
+| Build and configuration |    41 |    60,170 |                   2.2% |
+| Third-party payloads    |    16 |   234,338 |                   8.4% |
+| Documentation           |    87 |   804,357 |                  28.8% |
+| **All text and source** |   286 | 2,792,899 |                 100.0% |
 
 ## What each group holds
 

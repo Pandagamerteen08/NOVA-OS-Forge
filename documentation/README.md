@@ -65,6 +65,7 @@ keeps them. A removed document is not current guidance.
 | [storage/PARTITION-VIEW](storage/PARTITION-VIEW.md) | Validated-entry partition device, generic bounded range, geometry, bounds, errors, tests and limits |
 | [storage/FAT-VALIDATION](storage/FAT-VALIDATION.md) | Read-only FAT12, FAT16 and FAT32 metadata validation, capacity, FSInfo, backup boot sector, errors, tests and limits |
 | [filesystems/FAT-TABLE-AND-CHAINS](filesystems/FAT-TABLE-AND-CHAINS.md) | Read-only FAT entry decoding, copy selection, bounded cluster chains, errors, tests, QEMU fixture and limits |
+| [filesystems/FAT-DIRECTORIES](filesystems/FAT-DIRECTORIES.md) | Read-only FAT12/FAT16/FAT32 root and subdirectory enumeration, short-entry rules, bounds, errors, tests, QEMU fixture and limits |
 | [hardware/HARDWARE](hardware/HARDWARE.md) | Hardware matrix, development machine and driver order |
 | [desktop/DESKTOP](desktop/DESKTOP.md) | Desktop layers, components, applications and packaging |
 | [FUTURE-DIRECTIONS](FUTURE-DIRECTIONS.md) | Format support levels, foreign compatibility and ports |
