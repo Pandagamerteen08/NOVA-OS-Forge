@@ -196,6 +196,22 @@ FAT_CHAIN_OK = re.compile(
 FAT_CHAIN_FAIL = re.compile(
     r"\[FAT\] (FAT12|FAT16|FAT32) chain (\d+): failed ([a-z-]+)\."
 )
+FAT_ROOT_ENTRY = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) root directory entry ([^:]+): "
+    r"attr=0x([0-9a-f]+) cluster=(\d+) size=(\d+)\."
+)
+FAT_DIRECTORY_ENTRY = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) directory (\d+) entry ([^:]+): "
+    r"attr=0x([0-9a-f]+) cluster=(\d+) size=(\d+)\."
+)
+FAT_ROOT_SUMMARY = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) root directory: entries=(\d+) "
+    r"skipped=(\d+) clusters=(\d+) terminator=(yes|no)\."
+)
+FAT_DIRECTORY_SUMMARY = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) directory (\d+): entries=(\d+) "
+    r"skipped=(\d+) clusters=(\d+) terminator=(yes|no)\."
+)
 
 FAT_TABLE_EXPECTED = {
     "FAT12": (0, 1),
@@ -236,6 +252,62 @@ FAT_ENTRY_EXPECTED = {
         12: "invalid-next=70000",
         13: "next=2",
         65526: "end-of-chain",
+    },
+}
+
+FAT_DIRECTORY_EXPECTED = {
+    "FAT12": {
+        "root": [
+            ("HELLO.TXT", 0x20, 0, 0),
+            ("DATA.BIN", 0x20, 20, 5),
+            ("SUBDIR", 0x10, 2, 0),
+            ("SYSTEM.SYS", 0x27, 0, 0),
+            ("TAIL.TXT", 0x20, 0, 0),
+        ],
+        "root_summary": (5, 12, 0, "yes"),
+        "directory_start": 2,
+        "directory": [
+            (".", 0x10, 2, 0),
+            ("..", 0x10, 0, 0),
+            ("INNER.TXT", 0x20, 0, 0),
+            ("LAST.BIN", 0x20, 0, 0),
+        ],
+        "directory_summary": (4, 29, 3, "yes"),
+    },
+    "FAT16": {
+        "root": [
+            ("HELLO.TXT", 0x20, 0, 0),
+            ("DATA.BIN", 0x20, 20, 5),
+            ("SUBDIR", 0x10, 2, 0),
+            ("SYSTEM.SYS", 0x27, 0, 0),
+            ("TAIL.TXT", 0x20, 0, 0),
+        ],
+        "root_summary": (5, 12, 0, "yes"),
+        "directory_start": 2,
+        "directory": [
+            (".", 0x10, 2, 0),
+            ("..", 0x10, 0, 0),
+            ("INNER.TXT", 0x20, 0, 0),
+            ("LAST.BIN", 0x20, 0, 0),
+        ],
+        "directory_summary": (4, 29, 3, "yes"),
+    },
+    "FAT32": {
+        "root": [
+            ("HELLO.TXT", 0x20, 0, 0),
+            ("DATA.BIN", 0x20, 20, 5),
+            ("SUBDIR", 0x10, 48, 0),
+            ("SYSTEM.SYS", 0x27, 0, 0),
+            ("TAIL.TXT", 0x20, 0, 0),
+        ],
+        "root_summary": (5, 12, 2, "yes"),
+        "directory_start": 48,
+        "directory": [
+            (".", 0x10, 48, 0),
+            ("..", 0x10, 0, 0),
+            ("INNER.TXT", 0x20, 0, 0),
+        ],
+        "directory_summary": (3, 0, 1, "yes"),
     },
 }
 
@@ -686,8 +758,9 @@ def _fat12_tables():
     _set_fat12_entry(valid, 1, 0xFFF)
     for index, value in (
         (2, 3), (3, 4), (4, 0xFFF), (5, 0), (6, 0xFF0), (7, 0xFF7),
-        (8, 8), (9, 10), (10, 9), (12, 50), (14, 15), (15, 0),
-        (16, 17), (17, 0xFF2), (18, 19), (19, 0xFF7), (48, 0xFFF),
+        (8, 8), (9, 10), (10, 9), (12, 50),             (14, 15), (15, 0), (16, 17), (17, 0xFF2),
+            (18, 19), (19, 0xFF7), (20, 0xFFF), (48, 0xFFF),
+
     ):
         _set_fat12_entry(valid, index, value)
 
@@ -707,7 +780,7 @@ def _fat16_tables():
         (2, 3), (3, 4), (4, 0xFFFF), (5, 0), (6, 0xFFF0),
         (7, 0xFFF7), (8, 8), (12, 5000), (14, 15), (15, 0),
         (16, 17), (17, 0xFFF2), (18, 19), (19, 0xFFF7),
-        (4097, 0xFFFF),
+        (20, 0xFFFF), (48, 0xFFFF), (4097, 0xFFFF),
     ):
         _set_fat16_entry(valid, index, value)
 
@@ -730,11 +803,120 @@ def _fat32_tables():
         (2, 3), (3, 4), (4, 0x0FFFFFFF), (5, 0), (6, 0x0FFFFFF0),
         (7, 0x0FFFFFF7), (12, 70000), (13, 0xA0000002),
         (14, 15), (15, 0), (16, 17), (17, 0x0FFFFFF2),
-        (18, 19), (19, 0x0FFFFFF7), (65526, 0x0FFFFFFF),
+        (18, 19), (19, 0x0FFFFFF7), (20, 0x0FFFFFFF),
+        (48, 0x0FFFFFFF), (65526, 0x0FFFFFFF),
     ):
         _set_fat32_entry(active, index, value)
 
     return inactive, active
+
+
+def _directory_entry(name, attributes, cluster=0, size=0):
+    """Build one deterministic 32-byte directory entry."""
+    entry = bytearray(32)
+    entry[:11] = name
+    entry[11] = attributes
+    struct.pack_into("<H", entry, 20, (cluster >> 16) & 0xFFFF)
+    struct.pack_into("<H", entry, 26, cluster & 0xFFFF)
+    struct.pack_into("<I", entry, 28, size)
+    return bytes(entry)
+
+
+def _deleted_entry(name):
+    """Build one deleted directory entry."""
+    entry = bytearray(_directory_entry(name, 0x20))
+    entry[0] = 0xE5
+    return bytes(entry)
+
+
+def _write_directory_sector(data, first_lba, relative_sector, entries):
+    """Write directory slots into one sector, filling unused slots as deleted."""
+    offset = (first_lba + relative_sector) * 512
+    data[offset:offset + 512] = b"\xe5" * 512
+
+    for slot, entry in enumerate(entries):
+        if entry is None:
+            continue
+
+        start = offset + slot * 32
+        data[start:start + 32] = entry
+
+
+def _write_fat_directories(data):
+    """Populate the FAT12, FAT16 and FAT32 root and subdirectory fixtures."""
+    root_entries = [
+        _directory_entry(b"NOVA       ", 0x08),
+        _deleted_entry(b"GONE    TXT"),
+        _directory_entry(b"LFNSLOT    ", 0x0F),
+        _directory_entry(b"HELLO   TXT", 0x20),
+        _directory_entry(b"DATA    BIN", 0x20, 20, 5),
+        None,
+        _directory_entry(b"SYSTEM  SYS", 0x27),
+    ]
+    second_sector = [
+        _directory_entry(b"TAIL    TXT", 0x20),
+        bytes(32),
+    ]
+
+    for variant, first_lba, subdir_cluster in (
+        ("FAT12", FAT12_FIRST_LBA, 2),
+        ("FAT16", FAT16_FIRST_LBA, 2),
+        ("FAT32", FAT32_FIRST_LBA, 48),
+    ):
+        info = FAT_EXPECTED[variant]
+        root_start = info["reserved"] + info["fats"] * info["fat_sectors"]
+        first_data = info["first_data_sector"]
+        root_entries[5] = _directory_entry(
+            b"SUBDIR     ", 0x10, subdir_cluster, 0
+        )
+
+        if variant == "FAT32":
+            first_sector = first_data
+            second_sector_index = first_data + 1
+        else:
+            first_sector = root_start
+            second_sector_index = root_start + 1
+
+        _write_directory_sector(
+            data, first_lba, first_sector, root_entries + [None] * 9
+        )
+        _write_directory_sector(data, first_lba, second_sector_index, second_sector)
+
+        if variant == "FAT32":
+            subdir = first_data + subdir_cluster - 2
+            _write_directory_sector(
+                data,
+                first_lba,
+                subdir,
+                [
+                    _directory_entry(b".          ", 0x10, subdir_cluster),
+                    _directory_entry(b"..         ", 0x10),
+                    _directory_entry(b"INNER   TXT", 0x20),
+                    bytes(32),
+                ],
+            )
+        else:
+            subdir = first_data + subdir_cluster - 2
+            _write_directory_sector(
+                data,
+                first_lba,
+                subdir,
+                [
+                    _directory_entry(b".          ", 0x10, subdir_cluster),
+                    _directory_entry(b"..         ", 0x10),
+                    _directory_entry(b"INNER   TXT", 0x20),
+                ],
+            )
+            _write_directory_sector(data, first_lba, subdir + 1, [])
+            _write_directory_sector(
+                data,
+                first_lba,
+                subdir + 2,
+                [
+                    _directory_entry(b"LAST    BIN", 0x20),
+                    bytes(32),
+                ],
+            )
 
 
 def _create_block_disk():
@@ -852,6 +1034,8 @@ def _create_block_disk():
     fat32_start = (FAT32_FIRST_LBA + 32) * 512
     data[fat32_start:fat32_start + len(fat32_inactive)] = fat32_inactive
     data[fat32_start + len(fat32_inactive):fat32_start + len(fat32_inactive) + len(fat32_active)] = fat32_active
+
+    _write_fat_directories(data)
 
     image.write_bytes(data)
 
@@ -1048,6 +1232,77 @@ def _check_fat_tables(text, missing):
             )
 
 
+def _check_fat_directories(text, missing):
+    """Compare short-entry enumeration with independent fixture literals."""
+    for variant, expected in FAT_DIRECTORY_EXPECTED.items():
+        root = [
+            (match.group(2), int(match.group(3), 16), int(match.group(4)), int(match.group(5)))
+            for match in FAT_ROOT_ENTRY.finditer(text)
+            if match.group(1) == variant
+        ]
+        root_summary = [
+            match.groups()[1:]
+            for match in FAT_ROOT_SUMMARY.finditer(text)
+            if match.group(1) == variant
+        ]
+
+        if root != expected["root"] or len(root_summary) != 1:
+            p.failed("The " + variant + " root directory does not match the fixture.")
+            missing.append(variant + " root directory")
+        else:
+            observed = tuple(int(value) for value in root_summary[0][:3]) + (
+                root_summary[0][3],
+            )
+            if observed != expected["root_summary"]:
+                p.failed("The " + variant + " root directory summary is wrong.")
+                missing.append(variant + " root directory summary")
+            else:
+                p.ok(
+                    variant
+                    + " root directory: "
+                    + str(observed[0])
+                    + " entries, "
+                    + str(observed[2])
+                    + " clusters"
+                )
+
+        start = expected["directory_start"]
+        directory = [
+            (match.group(3), int(match.group(4), 16), int(match.group(5)), int(match.group(6)))
+            for match in FAT_DIRECTORY_ENTRY.finditer(text)
+            if match.group(1) == variant and int(match.group(2)) == start
+        ]
+        directory_summary = [
+            match.groups()[2:]
+            for match in FAT_DIRECTORY_SUMMARY.finditer(text)
+            if match.group(1) == variant and int(match.group(2)) == start
+        ]
+
+        if directory != expected["directory"] or len(directory_summary) != 1:
+            p.failed(
+                "The " + variant + " subdirectory does not match the fixture."
+            )
+            missing.append(variant + " subdirectory")
+        else:
+            observed = tuple(int(value) for value in directory_summary[0][:3]) + (
+                directory_summary[0][3],
+            )
+            if observed != expected["directory_summary"]:
+                p.failed("The " + variant + " subdirectory summary is wrong.")
+                missing.append(variant + " subdirectory summary")
+            else:
+                p.ok(
+                    variant
+                    + " subdirectory "
+                    + str(start)
+                    + ": "
+                    + str(observed[0])
+                    + " entries, "
+                    + str(observed[2])
+                    + " clusters"
+                )
+
+
 def _check_block(text, missing, expected, image, before_hash):
     capacity = BLOCK_CAPACITY.search(text)
 
@@ -1117,6 +1372,7 @@ def _check_block(text, missing, expected, image, before_hash):
 
     _check_fat(text, missing)
     _check_fat_tables(text, missing)
+    _check_fat_directories(text, missing)
 
     after_hash = hashlib.sha256(image.read_bytes()).hexdigest()
 

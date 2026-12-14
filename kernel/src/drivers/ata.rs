@@ -9,7 +9,9 @@ use core::arch::asm;
 use nova_drivers::ata::{
     Identify, MAX_READ_SECTORS, SECTOR_BYTES, SECTOR_WORDS, parse_identify, validate_read,
 };
-use nova_filesystem::fat::{ChainError, FatEntry, FatEntryKind, FatTable};
+use nova_filesystem::fat::{
+    ChainError, DirectoryEntry, DirectorySummary, FatEntry, FatEntryKind, FatTable,
+};
 use nova_storage::fat::{self, BackupBootSectorStatus, FatVariant, FatVolume, FsInfoStatus};
 use nova_storage::gpt::{self, CopyStatus, Guid, PartitionEntry, PartitionList};
 use nova_storage::partition::{PartitionReadError, PartitionView};
@@ -233,6 +235,7 @@ pub fn report() {
     unsafe {
         crate::serial::write_line("[FAT] Read-only FAT validation complete.");
         crate::serial::write_line("[FAT] Read-only FAT table and chain validation complete.");
+        crate::serial::write_line("[FAT] Read-only FAT directory enumeration complete.");
         crate::serial::write_line("[ATA] Read-only test complete; no write command issued.");
     }
 }
@@ -660,7 +663,147 @@ fn report_fat_table(view: &mut PartitionView<BorrowedDisk<'_>>, volume: FatVolum
         }
     }
 
-    true
+    report_fat_directories(&mut table, variant)
+}
+
+/// Enumerates the root directory and one fixture subdirectory.
+fn report_fat_directories(table: &mut FatTable<'_, BorrowedDisk<'_>>, variant: FatVariant) -> bool {
+    if !report_fat_root_directory(table, variant) {
+        return false;
+    }
+
+    let start = match variant {
+        FatVariant::Fat32 => 48,
+        FatVariant::Fat12 | FatVariant::Fat16 => 2,
+    };
+    let cluster = match table.cluster(start) {
+        Ok(cluster) => cluster,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[FAT] Directory start failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            return false;
+        }
+    };
+
+    match table.enumerate_cluster_directory(cluster, |entry| {
+        write_fat_directory_entry(variant, Some(start), entry);
+    }) {
+        Ok(summary) => {
+            write_fat_directory_summary(variant, Some(start), &summary);
+            true
+        }
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[FAT] Directory enumeration failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            false
+        }
+    }
+}
+
+fn report_fat_root_directory(
+    table: &mut FatTable<'_, BorrowedDisk<'_>>,
+    variant: FatVariant,
+) -> bool {
+    match table.enumerate_root_directory(|entry| {
+        write_fat_directory_entry(variant, None, entry);
+    }) {
+        Ok(summary) => {
+            write_fat_directory_summary(variant, None, &summary);
+            true
+        }
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[FAT] Root directory enumeration failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            false
+        }
+    }
+}
+
+fn write_fat_directory_entry(
+    variant: FatVariant,
+    directory_start: Option<u32>,
+    entry: &DirectoryEntry,
+) {
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(variant.name());
+
+        match directory_start {
+            Some(start) => {
+                crate::serial::write_string(" directory ");
+                crate::write_number(u64::from(start));
+                crate::serial::write_string(" entry ");
+            }
+            None => crate::serial::write_string(" root directory entry "),
+        }
+
+        write_fat_short_name(entry);
+        crate::serial::write_string(": attr=");
+        crate::write_hex_u64(u64::from(entry.attributes()));
+        crate::serial::write_string(" cluster=");
+        crate::write_number(u64::from(entry.first_cluster_number()));
+        crate::serial::write_string(" size=");
+        crate::write_number(u64::from(entry.file_size()));
+        crate::serial::write_line(".");
+    }
+}
+
+fn write_fat_directory_summary(
+    variant: FatVariant,
+    directory_start: Option<u32>,
+    summary: &DirectorySummary,
+) {
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(variant.name());
+
+        match directory_start {
+            Some(start) => {
+                crate::serial::write_string(" directory ");
+                crate::write_number(u64::from(start));
+            }
+            None => crate::serial::write_string(" root directory"),
+        }
+
+        crate::serial::write_string(": entries=");
+        crate::write_number(summary.entries());
+        crate::serial::write_string(" skipped=");
+        crate::write_number(summary.skipped());
+        crate::serial::write_string(" clusters=");
+        crate::write_number(summary.clusters());
+        crate::serial::write_string(" terminator=");
+        crate::serial::write_string(if summary.terminator_found() {
+            "yes"
+        } else {
+            "no"
+        });
+        crate::serial::write_line(".");
+    }
+}
+
+fn write_fat_short_name(entry: &DirectoryEntry) {
+    unsafe {
+        for byte in entry.name().base() {
+            crate::serial::write_byte(*byte);
+        }
+
+        if !entry.name().extension().is_empty() {
+            crate::serial::write_byte(b'.');
+
+            for byte in entry.name().extension() {
+                crate::serial::write_byte(*byte);
+            }
+        }
+    }
 }
 
 /// Prints one decoded entry using the harness's stable vocabulary.

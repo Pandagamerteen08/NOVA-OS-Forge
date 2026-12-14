@@ -141,6 +141,151 @@ fn put_u64(data: &mut [u8], offset: usize, value: u64) {
     data[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
 }
 
+const ATTR_DIRECTORY: u8 = 0x10;
+const ATTR_VOLUME_ID: u8 = 0x08;
+const ATTR_ARCHIVE: u8 = 0x20;
+const ATTR_LFN: u8 = 0x0f;
+
+fn layout(kind: Kind) -> (u64, u64) {
+    let spec = spec(kind);
+    let fat_sectors = if kind == Kind::Fat32 {
+        u64::from(spec.fat32)
+    } else {
+        u64::from(spec.fat16)
+    };
+    let first_root = u64::from(spec.reserved) + 2 * fat_sectors;
+    let root_sectors = (u64::from(spec.root_entries) * 32).div_ceil(SECTOR as u64);
+    (first_root, first_root + root_sectors)
+}
+
+fn cluster_sector(kind: Kind, cluster: u32) -> u64 {
+    let (_, first_data) = layout(kind);
+    first_data + u64::from(cluster) - 2
+}
+
+fn make_entry(name: &[u8; 11], attributes: u8, cluster: u32, size: u32) -> [u8; 32] {
+    let mut entry = [0u8; 32];
+    entry[..11].copy_from_slice(name);
+    entry[11] = attributes;
+    entry[20..22].copy_from_slice(&((cluster >> 16) as u16).to_le_bytes());
+    entry[26..28].copy_from_slice(&((cluster & 0xffff) as u16).to_le_bytes());
+    entry[28..32].copy_from_slice(&size.to_le_bytes());
+    entry
+}
+
+fn write_entry(
+    data: &mut [u8],
+    volume_start: usize,
+    relative_sector: u64,
+    slot: usize,
+    entry: &[u8; 32],
+) {
+    let offset = volume_start + relative_sector as usize * SECTOR + slot * 32;
+    data[offset..offset + 32].copy_from_slice(entry);
+}
+
+fn fill_deleted_sector(data: &mut [u8], volume_start: usize, relative_sector: u64) {
+    let offset = volume_start + relative_sector as usize * SECTOR;
+
+    for slot in 0..(SECTOR / 32) {
+        data[offset + slot * 32..offset + slot * 32 + 32].fill(0xe5);
+    }
+}
+
+fn write_directory_fixture(kind: Kind, data: &mut [u8], volume_start: usize) {
+    let mut root_entries: Vec<[u8; 32]> = Vec::new();
+    root_entries.push(make_entry(b"NOVA       ", ATTR_VOLUME_ID, 0, 0));
+
+    let mut deleted = make_entry(b"GONE    TXT", ATTR_ARCHIVE, 0, 0);
+    deleted[0] = 0xe5;
+    root_entries.push(deleted);
+    root_entries.push(make_entry(b"LFNSLOT    ", ATTR_LFN, 0, 0));
+    root_entries.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+    root_entries.push(make_entry(b"DATA    BIN", ATTR_ARCHIVE, 20, 5));
+    root_entries.push(make_entry(b"SUBDIR     ", ATTR_DIRECTORY, 30, 0));
+    root_entries.push(make_entry(b"EMPTYDIR   ", ATTR_DIRECTORY, 48, 0));
+    root_entries.push(make_entry(b"SYSTEM  SYS", 0x27, 0, 0));
+    root_entries.push(make_entry(
+        &[
+            0x05, b'S', b'C', b'A', b'P', b'E', b'D', b' ', b'B', b'I', b'N',
+        ],
+        ATTR_ARCHIVE,
+        0,
+        0,
+    ));
+
+    let (first_root, _first_data) = layout(kind);
+
+    if kind == Kind::Fat32 {
+        let root_sector = cluster_sector(kind, 2);
+
+        for (slot, entry) in root_entries.iter().enumerate() {
+            write_entry(data, volume_start, root_sector, slot, entry);
+        }
+
+        for slot in root_entries.len()..(SECTOR / 32) {
+            write_entry(data, volume_start, root_sector, slot, &[0xe5; 32]);
+        }
+
+        fill_deleted_sector(data, volume_start, cluster_sector(kind, 3));
+        fill_deleted_sector(data, volume_start, cluster_sector(kind, 4));
+    } else {
+        for (slot, entry) in root_entries.iter().enumerate() {
+            write_entry(data, volume_start, first_root, slot, entry);
+        }
+
+        for slot in root_entries.len()..(SECTOR / 32) {
+            write_entry(data, volume_start, first_root, slot, &[0xe5; 32]);
+        }
+    }
+
+    let subdir_start = cluster_sector(kind, 30);
+    fill_deleted_sector(data, volume_start, subdir_start);
+    fill_deleted_sector(data, volume_start, cluster_sector(kind, 31));
+    fill_deleted_sector(data, volume_start, cluster_sector(kind, 32));
+
+    write_entry(
+        data,
+        volume_start,
+        subdir_start,
+        0,
+        &make_entry(b".          ", ATTR_DIRECTORY, 30, 0),
+    );
+    write_entry(
+        data,
+        volume_start,
+        subdir_start,
+        1,
+        &make_entry(b"..         ", ATTR_DIRECTORY, 0, 0),
+    );
+    write_entry(
+        data,
+        volume_start,
+        subdir_start,
+        2,
+        &make_entry(b"FILE    TXT", ATTR_ARCHIVE, 20, 5),
+    );
+
+    let subdir_end = cluster_sector(kind, 32);
+    write_entry(
+        data,
+        volume_start,
+        subdir_end,
+        0,
+        &make_entry(b"LAST    BIN", ATTR_ARCHIVE, 0, 0),
+    );
+    write_entry(data, volume_start, subdir_end, 1, &[0u8; 32]);
+
+    let empty_dir = cluster_sector(kind, 48);
+    write_entry(
+        data,
+        volume_start,
+        empty_dir,
+        0,
+        &make_entry(b"INNER   TXT", ATTR_ARCHIVE, 0, 0),
+    );
+}
+
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = 0xffff_ffffu32;
 
@@ -287,6 +432,11 @@ fn build_image(kind: Kind) -> Arc<Vec<u8>> {
             set_fat12(&mut first, 17, 0xff2);
             set_fat12(&mut first, 18, 19);
             set_fat12(&mut first, 19, 0xff7);
+            set_fat12(&mut first, 20, 0xfff);
+            set_fat12(&mut first, 30, 31);
+            set_fat12(&mut first, 31, 32);
+            set_fat12(&mut first, 32, 0xfff);
+            set_fat12(&mut first, 48, 0xfff);
             set_fat12(&mut first, 341, 342);
             set_fat12(&mut first, 342, 0xfff);
             set_fat12(&mut first, 494, 0xfff);
@@ -313,6 +463,11 @@ fn build_image(kind: Kind) -> Arc<Vec<u8>> {
             set_fat16(&mut first, 17, 0xfff2);
             set_fat16(&mut first, 18, 19);
             set_fat16(&mut first, 19, 0xfff7);
+            set_fat16(&mut first, 20, 0xffff);
+            set_fat16(&mut first, 30, 31);
+            set_fat16(&mut first, 31, 32);
+            set_fat16(&mut first, 32, 0xffff);
+            set_fat16(&mut first, 48, 0xffff);
             set_fat16(&mut first, 4097, 0xffff);
             set_fat16(&mut second, 0, 0xfff8);
             set_fat16(&mut second, 1, 0xffff);
@@ -338,6 +493,11 @@ fn build_image(kind: Kind) -> Arc<Vec<u8>> {
             set_fat32(&mut second, 17, 0x0fff_fff2);
             set_fat32(&mut second, 18, 19);
             set_fat32(&mut second, 19, 0x0fff_fff7);
+            set_fat32(&mut second, 20, 0x0fff_ffff);
+            set_fat32(&mut second, 30, 31);
+            set_fat32(&mut second, 31, 32);
+            set_fat32(&mut second, 32, 0x0fff_ffff);
+            set_fat32(&mut second, 48, 0x0fff_ffff);
             set_fat32(&mut second, 65_526, 0x0fff_ffff);
         }
     }
@@ -346,6 +506,8 @@ fn build_image(kind: Kind) -> Arc<Vec<u8>> {
     let second_start = first_start + table_bytes;
     data[first_start..first_start + table_bytes].copy_from_slice(&first);
     data[second_start..second_start + table_bytes].copy_from_slice(&second);
+
+    write_directory_fixture(kind, &mut data, volume_start);
 
     Arc::new(data)
 }
@@ -384,13 +546,14 @@ fn image(kind: Kind) -> Arc<Vec<u8>> {
     }
 }
 
-fn fixture(
+fn fixture_from(
     kind: Kind,
+    data: Arc<Vec<u8>>,
     fail_at: Option<u64>,
 ) -> (PartitionView<Disk>, FatVolume, Rc<RefCell<Vec<u64>>>) {
     let spec = spec(kind);
     let total_blocks = PARTITION_FIRST + u64::from(spec.total_sectors) + 34;
-    let (disk, reads) = Disk::new(image(kind), total_blocks, fail_at);
+    let (disk, reads) = Disk::new(data, total_blocks, fail_at);
     let mut reader = BlockReader::new(disk);
     let mut partitions = PartitionList::new();
     let info = gpt::parse(&mut reader, &mut partitions).expect("test GPT");
@@ -400,6 +563,13 @@ fn fixture(
     let mut view = PartitionView::new(disk, &entry).expect("partition view");
     let volume = nova_storage::fat::validate(&mut view).expect("FAT volume");
     (view, volume, reads)
+}
+
+fn fixture(
+    kind: Kind,
+    fail_at: Option<u64>,
+) -> (PartitionView<Disk>, FatVolume, Rc<RefCell<Vec<u64>>>) {
+    fixture_from(kind, image(kind), fail_at)
 }
 
 fn open(kind: Kind) -> (PartitionView<Disk>, FatVolume, Rc<RefCell<Vec<u64>>>) {
@@ -814,6 +984,242 @@ fn fat12_reads_the_reserved_table_entries_internally() {
 
     assert_eq!(table.read_entry_index(0).unwrap().raw_value(), 0xff8);
     assert_eq!(table.read_entry_index(1).unwrap().raw_value(), 0xfff);
+}
+
+#[test]
+fn enumerates_the_fixed_root_and_skips_special_slots() {
+    for kind in [Kind::Fat12, Kind::Fat16] {
+        let (mut view, volume, reads) = open(kind);
+        reads.borrow_mut().clear();
+        let mut table = table_for(&mut view, volume);
+        let mut entries = Vec::new();
+        let summary = table
+            .enumerate_root_directory(|entry| entries.push(*entry))
+            .expect("fixed root");
+
+        assert_eq!(summary.entries(), 6);
+        assert_eq!(summary.skipped(), 10);
+        assert_eq!(summary.clusters(), 0);
+        assert!(summary.terminator_found());
+        assert_eq!(entries.len(), 6);
+        assert_eq!(entries[0].name().base(), b"HELLO");
+        assert_eq!(entries[0].name().extension(), b"TXT");
+        assert_eq!(entries[0].first_cluster(), None);
+        assert_eq!(entries[0].file_size(), 0);
+        assert_eq!(entries[1].name().base(), b"DATA");
+        assert_eq!(entries[1].first_cluster_number(), 20);
+        assert_eq!(entries[1].file_size(), 5);
+        assert!(entries[2].is_directory());
+        assert_eq!(entries[2].first_cluster_number(), 30);
+        assert!(entries[3].is_directory());
+        assert_eq!(entries[3].first_cluster_number(), 48);
+        assert!(entries[4].is_read_only());
+        assert!(entries[4].is_hidden());
+        assert!(entries[4].is_system());
+        assert!(entries[4].is_archive());
+        assert_eq!(entries[5].name().raw()[0], 0xe5);
+        assert_eq!(
+            entries[5].name().base(),
+            &[0xe5, b'S', b'C', b'A', b'P', b'E', b'D']
+        );
+
+        let first_root = layout(kind).0;
+        assert_eq!(
+            &*reads.borrow(),
+            &[
+                PARTITION_FIRST + first_root,
+                PARTITION_FIRST + first_root + 1
+            ]
+        );
+    }
+}
+
+#[test]
+fn enumerates_the_fat32_root_across_its_chain() {
+    let (mut view, volume, _reads) = open(Kind::Fat32);
+    let mut table = table_for(&mut view, volume);
+    let mut entries = Vec::new();
+    let summary = table
+        .enumerate_root_directory(|entry| entries.push(*entry))
+        .expect("FAT32 root");
+
+    assert_eq!(summary.entries(), 6);
+    assert_eq!(summary.skipped(), 42);
+    assert_eq!(summary.clusters(), 3);
+    assert!(!summary.terminator_found());
+    assert_eq!(entries.len(), 6);
+    assert_eq!(entries[0].name().base(), b"HELLO");
+    assert_eq!(entries[5].name().raw()[0], 0xe5);
+}
+
+#[test]
+fn enumerates_a_multi_cluster_subdirectory() {
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let (mut view, volume, _reads) = open(kind);
+        let mut table = table_for(&mut view, volume);
+        let cluster = table.cluster(30).expect("subdirectory start");
+        let mut entries = Vec::new();
+        let summary = table
+            .enumerate_cluster_directory(cluster, |entry| entries.push(*entry))
+            .expect("subdirectory");
+
+        assert_eq!(summary.entries(), 4);
+        assert_eq!(summary.skipped(), 29);
+        assert_eq!(summary.clusters(), 3);
+        assert!(summary.terminator_found());
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0].name().base(), b".");
+        assert_eq!(entries[0].first_cluster_number(), 30);
+        assert_eq!(entries[1].name().base(), b"..");
+        assert_eq!(entries[1].first_cluster(), None);
+        assert_eq!(entries[2].name().base(), b"FILE");
+        assert_eq!(entries[2].first_cluster_number(), 20);
+        assert_eq!(entries[3].name().base(), b"LAST");
+    }
+}
+
+#[test]
+fn enumerates_a_single_cluster_directory_and_stops_at_the_terminator() {
+    let (mut view, volume, _reads) = open(Kind::Fat12);
+    let mut table = table_for(&mut view, volume);
+    let mut entries = Vec::new();
+    let summary = table
+        .enumerate_cluster_directory(table.cluster(48).expect("start"), |entry| {
+            entries.push(*entry)
+        })
+        .expect("single cluster directory");
+
+    assert_eq!(summary.entries(), 1);
+    assert_eq!(summary.skipped(), 0);
+    assert_eq!(summary.clusters(), 1);
+    assert!(summary.terminator_found());
+    assert_eq!(entries[0].name().base(), b"INNER");
+}
+
+#[test]
+fn rejects_a_directory_cluster_from_another_volume() {
+    let (mut view_a, volume_a, _) = open(Kind::Fat12);
+    let (mut view_b, volume_b, _) = open(Kind::Fat16);
+    let table_a = table_for(&mut view_a, volume_a);
+    let mut table_b = table_for(&mut view_b, volume_b);
+    let error = table_b
+        .enumerate_cluster_directory(table_a.cluster(2).expect("cluster"), |_| {})
+        .expect_err("wrong volume");
+
+    assert_eq!(
+        error,
+        DirectoryError::WrongVolume {
+            expected_last: 4097,
+            cluster_last: 494
+        }
+    );
+}
+
+#[test]
+fn rejects_a_malformed_directory_chain_before_reading_data() {
+    for (start, expected_free) in [(5u32, 5u32), (14u32, 15u32)] {
+        let (mut view, volume, reads) = open(Kind::Fat12);
+        reads.borrow_mut().clear();
+        let mut table = table_for(&mut view, volume);
+        let error = table
+            .enumerate_cluster_directory(table.cluster(start).expect("cluster"), |_| {})
+            .expect_err("malformed chain");
+
+        assert_eq!(
+            error,
+            DirectoryError::Chain(ChainError::FreeCluster {
+                cluster: expected_free
+            })
+        );
+
+        let data_sector = PARTITION_FIRST + cluster_sector(Kind::Fat12, start);
+        assert!(!reads.borrow().contains(&data_sector));
+    }
+}
+
+#[test]
+fn rejects_malformed_directory_entries() {
+    let root_offset = PARTITION_FIRST as usize * SECTOR + layout(Kind::Fat12).0 as usize * SECTOR;
+
+    let cases: [([u8; 11], u8, u32, u32, DirectoryEntryError); 4] = [
+        (
+            *b"BADATTR TXT",
+            0xc0,
+            0,
+            0,
+            DirectoryEntryError::InvalidAttributes { attributes: 0xc0 },
+        ),
+        (
+            *b"BADCLUS TXT",
+            ATTR_ARCHIVE,
+            1,
+            0,
+            DirectoryEntryError::InvalidFirstCluster {
+                value: 1,
+                last: 494,
+            },
+        ),
+        (
+            *b"BADDIR     ",
+            ATTR_DIRECTORY,
+            30,
+            32,
+            DirectoryEntryError::NonZeroDirectorySize { size: 32 },
+        ),
+        (
+            *b"BADFILE TXT",
+            ATTR_ARCHIVE,
+            0,
+            5,
+            DirectoryEntryError::FileSizeWithoutCluster { size: 5 },
+        ),
+    ];
+
+    for (name, attributes, cluster, size, expected) in cases {
+        let mut data = (*image(Kind::Fat12)).clone();
+        data[root_offset..root_offset + 32]
+            .copy_from_slice(&make_entry(&name, attributes, cluster, size));
+        let (mut view, volume, _) = fixture_from(Kind::Fat12, Arc::new(data), None);
+        let mut table = table_for(&mut view, volume);
+        let error = table
+            .enumerate_root_directory(|_| {})
+            .expect_err("malformed entry");
+
+        assert_eq!(
+            error,
+            DirectoryError::Entry {
+                entry: 0,
+                error: expected
+            }
+        );
+    }
+}
+
+#[test]
+fn reports_directory_error_descriptions() {
+    assert_eq!(
+        DirectoryEntryError::InvalidAttributes { attributes: 0xc0 }.description(),
+        "the directory entry has reserved attribute bits set"
+    );
+    assert_eq!(
+        DirectoryEntryError::InvalidFirstCluster { value: 1, last: 10 }.description(),
+        "the directory entry first cluster is outside the data region"
+    );
+    assert_eq!(
+        DirectoryError::<TestError>::RootUnavailable {
+            variant: FatVariant::Fat12
+        }
+        .description(),
+        "the validated volume has no root directory"
+    );
+    assert_eq!(
+        DirectoryError::<TestError>::ChainLengthMismatch {
+            expected: 2,
+            visited: 1
+        }
+        .description(),
+        "the directory chain ended before its validated length"
+    );
 }
 
 #[test]
