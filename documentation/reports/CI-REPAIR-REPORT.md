@@ -179,3 +179,5 @@ command the Windows CI job runs.
 
 - A local pass is not a GitHub Actions pass. Read the run for the exact commit.
 - Shell and Linker Script stay below GitHub's 1% display threshold.
+
+[Back to top](#ci-repair-and-language-accounting-report)

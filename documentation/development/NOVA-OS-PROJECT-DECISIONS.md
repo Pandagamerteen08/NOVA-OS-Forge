@@ -215,3 +215,5 @@ changed.
 | "NOVA Explorer", "NOVA Task Monitor" and "NOVA Taskbar" as settled names | D-042, D-043 |
 | "The required OVMF and Limine firmware binaries are intentionally ignored by Git" | They are tracked project inputs; see `tools/README.md` |
 | Graphics listed entirely after memory, interrupts and storage in the roadmap | The framebuffer path shipped early; see the master roadmap |
+
+[Back to top](#nova-os-project-decisions)

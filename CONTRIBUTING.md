@@ -56,6 +56,7 @@ Install `xorriso` and QEMU with the package manager of your host:
 
 The OVMF firmware and the Limine bootloader payloads are tracked in
 `tools/`. Do not download replacements, and do not modify the tracked copies.
+The README mark is tracked in `assets/branding/`; it is not copied into the ISO.
 
 ## Commands
 
@@ -160,6 +161,9 @@ direction without the owner's approval.
 ## Licensing of contributions
 
 By contributing, you agree that your contribution is licensed under the terms
-in [`LICENSES.md`](LICENSES.md): GPL-3.0-or-later for software and CC BY 4.0
-for documentation. Do not add third-party code without recording its origin,
-licence and notices in [`third-party/INVENTORY.md`](third-party/INVENTORY.md).
+in [`LICENSES.md`](LICENSES.md): GPL-3.0-or-later for software, and CC BY 4.0
+for documentation and original artwork. Do not add third-party code or artwork
+without recording its origin, licence and notices in
+[`third-party/INVENTORY.md`](third-party/INVENTORY.md).
+
+[Back to top](#contributing-to-nova-os)

@@ -236,3 +236,5 @@ snapshots and other storage-heavy features optional.
 
 Use 64-bit or wider counters and checked arithmetic. Include host tests for
 unit conversion and overflow protection before any driver exists.
+
+[Back to top](#nova-os-storage-architecture)

@@ -26,7 +26,7 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline                                                    |
 | 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues                           |
 | 3     | ACPI, PCI, device resources and drivers                       | Complete through D3.6; QEMU-verified; no physical hardware           |
-| 4     | Storage, filesystems and core services                        | In progress: block devices, GPT validation, the bounded partition view, storage hardening and read-only FAT metadata validation complete; directory and file access next |
+| 4     | Storage, filesystems and core services                        | In progress: block devices, GPT validation, the bounded partition view, storage hardening, read-only FAT metadata validation, and FAT table and cluster-chain validation complete; directory and file access next |
 | 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only                                            |
 | 6     | Desktop environment                                           | Planned                                                              |
 | 7     | Applications, SDK and user-space runtimes                     | Planned                                                              |
@@ -323,7 +323,7 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 ## 4. Interrupts, timers and scheduling
 
 **Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The Phase 3 device-resource foundation is complete; Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete.
-Read-only FAT12, FAT16 and FAT32 metadata validation is complete, host-tested and passed the local six-entry QEMU suite. The following filesystem submilestone adds read-only FAT table entries and bounded cluster chains; it reads no directory or file and has no write path.
+Read-only FAT12, FAT16 and FAT32 metadata validation, table entries and bounded cluster chains are complete, host-tested and passed the local six-entry QEMU suite. They read no directory or file and have no write path.
 
 Dependencies:
 
@@ -341,7 +341,8 @@ Sequence:
 6. Context switching, preemption, syscall entry, user mode, ELF64 loading, a
    syscall ABI, process lifecycle, reclamation and isolation. Complete in K4.7
    through K4.15. K4 is complete. Phase 3 is closed. Phase 4 items 1 to 4 are
-   complete, and Phase 5 read-only FAT metadata validation is complete.
+   complete, and Phase 5 read-only FAT metadata and table/chain validation are
+   complete.
 7. SMP only after per-CPU state and synchronization are designed.
 
 Keep IF disabled until all required interrupt gates and controller paths are installed and tested.
@@ -1334,3 +1335,5 @@ No standalone language-integration milestone is required before K2, memory manag
 A milestone is not complete until its exit criteria are met and the relevant checks have been run. Record the exact command, target, test result and commit. Local uncommitted code must be labelled separately from the GitHub baseline.
 
 Do not commit K2 or later changes until they have been reviewed, formatted, compiled, boot-tested in QEMU and explicitly approved by the project owner.
+
+[Back to top](#nova-os-roadmap)

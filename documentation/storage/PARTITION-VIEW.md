@@ -309,3 +309,5 @@ The bounded read-only FAT table layer now uses this view; see
 milestone may add bounded read-only directory and file access on a validated
 FAT volume. It must not accept a volume or partition view that the earlier
 layers rejected, and it must not add a write path.
+
+[Back to top](#bounded-read-only-partition-view)

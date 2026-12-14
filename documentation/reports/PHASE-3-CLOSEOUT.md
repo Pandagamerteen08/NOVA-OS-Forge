@@ -108,3 +108,5 @@ the block entry's 2048-sector generic read with an unchanged disposable image.
 The Phase 3 exit criteria are supported by local implementation review, host
 tests and QEMU evidence. Phase 3 is closed locally. Phase 4 item 1 is complete;
 GPT parsing is the next separately reviewed milestone.
+
+[Back to top](#phase-3-close-out-review)

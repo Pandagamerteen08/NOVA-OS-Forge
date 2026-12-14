@@ -86,3 +86,5 @@ The boot harness requires the CPUID, window and groundwork markers.
 - `kernel/src/arch/x86_64/apic.rs`: CPUID and base-MSR validation, MADT
   comparison and boot report.
 - `crates/acpi/src/madt.rs`: topology source.
+
+[Back to top](#local-apic-and-io-apic-groundwork-k42)

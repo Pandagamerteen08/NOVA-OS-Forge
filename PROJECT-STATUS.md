@@ -4,6 +4,8 @@
 **Repository baseline:** `main` at `8a33bae` (read-only FAT table and cluster-chain implementation) plus this documentation CI record. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` (run `49174625686`). FAT12, FAT16 and FAT32 volume metadata validation is CI-verified at `b4c73bc` (run `49385055055`). The table and chain layer is host-tested, passed the full six-entry QEMU suite locally and is CI-verified at `8a33bae` (run `49395599140`).
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
+This is the detailed evidence record. The root [README](README.md) has the short overview and links back here.
+
 ## Current project state
 
 NOVA OS is an independent operating-system research and development project. It is not yet a usable general-purpose operating system.
@@ -58,6 +60,8 @@ NOVA OS is an independent operating-system research and development project. It 
 | Scheduler, processes and user mode | Implemented and QEMU-verified | Round-robin policy, kernel task records, cooperative switching, timer preemption, ring 3, ELF64 loading, validated syscalls, process lifecycle, reclamation and isolation exist. User processes run sequentially on one processor; this is not concurrent multitasking. |
 | Desktop environment | Planned | No compositor, window manager or desktop shell. |
 | Physical hardware compatibility | Not verified | QEMU validation does not establish laptop hardware support. |
+
+[Back to top](#nova-os-project-status)
 
 ## Read-only FAT table and chain close-out
 
@@ -1473,3 +1477,5 @@ See `documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`.
 - `documentation/development/NOVA-OS-PROJECT-DECISIONS.md`: settled decisions and open questions.
 
 Update implementation claims only from code and test evidence. Do not describe local uncommitted work as merged, verified or released.
+
+[Back to top](#nova-os-project-status)

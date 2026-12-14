@@ -105,3 +105,5 @@ preemption test and confirms that the timer still works with preemption off.
 
 K4.7 record: [CONTEXT-SWITCH](CONTEXT-SWITCH.md).
 K4.9 record: [SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md).
+
+[Back to top](#interrupt-driven-preemption-k48)

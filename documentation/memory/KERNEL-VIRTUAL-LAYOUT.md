@@ -158,3 +158,5 @@ K3.4 close-out QEMU boot on 2026-12-12:
 - `kernel/linker.ld`: section boundary symbols and page-aligned bss end. See
   [LINKER-SCRIPT](../development/LINKER-SCRIPT.md) for its Git visibility and
   build wiring.
+
+[Back to top](#kernel-virtual-layout-protection-and-heap-k34)

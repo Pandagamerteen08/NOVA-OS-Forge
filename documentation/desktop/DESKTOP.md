@@ -154,3 +154,5 @@ the desktop. Services 9 to 12 belong to the application framework.
 
 No step starts before its dependencies pass their tests. A desktop that draws
 before processes exist is a demonstration, not a desktop.
+
+[Back to top](#nova-os-desktop-and-applications)

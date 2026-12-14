@@ -483,3 +483,5 @@ stays the display fallback.
 - No parser inside the kernel or a privileged service.
 - No Windows driver reuse.
 - No GPU reset or firmware load without a tested recovery path.
+
+[Back to top](#nova-os-future-directions)

@@ -15,6 +15,8 @@ keeps them. A removed document is not current guidance.
 | [ROADMAP](../ROADMAP.md) | Detailed milestones, dependencies and exit criteria |
 | [CHANGELOG](../CHANGELOG.md) | The latest rolling update |
 | [CONTRIBUTING](../CONTRIBUTING.md) | How to build, test and send a change |
+| [LICENSES](../LICENSES.md) | Software, documentation and artwork licence summary |
+| [licenses/README](../licenses/README.md) | Canonical licence texts and their scope |
 
 ## Sources of truth
 
@@ -83,8 +85,22 @@ keeps them. A removed document is not current guidance.
 | Document | What it answers |
 | --- | --- |
 | [reports/K4-COMPLETION-REPORT](reports/K4-COMPLETION-REPORT.md) | K4.12 to K4.15 completion, evidence, limits and the next milestone |
+| [reports/PHASE-3-CLOSEOUT](reports/PHASE-3-CLOSEOUT.md) | Phase 3 review findings, evidence and limits |
+| [reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT](reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT.md) | Linker, build, K4 and graphics validation evidence |
 | [reports/CI-REPAIR-REPORT](reports/CI-REPAIR-REPORT.md) | The six failing CI checks, the root causes, the fixes, the regression guards and the GitHub language rules |
 | [reports/ASSET-MEDIA-ORGANIZATION-REPORT](reports/ASSET-MEDIA-ORGANIZATION-REPORT.md) | Asset and media organization audit, path decisions and validation |
+
+## Licensing
+
+NOVA-authored documentation is licensed under Creative Commons Attribution
+4.0 International (CC BY 4.0). The exact text is in
+[`licenses/CC-BY-4.0.txt`](../licenses/CC-BY-4.0.txt). Original NOVA artwork,
+including the README mark, uses the same licence. Software is licensed under
+GPL-3.0-or-later; the exact text is [`LICENSE`](../LICENSE). Third-party
+components keep their own notices.
+
+See [`LICENSES.md`](../LICENSES.md) for the scope and
+[`licenses/README.md`](../licenses/README.md) for the canonical file guide.
 
 ## What was removed
 
@@ -104,3 +120,5 @@ without a review.
 
 When you add, move or remove a document, update this index and the document map
 in the root README in the same change. A stale index is worse than no index.
+
+[Back to top](#documentation-index)
