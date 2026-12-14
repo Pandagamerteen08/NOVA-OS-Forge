@@ -40,10 +40,11 @@ As of 2026-12-14, after the read-only FAT validation change:
   marker.
 - The Phase 5 local `nova boot-test --all` passed all six entries. The block
   log reported the three FAT variants and the expected geometry; the image
-  SHA-256 was unchanged. CI results are recorded after the pushed commit.
-- The latest inspected CI run is `49174625686` at `5de02ce`: Windows, Ubuntu
+  SHA-256 was unchanged. CI run `49385055055` at `b4c73bc` passed all six jobs.
+- The latest inspected CI run is `49385055055` at `b4c73bc`: Windows, Ubuntu
   and macOS host checks, Windows and Linux QEMU, and the advisory FreeBSD job
-  all passed. The previous run `49169246574` at `de29482` also passed all six. The previous run `49138511818` passed QEMU and FreeBSD but failed
+  all passed. The previous run `49174625686` at `5de02ce` also passed all six.
+  The previous run `49169246574` at `de29482` also passed all six. The previous run `49138511818` passed QEMU and FreeBSD but failed
   all three host jobs on the stale language summary; regenerating the summary
   fixed the cause.
 - The earlier run `49122907456` at `1f66edc` failed the Windows consolidated

@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-14
-**Repository baseline:** `main` at `ad1473a` (Phase 4 item 4 documentation and CI record) plus the Phase 5 read-only FAT validation change. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. Phase 5 adds FAT12, FAT16 and FAT32 metadata validation; it is host-tested and passed the local six-entry QEMU suite, with CI recorded in the follow-up CI-record commit.
+**Repository baseline:** `main` at `b4c73bc` (Phase 5 read-only FAT metadata validation) plus this documentation CI record. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. Phase 5 adds FAT12, FAT16 and FAT32 metadata validation; it is host-tested, passed the local six-entry QEMU suite and is CI-verified at `b4c73bc` / run `49385055055`.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -1253,10 +1253,10 @@ the caller's list empty on every error, both copy read failures are kept, and
 entry extension bytes have an explicit policy. GitHub Actions run
 `49174625686` at `5de02ce` passed all six jobs.
 
-Phase 5 adds the FAT metadata layer on top of the same view. It is host-tested
-and passed the local six-entry QEMU suite on a 40 MiB disposable GPT image with
-FAT12, FAT16 and FAT32 partitions. The CI result is recorded in the follow-up
-CI-record commit.
+Phase 5 adds the FAT metadata layer on top of the same view. It is host-tested,
+passed the local six-entry QEMU suite on a 40 MiB disposable GPT image with
+FAT12, FAT16 and FAT32 partitions, and is CI-verified. GitHub Actions run
+`49385055055` at `b4c73bc` passed all six jobs.
 
 Never use the host's primary Windows disk for early storage experiments.
 

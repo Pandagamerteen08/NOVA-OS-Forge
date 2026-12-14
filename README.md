@@ -153,7 +153,9 @@ metadata through a parser-validated partition view. It calculates the variant
 from the data-cluster count, checks the BPB and checked geometry, verifies FAT
 entry capacity, and validates FAT32 extended fields, FSInfo and a declared
 backup boot sector. It returns a private-field `FatVolume` only after every
-check passes. It reads no FAT table, directory entry or file data.
+check passes. It reads no FAT table, directory entry or file data. GitHub
+Actions run `49385055055` at `b4c73bc` passed all six jobs, including both QEMU
+jobs.
 
 The block-test entry reads a disposable 40 MiB GPT image through the real ATA
 transport, confirms that five partitions are valid, reads `NOVA-DATA` through
@@ -428,10 +430,10 @@ The local gate is `nova check`, `nova test`, `nova verify`,
 `nova languages --check`, the ISO build and the QEMU boot test. CI also runs
 the host checks on Windows, Ubuntu and macOS, the normal and controlled boots
 on Windows and Linux, and an advisory FreeBSD tooling check. The current local
-suite has 772 tests, including 159 in `nova-storage`. The latest complete
-CI-verified storage baseline is `5de02ce`, where GitHub Actions run
-`49174625686` passed all six jobs. The GitHub Actions result for the Phase 5
-change is recorded in the follow-up CI record commit.
+suite has 772 tests, including 159 in `nova-storage`. Phase 5 is CI-verified at
+`b4c73bc`, where GitHub Actions run `49385055055` passed all six jobs. The
+previous complete storage baseline is `5de02ce`, where run `49174625686` also
+passed all six.
 
 Current verified limits:
 

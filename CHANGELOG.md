@@ -44,7 +44,8 @@ date is not used as a cumulative release history.
 - Candidate ISO: 7,528,448 bytes, SHA-256
   `b69d2f723af001b3b6b35403ba62e24608db1eff7cf5ab3b6198a2d55743e615`. It was
   not promoted over the known-good ISO.
-- The CI result for this change is recorded in the follow-up CI-record commit.
+- GitHub Actions run `49385055055` at `b4c73bc` passed all six jobs: Ubuntu,
+  Windows and macOS host checks, both QEMU jobs and the advisory FreeBSD check.
   Physical hardware is not verified. FAT-table reads, directory access, file
   access, mounting and writes do not exist.
 

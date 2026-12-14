@@ -1,7 +1,8 @@
 # Read-Only FAT12, FAT16 and FAT32 Validation
 
-**Status:** Phase 5 is implemented, host-tested and QEMU-verified. It validates
-the metadata of one FAT volume through the existing bounded partition view. It
+**Status:** Phase 5 is implemented, host-tested, QEMU-verified and CI-verified.
+It validates the metadata of one FAT volume through the existing bounded
+partition view. It
 does not mount the volume, read a FAT table, traverse a directory or access a
 file. No write path exists.
 **Last reviewed:** 2026-12-14
@@ -440,7 +441,8 @@ is identical before and after boot.
 The full `nova boot-test --all` suite passed all six entries. The ordinary,
 exception and page-fault kernels emitted no `[FAT]`, `[ATA]`, `[STORAGE]`,
 `[GPT]` or `[PARTITION]` marker. The build and boot harness reject those
-prefixes on ordinary boot.
+prefixes on ordinary boot. GitHub Actions run `49385055055` at `b4c73bc`
+passed all six jobs, including both QEMU jobs.
 
 ## 14. Known limitations
 
