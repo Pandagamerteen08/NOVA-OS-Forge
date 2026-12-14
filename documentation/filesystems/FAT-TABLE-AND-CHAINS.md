@@ -1,8 +1,8 @@
 # Read-Only FAT Table and Cluster-Chain Validation
 
-**Status:** Implemented, host-tested and QEMU-verified. This is a filesystem
-submilestone, not the top-level roadmap Phase 5 graphics work or Phase 6
-desktop work.
+**Status:** Implemented, host-tested, QEMU-verified and CI-verified at
+`8a33bae` (run `49395599140`). This is a filesystem submilestone, not the
+top-level roadmap Phase 5 graphics work or Phase 6 desktop work.
 **Last reviewed:** 2026-12-14
 
 ## 1. Scope and layer boundary

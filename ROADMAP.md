@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-14
-**Repository baseline:** `main` at `b4c73bc` (Phase 5 read-only FAT metadata validation) plus this documentation CI record. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. Phase 5 adds FAT12, FAT16 and FAT32 metadata validation; it is host-tested, passed the local six-entry QEMU suite and is CI-verified at `b4c73bc` / run `49385055055`.
+**Repository baseline:** `main` at `8a33bae` (read-only FAT table and cluster-chain implementation) plus this documentation CI record. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -1273,7 +1273,8 @@ populates the disposable FAT tables with valid and malformed chains. The block
 entry compares each table, entry and chain result with independent expected
 values. Copy selection is deterministic and every chain is bounded. It is a
 filesystem-layer milestone below the roadmap's Phase 5 graphics work, not a
-mount or directory implementation.
+mount or directory implementation. GitHub Actions run `49395599140` at
+`8a33bae` passed all six jobs.
 
 Never use the host's primary Windows disk for early storage experiments.
 

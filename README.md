@@ -168,7 +168,8 @@ not mount, enumerate a directory, read a file or write storage.
 The block-test entry reads a disposable 40 MiB GPT image through the real ATA
 transport, confirms that five partitions are valid, reads `NOVA-DATA` through
 its partition view, validates the three FAT volumes, reads and validates their
-FAT entries and chains and confirms that the image is unchanged. Partition
+FAT entries and chains and confirms that the image is unchanged. GitHub Actions
+run `49395599140` at `8a33bae` passed all six jobs, including both QEMU jobs. Partition
 mounting, directory and file access, and writes are not implemented. The design
 and limits are in [GPT.md](documentation/storage/GPT.md),
 [PARTITION-VIEW.md](documentation/storage/PARTITION-VIEW.md),
@@ -237,7 +238,7 @@ chains. None of these mounts a volume or reads a directory or file.
 | Bounded read-only partition view       | Implemented, host-tested, QEMU-verified | One constructor takes a parser-produced entry; relative-to-absolute LBA translation with checked arithmetic; request bounds, alignment and transfer limit inherited; recorded-LBA proof that no read leaves the partition; 21 partition tests; QEMU reads `NOVA-DATA` and matches the image payload |
 | Generic bounded read-only range        | Implemented, host-tested, QEMU-verified | `nova_storage::range::BlockRange` accepts any bounded device range, including LBA 0 and LBA 2; it makes no GPT claim and cannot become a partition view; 12 range tests; QEMU reads LBA 2 through it and prints a marker that names the metadata |
 | Read-only FAT volume validation        | Implemented, host-tested, QEMU-verified | `nova_storage::fat` validates FAT12, FAT16 and FAT32 metadata through a partition view: variant thresholds, BPB, checked geometry, FAT capacity, FAT32 extended fields, FSInfo and backup boot sector; 67 FAT tests; QEMU validates all three variants with expected geometry; no mount, directory, file or write |
-| Read-only FAT table and chains         | Implemented, host-tested, QEMU-verified locally | `nova_filesystem::fat` decodes packed FAT12 entries, FAT16 and low-28-bit FAT32 entries, selects copy 0 or the validated active FAT32 copy deterministically, and bounds every chain by the data-cluster count; 23 host tests; QEMU checks table/entry/chain output for all three variants; no mount, directory, file or write |
+| Read-only FAT table and chains         | Implemented, host-tested, QEMU-verified, CI-verified | `nova_filesystem::fat` decodes packed FAT12 entries, FAT16 and low-28-bit FAT32 entries, selects copy 0 or the validated active FAT32 copy deterministically, and bounds every chain by the data-cluster count; 23 host tests; QEMU checks table/entry/chain output for all three variants; no mount, directory, file or write |
 
 ## What does not exist
 
@@ -443,10 +444,11 @@ The local gate is `nova check`, `nova test`, `nova verify`,
 `nova languages --check`, the ISO build and the QEMU boot test. CI also runs
 the host checks on Windows, Ubuntu and macOS, the normal and controlled boots
 on Windows and Linux, and an advisory FreeBSD tooling check. The current local
-suite has 772 tests, including 159 in `nova-storage`. Phase 5 is CI-verified at
-`b4c73bc`, where GitHub Actions run `49385055055` passed all six jobs. The
-previous complete storage baseline is `5de02ce`, where run `49174625686` also
-passed all six.
+suite has 795 tests, including 159 in `nova-storage` and 23 in
+`nova-filesystem`. The FAT table/chain layer is CI-verified at `8a33bae`,
+where GitHub Actions run `49395599140` passed all six jobs. The FAT metadata
+baseline is `b4c73bc` with run `49385055055`, and the previous complete storage
+baseline is `5de02ce` with run `49174625686`.
 
 Current verified limits:
 

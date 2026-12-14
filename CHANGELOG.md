@@ -53,9 +53,10 @@ date is not used as a cumulative release history.
   `afd3cfceb0d36c488f2b416e411d59c081c2c24414053ad68d278784bb72ec6b`. It was
   not promoted. The known-good ISO remains at 18,962,432 bytes, SHA-256
   `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
-- The six-job GitHub Actions record is appended after the push. Physical
-  hardware is not verified. Directory access, file access, mounting, FAT copy
-  repair and writes do not exist.
+- GitHub Actions run `49395599140` at `8a33bae` passed all six jobs: Ubuntu,
+  Windows and macOS host checks, both QEMU jobs and the advisory FreeBSD check.
+  Physical hardware is not verified. Directory access, file access, mounting,
+  FAT copy repair and writes do not exist.
 
 ## Phase 5 - read-only FAT12, FAT16 and FAT32 validation
 

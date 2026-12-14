@@ -46,15 +46,15 @@ As of 2026-12-14, after the read-only FAT table and chain change:
 - The FAT table/chain local `nova boot-test --all` passed all six entries. The
   block log reported selected copy 0 for FAT12 and FAT16, selected copy 1 for
   FAT32, the expected entries and chains and a traversal-limit failure; the
-  image SHA-256 was unchanged. The metadata close-out CI run `49385055055` at
-  `b4c73bc` passed all six jobs. The table/chain CI record is appended after
-  the push.
-- The latest inspected CI run is `49385055055` at `b4c73bc`: Windows, Ubuntu
+  image SHA-256 was unchanged. The table/chain CI run `49395599140` at
+  `8a33bae` passed all six jobs. The earlier metadata CI run `49385055055` at
+  `b4c73bc` also passed all six.
+- The latest inspected CI run is `49395599140` at `8a33bae`: Windows, Ubuntu
   and macOS host checks, Windows and Linux QEMU, and the advisory FreeBSD job
-  all passed. The previous run `49174625686` at `5de02ce` also passed all six.
-  The previous run `49169246574` at `de29482` also passed all six. The previous run `49138511818` passed QEMU and FreeBSD but failed
-  all three host jobs on the stale language summary; regenerating the summary
-  fixed the cause.
+  all passed. The previous run `49385055055` at `b4c73bc` also passed all six.
+  The previous run `49174625686` at `5de02ce` also passed all six. The previous
+  run `49138511818` passed QEMU and FreeBSD but failed all three host jobs on
+  the stale language summary; regenerating the summary fixed the cause.
 - The earlier run `49122907456` at `1f66edc` failed the Windows consolidated
   QEMU job because its TCP QEMU monitor did not accept a connection. The
   harness now uses `-monitor stdio`, waits for the target Limine label and

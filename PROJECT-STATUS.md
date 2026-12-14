@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-14
-**Repository baseline:** `main` at `b4c73bc` (read-only FAT metadata validation) plus the read-only FAT table and cluster-chain milestone described below. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` (run `49174625686`). FAT12, FAT16 and FAT32 volume metadata validation is CI-verified at `b4c73bc` (run `49385055055`). The table and chain layer is host-tested and passed the full local six-entry QEMU suite; its final commit and CI record are appended after the validation run.
+**Repository baseline:** `main` at `8a33bae` (read-only FAT table and cluster-chain implementation) plus this documentation CI record. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` (run `49174625686`). FAT12, FAT16 and FAT32 volume metadata validation is CI-verified at `b4c73bc` (run `49385055055`). The table and chain layer is host-tested, passed the full six-entry QEMU suite locally and is CI-verified at `8a33bae` (run `49395599140`).
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 ## Current project state
@@ -42,7 +42,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | Bounded partition view (Phase 4 item 3) | Implemented, host-tested, QEMU-verified | `nova_storage::partition::PartitionView` exposes one parser-validated GPT entry as a bounded read-only block device. Logical block zero is the partition start; block count, block size, transfer limit and alignment describe the partition only. Relative LBAs use checked arithmetic. 21 partition tests record every absolute LBA the transport sees. The block-test boot reads `NOVA-DATA`, and the harness compares the payload checksums with the image. No filesystem, mount or write. |
 | Storage trust-boundary hardening (Phase 4 item 4) | Implemented, host-tested, QEMU-verified | `PartitionEntry` has private fields and read-only getters, and only the parser builds it, so a fabricated range cannot become a partition. `PartitionView::from_range` was removed and `nova_storage::range::BlockRange` is a separate generic range that makes no GPT claim. `gpt::parse` fills a caller-owned `PartitionList` and leaves it empty on every error; `GptError::BothCopiesFailed` keeps both read failures and `GptError::EntryArrayChanged` reports a changed array. Entry extension bytes have an explicit policy. 91 storage tests at that close-out. |
 | Read-only FAT volume validation (Phase 5) | Implemented, host-tested, QEMU-verified, CI-verified | `nova_storage::fat` validates FAT12, FAT16 and FAT32 boot sectors through a parser-validated `PartitionView`. It checks the variant thresholds, BPB consistency, checked geometry, FAT entry capacity, FAT32 extended flags and root cluster, FSInfo, and a declared backup boot sector. `FatVolume` has private fields and no public constructor. 67 FAT tests; QEMU reports the expected geometry for all three variants on a 40 MiB disposable GPT image. GitHub Actions run `49385055055` passed all six jobs. No mount, directory or file access, or write. |
-| Read-only FAT table and chains (filesystem submilestone) | Implemented, host-tested, QEMU-verified locally | `nova_filesystem::fat` consumes the validated `FatVolume` and the same bounded `PartitionView`. It decodes packed FAT12 entries across sector boundaries, FAT16 little-endian entries and FAT32 low-28-bit entries, selects copy 0 or the active FAT32 copy deterministically, and bounds every chain by the data-cluster count. 23 host tests; the block entry reports table, entry and chain results for all three variants and the harness compares them with independent expectations. No mount, directory, file, copy comparison, repair or write. Final commit and CI record pending. |
+| Read-only FAT table and chains (filesystem submilestone) | Implemented, host-tested, QEMU-verified, CI-verified | `nova_filesystem::fat` consumes the validated `FatVolume` and the same bounded `PartitionView`. It decodes packed FAT12 entries across sector boundaries, FAT16 little-endian entries and FAT32 low-28-bit entries, selects copy 0 or the active FAT32 copy deterministically, and bounds every chain by the data-cluster count. 23 host tests; the block entry reports table, entry and chain results for all three variants and the harness compares them with independent expectations. GitHub Actions run `49395599140` passed all six jobs. No mount, directory, file, copy comparison, repair or write. |
 | Driver framework | Minimal, one QEMU driver | Descriptor registration and matching, one BAR handoff, one MSI route and one DMA policy exist. No unload, general resource manager, MSI-X, INTx fallback, IOMMU or physical-hardware support. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
 | Storage/filesystems | Read-only block, GPT, partition, FAT metadata and FAT table/chain foundation | One generic read-only reader over one ATA primary master in QEMU. LBA28, one sector per polled command. GPT revision 1.0 validation is complete, one parser-validated partition can be read through its own bounded device, FAT12/FAT16/FAT32 volume metadata can be validated through that view, and FAT entries and bounded cluster chains can be read through the filesystem layer. The public API cannot fabricate a partition, FAT volume, entry or chain. No partition mount, directory access, file access, write path, repair or physical disk. |
@@ -62,9 +62,10 @@ NOVA OS is an independent operating-system research and development project. It 
 ## Read-only FAT table and chain close-out
 
 Read-only FAT12, FAT16 and FAT32 allocation-table entry decoding and bounded
-cluster-chain validation are implemented in `nova-filesystem` and passed the
-local block QEMU entry. The full six-entry suite, final commit and GitHub
-Actions run are recorded at close-out.
+cluster-chain validation are implemented in `nova-filesystem`. The full local
+six-entry QEMU suite passed, and GitHub Actions run `49395599140` at `8a33bae`
+passed all six jobs: Ubuntu, Windows and macOS host checks, both QEMU jobs and
+the advisory FreeBSD check.
 
 What changed:
 
@@ -102,6 +103,9 @@ Evidence:
   `afd3cfceb0d36c488f2b416e411d59c081c2c24414053ad68d278784bb72ec6b`. It was
   not promoted. The known-good ISO is unchanged at 18,962,432 bytes, SHA-256
   `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+- GitHub Actions run `49395599140` at `8a33bae` passed all six jobs: Ubuntu,
+  Windows and macOS host checks, both QEMU jobs and the advisory FreeBSD check.
+- The normal, exception and page-fault kernels emitted no `[FAT]` marker.
 
 The design, encoding, policy, errors, tests and limits are in
 [documentation/filesystems/FAT-TABLE-AND-CHAINS.md](documentation/filesystems/FAT-TABLE-AND-CHAINS.md).
