@@ -53,9 +53,12 @@ As of 2026-12-14, after the read-only FAT directory change:
   failure, and expected root and subdirectory entries and summaries; the image
   SHA-256 was unchanged. The table/chain CI run `49395599140` at `8a33bae` and
   the earlier metadata run `49385055055` at `b4c73bc` each passed all six jobs.
-- The latest inspected CI run is `49395599140` at `8a33bae`: Windows, Ubuntu
+- The latest inspected CI run is `49422208704` at `880e0f8`: Windows, Ubuntu
   and macOS host checks, Windows and Linux QEMU, and the advisory FreeBSD job
-  all passed. The previous run `49385055055` at `b4c73bc` also passed all six.
+  all passed. The earlier directory implementation run failed on the generated
+  language summary and a transient Windows QEMU package install; the
+  close-out run above passed all six. The previous storage runs
+  `49395599140` at `8a33bae` and `49385055055` at `b4c73bc` also passed all six.
   The previous run `49174625686` at `5de02ce` also passed all six. The previous
   run `49138511818` passed QEMU and FreeBSD but failed all three host jobs on
   the stale language summary; regenerating the summary fixed the cause.

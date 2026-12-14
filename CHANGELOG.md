@@ -49,9 +49,10 @@ date is not used as a cumulative release history.
   `3f56b32f091c8bdfea880d7e6552bc2f95f594940eaeb0263d2a105439bc50ad`. It was
   not promoted. The known-good ISO remains at 18,962,432 bytes, SHA-256
   `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
-- The implementation commit is `caf0f38`; the CI record is added after its six
-  jobs complete. Physical hardware is not verified. File-content access,
-  mounting, FAT copy repair and writes do not exist.
+- The implementation commit is `caf0f38`. GitHub Actions run `49422208704` at
+  `880e0f8` passed all six jobs: Ubuntu, Windows and macOS host checks, both
+  QEMU jobs and the advisory FreeBSD check. Physical hardware is not verified.
+  File-content access, mounting, FAT copy repair and writes do not exist.
 
 ## Read-only FAT table and cluster-chain validation
 

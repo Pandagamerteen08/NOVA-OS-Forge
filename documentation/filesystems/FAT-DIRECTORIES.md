@@ -1,8 +1,9 @@
 # Read-Only FAT Directory Enumeration
 
-**Status:** Implemented, host-tested and QEMU-verified at `caf0f38`. It is a
-read-only filesystem submilestone below the roadmap's desktop phases. No file
-content is read, no volume is mounted and no write path exists.
+**Status:** Implemented, host-tested, QEMU-verified and CI-verified at
+`880e0f8` (run `49422208704`). It is a read-only filesystem submilestone below
+the roadmap's desktop phases. No file content is read, no volume is mounted and
+no write path exists.
 **Last reviewed:** 2026-12-14
 
 ## 1. Scope and layer boundary
@@ -192,8 +193,8 @@ Local evidence:
   `3f56b32f091c8bdfea880d7e6552bc2f95f594940eaeb0263d2a105439bc50ad`.
   It was not promoted. The known-good ISO remains 18,962,432 bytes, SHA-256
   `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
-- The implementation commit is `caf0f38`. The CI record for this commit is
-  added after the six jobs complete.
+- The implementation commit is `caf0f38`; the implementation and close-out
+  are CI-verified at `880e0f8` (run `49422208704`), which passed all six jobs.
 
 ## 8. Limits
 

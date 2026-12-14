@@ -1290,7 +1290,7 @@ short 8.3 entries, skips deleted, long-name and volume-label slots, and rejects
 malformed entries with typed errors. The QEMU fixture now contains root and
 subdirectory entries for all three variants. The full local six-entry suite
 passed at `caf0f38`; 31 `nova-filesystem` tests and 803 workspace tests pass.
-See
+GitHub Actions run `49422208704` at `880e0f8` passed all six jobs. See
 [documentation/filesystems/FAT-DIRECTORIES.md](documentation/filesystems/FAT-DIRECTORIES.md).
 
 Never use the host's primary Windows disk for early storage experiments.

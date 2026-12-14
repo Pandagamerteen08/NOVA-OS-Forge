@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-14
-**Repository baseline:** `main` at `caf0f38` (read-only FAT directory enumeration) plus this documentation close-out. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` (run `49174625686`). FAT12, FAT16 and FAT32 volume metadata validation is CI-verified at `b4c73bc` (run `49385055055`). The table and chain layer is CI-verified at `8a33bae` (run `49395599140`). The directory layer is host-tested and passed the full six-entry QEMU suite locally at `caf0f38`. The documentation run `49417731870` at `39886e8` passed all six jobs.
+**Repository baseline:** `main` at `caf0f38` (read-only FAT directory enumeration) plus this documentation close-out. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` (run `49174625686`). FAT12, FAT16 and FAT32 volume metadata validation is CI-verified at `b4c73bc` (run `49385055055`). The table and chain layer is CI-verified at `8a33bae` (run `49395599140`). The directory layer and its documentation close-out are CI-verified at `880e0f8` (run `49422208704`), which passed all six jobs. The earlier documentation run `49417731870` at `39886e8` also passed all six jobs.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 This is the detailed evidence record. The root [README](README.md) has the short overview and links back here.
@@ -45,7 +45,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | Storage trust-boundary hardening (Phase 4 item 4) | Implemented, host-tested, QEMU-verified | `PartitionEntry` has private fields and read-only getters, and only the parser builds it, so a fabricated range cannot become a partition. `PartitionView::from_range` was removed and `nova_storage::range::BlockRange` is a separate generic range that makes no GPT claim. `gpt::parse` fills a caller-owned `PartitionList` and leaves it empty on every error; `GptError::BothCopiesFailed` keeps both read failures and `GptError::EntryArrayChanged` reports a changed array. Entry extension bytes have an explicit policy. 91 storage tests at that close-out. |
 | Read-only FAT volume validation (Phase 5) | Implemented, host-tested, QEMU-verified, CI-verified | `nova_storage::fat` validates FAT12, FAT16 and FAT32 boot sectors through a parser-validated `PartitionView`. It checks the variant thresholds, BPB consistency, checked geometry, FAT entry capacity, FAT32 extended flags and root cluster, FSInfo, and a declared backup boot sector. `FatVolume` has private fields and no public constructor. 67 FAT tests; QEMU reports the expected geometry for all three variants on a 40 MiB disposable GPT image. GitHub Actions run `49385055055` passed all six jobs. This metadata layer has no mount, directory, file or write path; the filesystem layer above it now enumerates directories. |
 | Read-only FAT table and chains (filesystem submilestone) | Implemented, host-tested, QEMU-verified, CI-verified | `nova_filesystem::fat` consumes the validated `FatVolume` and the same bounded `PartitionView`. It decodes packed FAT12 entries across sector boundaries, FAT16 little-endian entries and FAT32 low-28-bit entries, selects copy 0 or the active FAT32 copy deterministically, and bounds every chain by the data-cluster count. 23 original host tests; the block entry reports table, entry and chain results for all three variants and the harness compares them with independent expectations. GitHub Actions run `49395599140` passed all six jobs. No mount, file, copy comparison, repair or write at this layer. |
-| Read-only FAT directories (filesystem submilestone) | Implemented, host-tested, QEMU-verified | `nova_filesystem::fat::directory` enumerates fixed FAT12/FAT16 roots and FAT32 root and subdirectory chains. It parses short 8.3 entries, skips deleted, long-name and volume-label slots, maps the `0x05` name escape, validates every first cluster and directory size, and bounds fixed-root and cluster-data reads. 31 `nova-filesystem` tests total; the block entry reports root and subdirectory entries for all three variants and the harness compares names, attributes, clusters, sizes and summaries. The full local six-entry QEMU suite passed at `caf0f38`. No mount, file-content access, copy repair or write. |
+| Read-only FAT directories (filesystem submilestone) | Implemented, host-tested, QEMU-verified, CI-verified | `nova_filesystem::fat::directory` enumerates fixed FAT12/FAT16 roots and FAT32 root and subdirectory chains. It parses short 8.3 entries, skips deleted, long-name and volume-label slots, maps the `0x05` name escape, validates every first cluster and directory size, and bounds fixed-root and cluster-data reads. 31 `nova-filesystem` tests total; the block entry reports root and subdirectory entries for all three variants and the harness compares names, attributes, clusters, sizes and summaries. The full local six-entry QEMU suite passed at `caf0f38`; GitHub Actions run `49422208704` at `880e0f8` passed all six jobs. No mount, file-content access, copy repair or write. |
 | Driver framework | Minimal, one QEMU driver | Descriptor registration and matching, one BAR handoff, one MSI route and one DMA policy exist. No unload, general resource manager, MSI-X, INTx fallback, IOMMU or physical-hardware support. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
 | Storage/filesystems | Read-only block, GPT, partition, FAT metadata, FAT table/chain and short directory foundation | One generic read-only reader over one ATA primary master in QEMU. LBA28, one sector per polled command. GPT revision 1.0 validation is complete, one parser-validated partition can be read through its own bounded device, FAT12/FAT16/FAT32 volume metadata can be validated through that view, FAT entries and bounded cluster chains can be read through the filesystem layer, and short root and subdirectory entries can be enumerated. The public API cannot fabricate a partition, FAT volume, entry, chain or directory. No partition mount, file-content access, write path, repair or physical disk. |
@@ -66,8 +66,8 @@ NOVA OS is an independent operating-system research and development project. It 
 
 Read-only FAT12, FAT16 and FAT32 short-entry directory enumeration is
 implemented in `nova-filesystem` at `caf0f38`. The full local six-entry QEMU
-suite passed, and the documentation run `49417731870` at `39886e8` passed all
-six jobs. The implementation CI record follows after its six jobs complete.
+suite passed. The implementation and this documentation close-out are
+CI-verified at `880e0f8` (run `49422208704`), which passed all six jobs.
 
 What changed:
 
@@ -103,6 +103,8 @@ Evidence:
   `3f56b32f091c8bdfea880d7e6552bc2f95f594940eaeb0263d2a105439bc50ad`.
   It was not promoted. The known-good ISO remains 18,962,432 bytes, SHA-256
   `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+- GitHub Actions run `49422208704` at `880e0f8` passed all six jobs: Ubuntu,
+  Windows and macOS host checks, both QEMU jobs and the advisory FreeBSD check.
 - The normal, exception and page-fault kernels emitted no `[FAT]` marker.
 
 The design, entry rules, bounds and limits are in
