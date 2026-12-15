@@ -58,9 +58,10 @@ As of 2026-12-15, after the read-only FAT long-filename change:
   The earlier short-name directory run passed at `caf0f38`; the table/chain CI
   run `49395599140` at `8a33bae` and the earlier metadata run `49385055055` at
   `b4c73bc` each passed all six jobs.
-- The latest inspected CI run is `49423303395` at `7c5ad51`: Windows, Ubuntu
+- The latest inspected CI run is `49432990430` at `c0f2969`: Windows, Ubuntu
   and macOS host checks, Windows and Linux QEMU, and the advisory FreeBSD job
-  all passed. The earlier `49422208704` run at `880e0f8` also passed all six.
+  all passed. The earlier `49423303395` run at `7c5ad51` and `49422208704` run
+  at `880e0f8` also passed all six.
   The earlier directory implementation run failed on the generated language
   summary and a transient Windows QEMU package install; the close-out run
   above passed all six. The previous storage runs `49395599140` at `8a33bae`

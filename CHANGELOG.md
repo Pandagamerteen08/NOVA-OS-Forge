@@ -52,9 +52,10 @@ date is not used as a cumulative release history.
   `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
 - ISO staging and final allowlist checks passed: branding, badge and
   documentation assets remain absent from the ISO.
-- The CI result is recorded in `PROJECT-STATUS.md` after the push. Physical
-  hardware is not verified. File-content access, mounting, FAT copy repair and
-  writes do not exist.
+- GitHub Actions run `49432990430` at `c0f2969` passed all six jobs: Ubuntu,
+  Windows and macOS host checks, both QEMU jobs and the advisory FreeBSD check.
+  Physical hardware is not verified. File-content access, mounting, FAT copy
+  repair and writes do not exist.
 
 ## Read-only FAT directory enumeration
 

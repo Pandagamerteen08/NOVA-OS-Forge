@@ -25,6 +25,16 @@ After each engineering commit:
 Do not regenerate a diagram that is already current. Do not add an external
 service, token, self-hosted instance or credential without owner approval.
 
+## Hosted diagram state
+
+The hosted diagram was regenerated through the page's **Regenerate** action on
+2026-12-15. GitDiagram shows its own date (`Dec 14, 2026`) in its time zone.
+The regenerated diagram is version 2, names 17 parts and includes "Disk and
+partitions" and "FAT filesystem" (`fat.rs`). It does not show the FAT table and
+chain or the directory code as separate parts. It is a coarse AI overview that
+reads a sample of files, not a substitute for this page. The editable Mermaid
+source below is the detailed map and is updated with each milestone.
+
 ## Theme behavior
 
 GitHub renders Mermaid with the reader's active theme. This source sets no fixed

@@ -1,7 +1,7 @@
 # Read-Only FAT Directory Enumeration
 
-**Status:** Long-filename support is implemented, host-tested and QEMU-verified
-locally. CI verification is recorded after the push. This is a read-only
+**Status:** Long-filename support is implemented, host-tested, QEMU-verified
+and CI-verified at `c0f2969` (run `49432990430`). This is a read-only
 filesystem submilestone below the roadmap's desktop phases. No file content is
 read, no volume is mounted and no write path exists.
 **Last reviewed:** 2026-12-15
@@ -308,9 +308,9 @@ Local evidence:
   `704ccd688bbace566199c3579a39d31a8dccf4b2b68a1cd5cb2da10750a2fc52`.
   It was not promoted. The known-good ISO remains 18,962,432 bytes, SHA-256
   `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
-- The previous directory baseline is `7c5ad51` (run `49423303395`, all six
-  jobs). The long-name implementation commit and CI result are recorded in
-  `PROJECT-STATUS.md` after the push.
+- The implementation and documentation baseline is `c0f2969` (run
+  `49432990430`, all six jobs). The earlier directory baseline is `7c5ad51`
+  (run `49423303395`, all six jobs).
 
 ## 13. Limits
 

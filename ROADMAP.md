@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-15
-**Repository baseline:** `main` at `7c5ad51` (read-only FAT directory evidence) plus the long-filename change. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is implemented, host-tested and QEMU-verified locally; its CI result is recorded after the push.
+**Repository baseline:** `main` at `7c5ad51` (read-only FAT directory evidence) plus the long-filename change. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -1299,7 +1299,8 @@ borrowed UTF-16 code units of at most 255 units. The QEMU fixture now contains
 one-entry, two-entry, three-entry, cross-sector and surrogate-pair names in the
 three FAT variants, plus one expected malformed sequence per variant. The full
 local six-entry suite passed; 65 `nova-filesystem` tests and 837 workspace
-tests pass. The CI result is recorded after the push. See
+tests pass. GitHub Actions run `49432990430` at `c0f2969` passed all six jobs.
+See
 [documentation/filesystems/FAT-DIRECTORIES.md](documentation/filesystems/FAT-DIRECTORIES.md).
 
 Never use the host's primary Windows disk for early storage experiments.
