@@ -31,7 +31,8 @@ use core::convert::TryFrom;
 pub mod directory;
 
 pub use directory::{
-    DirectoryEntry, DirectoryEntryError, DirectoryError, DirectorySummary, ShortName,
+    DirectoryEntry, DirectoryEntryError, DirectoryError, DirectorySlot, DirectorySummary, LongName,
+    LongNameError, MAX_LONG_NAME_UNITS, ShortName, long_name_checksum,
 };
 
 use nova_storage::fat::{FatVariant, FatVolume};

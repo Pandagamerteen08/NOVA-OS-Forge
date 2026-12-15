@@ -10,7 +10,8 @@ use nova_drivers::ata::{
     Identify, MAX_READ_SECTORS, SECTOR_BYTES, SECTOR_WORDS, parse_identify, validate_read,
 };
 use nova_filesystem::fat::{
-    ChainError, DirectoryEntry, DirectorySummary, FatEntry, FatEntryKind, FatTable,
+    ChainError, DirectoryEntry, DirectoryError, DirectorySlot, DirectorySummary, FatEntry,
+    FatEntryKind, FatTable, LongNameError,
 };
 use nova_storage::fat::{self, BackupBootSectorStatus, FatVariant, FatVolume, FsInfoStatus};
 use nova_storage::gpt::{self, CopyStatus, Guid, PartitionEntry, PartitionList};
@@ -236,6 +237,7 @@ pub fn report() {
         crate::serial::write_line("[FAT] Read-only FAT validation complete.");
         crate::serial::write_line("[FAT] Read-only FAT table and chain validation complete.");
         crate::serial::write_line("[FAT] Read-only FAT directory enumeration complete.");
+        crate::serial::write_line("[FAT] Read-only FAT long-name reconstruction complete.");
         crate::serial::write_line("[ATA] Read-only test complete; no write command issued.");
     }
 }
@@ -688,12 +690,12 @@ fn report_fat_directories(table: &mut FatTable<'_, BorrowedDisk<'_>>, variant: F
         }
     };
 
-    match table.enumerate_cluster_directory(cluster, |entry| {
-        write_fat_directory_entry(variant, Some(start), entry);
+    match table.enumerate_cluster_directory_with_long_names(cluster, |slot| {
+        write_fat_directory_entry(variant, Some(start), slot);
     }) {
         Ok(summary) => {
             write_fat_directory_summary(variant, Some(start), &summary);
-            true
+            report_fat_malformed_directory(table, variant)
         }
         Err(error) => {
             unsafe {
@@ -710,8 +712,8 @@ fn report_fat_root_directory(
     table: &mut FatTable<'_, BorrowedDisk<'_>>,
     variant: FatVariant,
 ) -> bool {
-    match table.enumerate_root_directory(|entry| {
-        write_fat_directory_entry(variant, None, entry);
+    match table.enumerate_root_directory_with_long_names(|slot| {
+        write_fat_directory_entry(variant, None, slot);
     }) {
         Ok(summary) => {
             write_fat_directory_summary(variant, None, &summary);
@@ -728,10 +730,67 @@ fn report_fat_root_directory(
     }
 }
 
+/// Enumerates the deliberately malformed long-name fixture directory.
+///
+/// A correct parser rejects the checksum mismatch and the block entry reports
+/// the stable reason. The function returns false when the fixture is accepted.
+fn report_fat_malformed_directory(
+    table: &mut FatTable<'_, BorrowedDisk<'_>>,
+    variant: FatVariant,
+) -> bool {
+    let start = match variant {
+        FatVariant::Fat32 => 49,
+        FatVariant::Fat12 | FatVariant::Fat16 => 48,
+    };
+    let cluster = match table.cluster(start) {
+        Ok(cluster) => cluster,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[FAT] Malformed directory start failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            return false;
+        }
+    };
+
+    match table.enumerate_cluster_directory(cluster, |_| {}) {
+        Ok(_) => {
+            unsafe {
+                crate::serial::write_string("[FAT] ");
+                crate::serial::write_string(variant.name());
+                crate::serial::write_string(" malformed directory ");
+                crate::write_number(u64::from(start));
+                crate::serial::write_line(": accepted.");
+            }
+
+            false
+        }
+        Err(error) => {
+            let reason = match &error {
+                DirectoryError::LongName { error, .. } => long_name_reason(error),
+                other => other.description(),
+            };
+
+            unsafe {
+                crate::serial::write_string("[FAT] ");
+                crate::serial::write_string(variant.name());
+                crate::serial::write_string(" malformed directory ");
+                crate::write_number(u64::from(start));
+                crate::serial::write_string(": failed ");
+                crate::serial::write_string(reason);
+                crate::serial::write_line(".");
+            }
+
+            true
+        }
+    }
+}
+
 fn write_fat_directory_entry(
     variant: FatVariant,
     directory_start: Option<u32>,
-    entry: &DirectoryEntry,
+    slot: DirectorySlot<'_>,
 ) {
     unsafe {
         crate::serial::write_string("[FAT] ");
@@ -746,14 +805,44 @@ fn write_fat_directory_entry(
             None => crate::serial::write_string(" root directory entry "),
         }
 
-        write_fat_short_name(entry);
+        write_fat_short_name(slot.entry());
         crate::serial::write_string(": attr=");
-        crate::write_hex_u64(u64::from(entry.attributes()));
+        crate::write_hex_u64(u64::from(slot.entry().attributes()));
         crate::serial::write_string(" cluster=");
-        crate::write_number(u64::from(entry.first_cluster_number()));
+        crate::write_number(u64::from(slot.entry().first_cluster_number()));
         crate::serial::write_string(" size=");
-        crate::write_number(u64::from(entry.file_size()));
+        crate::write_number(u64::from(slot.entry().file_size()));
+        crate::serial::write_string(" long=");
+
+        match slot.long_name() {
+            Some(long) => {
+                for (index, unit) in long.units().iter().enumerate() {
+                    if index != 0 {
+                        crate::serial::write_byte(b',');
+                    }
+
+                    write_fat_utf16_unit(*unit);
+                }
+            }
+            None => crate::serial::write_string("none"),
+        }
+
         crate::serial::write_line(".");
+    }
+}
+
+/// Writes four lowercase hexadecimal digits for one UTF-16 code unit.
+fn write_fat_utf16_unit(unit: u16) {
+    unsafe {
+        for shift in [12u8, 8, 4, 0] {
+            let digit = ((unit >> shift) & 0xf) as u8;
+            let character = if digit < 10 {
+                b'0' + digit
+            } else {
+                b'a' + digit - 10
+            };
+            crate::serial::write_byte(character);
+        }
     }
 }
 
@@ -780,6 +869,8 @@ fn write_fat_directory_summary(
         crate::write_number(summary.skipped());
         crate::serial::write_string(" clusters=");
         crate::write_number(summary.clusters());
+        crate::serial::write_string(" long=");
+        crate::write_number(summary.long_names());
         crate::serial::write_string(" terminator=");
         crate::serial::write_string(if summary.terminator_found() {
             "yes"
@@ -846,6 +937,29 @@ fn report_fat_entry_failure(variant: FatVariant, index: u32, reason: &'static st
         crate::write_number(u64::from(index));
         crate::serial::write_string(" failed: ");
         crate::serial::write_line(reason);
+    }
+}
+
+fn long_name_reason(error: &LongNameError) -> &'static str {
+    match error {
+        LongNameError::MissingLastEntry { .. } => "long-name-last-entry",
+        LongNameError::DuplicateLastEntry { .. } => "long-name-duplicate-last",
+        LongNameError::InvalidOrdinal { .. } => "long-name-ordinal",
+        LongNameError::OutOfOrderOrdinal { .. } => "long-name-order",
+        LongNameError::ExcessEntry { .. } => "long-name-excess",
+        LongNameError::InvalidAttributes { .. } => "long-name-attribute",
+        LongNameError::NonZeroType { .. } => "long-name-type",
+        LongNameError::NonZeroFirstCluster { .. } => "long-name-cluster",
+        LongNameError::ChecksumMismatch { .. } => "long-name-checksum",
+        LongNameError::IncompleteSequence { .. } => "long-name-incomplete",
+        LongNameError::InterruptedByDeleted => "long-name-deleted",
+        LongNameError::InterruptedByVolumeLabel => "long-name-label",
+        LongNameError::MissingShortEntry => "long-name-short-entry",
+        LongNameError::EmptyName => "long-name-empty",
+        LongNameError::NameTooLong { .. } => "long-name-length",
+        LongNameError::InvalidUtf16 { .. } => "long-name-utf16",
+        LongNameError::MissingTerminator { .. } => "long-name-terminator",
+        LongNameError::InvalidPadding { .. } => "long-name-padding",
     }
 }
 

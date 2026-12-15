@@ -650,6 +650,10 @@
       "description": "read-only FAT directory enumeration completion"
     },
     {
+      "text": "[FAT] Read-only FAT long-name reconstruction complete.",
+      "description": "read-only FAT long-name reconstruction completion"
+    },
+    {
       "text": "[ATA] Read-only test complete; no write command issued.",
       "description": "ATA read-only completion"
     }

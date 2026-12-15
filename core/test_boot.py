@@ -198,19 +198,22 @@ FAT_CHAIN_FAIL = re.compile(
 )
 FAT_ROOT_ENTRY = re.compile(
     r"\[FAT\] (FAT12|FAT16|FAT32) root directory entry ([^:]+): "
-    r"attr=0x([0-9a-f]+) cluster=(\d+) size=(\d+)\."
+    r"attr=0x([0-9a-f]+) cluster=(\d+) size=(\d+) long=(none|[0-9a-f,]+)\."
 )
 FAT_DIRECTORY_ENTRY = re.compile(
     r"\[FAT\] (FAT12|FAT16|FAT32) directory (\d+) entry ([^:]+): "
-    r"attr=0x([0-9a-f]+) cluster=(\d+) size=(\d+)\."
+    r"attr=0x([0-9a-f]+) cluster=(\d+) size=(\d+) long=(none|[0-9a-f,]+)\."
 )
 FAT_ROOT_SUMMARY = re.compile(
     r"\[FAT\] (FAT12|FAT16|FAT32) root directory: entries=(\d+) "
-    r"skipped=(\d+) clusters=(\d+) terminator=(yes|no)\."
+    r"skipped=(\d+) clusters=(\d+) long=(\d+) terminator=(yes|no)\."
 )
 FAT_DIRECTORY_SUMMARY = re.compile(
     r"\[FAT\] (FAT12|FAT16|FAT32) directory (\d+): entries=(\d+) "
-    r"skipped=(\d+) clusters=(\d+) terminator=(yes|no)\."
+    r"skipped=(\d+) clusters=(\d+) long=(\d+) terminator=(yes|no)\."
+)
+FAT_MALFORMED = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) malformed directory (\d+): failed ([a-z-]+)\."
 )
 
 FAT_TABLE_EXPECTED = {
@@ -258,56 +261,62 @@ FAT_ENTRY_EXPECTED = {
 FAT_DIRECTORY_EXPECTED = {
     "FAT12": {
         "root": [
-            ("HELLO.TXT", 0x20, 0, 0),
-            ("DATA.BIN", 0x20, 20, 5),
-            ("SUBDIR", 0x10, 2, 0),
-            ("SYSTEM.SYS", 0x27, 0, 0),
-            ("TAIL.TXT", 0x20, 0, 0),
+            ("HELLO.TXT", 0x20, 0, 0, "Café Menu.txt"),
+            ("DATA.BIN", 0x20, 20, 5, None),
+            ("SUBDIR", 0x10, 2, 0, None),
+            ("SYSTEM.SYS", 0x27, 0, 0, None),
+            ("TAIL.TXT", 0x20, 0, 0, "Cross Sector Long Name.txt"),
         ],
-        "root_summary": (5, 12, 0, "yes"),
+        "root_summary": (5, 13, 0, 2, "yes"),
         "directory_start": 2,
         "directory": [
-            (".", 0x10, 2, 0),
-            ("..", 0x10, 0, 0),
-            ("INNER.TXT", 0x20, 0, 0),
-            ("LAST.BIN", 0x20, 0, 0),
+            (".", 0x10, 2, 0, None),
+            ("..", 0x10, 0, 0, None),
+            ("INNER.TXT", 0x20, 0, 0, "Rocket 🚀 Launch.bin"),
+            ("LAST.BIN", 0x20, 0, 0, "A Rather Long Subdirectory Name.bin"),
         ],
-        "directory_summary": (4, 29, 3, "yes"),
+        "directory_summary": (4, 32, 3, 2, "yes"),
+        "malformed_start": 48,
+        "malformed": "long-name-checksum",
     },
     "FAT16": {
         "root": [
-            ("HELLO.TXT", 0x20, 0, 0),
-            ("DATA.BIN", 0x20, 20, 5),
-            ("SUBDIR", 0x10, 2, 0),
-            ("SYSTEM.SYS", 0x27, 0, 0),
-            ("TAIL.TXT", 0x20, 0, 0),
+            ("HELLO.TXT", 0x20, 0, 0, "Café Menu.txt"),
+            ("DATA.BIN", 0x20, 20, 5, None),
+            ("SUBDIR", 0x10, 2, 0, None),
+            ("SYSTEM.SYS", 0x27, 0, 0, None),
+            ("TAIL.TXT", 0x20, 0, 0, "Cross Sector Long Name.txt"),
         ],
-        "root_summary": (5, 12, 0, "yes"),
+        "root_summary": (5, 13, 0, 2, "yes"),
         "directory_start": 2,
         "directory": [
-            (".", 0x10, 2, 0),
-            ("..", 0x10, 0, 0),
-            ("INNER.TXT", 0x20, 0, 0),
-            ("LAST.BIN", 0x20, 0, 0),
+            (".", 0x10, 2, 0, None),
+            ("..", 0x10, 0, 0, None),
+            ("INNER.TXT", 0x20, 0, 0, "Rocket 🚀 Launch.bin"),
+            ("LAST.BIN", 0x20, 0, 0, "A Rather Long Subdirectory Name.bin"),
         ],
-        "directory_summary": (4, 29, 3, "yes"),
+        "directory_summary": (4, 32, 3, 2, "yes"),
+        "malformed_start": 48,
+        "malformed": "long-name-checksum",
     },
     "FAT32": {
         "root": [
-            ("HELLO.TXT", 0x20, 0, 0),
-            ("DATA.BIN", 0x20, 20, 5),
-            ("SUBDIR", 0x10, 48, 0),
-            ("SYSTEM.SYS", 0x27, 0, 0),
-            ("TAIL.TXT", 0x20, 0, 0),
+            ("HELLO.TXT", 0x20, 0, 0, "Café Menu.txt"),
+            ("DATA.BIN", 0x20, 20, 5, None),
+            ("SUBDIR", 0x10, 48, 0, None),
+            ("SYSTEM.SYS", 0x27, 0, 0, None),
+            ("TAIL.TXT", 0x20, 0, 0, "Cross Sector Long Name.txt"),
         ],
-        "root_summary": (5, 12, 2, "yes"),
+        "root_summary": (5, 13, 2, 2, "yes"),
         "directory_start": 48,
         "directory": [
-            (".", 0x10, 48, 0),
-            ("..", 0x10, 0, 0),
-            ("INNER.TXT", 0x20, 0, 0),
+            (".", 0x10, 48, 0, None),
+            ("..", 0x10, 0, 0, None),
+            ("INNER.TXT", 0x20, 0, 0, "Rocket 🚀 Launch.bin"),
         ],
-        "directory_summary": (3, 0, 1, "yes"),
+        "directory_summary": (3, 2, 1, 1, "yes"),
+        "malformed_start": 49,
+        "malformed": "long-name-checksum",
     },
 }
 
@@ -759,7 +768,7 @@ def _fat12_tables():
     for index, value in (
         (2, 3), (3, 4), (4, 0xFFF), (5, 0), (6, 0xFF0), (7, 0xFF7),
         (8, 8), (9, 10), (10, 9), (12, 50),             (14, 15), (15, 0), (16, 17), (17, 0xFF2),
-            (18, 19), (19, 0xFF7), (20, 0xFFF), (48, 0xFFF),
+            (18, 19), (19, 0xFF7), (20, 0xFFF), (48, 0xFFF), (49, 0xFFF),
 
     ):
         _set_fat12_entry(valid, index, value)
@@ -780,7 +789,7 @@ def _fat16_tables():
         (2, 3), (3, 4), (4, 0xFFFF), (5, 0), (6, 0xFFF0),
         (7, 0xFFF7), (8, 8), (12, 5000), (14, 15), (15, 0),
         (16, 17), (17, 0xFFF2), (18, 19), (19, 0xFFF7),
-        (20, 0xFFFF), (48, 0xFFFF), (4097, 0xFFFF),
+        (20, 0xFFFF), (48, 0xFFFF), (49, 0xFFFF), (4097, 0xFFFF),
     ):
         _set_fat16_entry(valid, index, value)
 
@@ -804,7 +813,7 @@ def _fat32_tables():
         (7, 0x0FFFFFF7), (12, 70000), (13, 0xA0000002),
         (14, 15), (15, 0), (16, 17), (17, 0x0FFFFFF2),
         (18, 19), (19, 0x0FFFFFF7), (20, 0x0FFFFFFF),
-        (48, 0x0FFFFFFF), (65526, 0x0FFFFFFF),
+        (48, 0x0FFFFFFF), (49, 0x0FFFFFFF), (65526, 0x0FFFFFFF),
     ):
         _set_fat32_entry(active, index, value)
 
@@ -842,81 +851,128 @@ def _write_directory_sector(data, first_lba, relative_sector, entries):
         data[start:start + 32] = entry
 
 
-def _write_fat_directories(data):
-    """Populate the FAT12, FAT16 and FAT32 root and subdirectory fixtures."""
-    root_entries = [
+LFN_OFFSETS = (1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30)
+
+
+def _short_name_checksum(name):
+    """Return the FAT long-name checksum of one stored eleven-byte name."""
+    total = 0
+
+    for byte in name:
+        total = (((total & 1) << 7) + (total >> 1) + byte) & 0xFF
+
+    return total
+
+
+def _lfn_slots(short_name, long_name):
+    """Build the long-name slots for one short entry, in on-disk order."""
+    encoded = long_name.encode("utf-16-le")
+    units = [
+        int.from_bytes(encoded[offset:offset + 2], "little")
+        for offset in range(0, len(encoded), 2)
+    ]
+    count = (len(units) + 12) // 13 or 1
+    padded = list(units)
+
+    if len(units) % 13:
+        padded.append(0)
+
+    padded.extend([0xFFFF] * (count * 13 - len(padded)))
+    checksum = _short_name_checksum(short_name)
+    slots = []
+
+    for ordinal in range(count, 0, -1):
+        entry = bytearray(32)
+        entry[0] = ordinal | (0x40 if ordinal == count else 0)
+        entry[11] = 0x0F
+        entry[13] = checksum
+
+        for index, offset in enumerate(LFN_OFFSETS):
+            struct.pack_into("<H", entry, offset, padded[(ordinal - 1) * 13 + index])
+
+        slots.append(bytes(entry))
+
+    return slots
+
+
+def _root_slots(subdir_cluster):
+    """Build the shared root layout up to and including its terminator."""
+    slots = [
         _directory_entry(b"NOVA       ", 0x08),
         _deleted_entry(b"GONE    TXT"),
-        _directory_entry(b"LFNSLOT    ", 0x0F),
+        *_lfn_slots(b"HELLO   TXT", "Café Menu.txt"),
         _directory_entry(b"HELLO   TXT", 0x20),
         _directory_entry(b"DATA    BIN", 0x20, 20, 5),
-        None,
+        _directory_entry(b"SUBDIR     ", 0x10, subdir_cluster, 0),
         _directory_entry(b"SYSTEM  SYS", 0x27),
     ]
-    second_sector = [
-        _directory_entry(b"TAIL    TXT", 0x20),
-        bytes(32),
-    ]
+    slots.extend(_deleted_entry(b"GONE    TXT") for _ in range(8))
+    slots.extend(_lfn_slots(b"TAIL    TXT", "Cross Sector Long Name.txt"))
+    slots.append(_directory_entry(b"TAIL    TXT", 0x20))
+    slots.append(bytes(32))
+    return slots
 
+
+def _subdir_slots(subdir_cluster):
+    """Build dot entries and the long-name entry of one subdirectory."""
+    slots = [
+        _directory_entry(b".          ", 0x10, subdir_cluster),
+        _directory_entry(b"..         ", 0x10),
+    ]
+    slots.extend(_lfn_slots(b"INNER   TXT", "Rocket 🚀 Launch.bin"))
+    slots.append(_directory_entry(b"INNER   TXT", 0x20))
+    return slots
+
+
+def _subdir_tail_slots():
+    """Build the third sector of the FAT12 and FAT16 subdirectories."""
+    slots = _lfn_slots(b"LAST    BIN", "A Rather Long Subdirectory Name.bin")
+    slots.append(_directory_entry(b"LAST    BIN", 0x20))
+    slots.append(bytes(32))
+    return slots
+
+
+def _malformed_slots():
+    """Build a long-name sequence whose checksum cannot match its short entry."""
+    slots = _lfn_slots(b"HELLO   TXT", "Wrong Checksum.txt")
+    slots.append(_directory_entry(b"BADCHK  TXT", 0x20))
+    slots.append(bytes(32))
+    return slots
+
+
+def _write_fat_directories(data):
+    """Populate the FAT12, FAT16 and FAT32 root and subdirectory fixtures."""
     for variant, first_lba, subdir_cluster in (
         ("FAT12", FAT12_FIRST_LBA, 2),
         ("FAT16", FAT16_FIRST_LBA, 2),
         ("FAT32", FAT32_FIRST_LBA, 48),
     ):
         info = FAT_EXPECTED[variant]
-        root_start = info["reserved"] + info["fats"] * info["fat_sectors"]
         first_data = info["first_data_sector"]
-        root_entries[5] = _directory_entry(
-            b"SUBDIR     ", 0x10, subdir_cluster, 0
-        )
 
         if variant == "FAT32":
-            first_sector = first_data
-            second_sector_index = first_data + 1
+            first_root = first_data
         else:
-            first_sector = root_start
-            second_sector_index = root_start + 1
+            first_root = info["reserved"] + info["fats"] * info["fat_sectors"]
 
-        _write_directory_sector(
-            data, first_lba, first_sector, root_entries + [None] * 9
-        )
-        _write_directory_sector(data, first_lba, second_sector_index, second_sector)
+        root = _root_slots(subdir_cluster)
+        _write_directory_sector(data, first_lba, first_root, root[:16])
+        _write_directory_sector(data, first_lba, first_root + 1, root[16:])
+
+        subdir = first_data + subdir_cluster - 2
+        subdir_slots = _subdir_slots(subdir_cluster)
 
         if variant == "FAT32":
-            subdir = first_data + subdir_cluster - 2
-            _write_directory_sector(
-                data,
-                first_lba,
-                subdir,
-                [
-                    _directory_entry(b".          ", 0x10, subdir_cluster),
-                    _directory_entry(b"..         ", 0x10),
-                    _directory_entry(b"INNER   TXT", 0x20),
-                    bytes(32),
-                ],
-            )
+            _write_directory_sector(data, first_lba, subdir, subdir_slots + [bytes(32)])
         else:
-            subdir = first_data + subdir_cluster - 2
-            _write_directory_sector(
-                data,
-                first_lba,
-                subdir,
-                [
-                    _directory_entry(b".          ", 0x10, subdir_cluster),
-                    _directory_entry(b"..         ", 0x10),
-                    _directory_entry(b"INNER   TXT", 0x20),
-                ],
-            )
+            _write_directory_sector(data, first_lba, subdir, subdir_slots)
             _write_directory_sector(data, first_lba, subdir + 1, [])
-            _write_directory_sector(
-                data,
-                first_lba,
-                subdir + 2,
-                [
-                    _directory_entry(b"LAST    BIN", 0x20),
-                    bytes(32),
-                ],
-            )
+            _write_directory_sector(data, first_lba, subdir + 2, _subdir_tail_slots())
+
+        malformed_cluster = 49 if variant == "FAT32" else 48
+        _write_directory_sector(
+            data, first_lba, first_data + malformed_cluster - 2, _malformed_slots()
+        )
 
 
 def _create_block_disk():
@@ -1232,11 +1288,30 @@ def _check_fat_tables(text, missing):
             )
 
 
+def _fat_long_text(name):
+    """Return the kernel's comma-separated UTF-16 units for one long name."""
+    encoded = name.encode("utf-16-le")
+    return ",".join(
+        format(int.from_bytes(encoded[offset:offset + 2], "little"), "04x")
+        for offset in range(0, len(encoded), 2)
+    )
+
+
 def _check_fat_directories(text, missing):
-    """Compare short-entry enumeration with independent fixture literals."""
+    """Compare directory enumeration with independent fixture literals."""
     for variant, expected in FAT_DIRECTORY_EXPECTED.items():
+        desired_root = [
+            (name, attributes, cluster, size, "none" if long is None else _fat_long_text(long))
+            for (name, attributes, cluster, size, long) in expected["root"]
+        ]
         root = [
-            (match.group(2), int(match.group(3), 16), int(match.group(4)), int(match.group(5)))
+            (
+                match.group(2),
+                int(match.group(3), 16),
+                int(match.group(4)),
+                int(match.group(5)),
+                match.group(6),
+            )
             for match in FAT_ROOT_ENTRY.finditer(text)
             if match.group(1) == variant
         ]
@@ -1246,12 +1321,12 @@ def _check_fat_directories(text, missing):
             if match.group(1) == variant
         ]
 
-        if root != expected["root"] or len(root_summary) != 1:
+        if root != desired_root or len(root_summary) != 1:
             p.failed("The " + variant + " root directory does not match the fixture.")
             missing.append(variant + " root directory")
         else:
-            observed = tuple(int(value) for value in root_summary[0][:3]) + (
-                root_summary[0][3],
+            observed = tuple(int(value) for value in root_summary[0][:4]) + (
+                root_summary[0][4],
             )
             if observed != expected["root_summary"]:
                 p.failed("The " + variant + " root directory summary is wrong.")
@@ -1263,12 +1338,24 @@ def _check_fat_directories(text, missing):
                     + str(observed[0])
                     + " entries, "
                     + str(observed[2])
-                    + " clusters"
+                    + " clusters, "
+                    + str(observed[3])
+                    + " long names"
                 )
 
         start = expected["directory_start"]
+        desired_directory = [
+            (name, attributes, cluster, size, "none" if long is None else _fat_long_text(long))
+            for (name, attributes, cluster, size, long) in expected["directory"]
+        ]
         directory = [
-            (match.group(3), int(match.group(4), 16), int(match.group(5)), int(match.group(6)))
+            (
+                match.group(3),
+                int(match.group(4), 16),
+                int(match.group(5)),
+                int(match.group(6)),
+                match.group(7),
+            )
             for match in FAT_DIRECTORY_ENTRY.finditer(text)
             if match.group(1) == variant and int(match.group(2)) == start
         ]
@@ -1278,14 +1365,14 @@ def _check_fat_directories(text, missing):
             if match.group(1) == variant and int(match.group(2)) == start
         ]
 
-        if directory != expected["directory"] or len(directory_summary) != 1:
+        if directory != desired_directory or len(directory_summary) != 1:
             p.failed(
                 "The " + variant + " subdirectory does not match the fixture."
             )
             missing.append(variant + " subdirectory")
         else:
-            observed = tuple(int(value) for value in directory_summary[0][:3]) + (
-                directory_summary[0][3],
+            observed = tuple(int(value) for value in directory_summary[0][:4]) + (
+                directory_summary[0][4],
             )
             if observed != expected["directory_summary"]:
                 p.failed("The " + variant + " subdirectory summary is wrong.")
@@ -1299,8 +1386,41 @@ def _check_fat_directories(text, missing):
                     + str(observed[0])
                     + " entries, "
                     + str(observed[2])
-                    + " clusters"
+                    + " clusters, "
+                    + str(observed[3])
+                    + " long names"
                 )
+
+    malformed = {}
+    duplicate = False
+
+    for match in FAT_MALFORMED.finditer(text):
+        key = match.group(1)
+        value = (int(match.group(2)), match.group(3))
+
+        if key in malformed:
+            duplicate = True
+
+        malformed[key] = value
+
+    for variant, expected in FAT_DIRECTORY_EXPECTED.items():
+        desired = (expected["malformed_start"], expected["malformed"])
+
+        if duplicate or malformed.get(variant) != desired:
+            p.failed(
+                "The "
+                + variant
+                + " malformed long-name fixture was not rejected as expected."
+            )
+            missing.append(variant + " malformed long-name rejection")
+        else:
+            p.ok(
+                variant
+                + " malformed long name in directory "
+                + str(desired[0])
+                + " rejected: "
+                + desired[1]
+            )
 
 
 def _check_block(text, missing, expected, image, before_hash):

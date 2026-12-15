@@ -6,9 +6,11 @@
 //! [`Cluster`].
 //!
 //! Enumeration reads only directory data and the selected FAT copy. It stops
-//! at the first end-of-directory marker (`0x00`) and skips deleted entries,
-//! long-filename slots and volume-label entries. Short 8.3 directory entries
-//! are returned through a callback; long filenames are not reconstructed.
+//! at the first end-of-directory marker (`0x00`), skips deleted and
+//! volume-label entries, validates long-filename (LFN) sequences and reports
+//! short 8.3 entries through a callback. Long names are reconstructed as
+//! validated UTF-16 code units without allocation or a per-entry copy.
+//!
 //! Every fixed-root slot and cluster-chain directory is bounded by its
 //! validated metadata and the partition view. No entry data, file content,
 //! write path, allocation or `unsafe` code is present.
@@ -38,10 +40,10 @@ pub const ATTR_DIRECTORY: u8 = 0x10;
 /// Attribute bit: archive.
 pub const ATTR_ARCHIVE: u8 = 0x20;
 
-/// Attribute mask for a long-filename slot.
+/// Attribute value of a long-filename slot.
 const ATTR_LONG_NAME: u8 = 0x0f;
 
-/// Attribute mask that identifies long-filename slots.
+/// Attribute mask that selects the low six attribute bits.
 const ATTR_LONG_NAME_MASK: u8 = 0x3f;
 
 /// Reserved attribute bits that must be zero.
@@ -49,6 +51,26 @@ const ATTR_RESERVED: u8 = 0xc0;
 
 /// Size of one directory slot in bytes.
 const DIRECTORY_ENTRY_BYTES: usize = 32;
+
+/// Maximum FAT long-filename length in UTF-16 code units.
+pub const MAX_LONG_NAME_UNITS: usize = 255;
+
+/// Maximum number of long-name slots that can belong to one name.
+const MAX_LONG_NAME_ENTRIES: u8 = 20;
+
+/// UTF-16 code units stored in one long-name slot.
+const LONG_NAME_UNITS_PER_ENTRY: usize = 13;
+
+/// Bounded accumulator size: twenty slots of thirteen code units.
+///
+/// A conforming name uses at most [`MAX_LONG_NAME_UNITS`] units, but the
+/// accumulator sizes itself for the largest legal sequence so that the length
+/// check is explicit rather than a truncation.
+const LONG_NAME_BUFFER_UNITS: usize = 260;
+
+/// Legend of the thirteen UTF-16 fields inside one long-name slot.
+const LONG_NAME_OFFSETS: [usize; LONG_NAME_UNITS_PER_ENTRY] =
+    [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
 
 /// A short 8.3 FAT directory name.
 ///
@@ -78,10 +100,73 @@ impl ShortName {
     }
 }
 
+/// A validated long filename as borrowed UTF-16 code units.
+///
+/// The units are the reconstructed name before the `0x0000` terminator. They
+/// are not decoded to text; a later text layer can convert or reject them.
+/// The view borrows the enumeration accumulator and is valid only for the
+/// callback that received it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LongName<'a> {
+    units: &'a [u16],
+}
+
+impl<'a> LongName<'a> {
+    /// Returns the name as UTF-16 code units.
+    pub const fn units(&self) -> &'a [u16] {
+        self.units
+    }
+
+    /// Returns the number of UTF-16 code units.
+    pub const fn len(&self) -> usize {
+        self.units.len()
+    }
+
+    /// Returns true when the name has no code units.
+    pub const fn is_empty(&self) -> bool {
+        self.units.is_empty()
+    }
+}
+
+/// One short directory entry and its optional validated long name.
+///
+/// The value is delivered to a
+/// [`FatTable::enumerate_root_directory_with_long_names`] or
+/// [`FatTable::enumerate_cluster_directory_with_long_names`] callback. An
+/// entry without an LFN sequence has `long_name() == None`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DirectorySlot<'a> {
+    entry: DirectoryEntry,
+    long_name: Option<LongName<'a>>,
+}
+
+impl<'a> DirectorySlot<'a> {
+    /// Returns the short 8.3 entry.
+    pub const fn entry(&self) -> &DirectoryEntry {
+        &self.entry
+    }
+
+    /// Returns the short 8.3 entry by value.
+    pub const fn into_entry(self) -> DirectoryEntry {
+        self.entry
+    }
+
+    /// Returns the long name, or `None` when the entry has no LFN sequence.
+    pub const fn long_name(&self) -> Option<LongName<'a>> {
+        self.long_name
+    }
+
+    /// Returns true when the entry has a validated long name.
+    pub const fn has_long_name(&self) -> bool {
+        self.long_name.is_some()
+    }
+}
+
 /// One short directory entry.
 ///
-/// Deleted, long-filename and volume-label slots are not reported, so every
-/// value has a short 8.3 name and a validated first cluster or no cluster.
+/// Deleted, long-name and volume-label slots are not reported as entries, so
+/// every value has a short 8.3 name and a validated first cluster or no
+/// cluster.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DirectoryEntry {
     name: ShortName,
@@ -154,6 +239,7 @@ impl DirectoryEntry {
 pub struct DirectorySummary {
     entries: u64,
     skipped: u64,
+    long_names: u64,
     clusters: u64,
     terminator_found: bool,
 }
@@ -163,6 +249,7 @@ impl DirectorySummary {
         Self {
             entries: 0,
             skipped: 0,
+            long_names: 0,
             clusters: 0,
             terminator_found: false,
         }
@@ -173,10 +260,15 @@ impl DirectorySummary {
         self.entries
     }
 
-    /// Returns the number of skipped deleted, long-filename or volume-label
+    /// Returns the number of skipped deleted, long-name or volume-label
     /// slots.
     pub const fn skipped(&self) -> u64 {
         self.skipped
+    }
+
+    /// Returns the number of reported entries that had a validated long name.
+    pub const fn long_names(&self) -> u64 {
+        self.long_names
     }
 
     /// Returns the number of directory clusters whose data was read.
@@ -219,11 +311,13 @@ pub enum DirectoryEntryError {
         /// The file size found in the slot.
         size: u32,
     },
+    /// A directory entry other than `.` or `..` stores cluster zero.
+    DirectoryWithoutCluster,
 }
 
 impl DirectoryEntryError {
     /// Returns a short diagnostic.
-    pub const fn description(self) -> &'static str {
+    pub const fn description(&self) -> &'static str {
         match self {
             Self::InvalidAttributes { .. } => "the directory entry has reserved attribute bits set",
             Self::InvalidFirstCluster { .. } => {
@@ -232,6 +326,141 @@ impl DirectoryEntryError {
             Self::NonZeroDirectorySize { .. } => "a directory entry has a non-zero file size",
             Self::FileSizeWithoutCluster { .. } => {
                 "a file entry has a non-zero size but no first cluster"
+            }
+            Self::DirectoryWithoutCluster => {
+                "a directory entry other than dot names has no first cluster"
+            }
+        }
+    }
+}
+
+/// Reason one long-name sequence is malformed.
+///
+/// Every error is explicit. A malformed or orphaned sequence is never
+/// reported as a valid long filename.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LongNameError {
+    /// The first slot of a sequence does not set the last-entry flag.
+    MissingLastEntry {
+        /// The ordinal found in the slot.
+        ordinal: u8,
+    },
+    /// A later slot of a sequence sets the last-entry flag.
+    DuplicateLastEntry {
+        /// The ordinal found in the slot.
+        ordinal: u8,
+    },
+    /// The ordinal is zero or above the twenty-slot maximum.
+    InvalidOrdinal {
+        /// The ordinal found in the slot.
+        ordinal: u8,
+    },
+    /// A slot is not the next expected descending ordinal.
+    OutOfOrderOrdinal {
+        /// The ordinal the sequence needs next.
+        expected: u8,
+        /// The ordinal found in the slot.
+        found: u8,
+    },
+    /// The sequence is complete, but another long-name slot follows it.
+    ExcessEntry {
+        /// The ordinal found in the slot.
+        ordinal: u8,
+    },
+    /// The slot attribute is not exactly the long-name value.
+    InvalidAttributes {
+        /// The attribute byte found in the slot.
+        attributes: u8,
+    },
+    /// The long-name type field is not zero.
+    NonZeroType {
+        /// The type byte found in the slot.
+        value: u8,
+    },
+    /// The long-name first-cluster field is not zero.
+    NonZeroFirstCluster {
+        /// The cluster value found in the slot.
+        value: u16,
+    },
+    /// A stored checksum does not match the sequence or the short entry.
+    ChecksumMismatch {
+        /// The checksum calculated from the short entry.
+        expected: u8,
+        /// The checksum stored in the slot.
+        found: u8,
+    },
+    /// The short entry arrived before the sequence had every ordinal.
+    IncompleteSequence {
+        /// The next ordinal the sequence still needs.
+        missing: u8,
+    },
+    /// A deleted slot interrupts a pending sequence.
+    InterruptedByDeleted,
+    /// A volume-label slot interrupts a pending sequence.
+    InterruptedByVolumeLabel,
+    /// The directory data ends before the short entry is reached.
+    MissingShortEntry,
+    /// The reconstructed name is empty.
+    EmptyName,
+    /// The reconstructed name is longer than the FAT maximum.
+    NameTooLong {
+        /// Number of code units before the terminator.
+        units: usize,
+    },
+    /// A UTF-16 surrogate pair is malformed or a low surrogate is alone.
+    InvalidUtf16 {
+        /// Code-unit index of the rejected unit.
+        index: usize,
+    },
+    /// Padding `0xFFFF` appears before any terminator.
+    MissingTerminator {
+        /// Code-unit index of the padding.
+        index: usize,
+    },
+    /// A unit after the terminator is not `0xFFFF`.
+    InvalidPadding {
+        /// Code-unit index of the rejected unit.
+        index: usize,
+    },
+}
+
+impl LongNameError {
+    /// Returns a short diagnostic.
+    pub const fn description(&self) -> &'static str {
+        match self {
+            Self::MissingLastEntry { .. } => {
+                "the first long-name slot does not set the last-entry flag"
+            }
+            Self::DuplicateLastEntry { .. } => "a later long-name slot sets the last-entry flag",
+            Self::InvalidOrdinal { .. } => "the long-name ordinal is outside the supported range",
+            Self::OutOfOrderOrdinal { .. } => {
+                "the long-name ordinals are not a contiguous descending sequence"
+            }
+            Self::ExcessEntry { .. } => "a complete long-name sequence has an extra slot",
+            Self::InvalidAttributes { .. } => {
+                "the long-name slot attribute is not the required value"
+            }
+            Self::NonZeroType { .. } => "the long-name type field is not zero",
+            Self::NonZeroFirstCluster { .. } => "the long-name first-cluster field is not zero",
+            Self::ChecksumMismatch { .. } => "the long-name checksum does not match the short name",
+            Self::IncompleteSequence { .. } => {
+                "the long-name sequence is missing at least one ordinal"
+            }
+            Self::InterruptedByDeleted => "a deleted slot interrupts the long-name sequence",
+            Self::InterruptedByVolumeLabel => {
+                "a volume-label slot interrupts the long-name sequence"
+            }
+            Self::MissingShortEntry => {
+                "the long-name sequence is not followed by a short directory entry"
+            }
+            Self::EmptyName => "the reconstructed long name is empty",
+            Self::NameTooLong { .. } => "the reconstructed long name is longer than the FAT limit",
+            Self::InvalidUtf16 { .. } => "the long name has a malformed UTF-16 surrogate",
+            Self::MissingTerminator { .. } => {
+                "the long name has padding where the terminator is required"
+            }
+            Self::InvalidPadding { .. } => {
+                "the long name has a unit other than padding after its terminator"
             }
         }
     }
@@ -284,6 +513,15 @@ pub enum DirectoryError<E> {
         /// The entry error.
         error: DirectoryEntryError,
     },
+    /// A long-name sequence is malformed or orphaned.
+    LongName {
+        /// Slot index of the first long-name entry in the sequence.
+        start: u64,
+        /// Slot index where the problem was found.
+        entry: u64,
+        /// The long-name error.
+        error: LongNameError,
+    },
     /// A checked directory offset or sector calculation overflowed.
     ArithmeticOverflow,
 }
@@ -301,9 +539,26 @@ impl<E> DirectoryError<E> {
             }
             Self::Read { .. } => "a directory sector could not be read",
             Self::Entry { .. } => "a directory entry is malformed",
+            Self::LongName { .. } => "a long-name sequence is malformed",
             Self::ArithmeticOverflow => "a directory offset calculation overflowed",
         }
     }
+}
+
+/// Computes the FAT long-name checksum for one stored eleven-byte short name.
+///
+/// Pass the bytes exactly as they appear in the short entry, including the
+/// `0x05` first-byte escape. The sum rotates right one bit and adds each byte.
+pub const fn long_name_checksum(stored_name: &[u8; 11]) -> u8 {
+    let mut sum = 0u8;
+    let mut index = 0usize;
+
+    while index < stored_name.len() {
+        sum = sum.rotate_right(1).wrapping_add(stored_name[index]);
+        index += 1;
+    }
+
+    sum
 }
 
 enum SlotOutcome {
@@ -311,23 +566,345 @@ enum SlotOutcome {
     Stop,
 }
 
+/// One directory traversal with its summary and long-name state.
+struct DirectoryParser {
+    summary: DirectorySummary,
+    lfn: LfnState,
+}
+
+impl DirectoryParser {
+    const fn new() -> Self {
+        Self {
+            summary: DirectorySummary::new(),
+            lfn: LfnState::new(),
+        }
+    }
+
+    fn process<E, F>(
+        &mut self,
+        bytes: &[u8],
+        last_cluster: u32,
+        entry_index: u64,
+        visitor: &mut F,
+    ) -> Result<SlotOutcome, DirectoryError<E>>
+    where
+        F: for<'a> FnMut(DirectorySlot<'a>),
+    {
+        let first_byte = bytes[0];
+
+        if first_byte == 0x00 {
+            if self.lfn.active {
+                return Err(self
+                    .lfn
+                    .error(entry_index, LongNameError::MissingShortEntry));
+            }
+
+            return Ok(SlotOutcome::Stop);
+        }
+
+        if first_byte == 0xe5 {
+            self.summary.skipped += 1;
+
+            if self.lfn.active {
+                return Err(self
+                    .lfn
+                    .error(entry_index, LongNameError::InterruptedByDeleted));
+            }
+
+            return Ok(SlotOutcome::Continue);
+        }
+
+        let attributes = bytes[11];
+
+        if attributes & ATTR_LONG_NAME_MASK == ATTR_LONG_NAME {
+            self.summary.skipped += 1;
+
+            let result = if self.lfn.active {
+                self.lfn.push(bytes)
+            } else {
+                self.lfn.begin(bytes, entry_index)
+            };
+
+            return match result {
+                Ok(()) => Ok(SlotOutcome::Continue),
+                Err(error) => Err(self.lfn.error(entry_index, error)),
+            };
+        }
+
+        if attributes & ATTR_VOLUME_ID != 0 {
+            self.summary.skipped += 1;
+
+            if self.lfn.active {
+                return Err(self
+                    .lfn
+                    .error(entry_index, LongNameError::InterruptedByVolumeLabel));
+            }
+
+            return Ok(SlotOutcome::Continue);
+        }
+
+        if attributes & ATTR_RESERVED != 0 {
+            return Err(DirectoryError::Entry {
+                entry: entry_index,
+                error: DirectoryEntryError::InvalidAttributes { attributes },
+            });
+        }
+
+        let mut stored_name = [0u8; 11];
+        stored_name.copy_from_slice(&bytes[..11]);
+
+        let high = u32::from(u16::from_le_bytes([bytes[20], bytes[21]]));
+        let low = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]));
+        let cluster_number = (high << 16) | low;
+        let first_cluster = if cluster_number == 0 {
+            None
+        } else if cluster_number < 2 || cluster_number > last_cluster {
+            return Err(DirectoryError::Entry {
+                entry: entry_index,
+                error: DirectoryEntryError::InvalidFirstCluster {
+                    value: cluster_number,
+                    last: last_cluster,
+                },
+            });
+        } else {
+            Some(Cluster {
+                number: cluster_number,
+                last: last_cluster,
+            })
+        };
+
+        let file_size = u32::from_le_bytes([bytes[28], bytes[29], bytes[30], bytes[31]]);
+
+        if attributes & ATTR_DIRECTORY != 0 && file_size != 0 {
+            return Err(DirectoryError::Entry {
+                entry: entry_index,
+                error: DirectoryEntryError::NonZeroDirectorySize { size: file_size },
+            });
+        }
+
+        if file_size != 0 && first_cluster.is_none() {
+            return Err(DirectoryError::Entry {
+                entry: entry_index,
+                error: DirectoryEntryError::FileSizeWithoutCluster { size: file_size },
+            });
+        }
+
+        if attributes & ATTR_DIRECTORY != 0 && first_cluster.is_none() && !is_dot_name(&stored_name)
+        {
+            return Err(DirectoryError::Entry {
+                entry: entry_index,
+                error: DirectoryEntryError::DirectoryWithoutCluster,
+            });
+        }
+
+        let mut name_bytes = stored_name;
+
+        if name_bytes[0] == 0x05 {
+            name_bytes[0] = 0xe5;
+        }
+
+        let entry = DirectoryEntry {
+            name: ShortName { bytes: name_bytes },
+            attributes,
+            first_cluster,
+            file_size,
+        };
+
+        let long_name = if self.lfn.active {
+            let start = self.lfn.start;
+
+            match self.lfn.finish(&stored_name) {
+                Ok(length) => Some(LongName {
+                    units: &self.lfn.units[..length],
+                }),
+                Err(error) => {
+                    return Err(DirectoryError::LongName {
+                        start,
+                        entry: entry_index,
+                        error,
+                    });
+                }
+            }
+        } else {
+            None
+        };
+
+        self.summary.entries += 1;
+
+        if long_name.is_some() {
+            self.summary.long_names += 1;
+        }
+
+        visitor(DirectorySlot { entry, long_name });
+
+        Ok(SlotOutcome::Continue)
+    }
+}
+
+/// Bounded long-name sequence state.
+struct LfnState {
+    units: [u16; LONG_NAME_BUFFER_UNITS],
+    assembled: usize,
+    next_ordinal: u8,
+    checksum: u8,
+    start: u64,
+    active: bool,
+}
+
+impl LfnState {
+    const fn new() -> Self {
+        Self {
+            units: [0u16; LONG_NAME_BUFFER_UNITS],
+            assembled: 0,
+            next_ordinal: 0,
+            checksum: 0,
+            start: 0,
+            active: false,
+        }
+    }
+
+    fn error<E>(&self, entry: u64, error: LongNameError) -> DirectoryError<E> {
+        DirectoryError::LongName {
+            start: self.start,
+            entry,
+            error,
+        }
+    }
+
+    fn begin(&mut self, bytes: &[u8], entry_index: u64) -> Result<(), LongNameError> {
+        self.start = entry_index;
+
+        let ordinal_byte = bytes[0];
+        let ordinal = ordinal_byte & 0x1f;
+        let last = ordinal_byte & 0x40 != 0;
+
+        validate_lfn_fields(bytes)?;
+
+        if ordinal == 0 || ordinal > MAX_LONG_NAME_ENTRIES {
+            return Err(LongNameError::InvalidOrdinal { ordinal });
+        }
+
+        if !last {
+            return Err(LongNameError::MissingLastEntry { ordinal });
+        }
+
+        self.active = true;
+        self.checksum = bytes[13];
+        self.next_ordinal = ordinal - 1;
+        self.assembled = usize::from(ordinal) * LONG_NAME_UNITS_PER_ENTRY;
+        self.store(ordinal, bytes);
+
+        Ok(())
+    }
+
+    fn push(&mut self, bytes: &[u8]) -> Result<(), LongNameError> {
+        let ordinal_byte = bytes[0];
+        let ordinal = ordinal_byte & 0x1f;
+        let last = ordinal_byte & 0x40 != 0;
+
+        validate_lfn_fields(bytes)?;
+
+        if last {
+            return Err(LongNameError::DuplicateLastEntry { ordinal });
+        }
+
+        if ordinal == 0 || ordinal > MAX_LONG_NAME_ENTRIES {
+            return Err(LongNameError::InvalidOrdinal { ordinal });
+        }
+
+        if self.next_ordinal == 0 {
+            return Err(LongNameError::ExcessEntry { ordinal });
+        }
+
+        if ordinal != self.next_ordinal {
+            return Err(LongNameError::OutOfOrderOrdinal {
+                expected: self.next_ordinal,
+                found: ordinal,
+            });
+        }
+
+        if bytes[13] != self.checksum {
+            return Err(LongNameError::ChecksumMismatch {
+                expected: self.checksum,
+                found: bytes[13],
+            });
+        }
+
+        self.store(ordinal, bytes);
+        self.next_ordinal -= 1;
+
+        Ok(())
+    }
+
+    fn store(&mut self, ordinal: u8, bytes: &[u8]) {
+        let base = (usize::from(ordinal) - 1) * LONG_NAME_UNITS_PER_ENTRY;
+        self.units[base..base + LONG_NAME_UNITS_PER_ENTRY].copy_from_slice(&slot_units(bytes));
+    }
+
+    fn finish(&mut self, stored_name: &[u8; 11]) -> Result<usize, LongNameError> {
+        if self.next_ordinal != 0 {
+            return Err(LongNameError::IncompleteSequence {
+                missing: self.next_ordinal,
+            });
+        }
+
+        let expected = long_name_checksum(stored_name);
+
+        if expected != self.checksum {
+            return Err(LongNameError::ChecksumMismatch {
+                expected,
+                found: self.checksum,
+            });
+        }
+
+        let assembled = self.assembled;
+        let length = name_length(&self.units[..assembled])?;
+
+        self.active = false;
+        self.assembled = 0;
+        self.next_ordinal = 0;
+
+        Ok(length)
+    }
+}
+
 impl<'a, D: BlockDevice> FatTable<'a, D> {
     /// Enumerates the root directory of the validated volume.
     ///
     /// FAT12 and FAT16 use the fixed root region from the validated boot
     /// sector. FAT32 uses the validated root cluster chain. The visitor sees
-    /// each valid short entry in directory order; deleted, long-filename and
-    /// volume-label slots are skipped. Enumeration stops at the first `0x00`
-    /// slot.
+    /// each valid short entry in directory order; deleted, long-name and
+    /// volume-label slots are not reported. Enumeration stops at the first
+    /// `0x00` slot.
+    ///
+    /// Long-name sequences are still validated, so a malformed sequence
+    /// returns [`DirectoryError::LongName`] even when the caller does not read
+    /// long names. Use
+    /// [`Self::enumerate_root_directory_with_long_names`] to receive them.
     ///
     /// The selected FAT copy is the same copy used by this table. No other
     /// FAT copy is read, and no write path exists.
     pub fn enumerate_root_directory<F>(
         &mut self,
-        visitor: F,
+        mut visitor: F,
     ) -> Result<DirectorySummary, DirectoryError<D::Error>>
     where
         F: FnMut(&DirectoryEntry),
+    {
+        self.enumerate_root_directory_with_long_names(|slot| visitor(slot.entry()))
+    }
+
+    /// Enumerates the root directory and provides the long name of each entry.
+    ///
+    /// The visitor receives a [`DirectorySlot`] with the short entry and an
+    /// optional borrowed long name. The long-name view is valid only for the
+    /// duration of the callback; it is not copied per entry.
+    pub fn enumerate_root_directory_with_long_names<F>(
+        &mut self,
+        visitor: F,
+    ) -> Result<DirectorySummary, DirectoryError<D::Error>>
+    where
+        F: for<'slot> FnMut(DirectorySlot<'slot>),
     {
         let mut visitor = visitor;
 
@@ -366,10 +943,25 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
     pub fn enumerate_cluster_directory<F>(
         &mut self,
         start: Cluster,
-        visitor: F,
+        mut visitor: F,
     ) -> Result<DirectorySummary, DirectoryError<D::Error>>
     where
         F: FnMut(&DirectoryEntry),
+    {
+        self.enumerate_cluster_directory_with_long_names(start, |slot| visitor(slot.entry()))
+    }
+
+    /// Enumerates a cluster-chain directory and provides long names.
+    ///
+    /// The visitor receives a [`DirectorySlot`] with the short entry and an
+    /// optional borrowed long name, valid only for the callback.
+    pub fn enumerate_cluster_directory_with_long_names<F>(
+        &mut self,
+        start: Cluster,
+        visitor: F,
+    ) -> Result<DirectorySummary, DirectoryError<D::Error>>
+    where
+        F: for<'slot> FnMut(DirectorySlot<'slot>),
     {
         let mut visitor = visitor;
 
@@ -391,7 +983,7 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
         visitor: &mut F,
     ) -> Result<DirectorySummary, DirectoryError<D::Error>>
     where
-        F: FnMut(&DirectoryEntry),
+        F: for<'slot> FnMut(DirectorySlot<'slot>),
     {
         let block_size = self.volume.bytes_per_sector() as usize;
         let end_sector = first_sector
@@ -408,7 +1000,7 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
         }
 
         let slots_per_sector = block_size / DIRECTORY_ENTRY_BYTES;
-        let mut summary = DirectorySummary::new();
+        let mut parser = DirectoryParser::new();
         let mut entry_index = 0u64;
         let mut buffer = BlockBuffer([0u8; MAX_BLOCK_SIZE]);
 
@@ -420,29 +1012,28 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
 
             for slot in 0..slots_per_sector {
                 if entry_index >= entries {
-                    return Ok(summary);
+                    return finish_fixed(parser, entry_index);
                 }
 
                 let start = slot * DIRECTORY_ENTRY_BYTES;
                 let bytes = &buffer.0[start..start + DIRECTORY_ENTRY_BYTES];
 
-                match process_slot::<D::Error>(
+                match parser.process::<D::Error, F>(
                     bytes,
                     self.last_cluster,
                     entry_index,
-                    &mut summary,
                     visitor,
                 )? {
                     SlotOutcome::Continue => entry_index += 1,
                     SlotOutcome::Stop => {
-                        summary.terminator_found = true;
-                        return Ok(summary);
+                        parser.summary.terminator_found = true;
+                        return Ok(parser.summary);
                     }
                 }
             }
         }
 
-        Ok(summary)
+        finish_fixed(parser, entry_index)
     }
 
     fn enumerate_chain<F>(
@@ -451,7 +1042,7 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
         visitor: &mut F,
     ) -> Result<DirectorySummary, DirectoryError<D::Error>>
     where
-        F: FnMut(&DirectoryEntry),
+        F: for<'slot> FnMut(DirectorySlot<'slot>),
     {
         let chain = self.validate_chain(start).map_err(DirectoryError::Chain)?;
         let expected_clusters = chain.length();
@@ -459,7 +1050,7 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
         let sectors_per_cluster = u64::from(self.volume.sectors_per_cluster());
         let slots_per_sector = block_size / DIRECTORY_ENTRY_BYTES;
         let view_blocks = self.view.geometry().block_count();
-        let mut summary = DirectorySummary::new();
+        let mut parser = DirectoryParser::new();
         let mut entry_index = 0u64;
         let mut clusters_visited = 0u64;
         let mut current = start;
@@ -493,7 +1084,7 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
                 });
             }
 
-            summary.clusters += 1;
+            parser.summary.clusters += 1;
             clusters_visited += 1;
 
             for sector_offset in 0..sectors_per_cluster {
@@ -506,24 +1097,23 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
                     let start = slot * DIRECTORY_ENTRY_BYTES;
                     let bytes = &buffer.0[start..start + DIRECTORY_ENTRY_BYTES];
 
-                    match process_slot::<D::Error>(
+                    match parser.process::<D::Error, F>(
                         bytes,
                         self.last_cluster,
                         entry_index,
-                        &mut summary,
                         visitor,
                     )? {
                         SlotOutcome::Continue => entry_index += 1,
                         SlotOutcome::Stop => {
-                            summary.terminator_found = true;
-                            return Ok(summary);
+                            parser.summary.terminator_found = true;
+                            return Ok(parser.summary);
                         }
                     }
                 }
             }
 
             if clusters_visited == expected_clusters {
-                return Ok(summary);
+                return finish_fixed(parser, entry_index);
             }
 
             let entry = self
@@ -561,92 +1151,122 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
     }
 }
 
-fn process_slot<E>(
-    bytes: &[u8],
-    last_cluster: u32,
+fn finish_fixed<E>(
+    parser: DirectoryParser,
     entry_index: u64,
-    summary: &mut DirectorySummary,
-    visitor: &mut impl FnMut(&DirectoryEntry),
-) -> Result<SlotOutcome, DirectoryError<E>> {
-    let first_byte = bytes[0];
-
-    if first_byte == 0x00 {
-        return Ok(SlotOutcome::Stop);
+) -> Result<DirectorySummary, DirectoryError<E>> {
+    if parser.lfn.active {
+        return Err(parser
+            .lfn
+            .error(entry_index, LongNameError::MissingShortEntry));
     }
 
-    if first_byte == 0xe5 {
-        summary.skipped += 1;
-        return Ok(SlotOutcome::Continue);
-    }
+    Ok(parser.summary)
+}
 
+fn validate_lfn_fields(bytes: &[u8]) -> Result<(), LongNameError> {
     let attributes = bytes[11];
 
-    if attributes & ATTR_LONG_NAME_MASK == ATTR_LONG_NAME || attributes & ATTR_VOLUME_ID != 0 {
-        summary.skipped += 1;
-        return Ok(SlotOutcome::Continue);
+    if attributes != ATTR_LONG_NAME {
+        return Err(LongNameError::InvalidAttributes { attributes });
     }
 
-    if attributes & ATTR_RESERVED != 0 {
-        return Err(DirectoryError::Entry {
-            entry: entry_index,
-            error: DirectoryEntryError::InvalidAttributes { attributes },
-        });
+    if bytes[12] != 0 {
+        return Err(LongNameError::NonZeroType { value: bytes[12] });
     }
 
-    let mut name_bytes = [0u8; 11];
-    name_bytes.copy_from_slice(&bytes[..11]);
+    let cluster = u16::from_le_bytes([bytes[26], bytes[27]]);
 
-    if name_bytes[0] == 0x05 {
-        name_bytes[0] = 0xe5;
+    if cluster != 0 {
+        return Err(LongNameError::NonZeroFirstCluster { value: cluster });
     }
 
-    let high = u32::from(u16::from_le_bytes([bytes[20], bytes[21]]));
-    let low = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]));
-    let cluster_number = (high << 16) | low;
-    let first_cluster = if cluster_number == 0 {
-        None
-    } else if cluster_number < 2 || cluster_number > last_cluster {
-        return Err(DirectoryError::Entry {
-            entry: entry_index,
-            error: DirectoryEntryError::InvalidFirstCluster {
-                value: cluster_number,
-                last: last_cluster,
-            },
-        });
-    } else {
-        Some(Cluster {
-            number: cluster_number,
-            last: last_cluster,
-        })
-    };
+    Ok(())
+}
 
-    let file_size = u32::from_le_bytes([bytes[28], bytes[29], bytes[30], bytes[31]]);
+fn slot_units(bytes: &[u8]) -> [u16; LONG_NAME_UNITS_PER_ENTRY] {
+    let mut units = [0u16; LONG_NAME_UNITS_PER_ENTRY];
+    let mut index = 0usize;
 
-    if attributes & ATTR_DIRECTORY != 0 && file_size != 0 {
-        return Err(DirectoryError::Entry {
-            entry: entry_index,
-            error: DirectoryEntryError::NonZeroDirectorySize { size: file_size },
-        });
+    while index < LONG_NAME_OFFSETS.len() {
+        let offset = LONG_NAME_OFFSETS[index];
+        units[index] = u16::from_le_bytes([bytes[offset], bytes[offset + 1]]);
+        index += 1;
     }
 
-    if file_size != 0 && first_cluster.is_none() {
-        return Err(DirectoryError::Entry {
-            entry: entry_index,
-            error: DirectoryEntryError::FileSizeWithoutCluster { size: file_size },
-        });
+    units
+}
+
+fn name_length(units: &[u16]) -> Result<usize, LongNameError> {
+    let mut length = 0usize;
+
+    while length < units.len() {
+        let unit = units[length];
+
+        if unit == 0x0000 {
+            let mut index = length + 1;
+
+            while index < units.len() {
+                if units[index] != 0xffff {
+                    return Err(LongNameError::InvalidPadding { index });
+                }
+
+                index += 1;
+            }
+
+            break;
+        }
+
+        if unit == 0xffff {
+            return Err(LongNameError::MissingTerminator { index: length });
+        }
+
+        length += 1;
     }
 
-    let entry = DirectoryEntry {
-        name: ShortName { bytes: name_bytes },
-        attributes,
-        first_cluster,
-        file_size,
-    };
+    if length == 0 {
+        return Err(LongNameError::EmptyName);
+    }
 
-    summary.entries += 1;
-    visitor(&entry);
+    if length > MAX_LONG_NAME_UNITS {
+        return Err(LongNameError::NameTooLong { units: length });
+    }
 
-    Ok(SlotOutcome::Continue)
+    validate_surrogates(&units[..length])?;
+
+    Ok(length)
+}
+
+fn validate_surrogates(units: &[u16]) -> Result<(), LongNameError> {
+    let mut index = 0usize;
+
+    while index < units.len() {
+        let unit = units[index];
+
+        if (0xd800..=0xdbff).contains(&unit) {
+            if index + 1 >= units.len() || !(0xdc00..=0xdfff).contains(&units[index + 1]) {
+                return Err(LongNameError::InvalidUtf16 { index });
+            }
+
+            index += 2;
+        } else if (0xdc00..=0xdfff).contains(&unit) {
+            return Err(LongNameError::InvalidUtf16 { index });
+        } else {
+            index += 1;
+        }
+    }
+
+    Ok(())
+}
+
+fn is_dot_name(name: &[u8; 11]) -> bool {
+    if name[0] != b'.' {
+        return false;
+    }
+
+    let dots = if name[1] == b'.' { 2 } else { 1 };
+
+    name[dots..].iter().all(|byte| *byte == b' ')
 }
 
 fn trim_trailing_spaces(bytes: &[u8]) -> &[u8] {

@@ -146,6 +146,9 @@ const ATTR_VOLUME_ID: u8 = 0x08;
 const ATTR_ARCHIVE: u8 = 0x20;
 const ATTR_LFN: u8 = 0x0f;
 
+/// Fixture copy of the thirteen UTF-16 fields in one long-name slot.
+const LFN_OFFSETS: [usize; 13] = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
+
 fn layout(kind: Kind) -> (u64, u64) {
     let spec = spec(kind);
     let fat_sectors = if kind == Kind::Fat32 {
@@ -173,6 +176,65 @@ fn make_entry(name: &[u8; 11], attributes: u8, cluster: u32, size: u32) -> [u8; 
     entry
 }
 
+fn deleted_slot() -> [u8; 32] {
+    [0xe5; 32]
+}
+
+/// Builds one long-name slot sequence from raw UTF-16 units, in on-disk order.
+fn lfn_slots_raw(stored_name: &[u8; 11], units: &[u16]) -> Vec<[u8; 32]> {
+    let count = units.len().div_ceil(13).max(1);
+    let mut padded = units.to_vec();
+
+    if !units.len().is_multiple_of(13) {
+        padded.push(0x0000);
+    }
+
+    padded.resize(count * 13, 0xffff);
+
+    let checksum = long_name_checksum(stored_name);
+    let mut slots = Vec::new();
+
+    for ordinal in (1..=count).rev() {
+        let mut entry = [0u8; 32];
+        entry[0] = ordinal as u8 | if ordinal == count { 0x40 } else { 0 };
+        entry[11] = ATTR_LFN;
+        entry[13] = checksum;
+
+        for (index, offset) in LFN_OFFSETS.iter().enumerate() {
+            let unit = padded[(ordinal - 1) * 13 + index];
+            entry[*offset..*offset + 2].copy_from_slice(&unit.to_le_bytes());
+        }
+
+        slots.push(entry);
+    }
+
+    slots
+}
+
+fn lfn_slots(stored_name: &[u8; 11], long_name: &str) -> Vec<[u8; 32]> {
+    let units: Vec<u16> = long_name.encode_utf16().collect();
+    assert!(units.len() <= MAX_LONG_NAME_UNITS);
+    lfn_slots_raw(stored_name, &units)
+}
+
+fn utf16_units(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+/// Builds one complete long-name slot from exactly thirteen code units.
+fn single_lfn_slot(stored_name: &[u8; 11], units: &[u16; 13]) -> [u8; 32] {
+    let mut entry = [0u8; 32];
+    entry[0] = 0x41;
+    entry[11] = ATTR_LFN;
+    entry[13] = long_name_checksum(stored_name);
+
+    for (index, offset) in LFN_OFFSETS.iter().enumerate() {
+        entry[*offset..*offset + 2].copy_from_slice(&units[index].to_le_bytes());
+    }
+
+    entry
+}
+
 fn write_entry(
     data: &mut [u8],
     volume_start: usize,
@@ -184,6 +246,12 @@ fn write_entry(
     data[offset..offset + 32].copy_from_slice(entry);
 }
 
+fn write_slots(data: &mut [u8], volume_start: usize, relative_sector: u64, slots: &[[u8; 32]]) {
+    for (slot, entry) in slots.iter().enumerate() {
+        write_entry(data, volume_start, relative_sector, slot, entry);
+    }
+}
+
 fn fill_deleted_sector(data: &mut [u8], volume_start: usize, relative_sector: u64) {
     let offset = volume_start + relative_sector as usize * SECTOR;
 
@@ -192,20 +260,22 @@ fn fill_deleted_sector(data: &mut [u8], volume_start: usize, relative_sector: u6
     }
 }
 
-fn write_directory_fixture(kind: Kind, data: &mut [u8], volume_start: usize) {
-    let mut root_entries: Vec<[u8; 32]> = Vec::new();
-    root_entries.push(make_entry(b"NOVA       ", ATTR_VOLUME_ID, 0, 0));
+fn root_slots() -> Vec<[u8; 32]> {
+    let mut slots = Vec::new();
+    slots.push(make_entry(b"NOVA       ", ATTR_VOLUME_ID, 0, 0));
 
     let mut deleted = make_entry(b"GONE    TXT", ATTR_ARCHIVE, 0, 0);
     deleted[0] = 0xe5;
-    root_entries.push(deleted);
-    root_entries.push(make_entry(b"LFNSLOT    ", ATTR_LFN, 0, 0));
-    root_entries.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
-    root_entries.push(make_entry(b"DATA    BIN", ATTR_ARCHIVE, 20, 5));
-    root_entries.push(make_entry(b"SUBDIR     ", ATTR_DIRECTORY, 30, 0));
-    root_entries.push(make_entry(b"EMPTYDIR   ", ATTR_DIRECTORY, 48, 0));
-    root_entries.push(make_entry(b"SYSTEM  SYS", 0x27, 0, 0));
-    root_entries.push(make_entry(
+    slots.push(deleted);
+
+    slots.extend(lfn_slots(b"HELLO   TXT", "Cross Sector Name.txt"));
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+    slots.extend(lfn_slots(b"DATA    BIN", "Café Menu.txt"));
+    slots.push(make_entry(b"DATA    BIN", ATTR_ARCHIVE, 20, 5));
+    slots.push(make_entry(b"SUBDIR     ", ATTR_DIRECTORY, 30, 0));
+    slots.push(make_entry(b"EMPTYDIR   ", ATTR_DIRECTORY, 48, 0));
+    slots.push(make_entry(b"SYSTEM  SYS", 0x27, 0, 0));
+    slots.push(make_entry(
         &[
             0x05, b'S', b'C', b'A', b'P', b'E', b'D', b' ', b'B', b'I', b'N',
         ],
@@ -213,30 +283,23 @@ fn write_directory_fixture(kind: Kind, data: &mut [u8], volume_start: usize) {
         0,
         0,
     ));
+    slots
+}
 
+fn write_directory_fixture(kind: Kind, data: &mut [u8], volume_start: usize) {
+    let mut entries = root_slots();
     let (first_root, _first_data) = layout(kind);
 
+    while entries.len() < SECTOR / 32 {
+        entries.push(deleted_slot());
+    }
+
     if kind == Kind::Fat32 {
-        let root_sector = cluster_sector(kind, 2);
-
-        for (slot, entry) in root_entries.iter().enumerate() {
-            write_entry(data, volume_start, root_sector, slot, entry);
-        }
-
-        for slot in root_entries.len()..(SECTOR / 32) {
-            write_entry(data, volume_start, root_sector, slot, &[0xe5; 32]);
-        }
-
+        write_slots(data, volume_start, cluster_sector(kind, 2), &entries);
         fill_deleted_sector(data, volume_start, cluster_sector(kind, 3));
         fill_deleted_sector(data, volume_start, cluster_sector(kind, 4));
     } else {
-        for (slot, entry) in root_entries.iter().enumerate() {
-            write_entry(data, volume_start, first_root, slot, entry);
-        }
-
-        for slot in root_entries.len()..(SECTOR / 32) {
-            write_entry(data, volume_start, first_root, slot, &[0xe5; 32]);
-        }
+        write_slots(data, volume_start, first_root, &entries);
     }
 
     let subdir_start = cluster_sector(kind, 30);
@@ -244,27 +307,13 @@ fn write_directory_fixture(kind: Kind, data: &mut [u8], volume_start: usize) {
     fill_deleted_sector(data, volume_start, cluster_sector(kind, 31));
     fill_deleted_sector(data, volume_start, cluster_sector(kind, 32));
 
-    write_entry(
-        data,
-        volume_start,
-        subdir_start,
-        0,
-        &make_entry(b".          ", ATTR_DIRECTORY, 30, 0),
-    );
-    write_entry(
-        data,
-        volume_start,
-        subdir_start,
-        1,
-        &make_entry(b"..         ", ATTR_DIRECTORY, 0, 0),
-    );
-    write_entry(
-        data,
-        volume_start,
-        subdir_start,
-        2,
-        &make_entry(b"FILE    TXT", ATTR_ARCHIVE, 20, 5),
-    );
+    let mut subdir = vec![
+        make_entry(b".          ", ATTR_DIRECTORY, 30, 0),
+        make_entry(b"..         ", ATTR_DIRECTORY, 0, 0),
+    ];
+    subdir.extend(lfn_slots(b"FILE    TXT", "Rocket 🚀 Launch.bin"));
+    subdir.push(make_entry(b"FILE    TXT", ATTR_ARCHIVE, 20, 5));
+    write_slots(data, volume_start, subdir_start, &subdir);
 
     let subdir_end = cluster_sector(kind, 32);
     write_entry(
@@ -578,6 +627,66 @@ fn open(kind: Kind) -> (PartitionView<Disk>, FatVolume, Rc<RefCell<Vec<u64>>>) {
 
 fn table_for(view: &mut PartitionView<Disk>, volume: FatVolume) -> FatTable<'_, Disk> {
     FatTable::new(view, volume).expect("FAT table")
+}
+
+/// Builds a FAT12 image whose fixed root contains exactly the given slots.
+fn root_fixture(slots: &[[u8; 32]]) -> (PartitionView<Disk>, FatVolume, Rc<RefCell<Vec<u64>>>) {
+    let mut data = (*image(Kind::Fat12)).clone();
+    let (first_root, _) = layout(Kind::Fat12);
+    let start = PARTITION_FIRST as usize * SECTOR + first_root as usize * SECTOR;
+    let root_bytes = 14 * SECTOR;
+
+    data[start..start + root_bytes].fill(0xe5);
+
+    for (slot, entry) in slots.iter().enumerate() {
+        let offset = start + slot * 32;
+        assert!(offset + 32 <= start + root_bytes);
+        data[offset..offset + 32].copy_from_slice(entry);
+    }
+
+    fixture_from(Kind::Fat12, Arc::new(data), None)
+}
+
+/// Builds a FAT12 image whose cluster-48 directory contains the given slots.
+fn dir_fixture(
+    cluster: u32,
+    slots: &[[u8; 32]],
+) -> (PartitionView<Disk>, FatVolume, Rc<RefCell<Vec<u64>>>) {
+    let mut data = (*image(Kind::Fat12)).clone();
+    let start =
+        PARTITION_FIRST as usize * SECTOR + cluster_sector(Kind::Fat12, cluster) as usize * SECTOR;
+    data[start..start + SECTOR].fill(0xe5);
+
+    for (slot, entry) in slots.iter().enumerate() {
+        assert!(slot < SECTOR / 32);
+        data[start + slot * 32..start + slot * 32 + 32].copy_from_slice(entry);
+    }
+
+    fixture_from(Kind::Fat12, Arc::new(data), None)
+}
+
+fn root_error(slots: &[[u8; 32]]) -> DirectoryError<TestError> {
+    let (mut view, volume, _reads) = root_fixture(slots);
+    let mut table = table_for(&mut view, volume);
+    table
+        .enumerate_root_directory(|_| {})
+        .expect_err("malformed long name")
+}
+
+fn root_long_names(slots: &[[u8; 32]]) -> Vec<(Vec<u8>, Option<Vec<u16>>)> {
+    let (mut view, volume, _reads) = root_fixture(slots);
+    let mut table = table_for(&mut view, volume);
+    let mut entries = Vec::new();
+    table
+        .enumerate_root_directory_with_long_names(|slot| {
+            let mut name = slot.entry().name().base().to_vec();
+            name.push(b'.');
+            name.extend_from_slice(slot.entry().name().extension());
+            entries.push((name, slot.long_name().map(|long| long.units().to_vec())));
+        })
+        .expect("valid long-name directory");
+
+    entries
 }
 
 #[test]
@@ -987,6 +1096,30 @@ fn fat12_reads_the_reserved_table_entries_internally() {
 }
 
 #[test]
+fn long_name_checksum_matches_the_fat_algorithm() {
+    assert_eq!(long_name_checksum(b"HELLO   TXT"), 0xf1);
+
+    let names: [&[u8; 11]; 4] = [
+        b"HELLO   TXT",
+        b"DATA    BIN",
+        b"SUBDIR     ",
+        b"\x05CAPED  BIN",
+    ];
+
+    for name in names {
+        let mut expected = 0u8;
+
+        for byte in name {
+            expected = ((expected & 1) << 7)
+                .wrapping_add(expected >> 1)
+                .wrapping_add(*byte);
+        }
+
+        assert_eq!(long_name_checksum(name), expected);
+    }
+}
+
+#[test]
 fn enumerates_the_fixed_root_and_skips_special_slots() {
     for kind in [Kind::Fat12, Kind::Fat16] {
         let (mut view, volume, reads) = open(kind);
@@ -999,6 +1132,7 @@ fn enumerates_the_fixed_root_and_skips_special_slots() {
 
         assert_eq!(summary.entries(), 6);
         assert_eq!(summary.skipped(), 10);
+        assert_eq!(summary.long_names(), 2);
         assert_eq!(summary.clusters(), 0);
         assert!(summary.terminator_found());
         assert_eq!(entries.len(), 6);
@@ -1035,6 +1169,38 @@ fn enumerates_the_fixed_root_and_skips_special_slots() {
 }
 
 #[test]
+fn enumerates_valid_long_names_in_the_fixed_roots() {
+    for kind in [Kind::Fat12, Kind::Fat16] {
+        let (mut view, volume, _reads) = open(kind);
+        let mut table = table_for(&mut view, volume);
+        let mut entries = Vec::new();
+        let summary = table
+            .enumerate_root_directory_with_long_names(|slot| {
+                entries.push((
+                    slot.entry().name().base().to_vec(),
+                    slot.long_name().map(|long| long.units().to_vec()),
+                ));
+            })
+            .expect("fixed root with long names");
+
+        assert_eq!(summary.long_names(), 2);
+        assert_eq!(entries.len(), 6);
+        assert_eq!(entries[0].0, b"HELLO");
+        assert_eq!(
+            entries[0].1.as_deref(),
+            Some(&utf16_units("Cross Sector Name.txt")[..])
+        );
+        assert_eq!(entries[1].0, b"DATA");
+        assert_eq!(
+            entries[1].1.as_deref(),
+            Some(&utf16_units("Café Menu.txt")[..])
+        );
+        assert_eq!(entries[2].1, None);
+        assert_eq!(entries[5].1, None);
+    }
+}
+
+#[test]
 fn enumerates_the_fat32_root_across_its_chain() {
     let (mut view, volume, _reads) = open(Kind::Fat32);
     let mut table = table_for(&mut view, volume);
@@ -1045,6 +1211,7 @@ fn enumerates_the_fat32_root_across_its_chain() {
 
     assert_eq!(summary.entries(), 6);
     assert_eq!(summary.skipped(), 42);
+    assert_eq!(summary.long_names(), 2);
     assert_eq!(summary.clusters(), 3);
     assert!(!summary.terminator_found());
     assert_eq!(entries.len(), 6);
@@ -1065,6 +1232,7 @@ fn enumerates_a_multi_cluster_subdirectory() {
 
         assert_eq!(summary.entries(), 4);
         assert_eq!(summary.skipped(), 29);
+        assert_eq!(summary.long_names(), 1);
         assert_eq!(summary.clusters(), 3);
         assert!(summary.terminator_found());
         assert_eq!(entries.len(), 4);
@@ -1076,6 +1244,568 @@ fn enumerates_a_multi_cluster_subdirectory() {
         assert_eq!(entries[2].first_cluster_number(), 20);
         assert_eq!(entries[3].name().base(), b"LAST");
     }
+}
+
+#[test]
+fn enumerates_long_names_in_subdirectories() {
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let (mut view, volume, _reads) = open(kind);
+        let mut table = table_for(&mut view, volume);
+        let cluster = table.cluster(30).expect("subdirectory start");
+        let mut names = Vec::new();
+        let summary = table
+            .enumerate_cluster_directory_with_long_names(cluster, |slot| {
+                names.push((
+                    slot.entry().name().base().to_vec(),
+                    slot.long_name().map(|long| long.units().to_vec()),
+                ));
+            })
+            .expect("subdirectory with long names");
+
+        assert_eq!(summary.long_names(), 1);
+        assert_eq!(names[2].0, b"FILE");
+        assert_eq!(
+            names[2].1.as_deref(),
+            Some(&utf16_units("Rocket 🚀 Launch.bin")[..])
+        );
+        assert_eq!(names[0].1, None);
+        assert_eq!(names[1].1, None);
+        assert_eq!(names[3].1, None);
+    }
+}
+
+#[test]
+fn reconstructs_a_long_name_across_a_sector_boundary() {
+    let mut slots: Vec<[u8; 32]> = (0..15).map(|_| deleted_slot()).collect();
+    slots.extend(lfn_slots(b"HELLO   TXT", "Boundary Name.txt"));
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    let (mut view, volume, reads) = root_fixture(&slots);
+    reads.borrow_mut().clear();
+    let mut table = table_for(&mut view, volume);
+    let mut names = Vec::new();
+    let summary = table
+        .enumerate_root_directory_with_long_names(|slot| {
+            names.push((
+                slot.entry().name().base().to_vec(),
+                slot.long_name().map(|long| long.units().to_vec()),
+            ));
+        })
+        .expect("cross-sector long name");
+
+    assert_eq!(summary.entries(), 1);
+    assert_eq!(summary.long_names(), 1);
+    assert_eq!(names[0].0, b"HELLO");
+    assert_eq!(
+        names[0].1.as_deref(),
+        Some(&utf16_units("Boundary Name.txt")[..])
+    );
+    assert_eq!(reads.borrow().len(), 14);
+}
+
+#[test]
+fn reconstructs_a_maximum_length_name() {
+    let units = vec![0x0041u16; MAX_LONG_NAME_UNITS];
+    let mut slots = lfn_slots_raw(b"HELLO   TXT", &units);
+    assert_eq!(slots.len(), 20);
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    let entries = root_long_names(&slots);
+
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].1.as_deref(), Some(&units[..]));
+}
+
+#[test]
+fn reconstructs_a_name_with_a_surrogate_pair() {
+    let units = utf16_units("Rocket 🚀 Launch.bin");
+    let mut slots = lfn_slots_raw(b"HELLO   TXT", &units);
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    let entries = root_long_names(&slots);
+
+    assert_eq!(entries[0].1.as_deref(), Some(&units[..]));
+    assert!(
+        units.windows(2).any(
+            |pair| (0xd800..=0xdbff).contains(&pair[0]) && (0xdc00..=0xdfff).contains(&pair[1])
+        )
+    );
+}
+
+#[test]
+fn rejects_a_missing_last_entry_flag() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
+    slots[0][0] = 1;
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 0,
+            error: LongNameError::MissingLastEntry { ordinal: 1 },
+        }
+    );
+}
+
+#[test]
+fn rejects_a_duplicate_last_entry_flag() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Boundary Name.txt");
+    slots[1][0] |= 0x40;
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::DuplicateLastEntry { ordinal: 1 },
+        }
+    );
+}
+
+#[test]
+fn rejects_an_incomplete_starting_ordinal() {
+    let slots = vec![
+        lfn_slots(b"HELLO   TXT", "Boundary Name.txt")[0],
+        make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0),
+    ];
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::IncompleteSequence { missing: 1 },
+        }
+    );
+}
+
+#[test]
+fn rejects_a_missing_ordinal() {
+    let full = lfn_slots(b"HELLO   TXT", "A Long Enough Name For Three.txt");
+    let slots = vec![
+        full[0],
+        full[2],
+        make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0),
+    ];
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::OutOfOrderOrdinal {
+                expected: 2,
+                found: 1,
+            },
+        }
+    );
+}
+
+#[test]
+fn rejects_a_repeated_ordinal() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "A Long Enough Name.txt");
+    slots[1][0] = 2;
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::OutOfOrderOrdinal {
+                expected: 1,
+                found: 2,
+            },
+        }
+    );
+}
+
+#[test]
+fn rejects_an_increasing_ordinal() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "A Long Enough Name.txt");
+    slots[1][0] = 3;
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::OutOfOrderOrdinal {
+                expected: 1,
+                found: 3,
+            },
+        }
+    );
+}
+
+#[test]
+fn rejects_an_ordinal_above_the_supported_maximum() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
+    slots[0][0] = 0x40 | 21;
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 0,
+            error: LongNameError::InvalidOrdinal { ordinal: 21 },
+        }
+    );
+}
+
+#[test]
+fn rejects_a_zero_ordinal() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
+    slots[0][0] = 0x40;
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 0,
+            error: LongNameError::InvalidOrdinal { ordinal: 0 },
+        }
+    );
+}
+
+#[test]
+fn rejects_an_extra_long_name_entry() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
+    let mut extra = slots[0];
+    extra[0] = 1;
+    slots.push(extra);
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::ExcessEntry { ordinal: 1 },
+        }
+    );
+}
+
+#[test]
+fn rejects_an_unrelated_short_entry_checksum() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
+    slots.push(make_entry(b"OTHER   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::ChecksumMismatch {
+                expected: long_name_checksum(b"OTHER   TXT"),
+                found: long_name_checksum(b"HELLO   TXT"),
+            },
+        }
+    );
+}
+
+#[test]
+fn rejects_a_checksum_change_inside_a_sequence() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Boundary Name.txt");
+    slots[1][13] = slots[1][13].wrapping_add(1);
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::ChecksumMismatch {
+                expected: long_name_checksum(b"HELLO   TXT"),
+                found: long_name_checksum(b"HELLO   TXT").wrapping_add(1),
+            },
+        }
+    );
+}
+
+#[test]
+fn rejects_an_invalid_long_name_attribute() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
+    slots[0][11] = 0x4f;
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 0,
+            error: LongNameError::InvalidAttributes { attributes: 0x4f },
+        }
+    );
+}
+
+#[test]
+fn rejects_a_non_zero_long_name_type() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
+    slots[0][12] = 7;
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 0,
+            error: LongNameError::NonZeroType { value: 7 },
+        }
+    );
+}
+
+#[test]
+fn rejects_a_non_zero_long_name_cluster() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
+    slots[0][26..28].copy_from_slice(&9u16.to_le_bytes());
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 0,
+            error: LongNameError::NonZeroFirstCluster { value: 9 },
+        }
+    );
+}
+
+#[test]
+fn rejects_a_malformed_utf16_surrogate() {
+    let mut slots = lfn_slots_raw(b"HELLO   TXT", &[0xd800]);
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::InvalidUtf16 { index: 0 },
+        }
+    );
+}
+
+#[test]
+fn rejects_a_lone_low_surrogate() {
+    let mut slots = lfn_slots_raw(b"HELLO   TXT", &[0x0041, 0xdc00]);
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::InvalidUtf16 { index: 1 },
+        }
+    );
+}
+
+#[test]
+fn rejects_padding_without_a_terminator() {
+    let mut slots = lfn_slots_raw(b"HELLO   TXT", &[0x0041, 0x0042, 0xffff]);
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::MissingTerminator { index: 2 },
+        }
+    );
+}
+
+#[test]
+fn rejects_a_character_after_the_terminator() {
+    let mut slots = lfn_slots_raw(b"HELLO   TXT", &[0x0041, 0x0042, 0x0043, 0x0000, 0x0044]);
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::InvalidPadding { index: 4 },
+        }
+    );
+}
+
+#[test]
+fn rejects_an_empty_long_name() {
+    let mut units = [0xffffu16; 13];
+    units[0] = 0x0000;
+    let mut slots = vec![single_lfn_slot(b"HELLO   TXT", &units)];
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::EmptyName,
+        }
+    );
+}
+
+#[test]
+fn rejects_a_long_name_above_the_fat_limit() {
+    let units = vec![0x0042u16; 260];
+    let mut slots = lfn_slots_raw(b"HELLO   TXT", &units);
+    assert_eq!(slots.len(), 20);
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 20,
+            error: LongNameError::NameTooLong { units: 260 },
+        }
+    );
+}
+
+#[test]
+fn rejects_a_sequence_interrupted_by_a_deleted_slot() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Boundary Name.txt");
+    slots.insert(1, deleted_slot());
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::InterruptedByDeleted,
+        }
+    );
+}
+
+#[test]
+fn rejects_a_sequence_interrupted_by_a_volume_label() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Boundary Name.txt");
+    slots.insert(1, make_entry(b"NOVA       ", ATTR_VOLUME_ID, 0, 0));
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::InterruptedByVolumeLabel,
+        }
+    );
+}
+
+#[test]
+fn rejects_a_sequence_followed_by_a_malformed_entry() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
+    slots.push(make_entry(b"BADATTR TXT", 0xc0, 0, 0));
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::Entry {
+            entry: 1,
+            error: DirectoryEntryError::InvalidAttributes { attributes: 0xc0 },
+        }
+    );
+}
+
+#[test]
+fn rejects_a_sequence_followed_by_the_end_marker() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
+    slots.push([0u8; 32]);
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::MissingShortEntry,
+        }
+    );
+}
+
+#[test]
+fn rejects_a_sequence_at_the_end_of_a_chain() {
+    let units = vec![0x0041u16; 200];
+    let slots = lfn_slots_raw(b"HELLO   TXT", &units);
+    assert_eq!(slots.len(), 16);
+    let (mut view, volume, _reads) = dir_fixture(48, &slots);
+    let mut table = table_for(&mut view, volume);
+    let cluster = table.cluster(48).expect("cluster");
+    let error = table
+        .enumerate_cluster_directory(cluster, |_| {})
+        .expect_err("orphaned sequence");
+
+    assert_eq!(
+        error,
+        DirectoryError::LongName {
+            start: 0,
+            entry: 16,
+            error: LongNameError::MissingShortEntry,
+        }
+    );
+}
+
+#[test]
+fn rejects_a_directory_without_a_cluster() {
+    let slots = vec![make_entry(b"NOANCHOR   ", ATTR_DIRECTORY, 0, 0)];
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::Entry {
+            entry: 0,
+            error: DirectoryEntryError::DirectoryWithoutCluster,
+        }
+    );
+}
+
+#[test]
+fn the_short_name_api_rejects_malformed_long_names() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
+    slots.push(make_entry(b"OTHER   TXT", ATTR_ARCHIVE, 0, 0));
+    let (mut view, volume, _reads) = root_fixture(&slots);
+    let mut table = table_for(&mut view, volume);
+
+    assert_eq!(
+        table
+            .enumerate_root_directory(|_| {})
+            .expect_err("malformed long name"),
+        DirectoryError::LongName {
+            start: 0,
+            entry: 1,
+            error: LongNameError::ChecksumMismatch {
+                expected: long_name_checksum(b"OTHER   TXT"),
+                found: long_name_checksum(b"HELLO   TXT"),
+            },
+        }
+    );
+}
+
+#[test]
+fn long_name_views_borrow_the_accumulator() {
+    let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
+    slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+    let (mut view, volume, _reads) = root_fixture(&slots);
+    let mut table = table_for(&mut view, volume);
+    let mut lengths = Vec::new();
+
+    table
+        .enumerate_root_directory_with_long_names(|slot| {
+            let long = slot.long_name().expect("long name");
+            assert_eq!(long.len(), 8);
+            assert_eq!(long.units(), &utf16_units("Name.txt")[..]);
+            lengths.push(long.len());
+        })
+        .expect("long name");
+
+    assert_eq!(lengths, vec![8]);
 }
 
 #[test]
@@ -1091,6 +1821,7 @@ fn enumerates_a_single_cluster_directory_and_stops_at_the_terminator() {
 
     assert_eq!(summary.entries(), 1);
     assert_eq!(summary.skipped(), 0);
+    assert_eq!(summary.long_names(), 0);
     assert_eq!(summary.clusters(), 1);
     assert!(summary.terminator_found());
     assert_eq!(entries[0].name().base(), b"INNER");
@@ -1141,7 +1872,7 @@ fn rejects_a_malformed_directory_chain_before_reading_data() {
 fn rejects_malformed_directory_entries() {
     let root_offset = PARTITION_FIRST as usize * SECTOR + layout(Kind::Fat12).0 as usize * SECTOR;
 
-    let cases: [([u8; 11], u8, u32, u32, DirectoryEntryError); 4] = [
+    let cases: [([u8; 11], u8, u32, u32, DirectoryEntryError); 5] = [
         (
             *b"BADATTR TXT",
             0xc0,
@@ -1172,6 +1903,13 @@ fn rejects_malformed_directory_entries() {
             0,
             5,
             DirectoryEntryError::FileSizeWithoutCluster { size: 5 },
+        ),
+        (
+            *b"NOANCHOR   ",
+            ATTR_DIRECTORY,
+            0,
+            0,
+            DirectoryEntryError::DirectoryWithoutCluster,
         ),
     ];
 
@@ -1206,6 +1944,10 @@ fn reports_directory_error_descriptions() {
         "the directory entry first cluster is outside the data region"
     );
     assert_eq!(
+        DirectoryEntryError::DirectoryWithoutCluster.description(),
+        "a directory entry other than dot names has no first cluster"
+    );
+    assert_eq!(
         DirectoryError::<TestError>::RootUnavailable {
             variant: FatVariant::Fat12
         }
@@ -1219,6 +1961,23 @@ fn reports_directory_error_descriptions() {
         }
         .description(),
         "the directory chain ended before its validated length"
+    );
+    assert_eq!(
+        LongNameError::ChecksumMismatch {
+            expected: 1,
+            found: 2
+        }
+        .description(),
+        "the long-name checksum does not match the short name"
+    );
+    assert_eq!(
+        DirectoryError::<TestError>::LongName {
+            start: 0,
+            entry: 3,
+            error: LongNameError::MissingShortEntry,
+        }
+        .description(),
+        "a long-name sequence is malformed"
     );
 }
 
