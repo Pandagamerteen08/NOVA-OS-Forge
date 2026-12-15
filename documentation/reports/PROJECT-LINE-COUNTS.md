@@ -24,8 +24,8 @@ measured content, independent of the current commit or tree status.
 | Metric                                      |  Value |
 | ------------------------------------------- | -----: |
 | Total tracked text files (included)         |    752 |
-| Total physical lines                        | 97,713 |
-| Total source-code lines                     | 70,875 |
+| Total physical lines                        | 97,715 |
+| Total source-code lines                     | 70,877 |
 | Total configuration and build-tooling lines |  1,300 |
 | Total documentation lines                   | 19,860 |
 | Total third-party text lines                |  5,678 |
@@ -39,12 +39,12 @@ measured content, independent of the current commit or tree status.
 | ------------------------------------------------ | ----: | -----: |
 | Kernel source                                    |    45 | 21,139 |
 | Shared Rust crates                               |    91 | 40,881 |
-| Host-side development and build tools            |    42 |  8,855 |
+| Host-side development and build tools            |    42 |  8,857 |
 | Build configuration and repository configuration |    25 |  1,300 |
 | Third-party and vendored material                |    11 |  5,678 |
 | Documentation                                    |    93 | 19,860 |
 | Other tracked text files                         |   445 |      0 |
-| **All included text files**                      |   752 | 97,713 |
+| **All included text files**                      |   752 | 97,715 |
 
 ## Per-extension totals
 
@@ -60,7 +60,7 @@ measured content, independent of the current commit or tree status.
 | `.lock`        |     1 |    123 |
 | `.md`          |    95 | 21,196 |
 | `.ps1`         |    11 |  1,208 |
-| `.py`          |    15 |  6,655 |
+| `.py`          |    15 |  6,657 |
 | `.rs`          |   112 | 61,609 |
 | `.sh`          |    15 |    171 |
 | `.svg`         |     8 |     87 |
@@ -273,7 +273,7 @@ repository, not GitHub's language bar.
 | Host-side development and build tools            | `core/project.py`                                                     |   304 | `.py`          |
 | Host-side development and build tools            | `core/report_toolchains.py`                                           |   123 | `.py`          |
 | Host-side development and build tools            | `core/test.py`                                                        |    34 | `.py`          |
-| Host-side development and build tools            | `core/test_boot.py`                                                   | 2,504 | `.py`          |
+| Host-side development and build tools            | `core/test_boot.py`                                                   | 2,506 | `.py`          |
 | Host-side development and build tools            | `core/test_line_counts.py`                                            |   253 | `.py`          |
 | Host-side development and build tools            | `core/verify.py`                                                      |   353 | `.py`          |
 | Host-side development and build tools            | `core/vm.py`                                                          |   100 | `.py`          |

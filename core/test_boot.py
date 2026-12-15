@@ -615,6 +615,8 @@ def _command(
 ):
     command = [
         str(qemu),
+        "-accel",
+        "tcg,tb-size=128",
         "-m",
         "512",
         "-machine",
