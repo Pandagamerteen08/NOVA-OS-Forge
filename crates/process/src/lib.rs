@@ -61,6 +61,8 @@ pub struct ProcessEntry {
     pub exit_code: u64,
     /// Fault vector for a faulted process, otherwise zero.
     pub fault_vector: u64,
+    /// Parent process identifier, or zero for a boot-created root process.
+    pub parent_pid: u64,
 }
 
 impl ProcessEntry {
@@ -71,6 +73,7 @@ impl ProcessEntry {
         task_id: 0,
         exit_code: 0,
         fault_vector: 0,
+        parent_pid: 0,
     };
 }
 
@@ -96,6 +99,10 @@ pub enum ProcessError {
     MissingTask,
     /// The process identifier space is exhausted.
     IdExhausted,
+    /// The parent process is not live or has already finished.
+    InvalidParent,
+    /// The requested process is not a child of the given parent.
+    NotAChild,
 }
 
 impl ProcessError {
@@ -107,6 +114,8 @@ impl ProcessError {
             Self::InvalidState => "the process state does not allow this operation",
             Self::MissingTask => "the process has no scheduler task",
             Self::IdExhausted => "the process identifier space is exhausted",
+            Self::InvalidParent => "the parent process is not live",
+            Self::NotAChild => "the process is not a child of this parent",
         }
     }
 }
@@ -128,8 +137,22 @@ impl ProcessTable {
         }
     }
 
-    /// Creates one process record in the `Created` state.
+    /// Creates one root process record in the `Created` state.
     pub fn create(&mut self) -> Result<ProcessHandle, ProcessError> {
+        self.create_child(0)
+    }
+
+    /// Creates one process record under a live parent, or a root when
+    /// `parent_pid` is zero.
+    pub fn create_child(&mut self, parent_pid: u64) -> Result<ProcessHandle, ProcessError> {
+        if parent_pid != 0 {
+            let parent = self.get(parent_pid).ok_or(ProcessError::InvalidParent)?;
+
+            if matches!(parent.state, ProcessState::Exited | ProcessState::Faulted) {
+                return Err(ProcessError::InvalidParent);
+            }
+        }
+
         let slot = self
             .entries
             .iter()
@@ -153,6 +176,7 @@ impl ProcessTable {
             task_id: 0,
             exit_code: 0,
             fault_vector: 0,
+            parent_pid,
         };
         self.live += 1;
 
@@ -231,10 +255,53 @@ impl ProcessTable {
             return Err(ProcessError::InvalidState);
         }
 
+        let removed_pid = entry.pid;
         *entry = ProcessEntry::EMPTY;
         self.live -= 1;
 
+        // A destroyed parent must not leave live children attached to a
+        // reused identifier. They become root processes.
+        for child in &mut self.entries {
+            if child.state.is_live() && child.parent_pid == removed_pid {
+                child.parent_pid = 0;
+            }
+        }
+
         Ok(())
+    }
+
+    /// Returns the parent identifier, or zero for a root process.
+    pub fn parent_pid(&self, pid: u64) -> Option<u64> {
+        self.get(pid).map(|entry| entry.parent_pid)
+    }
+
+    /// Returns a finished child's status to its parent, or `None` when the
+    /// child is still live.
+    pub fn wait_status(
+        &self,
+        parent_pid: u64,
+        child_pid: u64,
+    ) -> Result<Option<u64>, ProcessError> {
+        if parent_pid == 0 {
+            return Err(ProcessError::InvalidParent);
+        }
+
+        let parent = self.get(parent_pid).ok_or(ProcessError::InvalidParent)?;
+
+        if matches!(parent.state, ProcessState::Exited | ProcessState::Faulted) {
+            return Err(ProcessError::InvalidParent);
+        }
+
+        let child = self.get(child_pid).ok_or(ProcessError::MissingProcess)?;
+
+        if child.parent_pid != parent_pid {
+            return Err(ProcessError::NotAChild);
+        }
+
+        match child.state {
+            ProcessState::Exited | ProcessState::Faulted => Ok(Some(child.exit_code)),
+            _ => Ok(None),
+        }
     }
 
     /// Returns one process record.
@@ -494,6 +561,56 @@ mod tests {
     }
 
     #[test]
+    fn tracks_parent_and_wait_status() {
+        let mut table = ProcessTable::new();
+        let parent = table.create().unwrap();
+        let child = table.create_child(parent.pid).unwrap();
+
+        assert_eq!(table.parent_pid(parent.pid), Some(0));
+        assert_eq!(table.parent_pid(child.pid), Some(parent.pid));
+        assert_eq!(table.wait_status(parent.pid, child.pid), Ok(None));
+
+        table.mark_ready(child.pid, 4).unwrap();
+        table.start(child.pid).unwrap();
+        table.exit(child.pid, 23).unwrap();
+
+        assert_eq!(table.wait_status(parent.pid, child.pid), Ok(Some(23)));
+        assert_eq!(
+            table.wait_status(parent.pid, parent.pid),
+            Err(ProcessError::NotAChild)
+        );
+    }
+
+    #[test]
+    fn rejects_a_missing_or_finished_parent() {
+        let mut table = ProcessTable::new();
+
+        assert_eq!(table.create_child(99), Err(ProcessError::InvalidParent));
+
+        let parent = table.create().unwrap();
+        let child = table.create_child(parent.pid).unwrap();
+        table.mark_ready(child.pid, 4).unwrap();
+        table.start(child.pid).unwrap();
+        table.exit(child.pid, 1).unwrap();
+
+        assert_eq!(
+            table.create_child(child.pid),
+            Err(ProcessError::InvalidParent)
+        );
+    }
+
+    #[test]
+    fn destroying_a_parent_detaches_live_children() {
+        let mut table = ProcessTable::new();
+        let parent = table.create().unwrap();
+        let child = table.create_child(parent.pid).unwrap();
+
+        table.destroy(parent.pid).unwrap();
+
+        assert_eq!(table.parent_pid(child.pid), Some(0));
+    }
+
+    #[test]
     fn reports_clear_errors() {
         for error in [
             ProcessError::TableFull,
@@ -501,6 +618,8 @@ mod tests {
             ProcessError::InvalidState,
             ProcessError::MissingTask,
             ProcessError::IdExhausted,
+            ProcessError::InvalidParent,
+            ProcessError::NotAChild,
         ] {
             assert!(!error.description().is_empty());
         }

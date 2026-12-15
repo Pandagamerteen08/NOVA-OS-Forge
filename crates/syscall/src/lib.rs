@@ -44,11 +44,34 @@ pub const SYS_GETPID: u64 = 4;
 /// readable in the calling process. Returns the number of bytes written.
 pub const SYS_WRITE: u64 = 5;
 
+/// Yields the calling user task to the next ready task.
+///
+/// The task's complete register frame is saved and resumed later. Returns zero
+/// when the task is selected again.
+pub const SYS_YIELD: u64 = 6;
+
+/// Creates and loads a child process from a user-supplied ELF64 image.
+///
+/// Arguments: `rdi` = user pointer, `rsi` = image length. The image must fit
+/// [`MAX_SPAWN_IMAGE_BYTES`] and be readable in the calling process. Returns
+/// the child PID on success.
+pub const SYS_SPAWN: u64 = 7;
+
+/// Waits for a child process to exit and reaps it.
+///
+/// Arguments: `rdi` = child PID. The caller blocks while the child is live.
+/// Returns the child exit status. The child must have been created by the
+/// calling process.
+pub const SYS_WAIT: u64 = 8;
+
+/// Returns the calling process's parent PID, or zero for a root process.
+pub const SYS_GETPPID: u64 = 9;
+
 /// Result of [`SYS_PING`]. The bytes spell `NOVA` in little-endian order.
 pub const PING_VALUE: u64 = 0x4156_4f4e;
 
-/// Result of [`SYS_VERSION`]. High byte 4, low byte 13.
-pub const VERSION_VALUE: u64 = 0x040d;
+/// Result of [`SYS_VERSION`]. High byte 4, low byte 14.
+pub const VERSION_VALUE: u64 = 0x040e;
 
 /// Result for an unknown syscall number.
 pub const ERROR_INVALID: u64 = u64::MAX;
@@ -68,6 +91,9 @@ pub const ERROR_PERMISSION: u64 = u64::MAX - 4;
 /// Largest user-write request accepted by [`SYS_WRITE`].
 pub const MAX_WRITE_BYTES: u64 = 256;
 
+/// Largest ELF64 image accepted by [`SYS_SPAWN`].
+pub const MAX_SPAWN_IMAGE_BYTES: u64 = 16 * 1024;
+
 /// Handles one syscall and returns its result.
 ///
 /// Process-specific calls are handled by the kernel because they need the live
@@ -82,7 +108,7 @@ pub fn dispatch(number: u64, a: u64, b: u64, _c: u64) -> u64 {
         SYS_VERSION => VERSION_VALUE,
         // The kernel intercepts exit and the process calls before dispatch.
         SYS_EXIT => 0,
-        SYS_GETPID | SYS_WRITE => ERROR_STATE,
+        SYS_GETPID | SYS_WRITE | SYS_YIELD | SYS_SPAWN | SYS_WAIT | SYS_GETPPID => ERROR_STATE,
         _ => ERROR_INVALID,
     }
 }
@@ -131,7 +157,7 @@ mod tests {
     #[test]
     fn version_returns_the_current_abi() {
         assert_eq!(dispatch(SYS_VERSION, 0, 0, 0), VERSION_VALUE);
-        assert_eq!(VERSION_VALUE, 0x040d);
+        assert_eq!(VERSION_VALUE, 0x040e);
     }
 
     #[test]
@@ -143,6 +169,10 @@ mod tests {
     fn process_calls_need_the_kernel_dispatch() {
         assert_eq!(dispatch(SYS_GETPID, 0, 0, 0), ERROR_STATE);
         assert_eq!(dispatch(SYS_WRITE, 0, 0, 0), ERROR_STATE);
+        assert_eq!(dispatch(SYS_YIELD, 0, 0, 0), ERROR_STATE);
+        assert_eq!(dispatch(SYS_SPAWN, 0, 0, 0), ERROR_STATE);
+        assert_eq!(dispatch(SYS_WAIT, 0, 0, 0), ERROR_STATE);
+        assert_eq!(dispatch(SYS_GETPPID, 0, 0, 0), ERROR_STATE);
     }
 
     #[test]
@@ -179,6 +209,10 @@ mod tests {
             SYS_EXIT,
             SYS_GETPID,
             SYS_WRITE,
+            SYS_YIELD,
+            SYS_SPAWN,
+            SYS_WAIT,
+            SYS_GETPPID,
         ];
 
         for (index, first) in numbers.iter().enumerate() {

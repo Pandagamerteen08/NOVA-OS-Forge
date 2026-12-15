@@ -98,12 +98,17 @@ preemption, syscall and tick tests still run before this test.
   so a ring-3 `std` cannot make kernel string operations run backwards. The
   saved user RFLAGS still restore the caller's DF on `iretq`. The DF=1
   `SYS_WRITE` regression is part of both concurrent test programs.
-- `user_sched::preempt` validates that the saved frame's `CS` and `SS` have
-  RPL 3 before saving or switching, so a non-user frame cannot be treated as a
-  five-word privilege-change frame.
-- `process::destroy` clears the static `SPACES` slot before destroying the
-  space and removes the process-table record on both outcomes; `user_sched::run`
-  attempts cleanup of both processes even if one destroy fails.
+- `user_sched::preempt` validates saved frames, sanitizes the live RFLAGS
+  before any `iretq` (including the no-switch path), saves/restores a per-task
+  `FxSaveArea` with `FXSAVE`/`FXRSTOR`, and checks exact user selectors and
+  canonical RIP/RSP before restore.
+- `process::destroy` rejects a running process, retries address-space release
+  with the slot intact, clears the slot only after frame release succeeds and
+  removes the process-table record last; `user_sched::run` attempts cleanup of
+  both processes even if one destroy fails.
+- Syscall frames are checked for exact selectors, canonical RIP/RSP and
+  sanitized RFLAGS. The user programs set `RFLAGS.NT` before a syscall and
+  verify the kernel clears it.
 - `map_new_page` checks the USER bit and, for writable leaves, the WRITABLE bit
   on existing intermediate entries, matching the walk validation.
 - Only user-fault vectors from ring 3 are contained; NMI, double fault,
@@ -116,18 +121,19 @@ preemption, syscall and tick tests still run before this test.
 
 ## 6. Limits
 
-- General-purpose registers, `RIP`, segments, flags, stack pointer and CR3 are
-  context-switched. Floating-point/SSE/x87 state is **not** saved and restored.
-  `CR4.OSFXSR` is not enabled, so ring-3 SSE instructions fault; the test
-  programs use integer registers only.
+- General-purpose registers, `RIP`, segments, sanitized flags, stack pointer,
+  CR3 and per-task x87/SSE state (`FXSAVE`/`FXRSTOR`) are context-switched.
+  The QEMU test checks XMM0, x87 control word and MXCSR isolation across
+  preemption. `#XM`/`#MF` containment uses the generic user-fault policy but
+  has no dedicated QEMU test.
 - Single bootstrap processor only. No SMP, TLB shootdown or cross-CPU
   scheduling.
 - One shared TSS `RSP0` stack. Safe only while gates clear `IF` and kernel code
   never enables interrupts during a syscall/exception; nested kernel preemption
   would require per-task kernel stacks.
-- Round-robin only between the two test tasks. No priorities, blocked/sleeping
-  states, idle task loop, yield syscall, wait, signals or process-creation
-  syscall.
+- Round-robin with fixed task slots and `Blocked`/wake support used by
+  `SYS_WAIT`; bounded `SYS_YIELD`, `SYS_SPAWN`, `SYS_WAIT` and `SYS_GETPPID`
+  exist. No priorities, idle service, signals or thread API.
 - The test loads fixed in-memory images, not files from storage; there is no
   filesystem-backed ELF loader or application process service.
 - No KPTI: the supervisor-only kernel and APIC mappings stay present in every

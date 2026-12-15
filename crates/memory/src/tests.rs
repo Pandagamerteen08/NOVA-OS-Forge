@@ -187,6 +187,31 @@ fn accepts_a_region_that_reaches_the_top_of_the_address_space() {
 }
 
 #[test]
+fn rejects_overlapping_cross_type_entries_in_a_raw_response() {
+    let entries = [
+        entry(0x1000, 0x2000, MEMMAP_USABLE),
+        entry(0x2000, 0x1000, MEMMAP_RESERVED),
+    ];
+    let mut pointers = [
+        core::ptr::from_ref(&entries[0]).cast_mut(),
+        core::ptr::from_ref(&entries[1]).cast_mut(),
+    ];
+    let mut response = MemoryMapResponse {
+        revision: 0,
+        entry_count: 2,
+        entries: pointers.as_mut_ptr(),
+    };
+
+    assert_eq!(
+        unsafe { inspect_limine_memory_map(&mut response) },
+        Err(MemoryError::OverlappingEntries {
+            first: 0,
+            second: 1,
+        })
+    );
+}
+
+#[test]
 fn rejects_a_usable_total_that_overflows() {
     let half = 1u64 << 63;
     let entries = [entry(0, half, MEMMAP_USABLE), entry(0, half, MEMMAP_USABLE)];

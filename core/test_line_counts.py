@@ -83,11 +83,14 @@ class ClassificationTests(unittest.TestCase):
     def test_placeholders_are_other_text(self):
         self.assertEqual(line_counts._category("kernel/.gitkeep"), line_counts.CATEGORY_OTHER)
 
-    def test_comparable_ignores_generated_metadata(self):
-        first = "# Report\n- **Source commit:** `aaa`\n- **Working tree dirty:** no\n| Total | 2 |\n"
-        second = "# Report\n- **Source commit:** `bbb`\n- **Working tree dirty:** yes\n| Total | 2 |\n"
+    def test_comparable_normalizes_line_endings(self):
+        first = "# Report\n| Total | 2 |\n"
+        second = "# Report\r\n| Total | 2 |\r\n"
         self.assertEqual(
             line_counts._comparable(first), line_counts._comparable(second)
+        )
+        self.assertNotEqual(
+            line_counts._comparable(first), line_counts._comparable("# Report\n| Total | 3 |\n")
         )
 
     def test_extension(self):
@@ -148,9 +151,6 @@ class ReportTests(unittest.TestCase):
             self._entries(),
             [line_counts.BinaryEntry("tools/ovmf/x64/code.fd", 123)],
             ["kernel/.gitkeep"],
-            "abc123",
-            "2026-12-15",
-            False,
         )
         self.assertRegex(text, r"\| Total tracked text files \(included\)\s+\|\s+7 \|")
         self.assertRegex(text, r"\| Total physical lines\s+\|\s+82 \|")
@@ -171,25 +171,28 @@ class ReportTests(unittest.TestCase):
         self.assertIn("| Other tracked text files", text)
         self.assertIn("`tools/ovmf/x64/code.fd`", text)
         self.assertIn("There are 1 tracked", text)
-        self.assertIn("**Working tree dirty:** no", text)
+        self.assertIn("**Inventory:** Git-tracked files from `git ls-files`", text)
+        self.assertIn("**Counting mode:** physical lines", text)
+        self.assertNotIn("Source commit", text)
+        self.assertNotIn("Generation date", text)
+        self.assertNotIn("Working tree dirty", text)
 
     def test_deterministic(self):
-        first = line_counts.render_report(
-            self._entries(), [], [], "abc123", "2026-12-15", False
-        )
-        second = line_counts.render_report(
-            self._entries(), [], [], "abc123", "2026-12-15", False
-        )
+        first = line_counts.render_report(self._entries(), [], [])
+        second = line_counts.render_report(self._entries(), [], [])
         self.assertEqual(first, second)
 
-    def test_comparable_ignores_metadata(self):
-        first = line_counts.render_report(
-            self._entries(), [], [], "abc123", "2026-12-15", False
+    def test_check_compares_measured_content(self):
+        first = line_counts.render_report(self._entries(), [], [])
+        changed_entries = list(self._entries())
+        changed_entries[0] = line_counts.Entry(
+            "kernel/src/main.rs",
+            line_counts.CATEGORY_KERNEL,
+            ".rs",
+            11,
         )
-        second = line_counts.render_report(
-            self._entries(), [], [], "def456", "2026-12-16", True
-        )
-        self.assertEqual(
+        second = line_counts.render_report(changed_entries, [], [])
+        self.assertNotEqual(
             line_counts._comparable(first),
             line_counts._comparable(second),
         )
@@ -200,7 +203,24 @@ class ReportTests(unittest.TestCase):
             with mock.patch.object(line_counts, "REPORT_PATH", report):
                 self.assertEqual(line_counts.main([]), 0)
                 self.assertTrue(report.is_file())
+                content = report.read_text(encoding="utf-8")
+                self.assertNotIn("Source commit", content)
+                self.assertNotIn("Working tree dirty", content)
                 self.assertEqual(line_counts.main(["--check"]), 0)
+
+                # A different HEAD or dirty state cannot invalidate a report
+                # that contains no commit or dirty-state metadata.
+                with mock.patch.object(
+                    line_counts.p,
+                    "source_revision",
+                    return_value=("deadbeef", True),
+                ):
+                    self.assertEqual(line_counts.main(["--check"]), 0)
+
+                # CRLF checkout conversion must not be treated as stale.
+                report.write_bytes(content.replace("\n", "\r\n").encode("utf-8"))
+                self.assertEqual(line_counts.main(["--check"]), 0)
+
                 report.write_text("stale\n", encoding="utf-8")
                 self.assertEqual(line_counts.main(["--check"]), 1)
 

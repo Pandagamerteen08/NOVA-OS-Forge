@@ -388,8 +388,36 @@
       "description": "concurrent user process frame reclamation"
     },
     {
+      "text": "[FPU] x87/SSE state enabled.",
+      "description": "x87/SSE state initialization"
+    },
+    {
+      "text": "[SCHED] User FPU/SSE isolation: passed.",
+      "description": "per-task x87/SSE context isolation"
+    },
+    {
       "text": "[SCHED] Concurrent user process test passed.",
       "description": "concurrent user process preemption test"
+    },
+    {
+      "text": "[PROCESS] Spawn test started.",
+      "description": "bounded spawn test started"
+    },
+    {
+      "text": "[PROCESS] Spawned PID ",
+      "description": "child process creation syscall"
+    },
+    {
+      "text": "[PROCESS] Spawn test counters: ",
+      "description": "spawn, wait and yield counters"
+    },
+    {
+      "text": "[PROCESS] Spawn test frames reclaimed: yes",
+      "description": "spawn child frame reclamation"
+    },
+    {
+      "text": "[PROCESS] Spawn test passed.",
+      "description": "bounded spawn, wait and yield test"
     },
     {
       "text": "[SCHED] Scheduler self-test passed.",

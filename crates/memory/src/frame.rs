@@ -59,7 +59,7 @@ impl FrameAllocatorError {
             Self::RegionCapacityExceeded => "physical region metadata capacity exceeded",
             Self::BitmapCapacityExceeded => "physical frame bitmap capacity exceeded",
             Self::ArithmeticOverflow => "physical frame arithmetic overflow",
-            Self::OverlappingUsableRegions => "usable physical regions overlap",
+            Self::OverlappingUsableRegions => "physical memory-map regions overlap",
             Self::NoUsableFrames => "no complete usable physical frames found",
             Self::OutOfMemory => "no free physical frames available",
             Self::UnalignedFrameAddress => "physical frame address is not page aligned",
@@ -102,7 +102,17 @@ impl<'a> FrameAllocator<'a> {
         regions: &'a mut [FrameRegion],
         bitmap: &'a mut [u64],
     ) -> Result<Self, FrameAllocatorError> {
-        validate_entries(entries).map_err(FrameAllocatorError::MemoryMap)?;
+        if let Err(error) = validate_entries(entries) {
+            regions.fill(FrameRegion::EMPTY);
+            bitmap.fill(0);
+
+            return Err(match error {
+                MemoryError::OverlappingEntries { .. } => {
+                    FrameAllocatorError::OverlappingUsableRegions
+                }
+                other => FrameAllocatorError::MemoryMap(other),
+            });
+        }
 
         Self::initialize_entries(entries.iter().copied(), regions, bitmap)
     }
@@ -121,7 +131,17 @@ impl<'a> FrameAllocator<'a> {
         regions: &'a mut [FrameRegion],
         bitmap: &'a mut [u64],
     ) -> Result<Self, FrameAllocatorError> {
-        unsafe { inspect_limine_memory_map(response) }.map_err(FrameAllocatorError::MemoryMap)?;
+        if let Err(error) = unsafe { inspect_limine_memory_map(response) } {
+            regions.fill(FrameRegion::EMPTY);
+            bitmap.fill(0);
+
+            return Err(match error {
+                MemoryError::OverlappingEntries { .. } => {
+                    FrameAllocatorError::OverlappingUsableRegions
+                }
+                other => FrameAllocatorError::MemoryMap(other),
+            });
+        }
 
         let response_ref = unsafe { response.as_ref() }
             .ok_or(FrameAllocatorError::MemoryMap(MemoryError::NullResponse))?;
@@ -149,75 +169,93 @@ impl<'a> FrameAllocator<'a> {
         regions.fill(FrameRegion::EMPTY);
         bitmap.fill(0);
 
-        let mut region_count = 0usize;
-        let mut total_frames = 0usize;
+        let prepared = (|| -> Result<(usize, usize), FrameAllocatorError> {
+            let mut region_count = 0usize;
+            let mut total_frames = 0usize;
 
-        for entry in entries {
-            if entry.entry_type != MEMMAP_USABLE {
-                continue;
-            }
-
-            let end = entry
-                .base
-                .checked_add(entry.length)
-                .ok_or(FrameAllocatorError::ArithmeticOverflow)?;
-
-            let aligned_start = entry
-                .base
-                .checked_add(PAGE_SIZE - 1)
-                .ok_or(FrameAllocatorError::ArithmeticOverflow)?
-                & !(PAGE_SIZE - 1);
-
-            let aligned_end = end & !(PAGE_SIZE - 1);
-
-            if aligned_start >= aligned_end {
-                continue;
-            }
-
-            let frame_count_u64 = (aligned_end - aligned_start) / PAGE_SIZE;
-
-            let frame_count = usize::try_from(frame_count_u64)
-                .map_err(|_| FrameAllocatorError::ArithmeticOverflow)?;
-
-            let region_end = aligned_end;
-
-            // Reject overlapping regions to prevent duplicate physical frames.
-            for previous in &regions[..region_count] {
-                if aligned_start < previous.physical_end() && previous.physical_start < region_end {
-                    return Err(FrameAllocatorError::OverlappingUsableRegions);
+            for entry in entries {
+                if entry.entry_type != MEMMAP_USABLE {
+                    continue;
                 }
+
+                let end = entry
+                    .base
+                    .checked_add(entry.length)
+                    .ok_or(FrameAllocatorError::ArithmeticOverflow)?;
+
+                let aligned_start = entry
+                    .base
+                    .checked_add(PAGE_SIZE - 1)
+                    .ok_or(FrameAllocatorError::ArithmeticOverflow)?
+                    & !(PAGE_SIZE - 1);
+
+                let aligned_end = end & !(PAGE_SIZE - 1);
+
+                if aligned_start >= aligned_end {
+                    continue;
+                }
+
+                let frame_count_u64 = (aligned_end - aligned_start) / PAGE_SIZE;
+
+                let frame_count = usize::try_from(frame_count_u64)
+                    .map_err(|_| FrameAllocatorError::ArithmeticOverflow)?;
+
+                let region_end = aligned_end;
+
+                // Reject overlapping regions to prevent duplicate physical frames.
+                for previous in &regions[..region_count] {
+                    if aligned_start < previous.physical_end()
+                        && previous.physical_start < region_end
+                    {
+                        return Err(FrameAllocatorError::OverlappingUsableRegions);
+                    }
+                }
+
+                if region_count >= regions.len() {
+                    return Err(FrameAllocatorError::RegionCapacityExceeded);
+                }
+
+                let next_total = total_frames
+                    .checked_add(frame_count)
+                    .ok_or(FrameAllocatorError::ArithmeticOverflow)?;
+
+                regions[region_count] = FrameRegion {
+                    physical_start: aligned_start,
+                    frame_count,
+                    first_frame_index: total_frames,
+                };
+
+                region_count += 1;
+                total_frames = next_total;
             }
 
-            if region_count >= regions.len() {
-                return Err(FrameAllocatorError::RegionCapacityExceeded);
+            if total_frames == 0 {
+                return Err(FrameAllocatorError::NoUsableFrames);
             }
 
-            let next_total = total_frames
-                .checked_add(frame_count)
-                .ok_or(FrameAllocatorError::ArithmeticOverflow)?;
+            let bitmap_words = total_frames
+                .checked_add(BITS_PER_WORD - 1)
+                .ok_or(FrameAllocatorError::ArithmeticOverflow)?
+                / BITS_PER_WORD;
 
-            regions[region_count] = FrameRegion {
-                physical_start: aligned_start,
-                frame_count,
-                first_frame_index: total_frames,
-            };
+            if bitmap_words > bitmap.len() {
+                return Err(FrameAllocatorError::BitmapCapacityExceeded);
+            }
 
-            region_count += 1;
-            total_frames = next_total;
-        }
+            Ok((region_count, total_frames))
+        })();
 
-        if total_frames == 0 {
-            return Err(FrameAllocatorError::NoUsableFrames);
-        }
-
-        let bitmap_words = total_frames
-            .checked_add(BITS_PER_WORD - 1)
-            .ok_or(FrameAllocatorError::ArithmeticOverflow)?
-            / BITS_PER_WORD;
-
-        if bitmap_words > bitmap.len() {
-            return Err(FrameAllocatorError::BitmapCapacityExceeded);
-        }
+        let (region_count, total_frames) = match prepared {
+            Ok(values) => values,
+            Err(error) => {
+                // A failed initialization must not leave half-written region or
+                // bitmap metadata behind for a later caller to mistake for a
+                // live allocator.
+                regions.fill(FrameRegion::EMPTY);
+                bitmap.fill(0);
+                return Err(error);
+            }
+        };
 
         // Physical page zero holds real-mode and firmware data. A page table
         // there also makes CR3 read as zero, which is indistinguishable from a
@@ -225,9 +263,12 @@ impl<'a> FrameAllocator<'a> {
         // even when the bootloader memory map calls it usable.
         let mut reserved_frames = 0usize;
 
-        if region_count > 0 && regions[0].physical_start == 0 && regions[0].frame_count > 0 {
-            bitmap[0] |= 1;
-            reserved_frames = 1;
+        for region in &regions[..region_count] {
+            if region.physical_start == 0 && region.frame_count > 0 {
+                let index = region.first_frame_index;
+                bitmap[index / BITS_PER_WORD] |= 1 << (index % BITS_PER_WORD);
+                reserved_frames += 1;
+            }
         }
 
         Ok(Self {

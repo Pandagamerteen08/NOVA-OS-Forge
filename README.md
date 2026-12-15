@@ -90,12 +90,12 @@ The current mark is temporary; a logo designer will create the final mark.
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   109 | 1,861,593 |                 87.9% |
-| PowerShell               |    11 |    39,577 |                  1.9% |
-| Python                   |    15 |   210,611 |                  9.9% |
-| Shell                    |    15 |     4,395 |                  0.2% |
+| Rust                     |   112 | 1,957,319 |                 88.3% |
+| PowerShell               |    11 |    39,577 |                  1.8% |
+| Python                   |    15 |   213,127 |                  9.6% |
+| Shell                    |    15 |     4,551 |                  0.2% |
 | Linker Script            |     1 |     2,735 |                  0.1% |
-| **All source languages** |   151 | 2,118,911 |                100.0% |
+| **All source languages** |   154 | 2,217,309 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
@@ -242,9 +242,13 @@ The detailed capability table, evidence and limits are in
 - QEMU and OVMF only; physical hardware has not been validated.
 - One processor, one ATA primary master and no SMP, IOMMU or general driver
   model. Kernel mappings are present in every user address space (no KPTI).
-- Floating-point and SIMD state is not saved or switched, CR4.OSFXSR is not
-  enabled, and ring-3 SSE faults. There is no demand paging, copy-on-write,
-  signals, threads, process-creation syscall or POSIX environment.
+- Per-task x87/SSE state is saved and restored with eager `FXSAVE`/
+  `FXRSTOR`, and the QEMU concurrent test checks XMM0, x87 control word and
+  MXCSR isolation. Bounded `SYS_SPAWN`, `SYS_WAIT`, `SYS_YIELD` and
+  `SYS_GETPPID` process lifecycle calls exist. There is no demand paging,
+  copy-on-write, signals, threads, general file syscall interface or POSIX
+  environment; the current kernel foundation classification is **C —
+  incomplete** (see [the completion report](documentation/reports/KERNEL-COMPLETION-REPORT.md)).
 - Input is limited to a PS/2 keyboard over i8042 scan-code set 1 with no layout
   translation. The keyboard driver runs as a boot self-test and releases its
   IRQ route afterward. There is no pointer input, USB/HID, network stack,
@@ -291,6 +295,8 @@ are:
 | [KERNEL-LOGGING](documentation/logging/KERNEL-LOGGING.md) | Logging core, COM1 sink and boot diagnostic record |
 | [CONCURRENT-USER-PREEMPTION](documentation/scheduling/CONCURRENT-USER-PREEMPTION.md) | Concurrent ring-3 preemption, frame switching and limits |
 | [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md) | Kernel v1 scope, subsystem evidence, gaps and conclusion |
+| [KERNEL-COMPLETION-REPORT](documentation/reports/KERNEL-COMPLETION-REPORT.md) | Current kernel foundation assessment, evidence and decisions |
+| [KERNEL-COMPLETION-CRITERIA](documentation/reports/KERNEL-COMPLETION-CRITERIA.md) | Kernel foundation boundary, capability inventory and criteria |
 | [HARDWARE-VALIDATION-CHECKLIST](documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Physical-hardware tests still required beyond QEMU |
 | [TESTING-STRATEGY](documentation/testing/TESTING-STRATEGY.md) | Test levels, evidence rules and QEMU policy |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, commands and review flow |

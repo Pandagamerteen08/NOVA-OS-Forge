@@ -107,9 +107,9 @@ core::arch::global_asm!(
         push rdi
 
         // Clear every general-purpose register after the frame is complete,
-        // so ring 3 cannot read kernel GPR state. SSE state is not cleared
-        // here because the kernel does not enable CR4.OSFXSR; ring-3 SSE
-        // instructions fault until SIMD context support is implemented.
+        // so ring 3 cannot read kernel GPR state. This sequential test path
+        // does not use x87/SSE; the concurrent scheduler restores a fresh
+        // per-task FxSaveArea before every ring-3 entry.
         xor eax, eax
         xor ebx, ebx
         xor ecx, ecx

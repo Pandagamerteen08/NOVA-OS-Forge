@@ -775,6 +775,23 @@ pub extern "C" fn _start() -> ! {
                 halt();
             }
 
+            // Enable native x87/SSE state and load the default state before
+            // any user task can execute floating-point or SIMD instructions.
+            // Safety: the kernel is at CPL0 and this boot path disables
+            // maskable interrupts before touching CR0/CR4 or x87/SSE state.
+            if let Err(reason) = unsafe {
+                core::arch::asm!("cli", options(nomem, nostack));
+                arch::x86_64::fpu::initialize()
+            } {
+                unsafe {
+                    serial::write_string("[BOOT] FPU initialization failed: ");
+                    serial::write_line(reason);
+                    serial::write_line("[BOOT] Kernel initialization halted.");
+                }
+
+                halt();
+            }
+
             // Install the software syscall gate before the scheduler test can
             // call it.
             if let Err(reason) = arch::x86_64::syscall::initialize() {

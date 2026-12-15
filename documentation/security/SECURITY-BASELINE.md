@@ -71,13 +71,17 @@ processes. They are not a certification and do not cover general applications.
   on release, and releases its route and IDT gate after the boot test. See
   [PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md).
 
-Limits: one processor, two-process concurrent test path only (no general
-scheduler service), no FPU/SSE/x87 context switching (`CR4.OSFXSR` is not
-enabled, so ring-3 SSE faults), one shared TSS RSP0 stack that relies on gates
-clearing IF, kernel mapped in every user space (no KPTI), no process-creation
-call, no signals, no filesystem-backed loader or application file ABI, no MAC
-or capability model. Every process has the same syscall rights. Not a security
-certification and not tested on physical hardware.
+Limits: one processor and a fixed bounded task/process table, per-task
+x87/SSE state with eager `FXSAVE`/`FXRSTOR`, one shared TSS RSP0 stack that
+relies on gates clearing IF, kernel mapped in every user space (no KPTI),
+bounded `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD` process calls, no signals/threads,
+no filesystem-backed loader or application file ABI, no MAC or capability
+model. Every process has the same syscall rights. User return frames are
+checked for exact selectors and canonical RIP/RSP, and RFLAGS is sanitized
+(clearing NT/TF/IOPL) on syscall, resume and live timer return. The remainder
+of the kernel foundation is classification C; see
+[KERNEL-COMPLETION-REPORT](../reports/KERNEL-COMPLETION-REPORT.md). Not a
+security certification and not tested on physical hardware.
 
 ## Storage safety
 

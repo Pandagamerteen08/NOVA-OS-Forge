@@ -339,8 +339,13 @@ impl PageTableStore for PageTableFrameStore<'_> {
             .allocate_frame()
             .map_err(|_| KernelStoreError::OutOfFrames)?;
 
-        let address = PhysicalAddress::new(frame, self.physical_bits)
-            .map_err(|_| KernelStoreError::PhysicalAddressOutOfRange { address: frame })?;
+        let address = match PhysicalAddress::new(frame, self.physical_bits) {
+            Ok(address) => address,
+            Err(_) => {
+                let _ = self.allocator.free_frame(frame);
+                return Err(KernelStoreError::PhysicalAddressOutOfRange { address: frame });
+            }
+        };
 
         if self.reservations.contains(frame) {
             let _ = self.allocator.free_frame(frame);
@@ -358,17 +363,22 @@ impl PageTableStore for PageTableFrameStore<'_> {
             }
 
             Err(PageTableOwnershipError::AlreadyOwned) => {
+                let _ = self.allocator.free_frame(frame);
                 return Err(KernelStoreError::FrameAlreadyOwned { address: frame });
             }
 
             Err(PageTableOwnershipError::NotOwned) => {
+                let _ = self.allocator.free_frame(frame);
                 return Err(KernelStoreError::TableNotOwned { address: frame });
             }
         }
 
         if let Err(error) = self.zero_table(address) {
-            let _ = self.allocator.free_frame(frame);
-            let _ = self.ownership.remove(address);
+            // Keep the ownership record unless the frame really returned to the
+            // allocator, so a failed cleanup never creates an untracked frame.
+            if self.allocator.free_frame(frame).is_ok() {
+                let _ = self.ownership.remove(address);
+            }
 
             return Err(error);
         }

@@ -20,8 +20,10 @@
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use nova_sched::{MAX_TASKS, Scheduler, TaskId, TaskKind, TaskState, task_state};
+use nova_syscall::{ERROR_ARGUMENT, ERROR_PERMISSION, ERROR_STATE};
 
 use super::arch::x86_64::context::{self, Context};
+use super::arch::x86_64::fpu::{self, FxSaveArea};
 use super::arch::x86_64::gdt::{USER_CODE_SELECTOR, USER_DATA_SELECTOR};
 use super::arch::x86_64::loader::LoadedProgram;
 use super::arch::x86_64::{interrupts, process};
@@ -31,6 +33,9 @@ const LAUNCH_STACK_SIZE: usize = 16 * 1024;
 
 /// Number of words in one hardware and general-purpose interrupt frame.
 const FRAME_WORDS: usize = 22;
+
+/// Frame word index of the saved return register (`rax`).
+const FRAME_RAX: usize = 14;
 
 /// Frame word index of the saved instruction pointer.
 const FRAME_RIP: usize = 17;
@@ -49,6 +54,16 @@ const FRAME_SS: usize = 21;
 
 /// Ring-3 flags with maskable interrupts enabled.
 const USER_RFLAGS: u64 = 0x202;
+
+/// Arithmetic flags and DF that ring-3 code may control across a switch.
+///
+/// TF, NT, RF, VM, AC, VIF, VIP and ID are cleared: the kernel has no debugger
+/// or virtual-8086 path and `iretq` must never perform a task switch from a
+/// user-controlled frame.
+const USER_RFLAGS_MASK: u64 = 0x0cd5;
+
+/// First non-canonical lower-half address.
+const USER_ADDRESS_LIMIT: u64 = 0x0000_8000_0000_0000;
 
 /// Added to the process identifier to form the expected user exit code.
 const EXIT_STATUS_OFFSET: u64 = 10;
@@ -90,6 +105,15 @@ static USER_PREEMPTIONS: AtomicU64 = AtomicU64::new(0);
 /// Number of contained user faults during the concurrent test.
 static USER_FAULTS: AtomicU64 = AtomicU64::new(0);
 
+/// Number of children created by the bounded spawn test.
+static SPAWN_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// Number of completed waits in the bounded spawn test.
+static WAIT_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// Number of explicit yields in the bounded spawn test.
+static YIELD_COUNT: AtomicU64 = AtomicU64::new(0);
+
 /// Boot context resumed when the concurrent test finishes or aborts.
 static mut RETURN_CONTEXT: Context = Context::new();
 
@@ -110,8 +134,12 @@ struct UserSlot {
     used: bool,
     /// The process has entered its first ring-3 instruction.
     started: bool,
-    /// Saved interrupt frame.
+    /// Child PID this task is blocked waiting for, or zero.
+    waiting_for: u64,
+    /// Saved interrupt or syscall frame.
     frame: [u64; FRAME_WORDS],
+    /// Saved x87 and SSE state owned by this task.
+    fpu: FxSaveArea,
 }
 
 /// Empty task slot.
@@ -120,8 +148,59 @@ const EMPTY_SLOT: UserSlot = UserSlot {
     root: 0,
     used: false,
     started: false,
+    waiting_for: 0,
     frame: [0; FRAME_WORDS],
+    fpu: FxSaveArea::zeroed(),
 };
+
+/// Why a bounded spawn failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SpawnError {
+    /// The concurrent scheduler is not active.
+    Inactive,
+    /// Every scheduler task slot is in use.
+    TaskFull,
+    /// The process table or loader rejected the child.
+    Process(crate::process::CreateError),
+    /// The task could not be registered or started.
+    Register,
+}
+
+impl SpawnError {
+    /// Returns the syscall error value for this failure.
+    pub const fn result(self) -> u64 {
+        match self {
+            Self::Inactive | Self::TaskFull | Self::Register => ERROR_STATE,
+            Self::Process(_) => ERROR_ARGUMENT,
+        }
+    }
+}
+
+/// Why a wait operation failed before it could block or return.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WaitError {
+    /// The concurrent scheduler is not active.
+    Inactive,
+    /// The child PID is zero or malformed.
+    Argument,
+    /// The child is not owned by the caller.
+    Permission,
+    /// The child process record is missing or the task cannot block.
+    State,
+    /// Reaping the finished child failed.
+    Reap,
+}
+
+impl WaitError {
+    /// Returns the syscall error value for this failure.
+    pub const fn result(self) -> u64 {
+        match self {
+            Self::Argument | Self::Reap => ERROR_ARGUMENT,
+            Self::Permission => ERROR_PERMISSION,
+            Self::Inactive | Self::State => ERROR_STATE,
+        }
+    }
+}
 
 core::arch::global_asm!(
     r#"
@@ -167,6 +246,79 @@ fn slots() -> *mut [UserSlot; MAX_TASKS] {
 /// Returns true while the concurrent user scheduler owns the processor.
 pub fn active() -> bool {
     ACTIVE.load(Ordering::SeqCst)
+}
+
+/// Normalizes the saved flags of a ring-3 frame.
+const fn sanitize_user_rflags(flags: u64) -> u64 {
+    (flags & USER_RFLAGS_MASK) | USER_RFLAGS
+}
+
+/// Validates a frame before it is restored with `iretq`.
+///
+/// Selectors must be the exact ring-3 code and data selectors, RIP and RSP
+/// must be canonical lower-half addresses, and RFLAGS is reduced to the user
+/// arithmetic and direction flags plus IF. A failure is a kernel invariant
+/// violation and must return to boot instead of restoring the frame.
+fn sanitize_frame(frame: &mut [u64; FRAME_WORDS]) -> Result<(), &'static str> {
+    let expected_cs = u64::from(USER_CODE_SELECTOR | 3);
+    let expected_ss = u64::from(USER_DATA_SELECTOR | 3);
+
+    if frame[FRAME_CS] != expected_cs || frame[FRAME_SS] != expected_ss {
+        return Err("the saved user segment selector is invalid");
+    }
+
+    if frame[FRAME_RIP] >= USER_ADDRESS_LIMIT || frame[FRAME_RSP] >= USER_ADDRESS_LIMIT {
+        return Err("the saved user instruction or stack pointer is non-canonical");
+    }
+
+    frame[FRAME_RFLAGS] = sanitize_user_rflags(frame[FRAME_RFLAGS]);
+
+    Ok(())
+}
+
+/// Validates and sanitizes the live frame of a syscall before the stub
+/// returns with `iretq`.
+///
+/// Ring-3 callers can control arithmetic flags, DF and possibly other bits in
+/// RFLAGS; NT in particular would make `iretq` attempt a task switch. A caller
+/// can also place a non-canonical RSP on the hardware frame. Normal syscall
+/// returns still go through the stub, so the saved flags must be normalized
+/// here as well as on scheduler resume. A ring-0 `int 0x80` call has a 20-word
+/// frame without RSP/SS and is left unchanged.
+///
+/// Returns an error when a ring-3 frame has the wrong selectors or a
+/// non-canonical RIP or RSP; the caller must contain the fault, never restore
+/// that frame.
+pub fn sanitize_syscall_frame(frame: *mut u64) -> Result<(), &'static str> {
+    if frame.is_null() {
+        return Err("the syscall frame pointer is null");
+    }
+
+    // Safety: the assembly stub passes a valid frame for the caller's
+    // privilege level. CS proves whether the five-word privilege frame exists.
+    unsafe {
+        let cs = *frame.add(FRAME_CS);
+
+        if cs != u64::from(USER_CODE_SELECTOR | 3) {
+            // Ring-0 `int 0x80` calls have a 20-word frame and keep the kernel
+            // RFLAGS image.
+            return Ok(());
+        }
+
+        if *frame.add(FRAME_SS) != u64::from(USER_DATA_SELECTOR | 3) {
+            return Err("the syscall user stack selector is invalid");
+        }
+
+        if *frame.add(FRAME_RIP) >= USER_ADDRESS_LIMIT
+            || *frame.add(FRAME_RSP) >= USER_ADDRESS_LIMIT
+        {
+            return Err("the syscall user instruction or stack pointer is non-canonical");
+        }
+
+        *frame.add(FRAME_RFLAGS) = sanitize_user_rflags(*frame.add(FRAME_RFLAGS));
+    }
+
+    Ok(())
 }
 
 /// Builds the first user frame for one loaded program.
@@ -223,6 +375,12 @@ fn finish_to_boot() -> ! {
     ACTIVE.store(false, Ordering::SeqCst);
     crate::process::set_active_pid(0);
 
+    // Safety: interrupts are disabled and the FPU was initialized before any
+    // user task ran. The boot context must not inherit a user FPU state.
+    unsafe {
+        fpu::reset_current();
+    }
+
     // Safety: the caller runs in a syscall, fault or timer handler with
     // interrupts disabled. Leave them disabled while returning to boot.
     unsafe {
@@ -263,15 +421,14 @@ fn resume_slot(task_id: TaskId) -> ! {
 
     // Safety: the static slot array is accessed with interrupts disabled.
     let slot_pointer = unsafe { core::ptr::addr_of_mut!((*slots())[index]) };
-    let (used, started, pid, root, frame) = unsafe {
+    let (used, started, pid, root) = unsafe {
         let slot = &mut *slot_pointer;
-        (
-            slot.used,
-            slot.started,
-            slot.pid,
-            slot.root,
-            slot.frame.as_ptr(),
-        )
+
+        if slot.used && sanitize_frame(&mut slot.frame).is_err() {
+            abort("saved user frame validation failed");
+        }
+
+        (slot.used, slot.started, slot.pid, slot.root)
     };
 
     if !used {
@@ -301,8 +458,14 @@ fn resume_slot(task_id: TaskId) -> ! {
         KERNEL_CR3.store(previous, Ordering::SeqCst);
     }
 
-    // Safety: frame points to the 22-word static frame for the selected task.
-    unsafe { nova_resume_user_frame(frame) }
+    // Safety: interrupts are disabled, the FPU is initialized and the slot's
+    // state was produced by FXSAVE or FxSaveArea::default_state. The frame was
+    // validated above and points into the static slot.
+    unsafe {
+        let slot = &*slot_pointer;
+        fpu::restore(&slot.fpu);
+        nova_resume_user_frame(slot.frame.as_ptr())
+    }
 }
 
 /// Advances the user scheduler by one timer tick.
@@ -358,6 +521,28 @@ pub fn preempt(selected: Option<TaskId>) {
         return;
     }
 
+    // Normalize the live hardware frame before any path can return through
+    // `iretq`, including the no-switch path. A user-controlled NT bit would
+    // otherwise make `iretq` fault in ring 0.
+    // Safety: CS and SS prove the five-word privilege frame is present.
+    unsafe {
+        let flags_pointer = (frame_pointer as *mut u64).add(FRAME_RFLAGS);
+        let flags = core::ptr::read_volatile(flags_pointer);
+        core::ptr::write_volatile(flags_pointer, sanitize_user_rflags(flags));
+    }
+
+    // Safety: this is a ring-3 frame, interrupts are disabled, and the current
+    // slot is live. Save its x87/SSE state before writing the general frame.
+    unsafe {
+        let slot = &mut (*slots())[usize::from(current)];
+
+        if !slot.used {
+            return;
+        }
+
+        fpu::save(&mut slot.fpu);
+    }
+
     save_frame(current, frame_pointer);
 
     let Some(next) = selected else {
@@ -383,9 +568,11 @@ pub fn preempt(selected: Option<TaskId>) {
 
 /// Finishes the running user task after `SYS_EXIT`.
 pub fn exit_current(code: u64) -> ! {
+    let pid = current_pid();
     finish_current();
     crate::process::record_exit(code);
-
+    let status = crate::process::exit_code(pid).unwrap_or(code);
+    finish_for_waiter(pid, status);
     continue_with_next()
 }
 
@@ -405,8 +592,11 @@ pub fn fault_current(vector: u64, error: u64, instruction_pointer: u64, address:
         crate::serial::write_line("");
     }
 
+    let pid = current_pid();
     finish_current();
-    let _ = crate::process::record_fault(vector, error, address, instruction_pointer);
+    let status = crate::process::record_fault(vector, error, address, instruction_pointer)
+        .unwrap_or(nova_process::FAULT_EXIT_BASE | (vector & 0xff));
+    finish_for_waiter(pid, status);
 
     continue_with_next()
 }
@@ -455,6 +645,322 @@ fn continue_with_next() -> ! {
     finish_to_boot()
 }
 
+/// Returns the PID of the currently running slot, or zero.
+fn current_pid() -> u64 {
+    let value = CURRENT_TASK.load(Ordering::SeqCst);
+
+    if value == 0 || value as usize >= MAX_TASKS {
+        return 0;
+    }
+
+    // Safety: the slot array is static and this kernel is single-core.
+    unsafe { (*slots())[value as usize].pid }
+}
+
+/// Returns the task identifier of a parent blocked for `child_pid`.
+fn waiting_parent_task(child_pid: u64) -> Option<TaskId> {
+    let parent_pid = crate::process::parent_pid(child_pid)?;
+
+    if parent_pid == 0 {
+        return None;
+    }
+
+    let parent_task = crate::process::task_id(parent_pid)?;
+    let index = usize::from(parent_task);
+
+    if index >= MAX_TASKS {
+        return None;
+    }
+
+    // Safety: the slot array is static and interrupts are disabled.
+    unsafe {
+        let slot = &(*slots())[index];
+
+        if slot.used && slot.waiting_for == child_pid {
+            Some(parent_task)
+        } else {
+            None
+        }
+    }
+}
+
+/// Releases a finished task slot so its identifier can be reused.
+fn release_task_slot(task_id: TaskId) {
+    let index = usize::from(task_id);
+
+    if index >= MAX_TASKS {
+        return;
+    }
+
+    // Safety: the scheduler and slot array are static and single-core.
+    unsafe {
+        if (*scheduler()).remove_finished(task_id).is_ok() {
+            (*slots())[index].used = false;
+            (*slots())[index].waiting_for = 0;
+        }
+    }
+}
+
+/// Wakes a parent blocked in `SYS_WAIT`, reaps the finished child and leaves
+/// the current address space before returning to the scheduler.
+fn finish_for_waiter(child_pid: u64, status: u64) {
+    let Some(parent_task) = waiting_parent_task(child_pid) else {
+        return;
+    };
+
+    let kernel_cr3 = KERNEL_CR3.load(Ordering::SeqCst);
+
+    if kernel_cr3 != 0 {
+        // Safety: the value was the active kernel root before the first user
+        // switch. Leave the child root before releasing its page tables.
+        unsafe {
+            process::restore(kernel_cr3);
+        }
+    }
+
+    let child_task = crate::process::task_id(child_pid);
+    let reaped = crate::process::destroy(child_pid).is_ok();
+
+    if reaped {
+        if let Some(task_id) = child_task {
+            release_task_slot(task_id);
+        }
+    } else {
+        unsafe {
+            crate::serial::write_line("[PROCESS] Wait reap failed.");
+        }
+    }
+
+    let index = usize::from(parent_task);
+
+    if index >= MAX_TASKS {
+        return;
+    }
+
+    // Safety: the parent slot is static and the parent is blocked. The return
+    // slot is the saved rax word of its wait syscall frame.
+    unsafe {
+        let slot = &mut (*slots())[index];
+
+        if slot.used && slot.waiting_for == child_pid {
+            slot.waiting_for = 0;
+            slot.frame[FRAME_RAX] = if reaped { status } else { ERROR_STATE };
+            let _ = (*scheduler()).wake(parent_task);
+        }
+    }
+}
+
+/// Creates and registers one child process from a user-supplied ELF image.
+pub fn spawn(image: &[u8], parent_pid: u64) -> Result<u64, SpawnError> {
+    if !active() {
+        return Err(SpawnError::Inactive);
+    }
+
+    if parent_pid == 0 {
+        return Err(SpawnError::Process(crate::process::CreateError::Table(
+            crate::process::ProcessError::InvalidParent,
+        )));
+    }
+
+    let mut chosen = None;
+
+    for index in 1..MAX_TASKS {
+        let task_id = index as TaskId;
+
+        // Safety: the scheduler and slot array are static and single-core.
+        let free = unsafe {
+            !(*slots())[index].used && task_state(&*scheduler(), task_id) == TaskState::Empty
+        };
+
+        if free {
+            chosen = Some(task_id);
+            break;
+        }
+    }
+
+    let Some(task_id) = chosen else {
+        return Err(SpawnError::TaskFull);
+    };
+
+    let (handle, loaded) =
+        crate::process::create_child(image, parent_pid).map_err(SpawnError::Process)?;
+
+    if let Err(reason) = register_task(task_id, handle.pid, &loaded) {
+        let _ = crate::process::destroy(handle.pid);
+
+        unsafe {
+            crate::serial::write_string("[PROCESS] Spawn registration failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return Err(SpawnError::Register);
+    }
+
+    unsafe {
+        crate::serial::write_string("[PROCESS] Spawned PID ");
+        crate::write_number(handle.pid);
+        crate::serial::write_string(" from PID ");
+        crate::write_number(parent_pid);
+        crate::serial::write_line("");
+    }
+
+    SPAWN_COUNT.fetch_add(1, Ordering::SeqCst);
+
+    Ok(handle.pid)
+}
+
+/// Yields the current ring-3 task and resumes the next ready user task.
+///
+/// The caller's complete frame is saved in its slot before the scheduler
+/// advances. A task that is the only ready task resumes itself.
+pub fn yield_current(frame: *mut u64) -> ! {
+    if !active() || frame.is_null() {
+        abort("yield without an active user frame");
+    }
+
+    let current_value = CURRENT_TASK.load(Ordering::SeqCst);
+
+    if current_value == 0 || current_value as usize >= MAX_TASKS {
+        abort("yield without a current task");
+    }
+
+    let current = current_value as TaskId;
+    YIELD_COUNT.fetch_add(1, Ordering::SeqCst);
+
+    // The resumed frame returns the yield result in rax.
+    // Safety: the frame is the live frame passed by the syscall stub and the
+    // current task slot is live with interrupts disabled.
+    unsafe {
+        *frame.add(FRAME_RAX) = 0;
+        let slot = &mut (*slots())[usize::from(current)];
+
+        if !slot.used {
+            abort("yield without a live task slot");
+        }
+
+        fpu::save(&mut slot.fpu);
+    }
+
+    save_frame(current, frame as u64);
+
+    let Some(next) = tick() else {
+        finish_to_boot();
+    };
+
+    let index = usize::from(next);
+
+    if index >= MAX_TASKS {
+        abort("yield selected an invalid task");
+    }
+
+    // Safety: the slot array is static and interrupts are disabled.
+    let used = unsafe { (*slots())[index].used };
+
+    if !used {
+        abort("yield selected an empty task");
+    }
+
+    resume_slot(next)
+}
+
+/// Blocks the current parent until `child_pid` finishes, then returns or
+/// resumes with the child's exit status in the saved return register.
+pub fn wait_current(child_pid: u64, frame: *mut u64) -> Result<u64, WaitError> {
+    if !active() || frame.is_null() {
+        return Err(WaitError::Inactive);
+    }
+
+    let current_value = CURRENT_TASK.load(Ordering::SeqCst);
+
+    if current_value == 0 || current_value as usize >= MAX_TASKS {
+        return Err(WaitError::State);
+    }
+
+    let parent_pid = crate::process::active_pid();
+
+    if parent_pid == 0 {
+        return Err(WaitError::State);
+    }
+
+    if child_pid == 0 || child_pid == parent_pid {
+        return Err(WaitError::Argument);
+    }
+
+    match crate::process::wait_status(parent_pid, child_pid) {
+        Ok(Some(status)) => {
+            WAIT_COUNT.fetch_add(1, Ordering::SeqCst);
+            reap_child(child_pid)?;
+            return Ok(status);
+        }
+        Ok(None) => {}
+        Err(crate::process::ProcessError::NotAChild) => return Err(WaitError::Permission),
+        Err(crate::process::ProcessError::InvalidParent) => return Err(WaitError::State),
+        Err(crate::process::ProcessError::MissingProcess) => return Err(WaitError::Argument),
+        Err(_) => return Err(WaitError::State),
+    }
+
+    let current = current_value as TaskId;
+    WAIT_COUNT.fetch_add(1, Ordering::SeqCst);
+
+    // Safety: the slot array is static, the current slot is live and
+    // interrupts are disabled.
+    unsafe {
+        let slot = &mut (*slots())[usize::from(current)];
+
+        if !slot.used {
+            return Err(WaitError::State);
+        }
+
+        slot.waiting_for = child_pid;
+        fpu::save(&mut slot.fpu);
+    }
+
+    save_frame(current, frame as u64);
+
+    // Safety: the scheduler is single-core and interrupts are disabled.
+    if unsafe { (*scheduler()).block(current) }.is_err() {
+        unsafe {
+            (*slots())[usize::from(current)].waiting_for = 0;
+        }
+
+        return Err(WaitError::State);
+    }
+
+    let Some(next) = tick() else {
+        abort("wait has no runnable task");
+    };
+
+    let index = usize::from(next);
+
+    if index >= MAX_TASKS {
+        abort("wait selected an invalid task");
+    }
+
+    // Safety: the slot array is static and interrupts are disabled.
+    let used = unsafe { (*slots())[index].used };
+
+    if !used {
+        abort("wait selected an empty task");
+    }
+
+    resume_slot(next)
+}
+
+/// Reaps one already-finished child and releases its scheduler slot.
+fn reap_child(child_pid: u64) -> Result<(), WaitError> {
+    let task_id = crate::process::task_id(child_pid);
+
+    if crate::process::destroy(child_pid).is_err() {
+        return Err(WaitError::Reap);
+    }
+
+    if let Some(task_id) = task_id {
+        release_task_slot(task_id);
+    }
+
+    Ok(())
+}
+
 /// Kernel entry that starts the first user task.
 extern "C" fn launch_entry() -> ! {
     // Safety: the scheduler was started with one user task before launch.
@@ -475,6 +981,9 @@ fn expected_exit(pid: u64) -> u64 {
 fn reset_state() {
     USER_PREEMPTIONS.store(0, Ordering::SeqCst);
     USER_FAULTS.store(0, Ordering::SeqCst);
+    SPAWN_COUNT.store(0, Ordering::SeqCst);
+    WAIT_COUNT.store(0, Ordering::SeqCst);
+    YIELD_COUNT.store(0, Ordering::SeqCst);
     CURRENT_TASK.store(0, Ordering::SeqCst);
     KERNEL_CR3.store(0, Ordering::SeqCst);
 
@@ -521,7 +1030,9 @@ fn register_task(task_id: TaskId, pid: u64, loaded: &LoadedProgram) -> Result<()
             root: space.root(),
             used: true,
             started: false,
+            waiting_for: 0,
             frame: user_frame(loaded.entry, loaded.stack_top),
+            fpu: FxSaveArea::default_state(),
         };
     }
 
@@ -733,8 +1244,150 @@ pub fn run() -> bool {
     }
 
     unsafe {
+        crate::serial::write_line("[SCHED] User FPU/SSE isolation: passed.");
         crate::serial::write_line("[SCHED] Concurrent user process test passed.");
     }
 
     true
+}
+
+/// Reports a spawn-test setup failure.
+fn spawn_setup_failure(reason: &'static str) -> bool {
+    unsafe {
+        crate::serial::write_string("[PROCESS] Spawn test setup failed: ");
+        crate::serial::write_line(reason);
+    }
+
+    false
+}
+
+/// Runs one bounded dynamic child-process test.
+///
+/// The parent yields once, spawns a child from a user ELF image, blocks in
+/// `SYS_WAIT`, checks the child status and exits with code 77. The test checks
+/// the counters, the child reclamation and exact frame accounting.
+pub fn run_spawn_test() -> bool {
+    if active() {
+        return spawn_setup_failure("the concurrent scheduler is already active");
+    }
+
+    if crate::process::live_count() != 0 {
+        return spawn_setup_failure("the process table is not empty");
+    }
+
+    reset_state();
+
+    let baseline_frames = crate::process::allocated_frames();
+
+    let Some(image) = crate::user_images::image(13) else {
+        return spawn_setup_failure("the spawn test image is missing");
+    };
+
+    let (handle, loaded) = match crate::process::create(image) {
+        Ok(pair) => pair,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[PROCESS] Spawn parent create failed: ");
+                crate::serial::write_line(error.description());
+            }
+
+            return false;
+        }
+    };
+
+    if let Err(reason) = register_task(1, handle.pid, &loaded) {
+        let _ = crate::process::destroy(handle.pid);
+        return spawn_setup_failure(reason);
+    }
+
+    // Safety: the scheduler is single-core and the boot path owns it.
+    if unsafe { (*scheduler()).start(1) }.is_err() {
+        let _ = crate::process::destroy(handle.pid);
+        return spawn_setup_failure("the spawn parent task did not start");
+    }
+
+    if let Err(reason) = interrupts::start_scheduler_tick() {
+        let _ = crate::process::destroy(handle.pid);
+        return spawn_setup_failure(reason);
+    }
+
+    let launch_stack_top = unsafe { core::ptr::addr_of_mut!(LAUNCH_STACK.0).cast::<u8>() as u64 }
+        + LAUNCH_STACK_SIZE as u64;
+
+    if let Err(reason) = context::prepare(
+        core::ptr::addr_of_mut!(LAUNCH_CONTEXT),
+        launch_stack_top,
+        launch_entry,
+    ) {
+        interrupts::stop_scheduler_tick();
+        let _ = crate::process::destroy(handle.pid);
+        return spawn_setup_failure(reason);
+    }
+
+    ACTIVE.store(true, Ordering::SeqCst);
+
+    unsafe {
+        crate::serial::write_line("[PROCESS] Spawn test started.");
+
+        // Safety: the parent task and launch context are ready. The boot stack
+        // remains live in `RETURN_CONTEXT`.
+        context::switch(
+            core::ptr::addr_of_mut!(RETURN_CONTEXT),
+            core::ptr::addr_of!(LAUNCH_CONTEXT),
+        );
+    }
+
+    unsafe {
+        core::arch::asm!("cli", options(nomem, nostack));
+    }
+
+    interrupts::stop_scheduler_tick();
+    ACTIVE.store(false, Ordering::SeqCst);
+    CURRENT_TASK.store(0, Ordering::SeqCst);
+    crate::process::set_active_pid(0);
+
+    let spawned = SPAWN_COUNT.load(Ordering::SeqCst);
+    let waited = WAIT_COUNT.load(Ordering::SeqCst);
+    let yielded = YIELD_COUNT.load(Ordering::SeqCst);
+    let state = crate::process::state(handle.pid);
+    let code = crate::process::exit_code(handle.pid).unwrap_or(u64::MAX);
+    let kernel_active = process::kernel_root_active();
+    let task_finished = unsafe { task_state(&*scheduler(), 1) == TaskState::Finished };
+    let cleanup_ok = crate::process::destroy(handle.pid).is_ok();
+    let reclaimed = crate::process::allocated_frames() == baseline_frames
+        && crate::process::live_count() == 0
+        && process::kernel_root_active();
+
+    unsafe {
+        crate::serial::write_string("[PROCESS] Spawn test counters: spawned=");
+        crate::write_number(spawned);
+        crate::serial::write_string(", waited=");
+        crate::write_number(waited);
+        crate::serial::write_string(", yielded=");
+        crate::write_number(yielded);
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[PROCESS] Spawn test frames reclaimed: ");
+        crate::serial::write_line(if reclaimed { "yes" } else { "no" });
+    }
+
+    let passed = state == crate::process::ProcessState::Exited
+        && code == 77
+        && spawned == 1
+        && waited == 1
+        && yielded >= 1
+        && kernel_active
+        && task_finished
+        && cleanup_ok
+        && reclaimed;
+
+    unsafe {
+        if passed {
+            crate::serial::write_line("[PROCESS] Spawn test passed.");
+        } else {
+            crate::serial::write_line("[PROCESS] Spawn test FAILED.");
+        }
+    }
+
+    passed
 }

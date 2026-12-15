@@ -2049,6 +2049,10 @@ pub fn run() -> bool {
         return false;
     }
 
+    if !crate::user_sched::run_spawn_test() {
+        return false;
+    }
+
     unsafe {
         crate::serial::write_line("[SCHED] Scheduler self-test passed.");
         crate::serial::write_line("[SCHED] Tick stopped; interrupts disabled.");

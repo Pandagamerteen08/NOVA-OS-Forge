@@ -17,10 +17,11 @@ foundation:
 - K4.15 added isolation, write-xor-execute and controlled user faults.
 
 The sequential process tests still execute one process at a time on one
-processor. A separate bounded concurrent test now runs two ring-3 processes
-with timer-driven preemption, separate CR3 roots and frame reclamation; NOVA
-does not claim a general multitasking process service, SMP or FPU/SIMD context
-switching.
+processor. A separate bounded concurrent test runs two ring-3 processes with
+timer-driven preemption, separate CR3 roots, per-task eager `FXSAVE`/`FXRSTOR`
+x87/SSE state and frame reclamation. Bounded `SYS_SPAWN`, `SYS_WAIT`,
+`SYS_YIELD` and `SYS_GETPPID` support child creation and reaping. NOVA does not
+claim a general multitasking process service, signals, threads or SMP.
 
 ## Ownership boundary
 
@@ -270,17 +271,16 @@ concurrent process frames reclaimed, followed by
   Limits fail with an explicit error.
 - The sequential tests still run one process at a time. A separate bounded
   concurrent path runs two ring-3 processes under timer preemption with saved
-  frames, separate CR3 roots and frame reclamation; see
+  frames, separate CR3 roots, per-task `FxSaveArea` x87/SSE state and frame
+  reclamation; see
   [CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md). It
-  switches general-purpose registers only: FPU/SIMD/x87 state is not saved and
-  `CR4.OSFXSR` is not enabled, so ring-3 SSE faults. It reuses one shared TSS
-  RSP0 stack because every gate clears IF.
+  reuses one shared TSS RSP0 stack because every gate clears IF.
 - No loader from a filesystem; images are in-memory test data. A read-only FAT
   mount exists only in the block-test build (see
   [FAT-MOUNT](../filesystems/FAT-MOUNT.md)); there is no file syscall or
   filesystem-backed ELF loader.
 - No dynamic linking, shared libraries, ASLR, demand paging or copy-on-write.
-- No process creation syscall, wait, signals, threads or floating-point state.
+- Bounded `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD` exist for the current user task table; there are no signals, threads, priorities or a general application process service. Per-task x87/SSE state is saved/restored eagerly.
 - The kernel is mapped in every user space. KPTI is not implemented.
 - The heap is not used for process records.
 - Frame ownership is an owned list, not a reference count. User pages are not

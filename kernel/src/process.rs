@@ -67,12 +67,21 @@ fn table() -> *mut ProcessTable {
     core::ptr::addr_of_mut!(PROCESS_TABLE)
 }
 
-/// Creates and loads one process from an in-memory ELF64 image.
+/// Creates and loads one root process from an in-memory ELF64 image.
 ///
 /// On failure the lifecycle record and every frame that the loader allocated
 /// are released before the error returns.
 pub fn create(image: &[u8]) -> Result<(ProcessHandle, LoadedProgram), CreateError> {
-    let handle = unsafe { (*table()).create() }.map_err(CreateError::Table)?;
+    create_child(image, 0)
+}
+
+/// Creates and loads one process under a live parent. A `parent_pid` of zero
+/// creates a root process.
+pub fn create_child(
+    image: &[u8],
+    parent_pid: u64,
+) -> Result<(ProcessHandle, LoadedProgram), CreateError> {
+    let handle = unsafe { (*table()).create_child(parent_pid) }.map_err(CreateError::Table)?;
     let slot = handle.slot;
 
     let mut space = match process::create() {
@@ -229,33 +238,52 @@ pub fn live_count() -> usize {
     unsafe { (*table()).live_count() }
 }
 
+/// Returns the parent identifier, or zero for a root process.
+pub fn parent_pid(pid: u64) -> Option<u64> {
+    unsafe { (*table()).parent_pid(pid) }
+}
+
+/// Returns the scheduler task identifier assigned to a live process.
+pub fn task_id(pid: u64) -> Option<u8> {
+    unsafe { (*table()).task_id(pid) }
+}
+
+/// Returns a finished child's status, or `None` while the child is live.
+pub fn wait_status(parent_pid: u64, child_pid: u64) -> Result<Option<u64>, ProcessError> {
+    unsafe { (*table()).wait_status(parent_pid, child_pid) }
+}
+
 /// Releases the address space and the process record.
 ///
-/// The caller must first return to the kernel root. A running process cannot
-/// be destroyed by the lifecycle table.
+/// The caller must first leave ring 3 and return to the kernel root. A running
+/// process is rejected: callers must record its exit or fault first. The
+/// address-space slot stays live when a frame release fails, so a later call
+/// can retry the teardown. The lifecycle record is removed only after every
+/// frame has been released.
 pub fn destroy(pid: u64) -> Result<(), SpaceError> {
     if state(pid) == ProcessState::Running {
-        let _ = unsafe { (*table()).fault(pid, 0) };
+        return Err(SpaceError::SpaceActive);
     }
 
     let slot = unsafe { (*table()).slot_of(pid) }.ok_or(SpaceError::NotMapped)?;
 
     // Safety: the slot belongs to this process and the CPU is not using it.
-    let space = unsafe { core::ptr::read(core::ptr::addr_of!(SPACES[slot])) };
+    let space_pointer = unsafe { core::ptr::addr_of_mut!(SPACES[slot]) };
+    let space = unsafe { &mut *space_pointer };
     let tables = space.table_frames();
     let frames = space.user_frames();
 
-    // Safety: the slot is no longer needed. Clear it before destroying the
-    // space so an error cannot leave a stale value to be destroyed again.
+    space.destroy()?;
+
+    // Safety: the address space is fully released and the slot still belongs
+    // to this single-core teardown path.
     unsafe {
-        core::ptr::addr_of_mut!(SPACES[slot]).write(AddressSpace::EMPTY);
+        space_pointer.write(AddressSpace::EMPTY);
     }
 
-    let space_result = space.destroy();
-    let table_result = unsafe { (*table()).destroy(pid) }.map_err(|_| SpaceError::ReleaseFailed);
-
-    space_result?;
-    table_result?;
+    // The lifecycle record was checked above and the address space is gone, so
+    // this removal is the final step and cannot fail for a live record.
+    unsafe { (*table()).destroy(pid) }.map_err(|_| SpaceError::ReleaseFailed)?;
 
     unsafe {
         crate::serial::write_string("[PROCESS] Destroyed PID ");

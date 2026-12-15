@@ -43,6 +43,8 @@ pub enum TaskState {
     Ready,
     /// The task is selected on the processor.
     Running,
+    /// The task is waiting for an event and is skipped until woken.
+    Blocked,
     /// The task has finished and is skipped.
     Finished,
 }
@@ -74,6 +76,8 @@ pub enum SchedError {
     NotReady,
     /// Another task is already running.
     AlreadyRunning,
+    /// The task is not in a state that allows this operation.
+    InvalidTransition,
 }
 
 impl SchedError {
@@ -87,6 +91,7 @@ impl SchedError {
             Self::MissingTask => "the task does not exist",
             Self::NotReady => "the task is not ready to start",
             Self::AlreadyRunning => "another task is already running",
+            Self::InvalidTransition => "the task state does not allow this operation",
         }
     }
 }
@@ -233,7 +238,7 @@ impl Scheduler {
         None
     }
 
-    /// Marks one task finished.
+    /// Marks one running or ready task finished.
     pub fn finish(&mut self, id: TaskId) -> Result<(), SchedError> {
         let slot = self.task_mut(id)?;
 
@@ -246,6 +251,46 @@ impl Scheduler {
         if self.current == Some(id) {
             self.current = None;
         }
+
+        Ok(())
+    }
+
+    /// Blocks the running task until [`Scheduler::wake`] is called.
+    pub fn block(&mut self, id: TaskId) -> Result<(), SchedError> {
+        let slot = self.task_mut(id)?;
+
+        if slot.state != TaskState::Running {
+            return Err(SchedError::InvalidTransition);
+        }
+
+        slot.state = TaskState::Blocked;
+        self.current = None;
+
+        Ok(())
+    }
+
+    /// Wakes one blocked task and makes it ready.
+    pub fn wake(&mut self, id: TaskId) -> Result<(), SchedError> {
+        let slot = self.task_mut(id)?;
+
+        if slot.state != TaskState::Blocked {
+            return Err(SchedError::InvalidTransition);
+        }
+
+        slot.state = TaskState::Ready;
+
+        Ok(())
+    }
+
+    /// Releases a finished task slot so its identifier can be reused.
+    pub fn remove_finished(&mut self, id: TaskId) -> Result<(), SchedError> {
+        let slot = self.task_mut(id)?;
+
+        if slot.state != TaskState::Finished {
+            return Err(SchedError::InvalidTransition);
+        }
+
+        *slot = EMPTY_TASK;
 
         Ok(())
     }
@@ -524,6 +569,37 @@ mod tests {
         let scheduler = three_tasks();
 
         assert_eq!(scheduler.kind(1), Some(TaskKind::Kernel));
+    }
+
+    #[test]
+    fn blocks_and_wakes_a_task() {
+        let mut scheduler = three_tasks();
+
+        assert_eq!(scheduler.start(1), Ok(()));
+        assert_eq!(scheduler.block(1), Ok(()));
+        assert_eq!(task_state(&scheduler, 1), TaskState::Blocked);
+        assert_eq!(scheduler.current(), None);
+        assert_eq!(scheduler.tick(), Some(2));
+        assert_eq!(scheduler.wake(1), Ok(()));
+        assert_eq!(task_state(&scheduler, 1), TaskState::Ready);
+        assert_eq!(scheduler.tick(), Some(3));
+        assert_eq!(scheduler.tick(), Some(1));
+    }
+
+    #[test]
+    fn rejects_invalid_block_wake_and_remove() {
+        let mut scheduler = three_tasks();
+
+        assert_eq!(scheduler.block(1), Err(SchedError::InvalidTransition));
+        assert_eq!(scheduler.wake(1), Err(SchedError::InvalidTransition));
+        assert_eq!(
+            scheduler.remove_finished(1),
+            Err(SchedError::InvalidTransition)
+        );
+        assert_eq!(scheduler.start(1), Ok(()));
+        assert_eq!(scheduler.finish(1), Ok(()));
+        assert_eq!(scheduler.remove_finished(1), Ok(()));
+        assert_eq!(task_state(&scheduler, 1), TaskState::Empty);
     }
 
     #[test]

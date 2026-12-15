@@ -11,13 +11,16 @@ echo '== Rust formatting =='
 cargo fmt --all -- --check
 
 echo '== Workspace tests =='
-cargo test --workspace
+cargo test --workspace --exclude nova-kernel
 
 echo '== Host Clippy =='
 cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings
 
 echo '== Freestanding Clippy =='
 cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
+
+echo '== Block-test feature Clippy =='
+cargo clippy -p nova-kernel --features block-test --target x86_64-unknown-none -- -D warnings
 
 python_command=
 for candidate in python3 python; do

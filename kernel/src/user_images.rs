@@ -49,6 +49,18 @@ pub const PROGRAM_P_BASE: u64 = 0x0000_0060_03a0_0000;
 /// Program Q base, used by the concurrent user preemption test.
 pub const PROGRAM_Q_BASE: u64 = 0x0000_0060_03b0_0000;
 
+/// Program R base, the spawned child test image.
+pub const PROGRAM_R_BASE: u64 = 0x0000_0060_03c0_0000;
+
+/// Program S base, the parent test image that embeds program R.
+pub const PROGRAM_S_BASE: u64 = 0x0000_0060_03d0_0000;
+
+/// Offset of the embedded child ELF inside the parent segment.
+const SPAWN_PAYLOAD_OFFSET: u64 = 0x800;
+
+/// Length passed to `SYS_SPAWN` by the parent program.
+const SPAWN_PAYLOAD_BYTES: u64 = 0x2000;
+
 /// Memory size of program E. It is larger than the frame capacity.
 pub const PROGRAM_E_MEMORY_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -77,6 +89,8 @@ static mut IMAGE_W: Image = Image::EMPTY;
 static mut IMAGE_V: Image = Image::EMPTY;
 static mut IMAGE_P: Image = Image::EMPTY;
 static mut IMAGE_Q: Image = Image::EMPTY;
+static mut IMAGE_R: Image = Image::EMPTY;
+static mut IMAGE_S: Image = Image::EMPTY;
 
 core::arch::global_asm!(
     r#"
@@ -329,15 +343,42 @@ core::arch::global_asm!(
 
         cld
 
-        /* Loop over SYS_ADD long enough for timer preemption, check that
-         * SYS_GETPID stays stable in a callee-saved register, then exit
-         * with pid + 10. */
+        /* Set RFLAGS.NT, then make a syscall. The kernel must clear NT before
+         * returning with iretq or ring 0 would fault. */
+        push 0x4000
+        popfq
+
         mov eax, 4
         int 0x80
         test eax, eax
         jz 9f
 
         mov rbx, rax
+
+        /* Give this task a PID-derived XMM0 value, x87 control word and MXCSR.
+         * Both concurrent tasks run the same code, so a missing FXSAVE/FXRSTOR
+         * lets the peer overwrite these values and fails the loop check. */
+        mov rbp, rbx
+        mov rcx, 0x1111111111111111
+        imul rbp, rcx
+        movq xmm0, rbp
+
+        mov r13d, 0x037f
+        test bl, 1
+        jz 30f
+        mov r13d, 0x077f
+    30:
+        mov word ptr [rsp - 8], r13w
+        fldcw word ptr [rsp - 8]
+
+        mov r14d, 0x1f80
+        test bl, 1
+        jz 31f
+        mov r14d, 0x3f80
+    31:
+        mov dword ptr [rsp - 8], r14d
+        ldmxcsr dword ptr [rsp - 8]
+
         mov r12d, 500000
 
     1:
@@ -348,8 +389,25 @@ core::arch::global_asm!(
         cmp eax, 42
         jne 9f
 
+        /* Verify SSE, MXCSR and x87 control state survived every switch. */
+        movq rax, xmm0
+        cmp rax, rbp
+        jne 9f
+        stmxcsr dword ptr [rsp - 8]
+        mov eax, dword ptr [rsp - 8]
+        cmp eax, r14d
+        jne 9f
+        fnstcw word ptr [rsp - 8]
+        movzx eax, word ptr [rsp - 8]
+        cmp eax, r13d
+        jne 9f
+
         dec r12d
         jnz 1b
+
+        movq rax, xmm0
+        cmp rax, rbp
+        jne 9f
 
         mov eax, 4
         int 0x80
@@ -396,6 +454,91 @@ core::arch::global_asm!(
 "#
 );
 
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_r_start
+    .global nova_image_r_end
+    nova_image_r_start:
+        mov eax, 5
+        lea rdi, [rip + 2f]
+        mov esi, 19
+        int 0x80
+        cmp eax, 19
+        jne 1f
+
+        /* The child must see a real parent PID. */
+        mov eax, 9
+        int 0x80
+        test eax, eax
+        jz 1f
+
+        mov eax, 3
+        mov edi, 42
+        int 0x80
+
+    1:
+        mov eax, 3
+        mov edi, 0xff
+        int 0x80
+        ud2
+
+    2:
+        .ascii "[USER] spawn child\n"
+    nova_image_r_end:
+"#
+);
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_s_start
+    .global nova_image_s_end
+    nova_image_s_start:
+        /* Yield once; no peer is ready yet, so the task resumes itself. */
+        mov eax, 6
+        int 0x80
+        test eax, eax
+        jnz 1f
+
+        /* A root process has parent PID zero. */
+        mov eax, 9
+        int 0x80
+        test eax, eax
+        jnz 1f
+
+        /* Spawn the embedded child ELF and reject high-bit error values. */
+        mov eax, 7
+        mov rdi, 0x6003d00800
+        mov esi, 0x2000
+        int 0x80
+        mov rbx, rax
+        mov rdx, rax
+        shr rdx, 63
+        jnz 1f
+
+        /* Block until the child exits and verify its exit status. */
+        mov eax, 8
+        mov rdi, rbx
+        int 0x80
+        cmp eax, 42
+        jne 1f
+
+        mov eax, 3
+        mov edi, 77
+        int 0x80
+
+    1:
+        mov eax, 3
+        mov edi, 0xff
+        int 0x80
+        ud2
+    nova_image_s_end:
+"#
+);
+
 unsafe extern "C" {
     static nova_image_a_start: u8;
     static nova_image_a_end: u8;
@@ -417,6 +560,10 @@ unsafe extern "C" {
     static nova_image_w_end: u8;
     static nova_image_v_start: u8;
     static nova_image_v_end: u8;
+    static nova_image_r_start: u8;
+    static nova_image_r_end: u8;
+    static nova_image_s_start: u8;
+    static nova_image_s_end: u8;
 }
 
 /// Writes one little-endian `u16`.
@@ -485,6 +632,38 @@ fn build(
     Ok(())
 }
 
+/// Embeds a tail blob into one already-built read/execute image.
+fn build_with_tail(
+    destination: &mut Image,
+    base: u64,
+    code: &[u8],
+    tail_offset: u64,
+    tail: &[u8],
+    memory_size: u64,
+) -> Result<(), &'static str> {
+    if tail_offset < code.len() as u64 {
+        return Err("the embedded tail overlaps the parent code");
+    }
+
+    let tail_end = tail_offset
+        .checked_add(tail.len() as u64)
+        .ok_or("the embedded tail length overflows")?;
+
+    if tail_end > memory_size || memory_size > IMAGE_CAPACITY as u64 {
+        return Err("the embedded tail does not fit the parent image");
+    }
+
+    build(destination, base, code, memory_size)?;
+
+    let offset = SEGMENT_OFFSET + tail_offset as usize;
+    destination.bytes[offset..offset + tail.len()].copy_from_slice(tail);
+    let file_size = (code.len() as u64).max(tail_end);
+    put_u64(&mut destination.bytes, 96, file_size);
+    destination.length = SEGMENT_OFFSET + file_size as usize;
+
+    Ok(())
+}
+
 /// Returns the bytes of one machine-code blob.
 fn code_range(start: *const u8, end: *const u8) -> &'static [u8] {
     let length = end as usize - start as usize;
@@ -534,6 +713,14 @@ pub fn prepare() -> Result<(), &'static str> {
     let v = code_range(
         ptr::addr_of!(nova_image_v_start),
         ptr::addr_of!(nova_image_v_end),
+    );
+    let r = code_range(
+        ptr::addr_of!(nova_image_r_start),
+        ptr::addr_of!(nova_image_r_end),
+    );
+    let s = code_range(
+        ptr::addr_of!(nova_image_s_start),
+        ptr::addr_of!(nova_image_s_end),
     );
 
     // Safety: this runs once on the single-core boot path.
@@ -610,6 +797,25 @@ pub fn prepare() -> Result<(), &'static str> {
             p,
             p.len() as u64,
         )?;
+        build(
+            &mut *ptr::addr_of_mut!(IMAGE_R),
+            PROGRAM_R_BASE,
+            r,
+            r.len() as u64,
+        )?;
+
+        let child = &*ptr::addr_of!(IMAGE_R);
+        let child_length = child.length;
+        let child_bytes = &child.bytes[..child_length];
+
+        build_with_tail(
+            &mut *ptr::addr_of_mut!(IMAGE_S),
+            PROGRAM_S_BASE,
+            s,
+            SPAWN_PAYLOAD_OFFSET,
+            child_bytes,
+            SPAWN_PAYLOAD_OFFSET + SPAWN_PAYLOAD_BYTES,
+        )?;
     }
 
     Ok(())
@@ -630,6 +836,8 @@ pub fn image(index: usize) -> Option<&'static [u8]> {
         9 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_V)).bytes[..IMAGE_V.length] }),
         10 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_P)).bytes[..IMAGE_P.length] }),
         11 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_Q)).bytes[..IMAGE_Q.length] }),
+        12 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_R)).bytes[..IMAGE_R.length] }),
+        13 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_S)).bytes[..IMAGE_S.length] }),
         _ => None,
     }
 }

@@ -9,15 +9,15 @@ passing result means. A successful build is not proof of runtime correctness.
 
 | Category | Status on 2026-12-15 |
 | --- | --- |
-| Implemented and host-tested | 957 workspace tests, formatting, host/freestanding checks, Clippy (including block-test feature), `nova verify`, Markdown lint and relative-link checks passed. |
+| Implemented and host-tested | 1,018 workspace tests, formatting, host/freestanding checks, Clippy (including block-test, exception-test and page-fault-test features), `nova verify` and Markdown lint passed. Relative-link validation remains a documented gap. |
 | Implemented and QEMU-tested | Six-entry suite passed locally for the clean final candidate ISO (size, SHA-256 and source commit in the candidate manifest): normal, exception, page-fault, block, driver and DMA entries. |
-| CI-verified | GitHub Actions run `49605510010` at `fa12b84` passed all six jobs: host checks on Windows, Linux and macOS; QEMU validation on Windows and Linux; advisory FreeBSD tooling. The final closeout commit is checked by the same workflow. |
+| CI-verified | Earlier closeout run `49605510010` at `fa12b84` passed all six jobs. The 2026-12-15 kernel-foundation implementation commit is verified by the same workflow; its run ID is recorded in the completion handoff. |
 | Physically hardware-tested | None. All checklist items remain open. |
-| Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration, desktop, SMP, IOMMU, KPTI, demand paging, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, process creation syscall, signals and threads. |
+| Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration, desktop, SMP, IOMMU, KPTI, demand paging, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, signals and threads. Bounded spawn/wait/yield exists and per-task x87/SSE state is switched. |
 
 ## Current automated checks
 
-As of 2026-12-15, recorded at closeout commit `fa12b84` (Kernel v1 baseline `2d5f922`, source `3e29367`), CI-verified in run `49605510010` on top of the earlier `4823a5d` baseline; later closeout reporting is in `a834c4e` and the final evidence commit:
+As of the 2026-12-15 kernel-foundation implementation pass, tested locally on the baseline commit `c569565` plus the uncommitted implementation; the earlier closeout at `fa12b84` was CI-verified in run `49605510010`. The current implementation commit is checked by the same workflow and its run ID is recorded in the completion handoff:
 
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
@@ -31,11 +31,12 @@ As of 2026-12-15, recorded at closeout commit `fa12b84` (Kernel v1 baseline `2d5
   `nova-logging` (23: levels, filters, inline buffer, truncation and sink
   contract), `nova-memory` (251 total, including heap marker bitmaps and
   size/range validation), `nova-syscall` (12, including checked `SYS_ADD`) and
-  `nova-process` (20, including the PID cap). The full host workspace run (957
-  tests), formatting, host/freestanding Clippy, block-test-feature Clippy,
-  `nova verify`, Markdown lint, relative-link checks and the language check
-  passed locally and in the recorded CI run for `fa12b84`; other baseline
-  suite counts were recorded at their earlier milestones.
+  `nova-process` (23 total, including parent/child and wait tests). The full
+  host workspace now has 1,018 passing tests; formatting, host/freestanding
+  Clippy (including block-test, exception-test and page-fault-test features),
+  `nova verify`, Markdown lint and the language check pass locally. A local
+  relative-link and anchor check over all Markdown files found 0 broken links;
+  there is still no repository checker or CI step for it.
 - Structure verification: available and run.
 - One consolidated ISO with four menu entries and a six-entry QEMU suite:
   normal, exception, page-fault, block, driver and DMA. The normal entry
@@ -269,8 +270,10 @@ PID-derived exit codes 24 and 25, stable PID results across preemption, two
 `[USER] DF=1 test` outputs from the DF=1 `SYS_WRITE` regression, restoration of
 the kernel root and an unchanged free-frame count. This shows
 concurrent execution and cleanup; the earlier cross-process fault tests show
-isolation. It does not prove preemptive isolation under SMP, and FPU/SIMD state
-is not saved or switched.
+isolation. The same user test loads PID-derived XMM0, x87 control word and
+MXCSR values and verifies them across preemption, and the normal entry runs
+the bounded spawn/wait/yield test. It does not prove preemptive isolation under
+SMP.
 
 ## Current test limits
 
@@ -281,8 +284,10 @@ is not saved or switched.
 - No physical-hardware run; the
   [hardware validation checklist](../hardware/HARDWARE-VALIDATION-CHECKLIST.md)
   records the tests that remain outstanding.
-- No FPU/SIMD context switching. CR4.OSFXSR is not enabled, ring-3 SSE
-  faults, and the user test programs use integer state only.
+- FPU/x87/SSE state is switched eagerly per task and checked in QEMU under
+  preemption; `#XM`/`#MF` have no dedicated QEMU test. Failure-injection suites
+  for OOM, scheduler aborts, keyboard faults, corrupted page tables and
+  NMI/DF/MCE delivery remain incomplete.
 - Single processor only; no SMP, IOMMU, KPTI, demand paging or copy-on-write.
 - The concurrent test proves independent execution, preemption and cleanup;
   isolation is proven by the sequential cross-process fault tests, not by

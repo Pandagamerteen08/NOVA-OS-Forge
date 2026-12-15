@@ -34,22 +34,25 @@ usable general-purpose OS and is **not** complete.
 Kernel v1 targets one declared single-processor, QEMU-supported x86-64 profile:
 UEFI/Limine boot, CPU/GDT/TSS/IDT/exceptions, frame allocation and isolated
 page tables, a locked kernel heap, APIC/IOAPIC/timer/IRQ routing, kernel and
-preemptive concurrent ring-3 scheduling, validated syscalls, static ELF64
-loading, read-only ATA/GPT/partition/FAT mount, PS/2 keyboard input, bounded
-boot logging, and PCI/ACPI plus a QEMU `edu` DMA test.
+preemptive concurrent ring-3 scheduling, eager x87/SSE (`FXSAVE`/`FXRSTOR`)
+owning per user task, validated syscalls, bounded `SYS_SPAWN`/`SYS_WAIT`/
+`SYS_YIELD` process lifecycle, static ELF64 loading, read-only
+ATA/GPT/partition/FAT mount, PS/2 keyboard input, bounded boot logging, and
+PCI/ACPI plus a QEMU `edu` DMA test.
 
 - QEMU evidence is not physical-hardware validation. Physical hardware has not
   been tested.
-- The readiness classification is **Kernel implementation complete, hardware
-  verification outstanding** unless newer evidence in
-  [`documentation/reports/KERNEL-V1-READINESS.md`](documentation/reports/KERNEL-V1-READINESS.md)
-  explicitly changes it. Do not claim "Kernel v1 completion achieved" or full
-  OS completion.
+- The current readiness classification is **C. Kernel foundation incomplete**
+  per the canonical
+  [`documentation/reports/KERNEL-COMPLETION-REPORT.md`](documentation/reports/KERNEL-COMPLETION-REPORT.md)
+  and
+  [`documentation/reports/KERNEL-COMPLETION-CRITERIA.md`](documentation/reports/KERNEL-COMPLETION-CRITERIA.md).
+  Do not claim full kernel-foundation or OS completion.
 - Deliberately deferred beyond Kernel v1: networking, audio, pointer/USB input,
   GPU acceleration and desktop, SMP, IOMMU, KPTI, demand paging, copy-on-write,
   writable filesystems, general VFS and file syscalls, disk-backed ELF loading,
-  a process-creation syscall, signals, and threads. A design document or folder
-  does not make a subsystem exist.
+  signals and threads. A design document or folder does not make a subsystem
+  exist.
 
 ## Engineering expectations
 
@@ -73,12 +76,14 @@ number of agents, generated lines or finished tasks is not quality evidence.
   contracts that a caller could get wrong must be documented.
 - Preserve security and interrupt invariants when touching low-level code:
   the syscall entry clears the direction flag (`cld`) before Rust; user frames
-  are validated (CS before SS, both RPL 3) before restore; syscall and kernel
-  interrupt gates clear `IF`; the single-TSS `RSP0` scheme relies on kernel
-  gates keeping interrupts disabled; address-space teardown never releases
-  shared kernel frames and must attempt every owned frame release. FPU/SIMD
-  state is not saved, so ring-3 SSE is not supported. Do not expand these
-  assumptions silently; document a change and test it.
+  are validated (exact CS/SS and canonical RIP/RSP) and RFLAGS is sanitized
+  (clearing NT/TF/IOPL) before `iretq`; syscall and kernel interrupt gates
+  clear `IF`; the single-TSS `RSP0` scheme relies on kernel gates keeping
+  interrupts disabled; address-space teardown never releases shared kernel
+  frames, is retryable and releases child tables before the root; process
+  teardown rejects a running process. Each user task owns an `FxSaveArea`
+  switched with eager `FXSAVE`/`FXRSTOR`. Do not expand these assumptions
+  silently; document a change and test it.
 - Protected paths need an explicit owner exception recorded in the commit
   message before any change: `tools/` in full (including
   `tools/limine/limine.c`), `licenses/` and `LICENSE`, `build/known-good/`,

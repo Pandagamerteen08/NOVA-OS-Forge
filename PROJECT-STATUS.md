@@ -61,8 +61,8 @@ NOVA OS is an independent operating-system research and development project. It 
 | User mode (K4.10) | Complete and QEMU-verified | Initial ring-3 milestone: one program on two user pages checked two syscall results and exited with code 7. Per-process address spaces and the ELF64 loader were added in K4.11 to K4.15 and are covered below. |
 | Syscall entry (K4.9) | Complete and QEMU-verified | Initial ring-0 `int 0x80` gate test with 3 calls: ping, add and version returned the expected values, an unknown number was rejected and 1952 calls ran under preemption. Ring-3 syscall entry and user-pointer checks followed in K4.10 to K4.13 and the concurrent user test. |
 | Preemptive scheduling (K4.8) | Complete and QEMU-verified | Initial kernel-task timer preemption milestone: eight switches in the order B A B A B A B A, both loops advanced, and preemption was disabled after the test. Concurrent ring-3 preemption below uses the same timer route. |
-| Scheduler, processes and user mode | Implemented, host-tested, QEMU-tested and CI-verified at `2d5f922` and closeout `74d425a`; physically untested | Round-robin policy, kernel task records, cooperative switching, timer preemption, ring 3, ELF64 loading, validated syscalls, process lifecycle, reclamation and isolation exist. Two independent ring-3 processes now run concurrently under timer preemption with CR3 switching, per-task interrupt frames and exit-code collection: final clean six-entry QEMU run reports at least six timer preemptions per entry (exact counts vary per run; see boot evidence), exit codes `24, 25`, kernel root active and frames reclaimed. General-purpose registers and flags are saved; FPU/SIMD state is not. There is no SMP, process-creation syscall, wait or signals. |
-| Concurrent ring-3 preemption (Kernel v1) | Implemented, host-tested, QEMU-tested, CI-verified at `2d5f922` and closeout `74d425a`; physically untested | `kernel/src/user_sched.rs` owns a separate scheduler and task slots so the sequential loader tests stay unchanged. The timer interrupt saves the 22-word frame on the TSS ring-0 stack, advances round-robin, switches CR3 and resumes the selected frame through `iretq`; `SYS_EXIT` and contained faults finish a task and either resume the next task or restore the boot root/context. Images P and Q each set DF in ring 3 and call `SYS_WRITE` on `[USER] DF=1 test\n` before clearing DF, then run 500,000 iterations of `SYS_ADD` with `SYS_GETPID` and `SYS_EXIT`; the test requires at least 6 preemptions and equality of the allocator frame count before and after. Final clean six-entry QEMU passed on 2026-12-15 with at least six timer preemptions per entry (exact counts vary per run; see boot evidence), exit codes 24 and 25 (PID+10), kernel root active, frames reclaimed and two DF=1 outputs. The harness independently parses the two process creation PIDs, asserts exit codes equal PID+10 and preemptions of at least 6. The test allocates fixed task slots and one shared TSS RSP0 stack; syscall and interrupt gates clear IF before using it. FPU/SSE state is not saved or switched. |
+| Scheduler, processes and user mode | Implemented and QEMU-tested; physically untested | Round-robin policy, kernel task records, cooperative switching, timer preemption, ring 3, ELF64 loading, validated syscalls, process lifecycle, reclamation and isolation exist. Two independent ring-3 processes run concurrently under timer preemption with CR3 switching, per-task interrupt frames, per-task `FxSaveArea` x87/SSE state and exit-code collection. Bounded `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD`/`SYS_GETPPID` process creation and wait are QEMU-tested with frame reclamation. There is no SMP, signals, thread API or general file descriptor table; the kernel foundation is **C — incomplete** per the canonical completion report. |
+| Concurrent ring-3 preemption (Kernel v1) | Implemented and QEMU-tested; physically untested | `kernel/src/user_sched.rs` owns a separate scheduler and task slots so the sequential loader tests stay unchanged. The timer interrupt saves the 22-word frame on the TSS ring-0 stack, advances round-robin, switches CR3 and resumes the selected frame through `iretq`; `SYS_EXIT` and contained faults finish a task and either resume the next task or restore the boot root/context. Images P and Q set DF, exercise `RFLAGS.NT` syscall sanitization, load PID-derived XMM0/MXCSR/x87 control values and verify them across preemption, then run 500,000 iterations of `SYS_ADD` with `SYS_GETPID` and `SYS_EXIT`; the test requires at least 6 preemptions, FPU/SSE isolation and equality of the allocator frame count before and after. The harness parses process PIDs, exit codes, preemptions, spawn counters and FPU/spawn pass markers. The test allocates fixed task slots and one shared TSS RSP0 stack; syscall and interrupt gates clear IF before using it. |
 | Execution and kernel hardening (Kernel v1) | Implemented, host-tested, QEMU-tested, CI-verified at `2d5f922`; physically untested | User entry uses a `global_asm!` trampoline that builds an `iretq` frame with IF set. User-fault filtering handles only contained user-fault vectors. Address-space creation/verification rejects missing shared kernel/HHDM/APIC mappings, empty roots, intermediate USER/WRITABLE flags and LA57; teardown attempts every frame release and invalidates the TLB. IDT gate installation/clearing is bounds-checked. Scheduler slice storage is an atomic fixed array with a bounds guard. `SYS_ADD` is checked and PIDs stay below the syscall error range. The syscall entry stub executes `cld` before Rust, and both concurrent processes exercise DF=1 `SYS_WRITE`; `preempt` validates saved CS/SS RPL 3; teardown clears the address-space slot before destroy and attempts both process cleanups; `map_new_page` checks intermediate USER/WRITABLE bits. Host and block-test-feature Clippy pass with `-D warnings`; the concurrent normal QEMU test exercises user-mode entry, syscall preservation and teardown. |
 | PS/2 keyboard input (Kernel v1) | Implemented, host-tested, QEMU-tested, CI-verified at `2d5f922`; physically untested | `nova-input` provides a PS/2 scan-code set 1 decoder (E0/E1/Pause sequences, modifiers, key-press/release events, unsupported-byte handling) and a fixed-capacity `KeyQueue`; 30 host tests. `kernel/src/drivers/keyboard.rs` initializes the i8042 controller, claims vector `0x61` with a dedicated IDT stub and `nova-irq` registration, routes ISA IRQ1 through I/O APIC GSI1, drains bounded bytes in the handler, decodes events and pushes them to a 64-entry queue. The QEMU harness sends `a`, `b` and `shift-x` through the monitor after `[INPUT] PS/2 keyboard ready.`; the kernel decoded eight IRQ-delivered events in order (A, B, Shift+X make/break) with zero unsupported bytes, zero overflows and all modifiers released in all six entries. The self-test runs near the end of boot, skips cleanly without injected input after a 2-second first-byte window, and teardown disables the keyboard port and restores the saved configuration with IRQ1 cleared; the route is released after the test. PS/2 set 1 only; no layout translation, typematic repeat or pointer input. |
 | Kernel logging core (Kernel v1) | Core implemented and host-tested; kernel sink wired at boot; QEMU-tested; CI-verified at `2d5f922`; physically untested | `nova-logging` supplies levels, filters, an inline bounded `LogBuffer`, a `Sink` contract and filtered record helpers; 23 host tests. `kernel/src/logging.rs` implements a COM1 sink and emits an INFO boot record (`[INFO] [BOOT] Kernel diagnostics channel active.`) while filtering a DEBUG record. QEMU normal boot passed with `[LOG] Kernel logging core active: emitted=1 filtered=1.` Existing boot diagnostics still call the serial helpers directly. |
@@ -138,12 +138,16 @@ Verification on 2026-12-15 (local QEMU and host evidence plus CI):
 | CI verification | Workflow `.github/workflows/rust-check.yml` runs six jobs. Recorded successful closeout run `49605510010` (run 182) at `fa12b84` passed Host checks (Windows/Linux/macOS), Consolidated QEMU boot validation (Windows/Linux), and advisory FreeBSD tooling. The final closeout commit is verified by the same workflow in GitHub Actions. |
 
 Honest limits of this integration: QEMU only, no physical-hardware validation;
-FPU/SIMD state is not context-switched and ring-3 SSE faults; one processor and
-no SMP or IOMMU; no KPTI; no general VFS, file syscalls, writable filesystem or
-disk-backed ELF load; mount reads have O(offset) I/O amplification and no cache;
-keyboard support is PS/2 set 1 only; the logging channel is wired at boot while
-existing diagnostics remain direct serial; physical hardware validation is
-still outstanding.
+Per-task x87/SSE state is context-switched with eager `FXSAVE`/`FXRSTOR` and
+QEMU-tested across preemption; bounded spawn/wait/yield is implemented. The
+kernel foundation classification is **C — incomplete**: failure injection,
+fatal-exception delivery tests and owner decisions remain open (see
+[KERNEL-COMPLETION-REPORT](documentation/reports/KERNEL-COMPLETION-REPORT.md)).
+One processor and no SMP or IOMMU; no KPTI; no general VFS, file syscalls,
+writable filesystem or disk-backed ELF load; mount reads have O(offset) I/O
+amplification and no cache; keyboard support is PS/2 set 1 only; the logging
+channel is wired at boot while existing diagnostics remain direct serial;
+physical hardware validation is still outstanding.
 
 ## FAT directory metadata validation
 
@@ -712,12 +716,11 @@ K4 close-out sizes:
 | K4.11 baseline ISO | 6,801,408 bytes |
 
 Limits at K4 close-out: one processor, sequential user execution, kernel mapped
-in every user space (no KPTI), no filesystem, no dynamic linking, no
-process-creation syscall, no signals, no demand paging, no out-of-memory
-injection, no SMP and no physical-hardware verification. Concurrent ring-3
-preemption and the read-only FAT mount boundary are added by the committed
-Kernel v1 integration (`3e29367`, CI-verified at `2d5f922`) described at the top
-of this document.
+in every user space (no KPTI), no filesystem, no dynamic linking, no signals,
+no demand paging, no SMP and no physical-hardware verification. Later work
+added concurrent ring-3 preemption, per-task x87/SSE context, bounded
+spawn/wait/yield, the read-only FAT mount boundary and allocator failure tests;
+see the [kernel completion report](documentation/reports/KERNEL-COMPLETION-REPORT.md).
 
 ## Phase 3 close-out
 
@@ -1814,7 +1817,9 @@ Preserve `build/` outputs between builds. Do not remove known-good images or fir
 2. Run the [hardware validation checklist](documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md)
    on representative physical x86-64 machines; record firmware, CPU, APIC/IOAPIC,
    PS/2, ATA, media and framebuffer results.
-3. Add FPU/SIMD state management before any user program may use SSE/AVX, and
+3. Keep per-task x87/SSE state isolated and add the missing failure-injection,
+   fatal-exception and owner-decision evidence in the
+   [kernel completion report](documentation/reports/KERNEL-COMPLETION-REPORT.md);
    design per-CPU state before SMP.
 4. Extend the read-only FAT mount toward a general VFS and file syscalls, then
    disk-backed ELF loading and a writable filesystem only after corruption and

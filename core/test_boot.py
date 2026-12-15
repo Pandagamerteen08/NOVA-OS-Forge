@@ -446,6 +446,12 @@ SCHED_CREATED_A = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003a00000
 SCHED_CREATED_B = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003b00000,")
 SCHED_PREEMPTIONS = re.compile(r"\[SCHED\] User preemptions: (\d+)")
 SCHED_EXIT_CODES = re.compile(r"\[SCHED\] User process exit codes: (\d+), (\d+)")
+SPAWN_COUNTERS = re.compile(
+    r"\[PROCESS\] Spawn test counters: spawned=(\d+), waited=(\d+), yielded=(\d+)"
+)
+SPAWNED_CHILD = re.compile(r"\[PROCESS\] Spawned PID (\d+) from PID (\d+)")
+SPAWN_PARENT_CREATED = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003d00000,")
+SPAWN_CHILD_CREATED = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003c00000,")
 
 KEYBOARD_EXPECTED_EVENTS = [
     ("A", "yes", "no"),
@@ -762,6 +768,50 @@ def _check_concurrent_user(text, missing):
         missing.append("DF=1 SYS_WRITE regression output")
     else:
         p.ok("DF=1 SYS_WRITE regression test produced one output per concurrent process.")
+
+    fpu_markers = text.count("[SCHED] User FPU/SSE isolation: passed.")
+
+    if fpu_markers != 1:
+        p.failed("The user FPU/SSE isolation test did not report one pass.")
+        missing.append("user FPU/SSE isolation")
+    else:
+        p.ok("User FPU/SSE isolation passed under timer preemption.")
+
+    counters = SPAWN_COUNTERS.findall(text)
+    spawned = SPAWNED_CHILD.findall(text)
+    parent = SPAWN_PARENT_CREATED.findall(text)
+    child = SPAWN_CHILD_CREATED.findall(text)
+    spawn_passes = text.count("[PROCESS] Spawn test passed.")
+    spawn_reclaimed = text.count("[PROCESS] Spawn test frames reclaimed: yes")
+
+    if len(counters) != 1 or len(spawned) != 1:
+        p.failed("The spawn test did not print exactly one counter line and child record.")
+        missing.append("spawn test evidence")
+    elif len(parent) != 1 or len(child) != 1:
+        p.failed("The spawn test did not create exactly one parent and child image.")
+        missing.append("spawn process creation records")
+    elif counters[0] != ("1", "1", counters[0][2]) or int(counters[0][2]) < 1:
+        p.failed("The spawn counters did not record one spawn, one wait and at least one yield.")
+        missing.append("spawn test counters")
+    elif spawned[0][0] != child[0] or spawned[0][1] != parent[0]:
+        p.failed("The spawned child PID or parent PID does not match the creation records.")
+        missing.append("spawn parent/child relationship")
+    elif spawn_passes != 1 or spawn_reclaimed != 1:
+        p.failed("The spawn test did not pass or did not reclaim its child frames.")
+        missing.append("spawn test completion")
+    elif text.count("[USER] spawn child") != 1:
+        p.failed("The spawned child program did not run exactly once.")
+        missing.append("spawned child execution")
+    else:
+        p.ok(
+            "Spawn/wait/yield verified: parent PID "
+            + parent[0]
+            + ", child PID "
+            + child[0]
+            + ", yields "
+            + counters[0][2]
+            + ", frames reclaimed"
+        )
 
 
 def _check_exception_details(text, missing):
@@ -2430,6 +2480,8 @@ def _run_suite(argv):
             "exception",
             "page_fault",
             "block",
+            "driver",
+            "dma",
         ],
     }
     p.VALIDATION_REPORT.parent.mkdir(parents=True, exist_ok=True)

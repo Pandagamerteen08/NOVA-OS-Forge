@@ -923,6 +923,21 @@ impl<S: PageTableStore> OwnedPageTable<S> {
                     && entry.page_size_bit());
 
             if leaf {
+                let page_size = match (child_level, entry.page_size_bit()) {
+                    (PageTableLevel::Pt, _) => PageSize::Size4KiB,
+                    (PageTableLevel::Pd, true) => PageSize::Size2MiB,
+                    (PageTableLevel::Pdpt, true) => PageSize::Size1GiB,
+                    _ => {
+                        return Err(CloneError::Destination(PageTableError::Entry(
+                            PageTableEntryError::InvalidPageTableLevel,
+                        )));
+                    }
+                };
+
+                entry
+                    .validate_leaf(page_size, child_level, self.capabilities)
+                    .map_err(|error| CloneError::Destination(PageTableError::Entry(error)))?;
+
                 self.write(destination_table, index, raw)
                     .map_err(CloneError::Destination)?;
                 summary.leaves += 1;

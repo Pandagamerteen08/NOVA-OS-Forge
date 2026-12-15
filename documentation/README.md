@@ -108,6 +108,9 @@ keeps them. A removed document is not current guidance.
 
 | Document | What it answers |
 | --- | --- |
+| [reports/KERNEL-COMPLETION-REPORT](reports/KERNEL-COMPLETION-REPORT.md) | Current kernel foundation completion decision, evidence and owner decisions |
+| [reports/KERNEL-COMPLETION-CRITERIA](reports/KERNEL-COMPLETION-CRITERIA.md) | Kernel foundation capability inventory, boundary and criteria |
+| [reports/KERNEL-HARDWARE-VALIDATION-PLAN](reports/KERNEL-HARDWARE-VALIDATION-PLAN.md) | Owner-assisted physical-hardware validation procedure |
 | [reports/KERNEL-V1-READINESS](reports/KERNEL-V1-READINESS.md) | Kernel v1 target, subsystem inventory, evidence, gaps and conclusion |
 | [reports/PROJECT-LINE-COUNTS](reports/PROJECT-LINE-COUNTS.md) | Generated physical line counts for every tracked text file |
 | [reports/K4-COMPLETION-REPORT](reports/K4-COMPLETION-REPORT.md) | Historical K4.12 to K4.15 completion, evidence, limits and next milestone at close-out |

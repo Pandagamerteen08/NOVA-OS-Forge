@@ -121,13 +121,21 @@ impl LoadPlan {
 
     /// Returns true when one page-aligned range overlaps a loaded segment.
     ///
-    /// The range must be non-empty and its end must not overflow.
+    /// An empty range never overlaps. A range whose end overflows is treated
+    /// as overlapping so callers cannot use overflow to bypass the check.
     pub fn overlaps(&self, start: u64, bytes: u64) -> bool {
+        if bytes == 0 {
+            return false;
+        }
+
         let page_start = start & !0xfff;
         let Some(end) = start.checked_add(bytes) else {
             return true;
         };
-        let page_end = end.saturating_add(0xfff) & !0xfff;
+        let page_end = match end.checked_add(0xfff) {
+            Some(value) => value & !0xfff,
+            None => return true,
+        };
 
         self.segments().iter().any(|segment| {
             let segment_start = segment.virtual_address & !0xfff;
@@ -239,8 +247,13 @@ pub struct UserRange {
 }
 
 impl UserRange {
-    /// Returns true when the whole range is canonical and inside the policy.
+    /// Returns true when the whole range is non-empty, canonical and inside
+    /// the policy.
     pub fn contains(&self, address: u64, bytes: u64) -> bool {
+        if bytes == 0 {
+            return false;
+        }
+
         let Some(end) = address.checked_add(bytes) else {
             return false;
         };
@@ -248,10 +261,7 @@ impl UserRange {
             return false;
         };
 
-        is_canonical(address)
-            && is_canonical(end.wrapping_sub(1))
-            && address >= self.base
-            && end <= limit
+        is_canonical(address) && is_canonical(end - 1) && address >= self.base && end <= limit
     }
 }
 
@@ -365,6 +375,12 @@ pub fn parse(bytes: &[u8], range: UserRange) -> Result<LoadPlan, ElfError> {
         return Err(ElfError::ProgramHeaderTableOutOfBounds);
     }
 
+    if !range.contains(range.base, range.bytes) {
+        return Err(ElfError::AddressOutsideUserRange);
+    }
+
+    let range_end = range.base + range.bytes;
+
     if !is_canonical(entry) || !range.contains(entry, 1) {
         return Err(ElfError::InvalidEntryPoint);
     }
@@ -422,7 +438,7 @@ pub fn parse(bytes: &[u8], range: UserRange) -> Result<LoadPlan, ElfError> {
             return Err(ElfError::NonCanonicalAddress);
         }
 
-        if virtual_address < range.base || memory_end > range.base.saturating_add(range.bytes) {
+        if virtual_address < range.base || memory_end > range_end {
             return Err(ElfError::AddressOutsideUserRange);
         }
 
@@ -449,11 +465,17 @@ pub fn parse(bytes: &[u8], range: UserRange) -> Result<LoadPlan, ElfError> {
         }
 
         let segment_start_page = virtual_address & !0xfff;
-        let segment_end_page = memory_end.saturating_add(0xfff) & !0xfff;
+        let segment_end_page = match memory_end.checked_add(0xfff) {
+            Some(value) => value & !0xfff,
+            None => return Err(ElfError::AddressOutsideUserRange),
+        };
 
         for previous in plan.segments() {
             let previous_start_page = previous.virtual_address & !0xfff;
-            let previous_end_page = previous.memory_end().saturating_add(0xfff) & !0xfff;
+            let previous_end_page = match previous.memory_end().checked_add(0xfff) {
+                Some(value) => value & !0xfff,
+                None => return Err(ElfError::AddressOutsideUserRange),
+            };
 
             if segment_start_page < previous_end_page && previous_start_page < segment_end_page {
                 return Err(ElfError::OverlappingSegments);
@@ -538,6 +560,28 @@ mod tests {
 
         fn set_u64(&mut self, offset: usize, value: u64) {
             self.bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn set_program_header(
+            &mut self,
+            index: usize,
+            program_type: u32,
+            flags: u32,
+            file_offset: u64,
+            virtual_address: u64,
+            file_size: u64,
+            memory_size: u64,
+            align: u64,
+        ) {
+            let offset = ELF_HEADER_BYTES as usize + index * PROGRAM_HEADER_BYTES as usize;
+            self.set_u32(offset, program_type);
+            self.set_u32(offset + 4, flags);
+            self.set_u64(offset + 8, file_offset);
+            self.set_u64(offset + 16, virtual_address);
+            self.set_u64(offset + 32, file_size);
+            self.set_u64(offset + 40, memory_size);
+            self.set_u64(offset + 48, align);
         }
 
         fn as_slice(&self) -> &[u8] {
@@ -896,6 +940,313 @@ mod tests {
         assert_eq!(
             parse(image.as_slice(), range()),
             Err(ElfError::OverlappingSegments)
+        );
+    }
+
+    #[test]
+    fn rejects_short_or_partial_headers() {
+        let image = Image::new();
+
+        for length in [0, 1, 3, 4, 32, 63] {
+            assert_eq!(
+                parse(&image.as_slice()[..length], range()),
+                Err(ElfError::TruncatedHeader)
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_an_unaligned_program_header_table() {
+        let mut image = Image::new();
+        image.set_u64(32, 65);
+
+        assert_eq!(
+            parse(image.as_slice(), range()),
+            Err(ElfError::ProgramHeaderTableOutOfBounds)
+        );
+    }
+
+    #[test]
+    fn rejects_a_program_header_table_offset_overflow() {
+        let mut image = Image::new();
+        image.set_u64(32, u64::MAX - 7);
+
+        assert_eq!(
+            parse(image.as_slice(), range()),
+            Err(ElfError::ProgramHeaderTableOutOfBounds)
+        );
+    }
+
+    #[test]
+    fn rejects_a_program_header_table_end_overflow() {
+        let mut image = Image::new();
+        image.set_u64(32, u64::MAX - 7);
+        image.set_u16(56, 2);
+
+        assert_eq!(
+            parse(image.as_slice(), range()),
+            Err(ElfError::ProgramHeaderTableOutOfBounds)
+        );
+    }
+
+    #[test]
+    fn rejects_a_truncated_program_header_table() {
+        let mut image = Image::new();
+        image.length = ELF_HEADER_BYTES as usize;
+
+        assert_eq!(
+            parse(image.as_slice(), range()),
+            Err(ElfError::ProgramHeaderTableOutOfBounds)
+        );
+    }
+
+    #[test]
+    fn accepts_a_zero_file_size_bss_segment() {
+        let mut image = Image::new();
+        image.set_u64(72, 0);
+        image.set_u64(96, 0);
+        image.set_u64(104, 32);
+
+        let plan = parse(image.as_slice(), range()).expect("a BSS-only segment");
+        let segment = plan.segments()[0];
+
+        assert_eq!(segment.file_size, 0);
+        assert_eq!(segment.memory_size, 32);
+    }
+
+    #[test]
+    fn accepts_a_bss_segment_offset_at_end_of_file() {
+        let mut image = Image::new();
+        image.set_u64(72, image.length as u64);
+        image.set_u64(96, 0);
+        image.set_u64(104, 32);
+
+        let plan = parse(image.as_slice(), range()).expect("an end-of-file BSS offset");
+        assert_eq!(plan.segments()[0].file_size, 0);
+    }
+
+    #[test]
+    fn rejects_a_segment_whose_file_end_crosses_the_file() {
+        let mut image = Image::new();
+        image.set_u64(96, 65);
+        image.set_u64(104, 65);
+
+        assert_eq!(
+            parse(image.as_slice(), range()),
+            Err(ElfError::SegmentOutOfBounds)
+        );
+    }
+
+    #[test]
+    fn rejects_a_segment_memory_end_overflow() {
+        let mut image = Image::new();
+        image.set_u64(80, u64::MAX - 0xfff);
+        image.set_u64(104, 0x2000);
+
+        assert_eq!(
+            parse(image.as_slice(), range()),
+            Err(ElfError::AddressOutsideUserRange)
+        );
+    }
+
+    #[test]
+    fn rejects_a_segment_crossing_the_low_canonical_boundary() {
+        let mut image = Image::new();
+        image.set_u64(80, 0x0000_7fff_ffff_f800);
+        image.set_u64(104, 0x1000);
+
+        assert_eq!(
+            parse(image.as_slice(), range()),
+            Err(ElfError::NonCanonicalAddress)
+        );
+    }
+
+    #[test]
+    fn rejects_a_segment_below_the_user_range() {
+        let mut image = Image::new();
+        image.set_u64(80, BASE - 0x1000);
+
+        assert_eq!(
+            parse(image.as_slice(), range()),
+            Err(ElfError::AddressOutsideUserRange)
+        );
+    }
+
+    #[test]
+    fn rejects_a_segment_above_the_user_range() {
+        let mut image = Image::new();
+        image.set_u64(80, BASE + RANGE_BYTES);
+        image.set_u64(96, 0);
+        image.set_u64(104, 1);
+
+        assert_eq!(
+            parse(image.as_slice(), range()),
+            Err(ElfError::AddressOutsideUserRange)
+        );
+    }
+
+    #[test]
+    fn accepts_a_segment_ending_at_the_user_range_limit() {
+        let mut image = Image::new();
+        let end = BASE + RANGE_BYTES;
+        image.set_u64(24, end - 0x1000);
+        image.set_u64(80, end - 0x1000);
+        image.set_u64(104, 0x1000);
+
+        let plan = parse(image.as_slice(), range()).expect("exact range limit");
+        assert_eq!(plan.segments()[0].memory_end(), end);
+    }
+
+    #[test]
+    fn rejects_invalid_or_overflowing_user_ranges() {
+        let image = Image::new();
+
+        assert_eq!(
+            parse(
+                image.as_slice(),
+                UserRange {
+                    base: BASE,
+                    bytes: 0,
+                }
+            ),
+            Err(ElfError::AddressOutsideUserRange)
+        );
+        assert_eq!(
+            parse(
+                image.as_slice(),
+                UserRange {
+                    base: BASE,
+                    bytes: u64::MAX,
+                }
+            ),
+            Err(ElfError::AddressOutsideUserRange)
+        );
+        assert_eq!(
+            parse(
+                image.as_slice(),
+                UserRange {
+                    base: 0x0000_7fff_ffff_f000,
+                    bytes: 0x2000,
+                }
+            ),
+            Err(ElfError::AddressOutsideUserRange)
+        );
+    }
+
+    #[test]
+    fn user_range_contains_rejects_empty_overflowing_and_outside_ranges() {
+        let range = range();
+
+        assert!(!range.contains(BASE, 0));
+        assert!(range.contains(BASE, 1));
+        assert!(range.contains(BASE + RANGE_BYTES - 1, 1));
+        assert!(!range.contains(BASE + RANGE_BYTES, 1));
+        assert!(!range.contains(BASE, RANGE_BYTES + 1));
+        assert!(!range.contains(u64::MAX, 2));
+        assert!(!range.contains(0, 1));
+    }
+
+    #[test]
+    fn overlaps_rejects_empty_ranges_and_guards_overflow() {
+        let image = Image::new();
+        let plan = parse(image.as_slice(), range()).expect("a valid image");
+        let start = BASE + CODE_OFFSET;
+
+        assert!(!plan.overlaps(start + 1, 0));
+        assert!(!plan.overlaps(start & !0xfff, 0));
+        assert!(plan.overlaps(u64::MAX, 1));
+        assert!(plan.overlaps(start, 1));
+        assert!(!plan.overlaps(start + 0x1000, 0x1000));
+        assert!(plan.overlaps(start + 0x0fff, 1));
+    }
+
+    #[test]
+    fn accepts_the_maximum_number_of_load_segments() {
+        let mut image = Image::new();
+        image.set_u64(24, BASE);
+        image.set_u16(56, MAX_SEGMENTS as u16);
+
+        for index in 0..MAX_SEGMENTS {
+            let flags = if index == 0 { PF_R | PF_X } else { PF_R };
+            image.set_program_header(
+                index,
+                PT_LOAD,
+                flags,
+                0,
+                BASE + index as u64 * 0x1000,
+                0,
+                0x1000,
+                1,
+            );
+        }
+
+        let plan = parse(image.as_slice(), range()).expect("eight load segments");
+        assert_eq!(plan.segment_count(), MAX_SEGMENTS);
+        assert_eq!(
+            plan.segments()[MAX_SEGMENTS - 1].memory_end(),
+            BASE + MAX_SEGMENTS as u64 * 0x1000
+        );
+    }
+
+    #[test]
+    fn rejects_a_file_with_only_non_load_program_headers() {
+        let mut image = Image::new();
+        image.set_u32(64, 0);
+
+        assert_eq!(
+            parse(image.as_slice(), range()),
+            Err(ElfError::NoProgramHeaders)
+        );
+    }
+
+    #[test]
+    fn rejects_dynamic_and_interpreter_headers_after_a_load_segment() {
+        let mut image = Image::new();
+        image.set_u16(56, 2);
+        image.set_program_header(1, PT_DYNAMIC, 0, 0, 0, 0, 0, 1);
+
+        assert_eq!(
+            parse(image.as_slice(), range()),
+            Err(ElfError::DynamicLinkingUnsupported)
+        );
+
+        image.set_program_header(1, PT_INTERP, 0, 0, 0, 0, 0, 1);
+        assert_eq!(
+            parse(image.as_slice(), range()),
+            Err(ElfError::InterpreterUnsupported)
+        );
+    }
+
+    #[test]
+    fn entry_point_is_exclusive_at_the_segment_end() {
+        let segment_end = BASE + CODE_OFFSET + 32;
+        let mut last = Image::new();
+        last.set_u64(24, segment_end - 1);
+
+        let plan = parse(last.as_slice(), range()).expect("last byte entry");
+        assert_eq!(plan.entry, segment_end - 1);
+
+        last.set_u64(24, segment_end);
+        assert_eq!(
+            parse(last.as_slice(), range()),
+            Err(ElfError::InvalidEntryPoint)
+        );
+    }
+
+    #[test]
+    fn accepts_matching_large_alignment_and_rejects_mismatched_file_offset() {
+        let mut image = Image::new();
+        image.set_u64(72, CODE_OFFSET);
+        image.set_u64(80, BASE + CODE_OFFSET);
+        image.set_u64(104, 0x1000);
+        image.set_u64(112, 0x1000);
+
+        assert!(parse(image.as_slice(), range()).is_ok());
+
+        image.set_u64(72, CODE_OFFSET + 8);
+        assert_eq!(
+            parse(image.as_slice(), range()),
+            Err(ElfError::MisalignedSegment)
         );
     }
 

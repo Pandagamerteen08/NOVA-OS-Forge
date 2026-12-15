@@ -1,5 +1,13 @@
 # NOVA OS Kernel v1 Readiness Report
 
+> **Current completion note (2026-12-15):** This document records the Kernel v1
+> closeout baseline. It is superseded for the kernel-foundation decision by
+> [KERNEL-COMPLETION-REPORT.md](KERNEL-COMPLETION-REPORT.md) and
+> [KERNEL-COMPLETION-CRITERIA.md](KERNEL-COMPLETION-CRITERIA.md). The current
+> classification is **C. Kernel foundation incomplete**; the FPU/x87/SSE,
+> bounded spawn/wait/yield and memory-hardening work added after this baseline
+> is described there.
+
 **Report date:** 2026-12-15
 **Repository baseline:** `main` at the final closeout commit
 (closeout implementation; Kernel v1 baseline `2d5f922`, source `3e29367`).
@@ -110,9 +118,9 @@ physical hardware.
 | Page tables and address spaces | Implemented; host-tested; QEMU-tested; CI-verified | `crates/memory/src/paging`, `kernel/src/arch/x86_64/process.rs` | NOVA-owned roots, W^X, TLB invalidation, verified CR3 switching. Rejects empty roots, intermediate USER/WRITABLE entries and LA57; requires shared kernel/HHDM/APIC mappings; clones the supervisor-only APIC MMIO entry for EOI; teardown attempts every frame release. No page-table manager for arbitrary mappings, demand paging or KPTI. |
 | Kernel heap | Implemented; host-tested; QEMU-tested; CI-verified | `kernel/src/heap.rs`, `crates/memory/src/heap.rs`, `crates/memory/src/tests.rs` | Fixed 1 MiB window with guard pages and marker-bitmap validation; interrupt-safe atomic lock guard and closure access; duplicate init and size/range errors rejected. `nova-memory` has 251 tests. No `alloc` integration, growth or compaction. |
 | Interrupt controllers, timer and IRQ registry | Implemented; host-tested; QEMU-tested; CI-verified | `crates/apic`, `crates/irq`, `kernel/src/arch/x86_64/interrupts.rs` | Local APIC timer calibrated against PIT/TSC, I/O APIC PIT route, EOI, IRQ registry and spurious/unhandled accounting. ISA IRQ1 is routed through I/O APIC GSI1 to keyboard vector `0x61`. No general IRQ allocation, MSI-X or INTx fallback. |
-| Scheduling and context switching | Implemented; host-tested; QEMU-tested; CI-verified | `crates/sched`, `kernel/src/sched.rs`, `kernel/src/arch/x86_64/context.rs`, `kernel/src/user_sched.rs` | Round-robin policy, cooperative switch, kernel timer preemption and tick tests remain. Two independent ring-3 processes run under timer preemption with separate CR3 roots and saved 22-word frames. Final clean six-entry QEMU: at least six timer preemptions per entry (exact counts vary per run; see boot evidence), exit codes 24 and 25, DF=1 `SYS_WRITE` regression in both processes, kernel root restored, frames reclaimed; `preempt` checks saved CS RPL 3 before reading SS and requires both CS and SS RPL 3. General-purpose registers and flags only; no FPU/SIMD state. |
-| Processes, ELF loading and isolation | Implemented; host-tested; QEMU-tested; CI-verified | `crates/process`, `crates/elf`, `kernel/src/arch/x86_64/{loader,process,user}.rs`, `kernel/src/process.rs` | Static `ET_EXEC` ELF64 validation/loading, per-process roots, W^X, ring-3 entry, exit/fault containment and reclamation. User entry uses a `global_asm!` trampoline; user-fault filtering keeps NMI/#DF/#MC fatal. PIDs stay below the syscall error range. Fixed process slots; no process-creation syscall, wait or signals. |
-| Syscall ABI | Implemented; host-tested; QEMU-tested; CI-verified | `crates/syscall`, `kernel/src/arch/x86_64/syscall.rs` | Six calls (`ping`, `add`, `version`, `exit`, `get_pid`, `write`), ABI `0x040d`, five error classes; user-pointer validation; caller/callee register preservation; `cld` clears DF before Rust and both concurrent processes exercise DF=1 `SYS_WRITE`. `SYS_ADD` is checked and returns `ERROR_ARGUMENT` on overflow/error-range results; 12 `nova-syscall` tests. |
+| Scheduling, context switching and FPU state | Implemented; host-tested; QEMU-tested | `crates/sched`, `crates/cpu/src/fpu.rs`, `kernel/src/user_sched.rs`, `kernel/src/arch/x86_64/fpu.rs` | Round-robin policy, cooperative switch, timer preemption, tick tests and bounded yield/blocked/wake states. Two ring-3 processes run under timer preemption with separate CR3 roots, saved frames, validated selectors/RIP/RSP, sanitized RFLAGS and eager per-task `FXSAVE`/`FXRSTOR`. QEMU verifies PID-derived XMM0, x87 control word and MXCSR isolation across 120 preemptions, exit codes 24 and 25, DF=1 outputs, spawn/wait/yield and frame reclamation. No SMP or idle service. |
+| Processes, ELF loading and isolation | Implemented bounded; host-tested; QEMU-tested | `crates/process`, `crates/elf`, `kernel/src/arch/x86_64/{loader,process,user}.rs`, `kernel/src/process.rs` | Static `ET_EXEC` ELF64 validation/loading, per-process roots, W^X, ring-3 entry, exit/fault containment and retryable reclamation. Parent/child records, bounded `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD`/`SYS_GETPPID`, child reaping and running-process teardown rejection. User-fault filtering keeps NMI/#DF/#MC fatal. PIDs stay below the syscall error range. No signals, thread API or disk-backed loader. |
+| Syscall ABI | Implemented; host-tested; QEMU-tested | `crates/syscall`, `kernel/src/arch/x86_64/syscall.rs` | Ten calls (`ping`, `add`, `version`, `exit`, `get_pid`, `write`, `yield`, `spawn`, `wait`, `getppid`), ABI `0x040e`, five error classes; user-pointer and frame validation; RFLAGS sanitization; caller/callee register preservation; `cld` clears DF before Rust and concurrent processes exercise DF=1 `SYS_WRITE` and `RFLAGS.NT`. `SYS_ADD` is checked; host tests cover the syscall crate. |
 | PCI, ACPI and device drivers | Implemented; host-tested; QEMU-tested; CI-verified | `crates/acpi`, `crates/drivers`, `kernel/src/drivers/{pci,edu}.rs` | ACPI FADT/MCFG/DSDT validation, legacy and ECAM PCI enumeration matching 5 devices, BAR probing/claims, QEMU `edu` MSI and 4 KiB DMA round trip. No ACPI namespace/AML, general resource manager, unload, IOMMU or physical-device validation. |
 | Storage transport and partitions | Implemented; host-tested; QEMU-tested in block entry; CI-verified | `crates/storage`, `crates/drivers/src/ata.rs`, `kernel/src/drivers/ata.rs` | Read-only ATA PIO primary master, IDENTIFY and LBA28 reads, generic block reader, GPT primary/backup CRC validation, bounded `PartitionView`. One sector per polled command; no writes, repair or AHCI. |
 | FAT validation through path resolution | Implemented; host-tested; QEMU-tested in block entry; CI-verified | `crates/storage/src/fat.rs`, `crates/filesystem/src/fat/{fat,directory,file,path}.rs` | FAT12/FAT16/FAT32 boot-sector validation, packed table/chain validation, short and long directory entries, streaming file reads with pre-read chain validation, absolute UTF-8/UTF-16 paths with bounded components. |
@@ -217,10 +225,10 @@ Evidence collected on 2026-12-15 (local QEMU, host checks and CI):
    with OVMF. The
    [hardware validation checklist](../hardware/HARDWARE-VALIDATION-CHECKLIST.md)
    lists the required physical tests; no item may be marked physical from QEMU.
-2. **FPU/SIMD state is not saved or switched.** `CR4.OSFXSR` is not enabled,
-   user-mode SSE instructions fault, and the concurrent user programs use
-   integer registers only. FPU/SIMD support is a prerequisite for general user
-   applications.
+2. **Per-task FPU/SSE state is now saved and switched.** `CR4.OSFXSR` and
+   `OSXMMEXCPT` are enabled after CPUID checks, user slots own an `FxSaveArea`,
+   and QEMU checks XMM0/x87/MXCSR isolation across preemption. Dedicated
+   `#XM`/`#MF` tests remain missing.
 3. **Single processor only.** There is no SMP, per-CPU state, TSC-deadline
    calibration on other CPUs, cross-CPU IPIs or SMP-safe allocator/scheduler
    design. There is no IOMMU; DMA addresses are physical and not device-isolated.
@@ -269,7 +277,9 @@ Evidence collected on 2026-12-15 (local QEMU, host checks and CI):
   decision; the candidate remains unpromoted and the known-good ISO unchanged.
 - Run the physical-hardware checklist on representative UEFI x86-64 machines and
   record results per machine/firmware.
-- Add FPU/SIMD context management and a user-visible floating-point policy.
+- Add dedicated `#XM`/`#MF` containment tests and finish the remaining
+  kernel-foundation failure-injection and review criteria listed in
+  [KERNEL-COMPLETION-REPORT.md](KERNEL-COMPLETION-REPORT.md).
 - Design per-CPU state, locking and interrupt routing before SMP; add IOMMU or
   equivalent DMA confinement before untrusted device assignment.
 - Build a real VFS and file syscall/descriptor layer over the mount boundary,

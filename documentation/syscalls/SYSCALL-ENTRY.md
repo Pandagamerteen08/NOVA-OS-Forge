@@ -16,7 +16,7 @@ the syscall error range, and a bounded two-process preemptive test calls
 | Arguments | `rdi`, `rsi`, `rdx`, in that order |
 | Result | `rax` |
 | Error values | `0xffff_ffff_ffff_ffff` and the next four values |
-| ABI version | `0x040d`, returned by `SYS_VERSION` |
+| ABI version | `0x040e`, returned by `SYS_VERSION` |
 | Preserved registers | Callee-saved `rbp`, `rbx`, `r12` to `r15` are saved and restored by the stub; the kernel test helper `syscall::invoke` declares every caller-saved clobber explicitly |
 | Clobbered registers | Caller-saved registers may change; `rax` holds the result, and `rdi`, `rsi`, `rdx` carry arguments on entry |
 | Stack | The TSS ring-0 stack; the kernel abandons it on exit or fault |
@@ -46,10 +46,14 @@ current error set cannot collide with them. A future ABI change must bump
 | --- | --- | --- | --- |
 | 0 | `SYS_PING` | None | `0x41564f4e` (`NOVA`) |
 | 1 | `SYS_ADD` | `a`, `b` | `a + b`, checked; overflow returns `ERROR_ARGUMENT` |
-| 2 | `SYS_VERSION` | None | `0x040d` |
+| 2 | `SYS_VERSION` | None | `0x040e` |
 | 3 | `SYS_EXIT` | Status | Does not return |
 | 4 | `SYS_GETPID` | None | Calling PID |
 | 5 | `SYS_WRITE` | User pointer, length | Number of bytes written |
+| 6 | `SYS_YIELD` | None | `0`; advances to the next ready task |
+| 7 | `SYS_SPAWN` | User ELF pointer, length | Child PID; bounded to 16 KiB |
+| 8 | `SYS_WAIT` | Child PID | Child exit status; blocks until exit |
+| 9 | `SYS_GETPPID` | None | Parent PID, or `0` for a root process |
 | other | None | None | `ERROR_INVALID` |
 
 `SYS_WRITE` writes raw bytes to COM1, not to a terminal device. No terminal
@@ -60,8 +64,10 @@ readable in the calling process.
 top-five reserved error values, returns `ERROR_ARGUMENT`, so no successful
 result can be confused with an error.
 
-There is no yield call. The scheduler handoff runs from the timer interrupt,
-not from a user request.
+`SYS_YIELD` requests a scheduler handoff. The timer interrupt also preempts
+user tasks. `SYS_SPAWN` copies and loads one bounded in-memory ELF image as a
+child; `SYS_WAIT` blocks until that child exits or faults, reaps it and returns
+its status. Signals and a general thread API do not exist.
 
 ## Entry path
 
@@ -73,8 +79,11 @@ not from a user request.
    `(rdi, rsi, rdx, rcx)`.
 5. The stub aligns the stack, calls `nova_syscall_handler` and restores the
    saved registers.
-6. The handler returns a value in `rax`; `iretq` restores `RIP`, `CS` and
-   `RFLAGS`.
+6. The handler returns a value in `rax`. Before return, the saved ring-3 frame
+   is checked for exact user selectors and canonical RIP/RSP; RFLAGS is reduced
+   to arithmetic flags plus DF and IF (clearing NT/TF/IOPL) before `iretq`
+   restores `RIP`, `CS`, `RFLAGS` and, for ring 3, `RSP`/`SS`. An invalid
+   ring-3 syscall frame terminates the task as a contained fault.
 
 `SYS_EXIT` and a contained user fault do not use step 6. In the concurrent
 scheduler path they finish the current task and either switch CR3 to the next
@@ -130,10 +139,13 @@ Ring-3 checks from loaded ELF programs:
 - An unknown number returns `ERROR_INVALID`.
 - `SYS_EXIT(7)` ends process A normally.
 - The concurrent P and Q processes each set `DF` in ring 3 and call `SYS_WRITE`
-  on `[USER] DF=1 test\n` before clearing `DF`, then call `SYS_GETPID` and
-  checked `SYS_ADD` 500,000 times each across timer preemption and exit with
-  `PID + 10`; observed exit codes are 24 and 25 (at least six timer
-  preemptions per entry in the final clean boot; exact counts vary per run).
+  on `[USER] DF=1 test\n`, attempt `RFLAGS.NT` before a syscall, load
+  PID-derived x87/SSE state and verify it across preemption, then call
+  `SYS_GETPID` and checked `SYS_ADD` 500,000 times each and exit with
+  `PID + 10`; observed exit codes are 24 and 25 with 120 preemptions in the
+  2026-12-15 verification run (exact counts vary per run). The normal QEMU
+  entry also runs the bounded spawn/wait/yield test and checks child status 42
+  and frame reclamation.
 - Syscall entry executes `cld` before saving registers or calling Rust, so the
   DF=1 user call cannot reverse kernel string copies; the user's saved RFLAGS
   restore DF on `iretq`. The host harness requires exactly two

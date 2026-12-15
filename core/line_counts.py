@@ -13,15 +13,14 @@ Git attributes are not used as an exclusion filter. In particular, a file
 marked ``linguist-detectable=false`` is still counted when its content is text.
 That keeps vendored text visible in the third-party category.
 
-Run ``python core/line_counts.py`` to write the report and
-``python core/line_counts.py --check`` to fail when it is stale.
+Run ``python core/cli.py line-counts`` to write the report and
+``python core/cli.py line-counts --check`` to fail when it is stale.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -79,13 +78,6 @@ ROOT_CONFIG = {
     "rust-toolchain.toml",
     "rustfmt.toml",
 }
-
-METADATA_PREFIXES = (
-    "**Source commit:**",
-    "**Source commit date:**",
-    "**Generation date:**",
-    "**Working tree dirty:**",
-)
 
 DOCUMENT_SUFFIXES = {".md", ".txt", ".rst"}
 
@@ -240,24 +232,6 @@ def collect(report_lines=None):
     return entries, binaries, placeholders
 
 
-def _git_metadata():
-    commit, dirty = p.source_revision()
-    date = None
-    try:
-        completed = subprocess.run(
-            ["git", "show", "-s", "--format=%cs", "HEAD"],
-            cwd=str(p.ROOT),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-        )
-        if completed.returncode == 0:
-            date = completed.stdout.decode("utf-8", errors="replace").strip()
-    except OSError:
-        date = None
-    return commit or "unknown", date or "unknown", dirty
-
-
 def _format_number(value):
     return format(value, ",")
 
@@ -315,7 +289,7 @@ def _extension_totals(entries):
     return totals
 
 
-def render_report(entries, binaries, placeholders, commit, date, dirty):
+def render_report(entries, binaries, placeholders):
     """Render the complete report. The output is deterministic."""
     totals = _category_totals(entries)
     extensions = _extension_totals(entries)
@@ -329,7 +303,6 @@ def render_report(entries, binaries, placeholders, commit, date, dirty):
     docs_lines = totals[CATEGORY_DOCS]["lines"]
     third_party_lines = totals[CATEGORY_THIRD_PARTY]["lines"]
     other_lines = totals[CATEGORY_OTHER]["lines"]
-    dirty_text = "unknown" if dirty is None else ("yes" if dirty else "no")
 
     lines = [
         "# NOVA OS Project Line Counts",
@@ -344,15 +317,14 @@ def render_report(entries, binaries, placeholders, commit, date, dirty):
         "Use `python core/cli.py line-counts --check` to fail when the committed",
         "report is stale.",
         "",
-        "- **Source commit:** `" + commit + "`",
-        "- **Source commit date:** " + date,
-        "- **Generation date:** " + date + " (source commit date, UTC)",
-        "- **Working tree dirty:** " + dirty_text,
+        "- **Inventory:** Git-tracked files from `git ls-files`",
+        "- **Counting mode:** physical lines after CRLF and CR normalization",
         "",
-        "The generation date is the source commit date so the report is",
-        "deterministic. The report cannot contain the hash of the commit that",
-        "adds it without changing that hash, so the commit and dirty fields are",
-        "informational; `--check` verifies the measured content.",
+        "No source commit or working-tree dirty flag is embedded. A commit cannot",
+        "contain the hash of the commit that adds it without changing that hash,",
+        "so those fields would describe an older state. The report is generated",
+        "from the current tracked files and `--check` verifies the complete",
+        "measured content, independent of the current commit or tree status.",
         "",
         "## Totals",
         "",
@@ -476,8 +448,9 @@ def render_report(entries, binaries, placeholders, commit, date, dirty):
             "## Git attributes and tracked files",
             "",
             "Git attributes are not used as an exclusion filter. A tracked file",
-            "is excluded only by the binary, placeholder or self-report rules",
-            "above. Files marked `linguist-detectable=false` are still counted",
+            "is excluded only by the binary-file rule above; `.gitkeep`",
+            "placeholders and this report are included. Files marked",
+            "`linguist-detectable=false` are still counted",
             "when their content is text; for example, vendored Limine source",
             "remains visible in the third-party total. This report measures the",
             "repository, not GitHub's language bar.",
@@ -536,29 +509,18 @@ def _report_label():
 
 
 def _comparable(text):
-    """Return report text without the informational source metadata."""
-    normalized = text.replace("\r\n", "\n")
-    kept = []
-    for line in normalized.split("\n"):
-        candidate = line[2:] if line.startswith("- ") else line
-        if not candidate.startswith(METADATA_PREFIXES):
-            kept.append(line)
-    return "\n".join(kept)
+    """Normalize report line endings for exact comparison."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def render_current_report():
     """Render the report with a fixed point for its own line count."""
-    commit, date, dirty = _git_metadata()
     entries, binaries, placeholders = collect(report_lines=0)
-    text = render_report(
-        entries, binaries, placeholders, commit, date, dirty
-    )
+    text = render_report(entries, binaries, placeholders)
     for _attempt in range(12):
         report_lines = _count_lines(text.encode("utf-8"))
         entries, binaries, placeholders = collect(report_lines=report_lines)
-        next_text = render_report(
-            entries, binaries, placeholders, commit, date, dirty
-        )
+        next_text = render_report(entries, binaries, placeholders)
         if next_text == text:
             break
         text = next_text

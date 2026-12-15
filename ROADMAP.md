@@ -907,9 +907,11 @@ Validation:
 - Three further create, run and destroy cycles each returned to 279 frames.
 - QEMU: process A exited with 7; process B faulted; the kernel continued.
 
-Limits: four slots, 128 data frames per space, one process at a time, no
-process-creation syscall, no wait, no signals, no frame sharing or reference
-counts, no out-of-memory injection.
+Limits at K4: four slots, 128 data frames per space, one process at a time, no
+signals, no frame sharing or reference counts. Later kernel work adds bounded
+`SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD`, per-task x87/SSE context and allocator
+failure tests; see
+[kernel completion report](documentation/reports/KERNEL-COMPLETION-REPORT.md).
 
 Milestone complete. K4.15 followed.
 

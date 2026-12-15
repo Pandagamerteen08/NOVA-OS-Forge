@@ -10,25 +10,24 @@ python core/cli.py line-counts
 Use `python core/cli.py line-counts --check` to fail when the committed
 report is stale.
 
-- **Source commit:** `f5321bbe74340c1bca311e13ef7058b808ca09a1`
-- **Source commit date:** 2026-12-15
-- **Generation date:** 2026-12-15 (source commit date, UTC)
-- **Working tree dirty:** yes
+- **Inventory:** Git-tracked files from `git ls-files`
+- **Counting mode:** physical lines after CRLF and CR normalization
 
-The generation date is the source commit date so the report is
-deterministic. The report cannot contain the hash of the commit that
-adds it without changing that hash, so the commit and dirty fields are
-informational; `--check` verifies the measured content.
+No source commit or working-tree dirty flag is embedded. A commit cannot
+contain the hash of the commit that adds it without changing that hash,
+so those fields would describe an older state. The report is generated
+from the current tracked files and `--check` verifies the complete
+measured content, independent of the current commit or tree status.
 
 ## Totals
 
 | Metric                                      |  Value |
 | ------------------------------------------- | -----: |
-| Total tracked text files (included)         |    746 |
-| Total physical lines                        | 93,670 |
-| Total source-code lines                     | 67,753 |
-| Total configuration and build-tooling lines |  1,294 |
-| Total documentation lines                   | 18,945 |
+| Total tracked text files (included)         |    752 |
+| Total physical lines                        | 97,677 |
+| Total source-code lines                     | 70,850 |
+| Total configuration and build-tooling lines |  1,300 |
+| Total documentation lines                   | 19,849 |
 | Total third-party text lines                |  5,678 |
 | Total other tracked text lines              |      0 |
 | Tracked binary files excluded               |     13 |
@@ -38,14 +37,14 @@ informational; `--check` verifies the measured content.
 
 | Category                                         | Files |  Lines |
 | ------------------------------------------------ | ----: | -----: |
-| Kernel source                                    |    44 | 19,748 |
-| Shared Rust crates                               |    89 | 39,217 |
-| Host-side development and build tools            |    42 |  8,788 |
-| Build configuration and repository configuration |    25 |  1,294 |
+| Kernel source                                    |    45 | 21,114 |
+| Shared Rust crates                               |    91 | 40,881 |
+| Host-side development and build tools            |    42 |  8,855 |
+| Build configuration and repository configuration |    25 |  1,300 |
 | Third-party and vendored material                |    11 |  5,678 |
-| Documentation                                    |    90 | 18,945 |
+| Documentation                                    |    93 | 19,849 |
 | Other tracked text files                         |   445 |      0 |
-| **All included text files**                      |   746 | 93,670 |
+| **All included text files**                      |   752 | 97,677 |
 
 ## Per-extension totals
 
@@ -55,19 +54,19 @@ informational; `--check` verifies the measured content.
 | `.cff`         |     1 |     16 |
 | `.conf`        |     1 |     41 |
 | `.h`           |     1 |  1,652 |
-| `.json`        |     4 |  1,052 |
+| `.json`        |     4 |  1,080 |
 | `.jsonc`       |     1 |      8 |
 | `.ld`          |     1 |    110 |
 | `.lock`        |     1 |    123 |
-| `.md`          |    92 | 20,281 |
+| `.md`          |    95 | 21,185 |
 | `.ps1`         |    11 |  1,208 |
-| `.py`          |    15 |  6,619 |
-| `.rs`          |   109 | 58,554 |
-| `.sh`          |    15 |    168 |
+| `.py`          |    15 |  6,655 |
+| `.rs`          |   112 | 61,584 |
+| `.sh`          |    15 |    171 |
 | `.svg`         |     8 |     87 |
 | `.toml`        |    27 |    356 |
 | `.txt`         |     3 |    472 |
-| `.yml`         |     2 |    219 |
+| `.yml`         |     2 |    225 |
 | `no extension` |   453 |    608 |
 
 ## Binary files excluded
@@ -115,8 +114,9 @@ counted as zero-line entries in the `Other tracked text files` category.
 ## Git attributes and tracked files
 
 Git attributes are not used as an exclusion filter. A tracked file
-is excluded only by the binary, placeholder or self-report rules
-above. Files marked `linguist-detectable=false` are still counted
+is excluded only by the binary-file rule above; `.gitkeep`
+placeholders and this report are included. Files marked
+`linguist-detectable=false` are still counted
 when their content is text; for example, vendored Limine source
 remains visible in the third-party total. This report measures the
 repository, not GitHub's language bar.
@@ -133,25 +133,26 @@ repository, not GitHub's language bar.
 | Kernel source                                    | `kernel/src/arch/x86_64/context.rs`                                   |   119 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/cpuid.rs`                                     |   134 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/ecam.rs`                                      |   610 | `.rs`          |
+| Kernel source                                    | `kernel/src/arch/x86_64/fpu.rs`                                       |   251 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/gdt.rs`                                       |   242 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/idt.rs`                                       | 1,125 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/interrupts.rs`                                |   974 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/loader.rs`                                    |   200 | `.rs`          |
-| Kernel source                                    | `kernel/src/arch/x86_64/mod.rs`                                       |    19 | `.rs`          |
+| Kernel source                                    | `kernel/src/arch/x86_64/mod.rs`                                       |    20 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/paging/apic_mmio.rs`                          |   179 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/paging/capabilities.rs`                       |   220 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/paging/clone.rs`                              |   240 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/paging/layout.rs`                             |   300 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/paging/mod.rs`                                |    22 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/paging/reader.rs`                             |   315 | `.rs`          |
-| Kernel source                                    | `kernel/src/arch/x86_64/paging/store.rs`                              |   597 | `.rs`          |
+| Kernel source                                    | `kernel/src/arch/x86_64/paging/store.rs`                              |   607 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/paging/switch.rs`                             |   825 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/paging/tlb.rs`                                |   302 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/paging/translate.rs`                          |   358 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/pat.rs`                                       |   140 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/pci.rs`                                       |   107 | `.rs`          |
-| Kernel source                                    | `kernel/src/arch/x86_64/process.rs`                                   |   934 | `.rs`          |
-| Kernel source                                    | `kernel/src/arch/x86_64/syscall.rs`                                   |   213 | `.rs`          |
+| Kernel source                                    | `kernel/src/arch/x86_64/process.rs`                                   |   984 | `.rs`          |
+| Kernel source                                    | `kernel/src/arch/x86_64/syscall.rs`                                   |   357 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/tss.rs`                                       |   169 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/user.rs`                                      |   159 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/validation.rs`                                |   435 | `.rs`          |
@@ -163,12 +164,12 @@ repository, not GitHub's language bar.
 | Kernel source                                    | `kernel/src/heap.rs`                                                  |   260 | `.rs`          |
 | Kernel source                                    | `kernel/src/lib.rs`                                                   |    18 | `.rs`          |
 | Kernel source                                    | `kernel/src/logging.rs`                                               |    76 | `.rs`          |
-| Kernel source                                    | `kernel/src/main.rs`                                                  | 1,468 | `.rs`          |
-| Kernel source                                    | `kernel/src/process.rs`                                               |   278 | `.rs`          |
-| Kernel source                                    | `kernel/src/sched.rs`                                                 | 2,058 | `.rs`          |
+| Kernel source                                    | `kernel/src/main.rs`                                                  | 1,485 | `.rs`          |
+| Kernel source                                    | `kernel/src/process.rs`                                               |   306 | `.rs`          |
+| Kernel source                                    | `kernel/src/sched.rs`                                                 | 2,062 | `.rs`          |
 | Kernel source                                    | `kernel/src/serial.rs`                                                |   120 | `.rs`          |
-| Kernel source                                    | `kernel/src/user_images.rs`                                           |   635 | `.rs`          |
-| Kernel source                                    | `kernel/src/user_sched.rs`                                            |   740 | `.rs`          |
+| Kernel source                                    | `kernel/src/user_images.rs`                                           |   843 | `.rs`          |
+| Kernel source                                    | `kernel/src/user_sched.rs`                                            | 1,393 | `.rs`          |
 | Shared Rust crates                               | `crates/acpi/Cargo.toml`                                              |    11 | `.toml`        |
 | Shared Rust crates                               | `crates/acpi/src/dsdt.rs`                                             |    83 | `.rs`          |
 | Shared Rust crates                               | `crates/acpi/src/fadt.rs`                                             |   111 | `.rs`          |
@@ -188,7 +189,8 @@ repository, not GitHub's language bar.
 | Shared Rust crates                               | `crates/cpu/Cargo.toml`                                               |    11 | `.toml`        |
 | Shared Rust crates                               | `crates/cpu/src/cpuid.rs`                                             |   354 | `.rs`          |
 | Shared Rust crates                               | `crates/cpu/src/descriptor.rs`                                        |   251 | `.rs`          |
-| Shared Rust crates                               | `crates/cpu/src/lib.rs`                                               |    14 | `.rs`          |
+| Shared Rust crates                               | `crates/cpu/src/fpu.rs`                                               |   252 | `.rs`          |
+| Shared Rust crates                               | `crates/cpu/src/lib.rs`                                               |    15 | `.rs`          |
 | Shared Rust crates                               | `crates/cpu/src/page_fault.rs`                                        |   128 | `.rs`          |
 | Shared Rust crates                               | `crates/cpu/src/pat.rs`                                               |   187 | `.rs`          |
 | Shared Rust crates                               | `crates/cpu/src/stack.rs`                                             |    50 | `.rs`          |
@@ -201,7 +203,7 @@ repository, not GitHub's language bar.
 | Shared Rust crates                               | `crates/drivers/src/lib.rs`                                           |    17 | `.rs`          |
 | Shared Rust crates                               | `crates/drivers/src/pci.rs`                                           | 1,794 | `.rs`          |
 | Shared Rust crates                               | `crates/elf/Cargo.toml`                                               |    11 | `.toml`        |
-| Shared Rust crates                               | `crates/elf/src/lib.rs`                                               |   935 | `.rs`          |
+| Shared Rust crates                               | `crates/elf/src/lib.rs`                                               | 1,286 | `.rs`          |
 | Shared Rust crates                               | `crates/filesystem/Cargo.toml`                                        |    14 | `.toml`        |
 | Shared Rust crates                               | `crates/filesystem/src/fat.rs`                                        |   873 | `.rs`          |
 | Shared Rust crates                               | `crates/filesystem/src/fat/directory.rs`                              | 1,561 | `.rs`          |
@@ -223,9 +225,10 @@ repository, not GitHub's language bar.
 | Shared Rust crates                               | `crates/logging/src/lib.rs`                                           |   593 | `.rs`          |
 | Shared Rust crates                               | `crates/memory/Cargo.toml`                                            |    14 | `.toml`        |
 | Shared Rust crates                               | `crates/memory/src/address.rs`                                        |   243 | `.rs`          |
-| Shared Rust crates                               | `crates/memory/src/frame.rs`                                          |   804 | `.rs`          |
+| Shared Rust crates                               | `crates/memory/src/failure_tests.rs`                                  |   692 | `.rs`          |
+| Shared Rust crates                               | `crates/memory/src/frame.rs`                                          |   845 | `.rs`          |
 | Shared Rust crates                               | `crates/memory/src/heap.rs`                                           |   402 | `.rs`          |
-| Shared Rust crates                               | `crates/memory/src/lib.rs`                                            |   372 | `.rs`          |
+| Shared Rust crates                               | `crates/memory/src/lib.rs`                                            |   430 | `.rs`          |
 | Shared Rust crates                               | `crates/memory/src/page.rs`                                           |    54 | `.rs`          |
 | Shared Rust crates                               | `crates/memory/src/paging/capabilities.rs`                            |   668 | `.rs`          |
 | Shared Rust crates                               | `crates/memory/src/paging/entry.rs`                                   | 1,341 | `.rs`          |
@@ -235,17 +238,17 @@ repository, not GitHub's language bar.
 | Shared Rust crates                               | `crates/memory/src/paging/mod.rs`                                     |    20 | `.rs`          |
 | Shared Rust crates                               | `crates/memory/src/paging/ownership.rs`                               |   193 | `.rs`          |
 | Shared Rust crates                               | `crates/memory/src/paging/reader.rs`                                  |   274 | `.rs`          |
-| Shared Rust crates                               | `crates/memory/src/paging/table.rs`                                   | 2,269 | `.rs`          |
+| Shared Rust crates                               | `crates/memory/src/paging/table.rs`                                   | 2,284 | `.rs`          |
 | Shared Rust crates                               | `crates/memory/src/paging/tlb.rs`                                     |   150 | `.rs`          |
 | Shared Rust crates                               | `crates/memory/src/paging/walker.rs`                                  |   903 | `.rs`          |
 | Shared Rust crates                               | `crates/memory/src/range.rs`                                          |   201 | `.rs`          |
-| Shared Rust crates                               | `crates/memory/src/tests.rs`                                          |   645 | `.rs`          |
+| Shared Rust crates                               | `crates/memory/src/tests.rs`                                          |   670 | `.rs`          |
 | Shared Rust crates                               | `crates/networking/Cargo.toml`                                        |    11 | `.toml`        |
 | Shared Rust crates                               | `crates/networking/src/lib.rs`                                        |     4 | `.rs`          |
 | Shared Rust crates                               | `crates/process/Cargo.toml`                                           |    11 | `.toml`        |
-| Shared Rust crates                               | `crates/process/src/lib.rs`                                           |   515 | `.rs`          |
+| Shared Rust crates                               | `crates/process/src/lib.rs`                                           |   634 | `.rs`          |
 | Shared Rust crates                               | `crates/sched/Cargo.toml`                                             |    11 | `.toml`        |
-| Shared Rust crates                               | `crates/sched/src/lib.rs`                                             |   589 | `.rs`          |
+| Shared Rust crates                               | `crates/sched/src/lib.rs`                                             |   665 | `.rs`          |
 | Shared Rust crates                               | `crates/security/Cargo.toml`                                          |    11 | `.toml`        |
 | Shared Rust crates                               | `crates/security/src/lib.rs`                                          |     4 | `.rs`          |
 | Shared Rust crates                               | `crates/storage/Cargo.toml`                                           |    11 | `.toml`        |
@@ -255,10 +258,10 @@ repository, not GitHub's language bar.
 | Shared Rust crates                               | `crates/storage/src/partition.rs`                                     |   632 | `.rs`          |
 | Shared Rust crates                               | `crates/storage/src/range.rs`                                         |   545 | `.rs`          |
 | Shared Rust crates                               | `crates/syscall/Cargo.toml`                                           |    11 | `.toml`        |
-| Shared Rust crates                               | `crates/syscall/src/lib.rs`                                           |   195 | `.rs`          |
+| Shared Rust crates                               | `crates/syscall/src/lib.rs`                                           |   229 | `.rs`          |
 | Shared Rust crates                               | `crates/time/Cargo.toml`                                              |    11 | `.toml`        |
 | Shared Rust crates                               | `crates/time/src/lib.rs`                                              |   240 | `.rs`          |
-| Host-side development and build tools            | `core/boot_markers.json`                                              |   793 | `.json`        |
+| Host-side development and build tools            | `core/boot_markers.json`                                              |   821 | `.json`        |
 | Host-side development and build tools            | `core/build.py`                                                       |   944 | `.py`          |
 | Host-side development and build tools            | `core/check.py`                                                       |    35 | `.py`          |
 | Host-side development and build tools            | `core/clean.py`                                                       |   128 | `.py`          |
@@ -266,12 +269,12 @@ repository, not GitHub's language bar.
 | Host-side development and build tools            | `core/environment.py`                                                 |   249 | `.py`          |
 | Host-side development and build tools            | `core/format.py`                                                      |    48 | `.py`          |
 | Host-side development and build tools            | `core/languages.py`                                                   |   911 | `.py`          |
-| Host-side development and build tools            | `core/line_counts.py`                                                 |   601 | `.py`          |
+| Host-side development and build tools            | `core/line_counts.py`                                                 |   563 | `.py`          |
 | Host-side development and build tools            | `core/project.py`                                                     |   304 | `.py`          |
 | Host-side development and build tools            | `core/report_toolchains.py`                                           |   123 | `.py`          |
-| Host-side development and build tools            | `core/test.py`                                                        |    32 | `.py`          |
-| Host-side development and build tools            | `core/test_boot.py`                                                   | 2,452 | `.py`          |
-| Host-side development and build tools            | `core/test_line_counts.py`                                            |   233 | `.py`          |
+| Host-side development and build tools            | `core/test.py`                                                        |    34 | `.py`          |
+| Host-side development and build tools            | `core/test_boot.py`                                                   | 2,504 | `.py`          |
+| Host-side development and build tools            | `core/test_line_counts.py`                                            |   253 | `.py`          |
 | Host-side development and build tools            | `core/verify.py`                                                      |   353 | `.py`          |
 | Host-side development and build tools            | `core/vm.py`                                                          |   100 | `.py`          |
 | Host-side development and build tools            | `scripts/unix/boot-test.sh`                                           |     7 | `.sh`          |
@@ -285,7 +288,7 @@ repository, not GitHub's language bar.
 | Host-side development and build tools            | `scripts/unix/nova.sh`                                                |    35 | `.sh`          |
 | Host-side development and build tools            | `scripts/unix/promote.sh`                                             |     7 | `.sh`          |
 | Host-side development and build tools            | `scripts/unix/report.sh`                                              |     7 | `.sh`          |
-| Host-side development and build tools            | `scripts/unix/run-host-checks.sh`                                     |    39 | `.sh`          |
+| Host-side development and build tools            | `scripts/unix/run-host-checks.sh`                                     |    42 | `.sh`          |
 | Host-side development and build tools            | `scripts/unix/test.sh`                                                |     7 | `.sh`          |
 | Host-side development and build tools            | `scripts/unix/verify.sh`                                              |     7 | `.sh`          |
 | Host-side development and build tools            | `scripts/unix/vm.sh`                                                  |     7 | `.sh`          |
@@ -314,7 +317,7 @@ repository, not GitHub's language bar.
 | Build configuration and repository configuration | `.github/ISSUE_TEMPLATE/performance_problem.md`                       |    40 | `.md`          |
 | Build configuration and repository configuration | `.github/ISSUE_TEMPLATE/tooling_problem.md`                           |    34 | `.md`          |
 | Build configuration and repository configuration | `.github/pull_request_template.md`                                    |    33 | `.md`          |
-| Build configuration and repository configuration | `.github/workflows/rust-check.yml`                                    |   208 | `.yml`         |
+| Build configuration and repository configuration | `.github/workflows/rust-check.yml`                                    |   214 | `.yml`         |
 | Build configuration and repository configuration | `.gitignore`                                                          |    53 | `no extension` |
 | Build configuration and repository configuration | `.markdownlint-cli2.jsonc`                                            |     8 | `.jsonc`       |
 | Build configuration and repository configuration | `.vscode/extensions.json`                                             |    21 | `.json`        |
@@ -336,17 +339,17 @@ repository, not GitHub's language bar.
 | Third-party and vendored material                | `tools/limine/limine-bios-hdd.h`                                      | 1,652 | `.h`           |
 | Third-party and vendored material                | `tools/limine/limine-tool-windows-x86/COPYING.MinGW-w64-runtime.txt`  |   265 | `.txt`         |
 | Third-party and vendored material                | `tools/limine/limine.c`                                               | 2,096 | `.c`           |
-| Documentation                                    | `AGENTS.md`                                                           |   231 | `.md`          |
-| Documentation                                    | `CHANGELOG.md`                                                        |   103 | `.md`          |
+| Documentation                                    | `AGENTS.md`                                                           |   236 | `.md`          |
+| Documentation                                    | `CHANGELOG.md`                                                        |   126 | `.md`          |
 | Documentation                                    | `CITATION.cff`                                                        |    16 | `.cff`         |
 | Documentation                                    | `CODE_OF_CONDUCT.md`                                                  |    74 | `.md`          |
 | Documentation                                    | `CONTRIBUTING.md`                                                     |   195 | `.md`          |
 | Documentation                                    | `LICENSE`                                                             |   233 | `no extension` |
 | Documentation                                    | `LICENSES.md`                                                         |    28 | `.md`          |
 | Documentation                                    | `NOTICE`                                                              |    31 | `no extension` |
-| Documentation                                    | `PROJECT-STATUS.md`                                                   | 1,842 | `.md`          |
-| Documentation                                    | `README.md`                                                           |   388 | `.md`          |
-| Documentation                                    | `ROADMAP.md`                                                          | 1,481 | `.md`          |
+| Documentation                                    | `PROJECT-STATUS.md`                                                   | 1,847 | `.md`          |
+| Documentation                                    | `README.md`                                                           |   394 | `.md`          |
+| Documentation                                    | `ROADMAP.md`                                                          | 1,483 | `.md`          |
 | Documentation                                    | `SECURITY.md`                                                         |    58 | `.md`          |
 | Documentation                                    | `assets/badges/README.md`                                             |    82 | `.md`          |
 | Documentation                                    | `assets/badges/nova-documentation.svg`                                |    11 | `.svg`         |
@@ -363,7 +366,7 @@ repository, not GitHub's language bar.
 | Documentation                                    | `documentation/FUTURE-DIRECTIONS.md`                                  |   487 | `.md`          |
 | Documentation                                    | `documentation/LANGUAGES.md`                                          |    99 | `.md`          |
 | Documentation                                    | `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`                    |   226 | `.md`          |
-| Documentation                                    | `documentation/README.md`                                             |   156 | `.md`          |
+| Documentation                                    | `documentation/README.md`                                             |   159 | `.md`          |
 | Documentation                                    | `documentation/acpi/ACPI-TABLES.md`                                   |   140 | `.md`          |
 | Documentation                                    | `documentation/architecture/DESIGN-PRINCIPLES.md`                     |    87 | `.md`          |
 | Documentation                                    | `documentation/architecture/REPOSITORY-STRUCTURE.md`                  |   213 | `.md`          |
@@ -406,22 +409,25 @@ repository, not GitHub's language bar.
 | Documentation                                    | `documentation/reports/ASSET-MEDIA-ORGANIZATION-REPORT.md`            |   312 | `.md`          |
 | Documentation                                    | `documentation/reports/CI-REPAIR-REPORT.md`                           |   183 | `.md`          |
 | Documentation                                    | `documentation/reports/K4-COMPLETION-REPORT.md`                       |   351 | `.md`          |
-| Documentation                                    | `documentation/reports/KERNEL-V1-READINESS.md`                        |   296 | `.md`          |
+| Documentation                                    | `documentation/reports/KERNEL-COMPLETION-CRITERIA.md`                 |   257 | `.md`          |
+| Documentation                                    | `documentation/reports/KERNEL-COMPLETION-REPORT.md`                   |   130 | `.md`          |
+| Documentation                                    | `documentation/reports/KERNEL-HARDWARE-VALIDATION-PLAN.md`            |   430 | `.md`          |
+| Documentation                                    | `documentation/reports/KERNEL-V1-READINESS.md`                        |   306 | `.md`          |
 | Documentation                                    | `documentation/reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT.md` |   474 | `.md`          |
 | Documentation                                    | `documentation/reports/PHASE-3-CLOSEOUT.md`                           |   117 | `.md`          |
-| Documentation                                    | `documentation/reports/PROJECT-LINE-COUNTS.md`                        |   875 | `.md`          |
-| Documentation                                    | `documentation/scheduling/CONCURRENT-USER-PREEMPTION.md`              |   152 | `.md`          |
+| Documentation                                    | `documentation/reports/PROJECT-LINE-COUNTS.md`                        |   881 | `.md`          |
+| Documentation                                    | `documentation/scheduling/CONCURRENT-USER-PREEMPTION.md`              |   158 | `.md`          |
 | Documentation                                    | `documentation/scheduling/CONTEXT-SWITCH.md`                          |   118 | `.md`          |
 | Documentation                                    | `documentation/scheduling/PREEMPTION.md`                              |   116 | `.md`          |
 | Documentation                                    | `documentation/scheduling/SCHEDULER.md`                               |   133 | `.md`          |
-| Documentation                                    | `documentation/security/SECURITY-BASELINE.md`                         |   148 | `.md`          |
+| Documentation                                    | `documentation/security/SECURITY-BASELINE.md`                         |   152 | `.md`          |
 | Documentation                                    | `documentation/storage/BLOCK-DEVICE.md`                               |   208 | `.md`          |
 | Documentation                                    | `documentation/storage/FAT-VALIDATION.md`                             |   490 | `.md`          |
 | Documentation                                    | `documentation/storage/GPT.md`                                        |   373 | `.md`          |
 | Documentation                                    | `documentation/storage/PARTITION-VIEW.md`                             |   319 | `.md`          |
 | Documentation                                    | `documentation/storage/STORAGE-ARCHITECTURE.md`                       |   271 | `.md`          |
-| Documentation                                    | `documentation/syscalls/SYSCALL-ENTRY.md`                             |   185 | `.md`          |
-| Documentation                                    | `documentation/testing/TESTING-STRATEGY.md`                           |   343 | `.md`          |
+| Documentation                                    | `documentation/syscalls/SYSCALL-ENTRY.md`                             |   197 | `.md`          |
+| Documentation                                    | `documentation/testing/TESTING-STRATEGY.md`                           |   348 | `.md`          |
 | Documentation                                    | `documentation/usermode/USER-MODE.md`                                 |   131 | `.md`          |
 | Documentation                                    | `scripts/README.md`                                                   |    30 | `.md`          |
 | Documentation                                    | `scripts/unix/README.md`                                              |    44 | `.md`          |

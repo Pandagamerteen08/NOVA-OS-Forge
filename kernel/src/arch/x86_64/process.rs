@@ -306,21 +306,27 @@ pub fn create() -> Result<AddressSpace, SpaceError> {
     let hhdm_index = index_at(hhdm, 39);
     let apic_index = index_at(nova_apic::MMIO_VIRTUAL_BASE, 39);
 
+    // Safety: the active tree is live and the indices are below 512. Read the
+    // shared entries before allocating a root so a missing mapping cannot leak
+    // a frame on an error path.
+    let (kernel_entry, hhdm_entry, apic_entry) = unsafe {
+        (
+            read_entry(hhdm, active_root, kernel_index),
+            read_entry(hhdm, active_root, hhdm_index),
+            read_entry(hhdm, active_root, apic_index),
+        )
+    };
+
+    // The APIC window is supervisor-only and every interrupt handler needs it
+    // to send end-of-interrupt, including when ring 3 is interrupted.
+    if kernel_entry == 0 || hhdm_entry == 0 || apic_entry == 0 {
+        return Err(SpaceError::MissingSharedMapping);
+    }
+
     let root = allocate_frame()?;
 
     // Safety: the root is owned, zeroed and a valid table frame.
     unsafe {
-        let kernel_entry = read_entry(hhdm, active_root, kernel_index);
-        let hhdm_entry = read_entry(hhdm, active_root, hhdm_index);
-        let apic_entry = read_entry(hhdm, active_root, apic_index);
-
-        // The APIC window is supervisor-only and every interrupt handler needs
-        // it to send end-of-interrupt, including when ring 3 is interrupted.
-        if kernel_entry == 0 || hhdm_entry == 0 || apic_entry == 0 {
-            let _ = release_frame(root);
-            return Err(SpaceError::MissingSharedMapping);
-        }
-
         write_entry(hhdm, root, kernel_index, kernel_entry);
         write_entry(hhdm, root, hhdm_index, hhdm_entry);
         write_entry(hhdm, root, apic_index, apic_entry);
@@ -598,7 +604,9 @@ impl AddressSpace {
             write_entry(self.hhdm, table, index, 0);
         }
 
-        if self.is_active() {
+        let active = self.is_active();
+
+        if active {
             // Safety: the address is canonical and inside the user window.
             // The invalidation follows the write so the stale mapping is
             // discarded after it is removed from the page table.
@@ -607,10 +615,22 @@ impl AddressSpace {
             }
         }
 
+        if let Err(error) = release_frame(frame) {
+            // Restore the mapping and keep ownership when the allocator rejects
+            // the release, so the caller can retry or destroy the space later.
+            unsafe {
+                write_entry(self.hhdm, table, index, entry);
+
+                if active {
+                    core::arch::asm!("invlpg [{}]", in(reg) address, options(nostack, preserves_flags));
+                }
+            }
+
+            return Err(error);
+        }
+
         self.user_frames[position] = self.user_frames[self.user_count - 1];
         self.user_count -= 1;
-
-        release_frame(frame)?;
 
         Ok(frame)
     }
@@ -779,7 +799,12 @@ impl AddressSpace {
     }
 
     /// Releases every owned frame after the CPU has left this root.
-    pub fn destroy(mut self) -> Result<(), SpaceError> {
+    ///
+    /// The operation is retryable: each frame leaves its ownership array only
+    /// after the allocator confirms the release. If any release fails, the
+    /// remaining frames and the root stay recorded for a later retry. Child
+    /// tables are released before the root, and user frames before tables.
+    pub fn destroy(&mut self) -> Result<(), SpaceError> {
         if self.root == 0 {
             return Ok(());
         }
@@ -788,31 +813,56 @@ impl AddressSpace {
             return Err(SpaceError::SpaceActive);
         }
 
-        // Try every owned frame even after one release fails, so a single
-        // double-free report cannot leak the remaining frames. The first
-        // error is returned after the cleanup loop.
         let mut first_error = None;
+        let mut index = 0;
 
-        for &frame in self.user_frames.iter().take(self.user_count) {
-            if let Err(error) = release_frame(frame) {
-                first_error = first_error.or(Some(error));
+        while index < self.user_count {
+            let frame = self.user_frames[index];
+
+            match release_frame(frame) {
+                Ok(()) => {
+                    self.user_count -= 1;
+                    self.user_frames[index] = self.user_frames[self.user_count];
+                    self.user_frames[self.user_count] = 0;
+                }
+                Err(error) => {
+                    first_error = first_error.or(Some(error));
+                    index += 1;
+                }
             }
         }
 
-        for &frame in self.table_frames.iter().take(self.table_count) {
-            if let Err(error) = release_frame(frame) {
-                first_error = first_error.or(Some(error));
+        // Keep the root at index 0 and release every child table first.
+        let mut index = 1;
+
+        while index < self.table_count {
+            let frame = self.table_frames[index];
+
+            match release_frame(frame) {
+                Ok(()) => {
+                    self.table_count -= 1;
+                    self.table_frames[index] = self.table_frames[self.table_count];
+                    self.table_frames[self.table_count] = 0;
+                }
+                Err(error) => {
+                    first_error = first_error.or(Some(error));
+                    index += 1;
+                }
             }
         }
 
-        self.root = 0;
+        if first_error.is_some() {
+            return Err(first_error.unwrap_or(SpaceError::ReleaseFailed));
+        }
+
+        let root = self.table_frames[0];
+        release_frame(root)?;
+        self.table_frames[0] = 0;
         self.table_count = 0;
         self.user_count = 0;
+        self.root = 0;
 
-        match first_error {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
+        Ok(())
     }
 }
 

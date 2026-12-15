@@ -131,6 +131,13 @@ pub enum MemoryError {
     },
     /// The sum of all usable regions does not fit in 64 bits.
     UsableSizeOverflow,
+    /// Two memory-map entries overlap, regardless of their types.
+    OverlappingEntries {
+        /// Index of the earlier entry.
+        first: usize,
+        /// Index of the later entry.
+        second: usize,
+    },
     /// The HHDM offset is zero or not page aligned.
     InvalidHhdmOffset,
     /// The HHDM offset plus the highest physical address wraps.
@@ -150,6 +157,7 @@ impl MemoryError {
             Self::ZeroLengthEntry { .. } => "memory map contains a zero-length region",
             Self::AddressOverflow { .. } => "memory map region wraps the address space",
             Self::UsableSizeOverflow => "usable memory size overflows 64 bits",
+            Self::OverlappingEntries { .. } => "memory map entries overlap",
             Self::InvalidHhdmOffset => "HHDM offset is zero or not page aligned",
             Self::HhdmCoverageOverflow => "HHDM offset plus the highest address overflows",
         }
@@ -257,7 +265,31 @@ pub fn validate_entries(entries: &[MemoryMapEntry]) -> Result<MemoryMapSummary, 
         builder.push(entry, index)?;
     }
 
-    builder.finish()
+    let summary = builder.finish()?;
+
+    validate_no_overlaps(entries)?;
+
+    Ok(summary)
+}
+
+/// Rejects overlapping ranges across every memory-map entry type.
+///
+/// The entries must already have passed [`SummaryBuilder::push`], so every
+/// `base + length` is known to be in range and nonzero.
+fn validate_no_overlaps(entries: &[MemoryMapEntry]) -> Result<(), MemoryError> {
+    for (second, entry) in entries.iter().enumerate() {
+        let end = entry.base + entry.length;
+
+        for (first, previous) in entries[..second].iter().enumerate() {
+            let previous_end = previous.base + previous.length;
+
+            if entry.base < previous_end && previous.base < end {
+                return Err(MemoryError::OverlappingEntries { first, second });
+            }
+        }
+    }
+
+    Ok(())
 }
 
 /// Returns whether a page lies completely inside one memory-map region.
@@ -314,8 +346,9 @@ pub unsafe fn inspect_limine_memory_map(
     }
 
     let mut builder = SummaryBuilder::default();
+    let entry_count = response.entry_count as usize;
 
-    for index in 0..response.entry_count as usize {
+    for index in 0..entry_count {
         // Safety: the caller guarantees that the array holds `entry_count`
         // readable pointers and that each pointer is initialized.
         let entry_pointer = unsafe { core::ptr::read_volatile(response.entries.add(index)) };
@@ -327,7 +360,28 @@ pub unsafe fn inspect_limine_memory_map(
         builder.push(entry, index)?;
     }
 
-    builder.finish()
+    let summary = builder.finish()?;
+
+    // The raw response has no contiguous slice. Re-read its already validated
+    // pointers in a second bounded pass to reject overlapping ranges across
+    // every entry type.
+    for second in 0..entry_count {
+        let second_pointer = unsafe { core::ptr::read_volatile(response.entries.add(second)) };
+        let second_entry = unsafe { core::ptr::read_volatile(second_pointer) };
+        let second_end = second_entry.base + second_entry.length;
+
+        for first in 0..second {
+            let first_pointer = unsafe { core::ptr::read_volatile(response.entries.add(first)) };
+            let first_entry = unsafe { core::ptr::read_volatile(first_pointer) };
+            let first_end = first_entry.base + first_entry.length;
+
+            if second_entry.base < first_end && first_entry.base < second_end {
+                return Err(MemoryError::OverlappingEntries { first, second });
+            }
+        }
+    }
+
+    Ok(summary)
 }
 
 /// Validates an HHDM offset against a validated memory map.
@@ -370,3 +424,7 @@ pub unsafe fn inspect_limine_hhdm(
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "failure_tests.rs"]
+mod failure_tests;

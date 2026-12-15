@@ -741,7 +741,7 @@ def promote_main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova promote-known-good",
         description=(
-            "Promote the consolidated candidate only after all four required "
+            "Promote the consolidated candidate only after all six required "
             "boot tests and the full suite have passed."
         ),
     )
@@ -822,10 +822,10 @@ def promote_main(argv=None):
     if not isinstance(tests, dict):
         raise p.ToolError("The boot-test evidence has no test results.")
 
-    for name in ("normal", "exception", "page_fault", "block"):
+    for name in ("normal", "exception", "page_fault", "block", "driver", "dma"):
         if tests.get(name) != "passed":
             raise p.ToolError("Required boot test did not pass: " + name)
-    p.ok("All four required boot tests passed for this ISO")
+    p.ok("All six required boot tests passed for this ISO")
 
     xorriso = p.find_xorriso()
     if not xorriso:
@@ -928,7 +928,7 @@ def promote_main(argv=None):
         "known_good: " + str(p.KNOWN_GOOD_ISO),
         "known_good_sha256: " + candidate_hash,
         "known_good_size: " + str(candidate_size),
-        "required_tests: normal, exception, page_fault, block",
+        "required_tests: normal, exception, page_fault, block, driver, dma",
         "driver_test: " + str(tests.get("driver")),
         "dma_test: " + str(tests.get("dma")),
     ]
