@@ -38,9 +38,9 @@ accurate view.
 | Kernel code             |   103 |  1,540,667 |                  11.4% | `.rs`                            |
 | Host tooling            |    39 |    204,254 |                   1.5% | `.sh`, `.py`, `.ps1`             |
 | Build and configuration |    41 |     60,328 |                   0.4% | `.toml`, `.json`, `no extension` |
-| Third-party payloads    |    16 | 10,855,368 |                  80.6% | `.efi`, `.bin`, `.fd`            |
-| Documentation           |    87 |    811,747 |                   6.0% | `.md`, `.svg`, `.txt`            |
-| **All counted files**   |   286 | 13,472,364 |                 100.0% |                                  |
+| Third-party payloads    |    16 | 10,855,368 |                  80.5% | `.efi`, `.bin`, `.fd`            |
+| Documentation           |    87 |    824,230 |                   6.1% | `.md`, `.svg`, `.txt`            |
+| **All counted files**   |   286 | 13,484,847 |                 100.0% |                                  |
 
 ## Without binary payloads
 
@@ -50,12 +50,12 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group                   | Files |     Bytes | Share of tracked bytes |
 | ----------------------- | ----: | --------: | ---------------------: |
-| Kernel code             |   103 | 1,540,667 |                  54.2% |
-| Host tooling            |    39 |   204,254 |                   7.2% |
+| Kernel code             |   103 | 1,540,667 |                  53.9% |
+| Host tooling            |    39 |   204,254 |                   7.1% |
 | Build and configuration |    41 |    60,328 |                   2.1% |
 | Third-party payloads    |    16 |   234,338 |                   8.2% |
-| Documentation           |    87 |   805,086 |                  28.3% |
-| **All text and source** |   286 | 2,844,673 |                 100.0% |
+| Documentation           |    87 |   817,569 |                  28.6% |
+| **All text and source** |   286 | 2,857,156 |                 100.0% |
 
 ## What each group holds
 
