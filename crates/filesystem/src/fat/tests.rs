@@ -2001,4 +2001,337 @@ fn reports_descriptions_for_new_errors() {
         ChainError::<TestError>::FreeCluster { cluster: 5 }.description(),
         "a free cluster was found in a chain"
     );
+    assert_eq!(
+        LongNameError::ReservedOrdinalBits { raw: 0x61 }.description(),
+        "the long-name ordinal has reserved bits set"
+    );
+    assert_eq!(
+        DirectoryEntryError::EmptyShortName.description(),
+        "the short name base is empty"
+    );
+    assert_eq!(
+        DirectoryEntryError::InvalidShortNameCharacter {
+            offset: 2,
+            byte: b'*'
+        }
+        .description(),
+        "the short name contains a forbidden character"
+    );
+    assert_eq!(
+        DirectoryEntryError::InvalidShortNamePadding { offset: 3 }.description(),
+        "the short name has a space that is not trailing padding"
+    );
+    assert_eq!(
+        DirectoryEntryError::DotNameWithoutDirectory.description(),
+        "a dot name does not have the directory attribute"
+    );
+}
+
+#[test]
+fn rejects_reserved_lfn_ordinal_bits_in_the_first_slot() {
+    for (bits, raw) in [(0x20u8, 0x61u8), (0x80u8, 0xc1u8), (0xa0u8, 0xe1u8)] {
+        let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
+        slots[0][0] = 0x41 | bits;
+        slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+        assert_eq!(
+            root_error(&slots),
+            DirectoryError::LongName {
+                start: 0,
+                entry: 0,
+                error: LongNameError::ReservedOrdinalBits { raw },
+            }
+        );
+    }
+}
+
+#[test]
+fn rejects_reserved_lfn_ordinal_bits_in_a_later_slot() {
+    for (bits, raw) in [(0x20u8, 0x21u8), (0x80u8, 0x81u8), (0xa0u8, 0xa1u8)] {
+        let mut slots = lfn_slots(b"HELLO   TXT", "Boundary Name.txt");
+        slots[1][0] = 0x01 | bits;
+        slots.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+        assert_eq!(
+            root_error(&slots),
+            DirectoryError::LongName {
+                start: 0,
+                entry: 1,
+                error: LongNameError::ReservedOrdinalBits { raw },
+            }
+        );
+    }
+}
+
+#[test]
+fn reserved_lfn_ordinal_check_keeps_valid_sequences_working() {
+    let slots = lfn_slots(b"HELLO   TXT", "Boundary Name.txt");
+    assert_eq!(slots[0][0], 0x42);
+    assert_eq!(slots[1][0], 0x01);
+
+    let mut all = slots.clone();
+    all.push(make_entry(b"HELLO   TXT", ATTR_ARCHIVE, 0, 0));
+
+    let entries = root_long_names(&all);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].1.as_deref(),
+        Some(&utf16_units("Boundary Name.txt")[..])
+    );
+
+    let single = lfn_slots(b"ONE     TXT", "One.txt");
+    assert_eq!(single[0][0], 0x41);
+    let mut all = single.clone();
+    all.push(make_entry(b"ONE     TXT", ATTR_ARCHIVE, 0, 0));
+
+    let entries = root_long_names(&all);
+    assert_eq!(entries[0].1.as_deref(), Some(&utf16_units("One.txt")[..]));
+}
+
+fn root_entries(slots: &[[u8; 32]]) -> Vec<DirectoryEntry> {
+    let (mut view, volume, _reads) = root_fixture(slots);
+    let mut table = table_for(&mut view, volume);
+    let mut entries = Vec::new();
+    table
+        .enumerate_root_directory(|entry| entries.push(*entry))
+        .expect("valid short names");
+    entries
+}
+
+#[test]
+fn accepts_valid_short_name_padding_symbols_oem_bytes_and_escape() {
+    let oem: [u8; 11] = [
+        0x82, 0xa0, 0xff, b'A', b'B', b'C', b'D', b' ', 0x81, 0x99, b'X',
+    ];
+    let escaped: [u8; 11] = [
+        0x05, b'X', b' ', b' ', b' ', b' ', b' ', b' ', b'T', b'X', b'T',
+    ];
+    let slots = vec![
+        make_entry(b"README  TXT", ATTR_ARCHIVE, 0, 0),
+        make_entry(b"README     ", ATTR_ARCHIVE, 0, 0),
+        make_entry(b"ABCDEFGHIJK", ATTR_ARCHIVE, 0, 0),
+        make_entry(b"$%'-_@~!TXT", ATTR_ARCHIVE, 0, 0),
+        make_entry(b"(){}^#& TXT", ATTR_ARCHIVE, 0, 0),
+        make_entry(b"readme  txt", ATTR_ARCHIVE, 0, 0),
+        make_entry(&oem, ATTR_ARCHIVE, 0, 0),
+        make_entry(&escaped, ATTR_ARCHIVE, 0, 0),
+    ];
+
+    let entries = root_entries(&slots);
+    assert_eq!(entries.len(), slots.len());
+    assert_eq!(entries[0].name().base(), b"README");
+    assert_eq!(entries[0].name().extension(), b"TXT");
+    assert_eq!(entries[1].name().base(), b"README");
+    assert_eq!(entries[1].name().extension(), b"");
+    assert_eq!(entries[2].name().base(), b"ABCDEFGH");
+    assert_eq!(entries[2].name().extension(), b"IJK");
+    assert_eq!(entries[3].name().base(), b"$%'-_@~!");
+    assert_eq!(entries[4].name().base(), b"(){}^#&");
+    assert_eq!(entries[5].name().base(), b"readme");
+    assert_eq!(entries[5].name().extension(), b"txt");
+    assert_eq!(entries[6].name().raw(), &oem);
+    assert_eq!(entries[6].name().base(), &oem[..7]);
+    assert_eq!(entries[6].name().extension(), &oem[8..]);
+    assert_eq!(entries[7].name().raw()[0], 0xe5);
+    assert_eq!(entries[7].name().base(), &[0xe5, b'X']);
+    assert_eq!(entries[7].name().extension(), b"TXT");
+}
+
+#[test]
+fn rejects_empty_short_name_base_with_typed_error() {
+    for name in [*b"           ", *b"        TXT"] {
+        let mut data = (*image(Kind::Fat12)).clone();
+        let root_offset =
+            PARTITION_FIRST as usize * SECTOR + layout(Kind::Fat12).0 as usize * SECTOR;
+        data[root_offset..root_offset + 32].copy_from_slice(&make_entry(&name, ATTR_ARCHIVE, 0, 0));
+        let (mut view, volume, _) = fixture_from(Kind::Fat12, Arc::new(data), None);
+        let mut table = table_for(&mut view, volume);
+
+        assert_eq!(
+            table
+                .enumerate_root_directory(|_| {})
+                .expect_err("empty base"),
+            DirectoryError::Entry {
+                entry: 0,
+                error: DirectoryEntryError::EmptyShortName,
+            }
+        );
+    }
+}
+
+#[test]
+fn rejects_short_name_padding_errors() {
+    let cases: [([u8; 11], usize); 4] = [
+        (*b" README TXT", 0),
+        (*b"RE ADME TXT", 2),
+        (*b"README  T X", 9),
+        (*b"README   XT", 8),
+    ];
+
+    for (name, offset) in cases {
+        let error = short_name_slot_error(&name);
+        assert_eq!(
+            error,
+            DirectoryError::Entry {
+                entry: 0,
+                error: DirectoryEntryError::InvalidShortNamePadding { offset },
+            }
+        );
+    }
+}
+
+fn short_name_slot_error(name: &[u8; 11]) -> DirectoryError<TestError> {
+    let slots = vec![make_entry(name, ATTR_ARCHIVE, 0, 0)];
+    let (mut view, volume, _reads) = root_fixture(&slots);
+    let mut table = table_for(&mut view, volume);
+    table
+        .enumerate_root_directory(|_| {})
+        .expect_err("malformed short name")
+}
+
+#[test]
+fn rejects_forbidden_short_name_characters() {
+    let forbidden: [u8; 19] = [
+        0x00, 0x01, 0x05, 0x1f, b'"', b'*', b'+', b',', b'/', b':', b';', b'<', b'=', b'>', b'?',
+        b'[', b'\\', b']', b'|',
+    ];
+
+    for byte in forbidden {
+        let name = [
+            b'A', b'B', byte, b' ', b' ', b' ', b' ', b' ', b'T', b'X', b'T',
+        ];
+        assert_eq!(
+            short_name_slot_error(&name),
+            DirectoryError::Entry {
+                entry: 0,
+                error: DirectoryEntryError::InvalidShortNameCharacter { offset: 2, byte },
+            }
+        );
+    }
+
+    let control = [
+        b'A', b'B', 0x05, b' ', b' ', b' ', b' ', b' ', b'T', b'X', b'T',
+    ];
+    assert_eq!(
+        short_name_slot_error(&control),
+        DirectoryError::Entry {
+            entry: 0,
+            error: DirectoryEntryError::InvalidShortNameCharacter {
+                offset: 2,
+                byte: 0x05,
+            },
+        }
+    );
+
+    let extension_escape = [
+        b'A', b'B', b' ', b' ', b' ', b' ', b' ', b' ', 0x05, b'X', b'T',
+    ];
+    assert_eq!(
+        short_name_slot_error(&extension_escape),
+        DirectoryError::Entry {
+            entry: 0,
+            error: DirectoryEntryError::InvalidShortNameCharacter {
+                offset: 8,
+                byte: 0x05,
+            },
+        }
+    );
+
+    let delete = [
+        b'A', b'B', 0x7f, b' ', b' ', b' ', b' ', b' ', b'T', b'X', b'T',
+    ];
+    assert_eq!(
+        short_name_slot_error(&delete),
+        DirectoryError::Entry {
+            entry: 0,
+            error: DirectoryEntryError::InvalidShortNameCharacter {
+                offset: 2,
+                byte: 0x7f,
+            },
+        }
+    );
+}
+
+#[test]
+fn rejects_dots_outside_dot_entries() {
+    for (name, offset) in [
+        (*b"A.B     TXT", 1usize),
+        (*b".AB     TXT", 0),
+        (*b"..AB    TXT", 0),
+        (*b"A       .XT", 8),
+    ] {
+        assert_eq!(
+            short_name_slot_error(&name),
+            DirectoryError::Entry {
+                entry: 0,
+                error: DirectoryEntryError::InvalidShortNameCharacter { offset, byte: b'.' },
+            }
+        );
+    }
+}
+
+#[test]
+fn rejects_dot_entries_without_the_directory_attribute() {
+    for name in [*b".          ", *b"..         "] {
+        let slots = vec![make_entry(&name, ATTR_ARCHIVE, 30, 0)];
+        let (mut view, volume, _reads) = root_fixture(&slots);
+        let mut table = table_for(&mut view, volume);
+
+        assert_eq!(
+            table
+                .enumerate_root_directory(|_| {})
+                .expect_err("dot file"),
+            DirectoryError::Entry {
+                entry: 0,
+                error: DirectoryEntryError::DotNameWithoutDirectory,
+            }
+        );
+    }
+}
+
+#[test]
+fn accepts_dot_entries_with_directory_attribute() {
+    let slots = vec![
+        make_entry(b".          ", ATTR_DIRECTORY, 30, 0),
+        make_entry(b"..         ", ATTR_DIRECTORY, 0, 0),
+    ];
+    let entries = root_entries(&slots);
+
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].name().base(), b".");
+    assert_eq!(entries[0].name().extension(), b"");
+    assert_eq!(entries[1].name().base(), b"..");
+    assert!(entries[1].is_directory());
+}
+
+#[test]
+fn skips_deleted_and_volume_label_slots_before_short_name_validation() {
+    let mut deleted = make_entry(b"BAD*NAME   ", ATTR_ARCHIVE, 0, 0);
+    deleted[0] = 0xe5;
+    let slots = vec![
+        deleted,
+        make_entry(b"BAD*NAME   ", ATTR_VOLUME_ID, 0, 0),
+        make_entry(b"OK      TXT", ATTR_ARCHIVE, 0, 0),
+    ];
+    let entries = root_entries(&slots);
+
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name().base(), b"OK");
+}
+
+#[test]
+fn long_names_use_the_stored_escaped_short_name_checksum() {
+    let stored = [
+        0x05, b'X', b' ', b' ', b' ', b' ', b' ', b' ', b'T', b'X', b'T',
+    ];
+    let mut slots = lfn_slots(&stored, "Escaped Name.txt");
+    slots.push(make_entry(&stored, ATTR_ARCHIVE, 0, 0));
+
+    let entries = root_long_names(&slots);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].0[0], 0xe5);
+    assert_eq!(
+        entries[0].1.as_deref(),
+        Some(&utf16_units("Escaped Name.txt")[..])
+    );
 }

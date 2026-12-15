@@ -72,6 +72,18 @@ const LONG_NAME_BUFFER_UNITS: usize = 260;
 const LONG_NAME_OFFSETS: [usize; LONG_NAME_UNITS_PER_ENTRY] =
     [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
 
+/// Reserved bits in the long-name sequence-number byte.
+const LFN_ORDINAL_RESERVED: u8 = 0xa0;
+
+/// Number of base-name bytes in one short 8.3 name.
+const SHORT_NAME_BASE_BYTES: usize = 8;
+
+/// First-byte escape that represents an on-disk `0xE5` name byte.
+const SHORT_NAME_ESCAPE: u8 = 0x05;
+
+/// Effective first name byte after resolving [`SHORT_NAME_ESCAPE`].
+const SHORT_NAME_ESCAPED: u8 = 0xe5;
+
 /// A short 8.3 FAT directory name.
 ///
 /// The eleven bytes are kept in on-disk order: eight base bytes followed by
@@ -313,6 +325,22 @@ pub enum DirectoryEntryError {
     },
     /// A directory entry other than `.` or `..` stores cluster zero.
     DirectoryWithoutCluster,
+    /// The stored base name has no non-space byte.
+    EmptyShortName,
+    /// A stored byte is not allowed in a short 8.3 name.
+    InvalidShortNameCharacter {
+        /// Byte offset in the eleven stored name bytes.
+        offset: usize,
+        /// The rejected byte.
+        byte: u8,
+    },
+    /// A space is followed by a non-space byte, so it is not trailing padding.
+    InvalidShortNamePadding {
+        /// Byte offset of the space that is not trailing padding.
+        offset: usize,
+    },
+    /// A `.` or `..` name does not have the directory attribute.
+    DotNameWithoutDirectory,
 }
 
 impl DirectoryEntryError {
@@ -330,6 +358,14 @@ impl DirectoryEntryError {
             Self::DirectoryWithoutCluster => {
                 "a directory entry other than dot names has no first cluster"
             }
+            Self::EmptyShortName => "the short name base is empty",
+            Self::InvalidShortNameCharacter { .. } => {
+                "the short name contains a forbidden character"
+            }
+            Self::InvalidShortNamePadding { .. } => {
+                "the short name has a space that is not trailing padding"
+            }
+            Self::DotNameWithoutDirectory => "a dot name does not have the directory attribute",
         }
     }
 }
@@ -349,6 +385,11 @@ pub enum LongNameError {
     DuplicateLastEntry {
         /// The ordinal found in the slot.
         ordinal: u8,
+    },
+    /// Reserved bits 5 or 7 of the sequence-number byte are set.
+    ReservedOrdinalBits {
+        /// The complete sequence-number byte found in the slot.
+        raw: u8,
     },
     /// The ordinal is zero or above the twenty-slot maximum.
     InvalidOrdinal {
@@ -432,6 +473,7 @@ impl LongNameError {
                 "the first long-name slot does not set the last-entry flag"
             }
             Self::DuplicateLastEntry { .. } => "a later long-name slot sets the last-entry flag",
+            Self::ReservedOrdinalBits { .. } => "the long-name ordinal has reserved bits set",
             Self::InvalidOrdinal { .. } => "the long-name ordinal is outside the supported range",
             Self::OutOfOrderOrdinal { .. } => {
                 "the long-name ordinals are not a contiguous descending sequence"
@@ -653,6 +695,20 @@ impl DirectoryParser {
         let mut stored_name = [0u8; 11];
         stored_name.copy_from_slice(&bytes[..11]);
 
+        if let Err(error) = validate_short_name(&stored_name) {
+            return Err(DirectoryError::Entry {
+                entry: entry_index,
+                error,
+            });
+        }
+
+        if is_dot_name(&stored_name) && attributes & ATTR_DIRECTORY == 0 {
+            return Err(DirectoryError::Entry {
+                entry: entry_index,
+                error: DirectoryEntryError::DotNameWithoutDirectory,
+            });
+        }
+
         let high = u32::from(u16::from_le_bytes([bytes[20], bytes[21]]));
         let low = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]));
         let cluster_number = (high << 16) | low;
@@ -699,8 +755,8 @@ impl DirectoryParser {
 
         let mut name_bytes = stored_name;
 
-        if name_bytes[0] == 0x05 {
-            name_bytes[0] = 0xe5;
+        if name_bytes[0] == SHORT_NAME_ESCAPE {
+            name_bytes[0] = SHORT_NAME_ESCAPED;
         }
 
         let entry = DirectoryEntry {
@@ -775,10 +831,15 @@ impl LfnState {
         self.start = entry_index;
 
         let ordinal_byte = bytes[0];
-        let ordinal = ordinal_byte & 0x1f;
-        let last = ordinal_byte & 0x40 != 0;
 
         validate_lfn_fields(bytes)?;
+
+        if ordinal_byte & LFN_ORDINAL_RESERVED != 0 {
+            return Err(LongNameError::ReservedOrdinalBits { raw: ordinal_byte });
+        }
+
+        let ordinal = ordinal_byte & 0x1f;
+        let last = ordinal_byte & 0x40 != 0;
 
         if ordinal == 0 || ordinal > MAX_LONG_NAME_ENTRIES {
             return Err(LongNameError::InvalidOrdinal { ordinal });
@@ -799,10 +860,15 @@ impl LfnState {
 
     fn push(&mut self, bytes: &[u8]) -> Result<(), LongNameError> {
         let ordinal_byte = bytes[0];
-        let ordinal = ordinal_byte & 0x1f;
-        let last = ordinal_byte & 0x40 != 0;
 
         validate_lfn_fields(bytes)?;
+
+        if ordinal_byte & LFN_ORDINAL_RESERVED != 0 {
+            return Err(LongNameError::ReservedOrdinalBits { raw: ordinal_byte });
+        }
+
+        let ordinal = ordinal_byte & 0x1f;
+        let last = ordinal_byte & 0x40 != 0;
 
         if last {
             return Err(LongNameError::DuplicateLastEntry { ordinal });
@@ -1257,6 +1323,95 @@ fn validate_surrogates(units: &[u16]) -> Result<(), LongNameError> {
     }
 
     Ok(())
+}
+
+fn validate_short_name(stored_name: &[u8; 11]) -> Result<(), DirectoryEntryError> {
+    if is_dot_name(stored_name) {
+        return Ok(());
+    }
+
+    if stored_name[..SHORT_NAME_BASE_BYTES]
+        .iter()
+        .all(|byte| *byte == b' ')
+    {
+        return Err(DirectoryEntryError::EmptyShortName);
+    }
+
+    if let Some(offset) = stored_name.iter().position(|byte| *byte == b'.') {
+        return Err(DirectoryEntryError::InvalidShortNameCharacter { offset, byte: b'.' });
+    }
+
+    validate_short_field(&stored_name[..SHORT_NAME_BASE_BYTES], 0, true)?;
+    validate_short_field(
+        &stored_name[SHORT_NAME_BASE_BYTES..],
+        SHORT_NAME_BASE_BYTES,
+        false,
+    )
+}
+
+fn validate_short_field(
+    field: &[u8],
+    offset_base: usize,
+    allow_first_byte_escape: bool,
+) -> Result<(), DirectoryEntryError> {
+    let mut padding: Option<usize> = None;
+
+    for (index, byte) in field.iter().enumerate() {
+        let offset = offset_base + index;
+        let escaped = allow_first_byte_escape && index == 0 && *byte == SHORT_NAME_ESCAPE;
+
+        if *byte == b' ' {
+            if padding.is_none() {
+                padding = Some(offset);
+            }
+
+            continue;
+        }
+
+        if let Some(space) = padding {
+            return Err(DirectoryEntryError::InvalidShortNamePadding { offset: space });
+        }
+
+        if !escaped && !is_valid_short_name_byte(*byte) {
+            return Err(DirectoryEntryError::InvalidShortNameCharacter {
+                offset,
+                byte: *byte,
+            });
+        }
+    }
+
+    Ok(())
+}
+
+/// Returns true for bytes that FAT allows in a short name.
+///
+/// Besides ASCII letters and digits, FAT permits these symbols and any byte
+/// from `0x80` to `0xFF` for OEM character sets. Lowercase letters are kept
+/// unchanged: some tools store them, and rejecting them would discard valid
+/// on-disk OEM names. Spaces and dots are checked by the caller.
+const fn is_valid_short_name_byte(byte: u8) -> bool {
+    byte >= 0x80
+        || byte.is_ascii_uppercase()
+        || byte.is_ascii_lowercase()
+        || byte.is_ascii_digit()
+        || matches!(
+            byte,
+            b'$' | b'%'
+                | b'\''
+                | b'-'
+                | b'_'
+                | b'@'
+                | b'~'
+                | b'`'
+                | b'!'
+                | b'('
+                | b')'
+                | b'{'
+                | b'}'
+                | b'^'
+                | b'#'
+                | b'&'
+        )
 }
 
 fn is_dot_name(name: &[u8; 11]) -> bool {
