@@ -13,9 +13,9 @@ remains **Kernel implementation complete, hardware verification outstanding**.
 
 | Evidence category | Current state |
 | --- | --- |
-| Implemented and host-tested | 957 workspace tests and host checks passed; CI-verified at `74d425a`. |
-| Implemented and QEMU-tested | Six-entry suite passed locally on clean candidate ISO `8bd30acd...`; repeated in Windows and Linux CI QEMU jobs. |
-| CI-verified | GitHub Actions run `49596611210` at `74d425a` passed all six jobs. |
+| Implemented and host-tested | 957 workspace tests and host checks passed; CI-verified at `c123799`. |
+| Implemented and QEMU-tested | Six-entry suite passed locally on clean candidate ISO (exact hash in the manifest); repeated in Windows and Linux CI QEMU jobs. |
+| CI-verified | GitHub Actions run `49598813360` at `c123799` passed all six jobs. |
 | Physically hardware-tested | None; every checklist item below is open. |
 | Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration/desktop, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, disk-backed ELF, process-creation syscall, signals and threads. |
 
@@ -39,9 +39,8 @@ Record these fields once per machine and boot run before any result is accepted:
 | Serial capture | COM1 cable/adapter, baud rate, log file name and hash |
 | Result | Pass, fail, blocked or not tested, with exact failing step |
 
-Start from the current unpromoted candidate ISO (21,137,408 bytes, SHA-256
-`8bd30acdbb6471de26bba56c1d9b64c0b73db91885d65df8b9e1877807536995` at the time
-of writing, built from clean `74d425a` with matching source metadata) and keep
+Start from the current unpromoted candidate ISO (21,137,408 bytes, SHA-256 recorded in the manifest at the time
+of writing, built from the final closeout commit with matching source metadata) and keep
 the known-good ISO unchanged at 18,962,432 bytes, SHA-256
 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
 If the ISO is rebuilt, update the artifact fields before testing; never record a

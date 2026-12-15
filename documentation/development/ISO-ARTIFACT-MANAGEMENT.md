@@ -19,7 +19,7 @@ delete any ISO.
 
 | Role | Path | Size (bytes) | SHA-256 | State |
 | --- | --- | ---: | --- | --- |
-| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | 21,137,408 | `8bd30acdbb6471de26bba56c1d9b64c0b73db91885d65df8b9e1877807536995` | Built from clean `74d425a`; boot-tested; **not promoted** |
+| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | 21,137,408 | see manifest | Built from the final closeout commit; boot-tested; **not promoted** |
 | Previous known-good UEFI ISO | `build/known-good/nova-os-uefi-working.iso` | 18,962,432 | `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` | Retained, unchanged |
 | Previous candidate backup | `build/candidate/nova-os-uefi-previous.iso` | 21,137,408 | `4caaa9a8c1cca958446a48c280ad3f5f54b0d60fbca17d73a6f90e7913075000` | Automatic backup from the dirty closeout build; not promoted |
 | Previous known-good backup | `build/known-good/nova-os-uefi-previous.iso` | 4,675,584 | `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676` | Preserved legacy backup; not the current known-good |
@@ -30,6 +30,13 @@ checksum file `build/candidate/nova-os-uefi-candidate.iso.sha256` and manifest
 `build/candidate/nova-os-uefi-candidate.json` match the candidate ISO hash and
 size. The known-good checksum file
 `build/known-good/nova-os-uefi-working.iso.sha256` matches the known-good ISO.
+
+ISO builds are not byte-for-byte reproducible. Two closeout builds with the
+same source tree produced different hashes (`8bd30acd...` from `74d425a` and
+`edf0c876...` from `c123799`), so treat each SHA-256 as a per-build identifier.
+Use the manifest's `source_commit` and `source_dirty` fields for source
+association, and never compare hashes across rebuilds. Reproducible builds
+would need fixed image timestamps and recorded toolchain versions.
 
 Other local paths:
 
@@ -70,8 +77,10 @@ tree, and requires both the manifest and the boot-test evidence to carry that
 same commit with `source_dirty: false`. The earlier baseline candidate
 `5a7e7c95...` was built before this metadata was added, so it has no commit
 fields and cannot be promoted by the hardened check. The current candidate
-`8bd30acd...` was built cleanly from `74d425a` and carries matching
+The current candidate was built cleanly from the final closeout commit and carries matching
 `source_commit`/`source_dirty: false` fields in its manifest and boot evidence.
+The exact SHA-256 is in `build/candidate/nova-os-uefi-candidate.json` and
+`build/candidate/nova-os-uefi-candidate.iso.sha256`.
 
 That enforces local Git correspondence only. A Git commit is not a signature
 bound inside the ISO; reviewers must still confirm the commit passed the
@@ -244,10 +253,10 @@ Do not promote or roll back by hand-editing the manifest or evidence files.
 
 ## Current state and owner decisions
 
-- The clean candidate ISO `8bd30acd...` was built from `74d425a`, passed the
-  local six-entry QEMU suite, and carries matching `source_commit` and
-  `source_dirty: false` metadata. It has **not** been promoted. The known-good
-  ISO remains `a90508b4...`.
+- The clean candidate ISO was built from the final closeout commit, passed the local six-entry
+  QEMU suite, and carries matching `source_commit` and `source_dirty: false`
+  metadata. It has **not** been promoted. The known-good ISO remains
+  `a90508b4...`.
 - Promotion of the candidate requires explicit owner approval before running
   `promote-known-good`.
 - Legacy/untracked files (`build/nova-os-uefi.iso`, the legacy files under

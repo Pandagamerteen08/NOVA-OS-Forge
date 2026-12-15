@@ -33,15 +33,15 @@ date is not used as a cumulative release history.
 - **Host-tested:** 957 workspace tests; host, freestanding and block-test
   Clippy; formatting; `nova verify`; Markdown lint (87 files); relative-link
   check (87 files, 0 broken); language summary.
-- **QEMU-tested:** clean six-entry suite for candidate ISO `8bd30acd...` built
-  from `74d425a`; 74 to 106 timer preemptions per entry (normal 83), two DF=1
+- **QEMU-tested:** clean six-entry suite for candidate ISO (exact hash in the manifest) built
+  from `74d425a`; 80 to 84 timer preemptions per entry (normal 82), two DF=1
   `SYS_WRITE` outputs, keyboard and logging evidence, duplicate-vector-claim
   regression and FAT mount checks.
-- **CI-verified:** GitHub Actions run `49596611210` (run 178) at `74d425a`
+- **CI-verified:** GitHub Actions run `49598813360` (run 179) at `c123799`
   passed all six jobs.
 - **Physically hardware-tested:** none.
 - **Artifacts:** clean candidate 21,137,408 bytes, SHA-256
-  `8bd30acdbb6471de26bba56c1d9b64c0b73db91885d65df8b9e1877807536995`,
+  exact SHA-256 in `build/candidate/nova-os-uefi-candidate.json`,
   unpromoted; known-good unchanged at 18,962,432 bytes, SHA-256
   `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
 
