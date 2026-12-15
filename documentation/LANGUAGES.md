@@ -38,9 +38,9 @@ accurate view.
 | Kernel code             |   104 |  1,597,249 |                  11.8% | `.rs`                            |
 | Host tooling            |    39 |    209,500 |                   1.5% | `.sh`, `.py`, `.ps1`             |
 | Build and configuration |    41 |     60,478 |                   0.4% | `.toml`, `.json`, `no extension` |
-| Third-party payloads    |    16 | 10,855,368 |                  80.1% | `.efi`, `.bin`, `.fd`            |
-| Documentation           |    87 |    831,270 |                   6.1% | `.md`, `.svg`, `.txt`            |
-| **All counted files**   |   287 | 13,553,865 |                 100.0% |                                  |
+| Third-party payloads    |    16 | 10,855,368 |                  80.0% | `.efi`, `.bin`, `.fd`            |
+| Documentation           |    88 |    853,855 |                   6.3% | `.md`, `.svg`, `.txt`            |
+| **All counted files**   |   288 | 13,576,450 |                 100.0% |                                  |
 
 ## Without binary payloads
 
@@ -50,12 +50,12 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group                   | Files |     Bytes | Share of tracked bytes |
 | ----------------------- | ----: | --------: | ---------------------: |
-| Kernel code             |   104 | 1,597,249 |                  54.6% |
-| Host tooling            |    39 |   209,500 |                   7.2% |
+| Kernel code             |   104 | 1,597,249 |                  54.2% |
+| Host tooling            |    39 |   209,500 |                   7.1% |
 | Build and configuration |    41 |    60,478 |                   2.1% |
-| Third-party payloads    |    16 |   234,338 |                   8.0% |
-| Documentation           |    87 |   824,609 |                  28.2% |
-| **All text and source** |   287 | 2,926,174 |                 100.0% |
+| Third-party payloads    |    16 |   234,338 |                   7.9% |
+| Documentation           |    88 |   847,194 |                  28.7% |
+| **All text and source** |   288 | 2,948,759 |                 100.0% |
 
 ## What each group holds
 

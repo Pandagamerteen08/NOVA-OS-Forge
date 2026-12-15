@@ -7,19 +7,20 @@ passing result means. A successful build is not proof of runtime correctness.
 
 ## Current automated checks
 
-As of 2026-12-15, after the FAT directory metadata validation change:
+As of 2026-12-15, after the read-only FAT file-content reading change:
 
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
 - Host and freestanding Clippy with `-D warnings`: available, run, and in CI.
-- Unit tests: 849 in total across 44 suites, 0 failed. Relevant suites:
+- Unit tests: 865 in total across 44 suites, 0 failed. Relevant suites:
   `nova-elf` 32, `nova-process` 20, `nova-syscall` 9, `nova-sched` 22,
   `nova-storage` 159 (13 block-device, 43 GPT, 21 partition view, 12 generic
   range and 67 FAT-validation tests, plus 3 compile-fail doctests),
-  `nova-filesystem` 77 (FAT12/FAT16/FAT32 entry decoding, copy selection,
+  `nova-filesystem` 93 (FAT12/FAT16/FAT32 entry decoding, copy selection,
   chain traversal, malformed chains, recorded reads, short directory
-  enumeration with name validation, long-name reconstruction and malformed
-  long-name rejection including reserved ordinal bits),
+  enumeration with name validation, long-name reconstruction, malformed
+  long-name rejection including reserved ordinal bits and streaming file
+  reads with chain, boundary and content checks),
   `nova-drivers` 60 and
   `nova-acpi` 47.
 - Structure verification: available and run.
@@ -65,9 +66,22 @@ As of 2026-12-15, after the FAT directory metadata validation change:
   rejections for empty bases, padding errors, forbidden characters, misplaced
   dots and dot names without the directory attribute. Deleted and volume-label
   slots are still skipped before validation.
-- The latest inspected CI run is `49432990430` at `c0f2969`: Windows, Ubuntu
-  and macOS host checks, Windows and Linux QEMU, and the advisory FreeBSD job
-  all passed. The earlier `49423303395` run at `7c5ad51` and `49422208704` run
+- File-content reading adds sixteen tests covering empty files with and
+  without an allocated cluster, small and partial final sectors, exact sector
+  and cluster boundaries, fragmented multi-cluster files with an extra
+  allocated cluster, short chains and every invalid chain class before data
+  reads, directory entries, wrong-volume entries, out-of-range clusters, read
+  failures with sector and LBA context, FAT12 cross-sector entries, the last
+  volume and partition sector, chunk sizes and checked overflow arithmetic.
+- The block QEMU fixture adds `SMALL.BIN`, `MULTI.BIN`, `FRAG.BIN`,
+  `EMPTY.BIN` and `BADCHAIN.BIN` to all three FAT variants. The kernel prints
+  size, chain length, bytes read, FNV-1a checksum and head bytes for each
+  readable file; the harness compares them with independent expected content
+  and requires the malformed chain to fail with `bad-cluster`. The disposable
+  image SHA-256 was unchanged (`f6a4ac8e...`).
+- Directory metadata validation passed run `49443455012` at `442c70b`; file
+  reading passed run `49444770796` at `c1528f6`. Both passed all six jobs. The
+  earlier `49432990430` run at `c0f2969` also passed all six. The earlier `49423303395` run at `7c5ad51` and `49422208704` run
   at `880e0f8` also passed all six.
   The earlier directory implementation run failed on the generated language
   summary and a transient Windows QEMU package install; the close-out run

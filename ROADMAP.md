@@ -324,9 +324,9 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 **Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The Phase 3 device-resource foundation is complete; Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete.
 Read-only FAT12, FAT16 and FAT32 metadata validation, table entries, bounded
-cluster chains and short and long directory enumeration with name-metadata
-validation are complete, host-tested and passed the local six-entry QEMU
-suite. They read no file content and have no write path.
+cluster chains, short and long directory enumeration with name-metadata
+validation and read-only file-content streaming are complete, host-tested and
+passed the local six-entry QEMU suite. They have no write path or mount.
 
 Dependencies:
 
@@ -1261,7 +1261,10 @@ Sequence:
    malformed slots with typed errors, including reserved long-name ordinal
    bits and malformed short 8.3 names; see
    [documentation/filesystems/FAT-DIRECTORIES.md](documentation/filesystems/FAT-DIRECTORIES.md).
-   Read-only file-content access is next.
+   Read-only file-content access is implemented in
+   `nova_filesystem::fat::file`; see
+   [documentation/filesystems/FAT-FILE-READING.md](documentation/filesystems/FAT-FILE-READING.md).
+   A read-only path and mount boundary is next.
 8. Write support only after power-loss and corruption behaviour are tested.
    Not started.
 9. NOVA-native filesystem only after requirements are established. Not
@@ -1303,9 +1306,21 @@ local six-entry suite passed; 65 `nova-filesystem` tests and 837 workspace
 tests pass. GitHub Actions run `49432990430` at `c0f2969` passed all six jobs.
 The directory metadata validation step rejects reserved LFN ordinal bits and
 malformed short 8.3 names with typed errors while preserving OEM bytes; 77
-`nova-filesystem` tests and 849 workspace tests pass. CI results are recorded
-after the push. See
+`nova-filesystem` tests and 849 workspace tests pass. Directory name metadata
+validation passed run `49443455012` at `442c70b`. See
 [documentation/filesystems/FAT-DIRECTORIES.md](documentation/filesystems/FAT-DIRECTORIES.md).
+
+The read-only file-content step adds `FileReader`, `FileError` and
+`FatTable::open_file`. Opening a file validates the whole chain before any
+data sector is read; the reader streams the declared size through one bounded
+sector buffer, never reads extra clusters and accepts empty files. The QEMU
+fixture adds a small, multi-cluster, fragmented, partial-final-sector, empty
+and malformed-chain file in each FAT variant; the harness compares sizes,
+chain lengths, read counts, checksums and head bytes with independent expected
+content. Local six-entry suite passed; 93 `nova-filesystem` tests and 865
+workspace tests pass. GitHub Actions run `49444770796` at `442c70b`→`c1528f6`
+passed all six jobs. See
+[documentation/filesystems/FAT-FILE-READING.md](documentation/filesystems/FAT-FILE-READING.md).
 
 Never use the host's primary Windows disk for early storage experiments.
 

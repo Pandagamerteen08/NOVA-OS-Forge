@@ -252,18 +252,22 @@ more bounded partition views. The kernel validates each volume through
 `nova_storage::fat`, and the harness independently checks every reported
 geometry field. The same views then feed `nova_filesystem::fat`: the kernel
 reports the selected FAT copy, representative decoded entries, bounded chain
-results and short root and subdirectory entries. The harness checks each
-against an independent table. The FAT32 fixture disables mirroring and selects
-active FAT 1, while copy 0 differs, so the serial line proves deterministic
-selection. No file content is read. Full designs and limits are in
+results, short root and subdirectory entries and long names. It then opens
+five root files per variant through `FatTable::open_file`, streams their
+contents, prints size, chain length, bytes read, checksum and head bytes and
+rejects one deliberately malformed chain. The harness checks each result
+against independent expected values. The FAT32 fixture disables mirroring and
+selects active FAT 1, while copy 0 differs, so the serial line proves
+deterministic selection. Full designs and limits are in
 [FAT-VALIDATION.md](../storage/FAT-VALIDATION.md),
-[FAT-TABLE-AND-CHAINS.md](../filesystems/FAT-TABLE-AND-CHAINS.md) and
-[FAT-DIRECTORIES.md](../filesystems/FAT-DIRECTORIES.md).
+[FAT-TABLE-AND-CHAINS.md](../filesystems/FAT-TABLE-AND-CHAINS.md),
+[FAT-DIRECTORIES.md](../filesystems/FAT-DIRECTORIES.md) and
+[FAT-FILE-READING.md](../filesystems/FAT-FILE-READING.md).
 
 Limits: one controller, one master, LBA28, one sector per command, polling,
 no hotplug, no error recovery, one bounded partition view at a time per
-transport, no partition mount, no file-content access, no FAT copy comparison
-or repair, no write path and no physical hardware. GPT revision 1.0 only.
+transport, no partition mount, no path resolution, no FAT copy comparison or
+repair, no write path and no physical hardware. GPT revision 1.0 only.
 
 ## Tests and commands
 

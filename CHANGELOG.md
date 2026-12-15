@@ -7,6 +7,39 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Read-only FAT file reading
+
+### Added
+
+- `FileReader`, `FileError` and `FatTable::open_file` in
+  `nova_filesystem::fat::file` for FAT12, FAT16 and FAT32. Opening a regular
+  file validates the complete cluster chain before any data sector is read.
+  The reader streams the declared size through caller-owned buffers with one
+  bounded sector buffer and never exposes bytes past the declared size.
+- Extra allocated clusters are validated at open time but never read. Empty
+  files with cluster zero open without reads; empty files with a valid
+  allocated chain are accepted after chain validation. Directory entries,
+  short chains, free, reserved, bad, invalid-next and cyclic chains are
+  rejected before data reads.
+
+### Changed
+
+- The block-test kernel opens five new root file fixtures per FAT variant,
+  streams their content, prints size, chain length, bytes read, FNV-1a
+  checksum and head bytes, and rejects one malformed chain with `bad-cluster`.
+- The Python harness compares each result with independent expected content
+  for a small file, a multi-cluster file, a fragmented file with an extra
+  cluster, a partial final sector and an empty file.
+
+### Validation
+
+- 93 `nova-filesystem` tests and 865 workspace tests pass. Local
+  `boot-test --all` passed all six entries; the disposable image SHA-256 was
+  unchanged. GitHub Actions run `49444770796` at `c1528f6` passed all six
+  jobs. Candidate ISO: 19,838,976 bytes, SHA-256
+  `a18ba9ce7ef1c52898058d12e0ca0037e9c6b9de924025afe2369720461105e9`. The
+  known-good ISO is unchanged. No mount, VFS, path resolution or write exists.
+
 ## FAT directory metadata validation
 
 ### Fixed

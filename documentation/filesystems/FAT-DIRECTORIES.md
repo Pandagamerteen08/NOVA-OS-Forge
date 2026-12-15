@@ -1,9 +1,12 @@
 # Read-Only FAT Directory Enumeration
 
 **Status:** Long-filename support is implemented, host-tested, QEMU-verified
-and CI-verified at `c0f2969` (run `49432990430`). This is a read-only
-filesystem submilestone below the roadmap's desktop phases. No file content is
-read, no volume is mounted and no write path exists.
+and CI-verified at `c0f2969` (run `49432990430`). Directory name metadata
+validation passed CI at `442c70b` (run `49443455012`, all six jobs).
+Read-only file-content reading now builds on this layer; see
+[FAT-FILE-READING.md](FAT-FILE-READING.md). This is a read-only filesystem
+submilestone below the roadmap's desktop phases. No volume is mounted and no
+write path exists.
 **Last reviewed:** 2026-12-15
 
 ## 1. Scope and layer boundary
@@ -355,7 +358,9 @@ Local evidence:
 
 ## 13. Limits
 
-- No file opening, file-content reads or file-size verification.
+- File-content streaming is provided separately by `FileReader`; see
+  [FAT-FILE-READING.md](FAT-FILE-READING.md). Directory enumeration itself
+  still has no mount, VFS, cache, permissions model or path resolution.
 - No text decoding, display conversion, Unicode normalization, timestamps or
   creation metadata. Long names stay as UTF-16 code units.
 - No mount, VFS, cache, permissions model or path resolution.
@@ -372,10 +377,10 @@ Local evidence:
 
 ## 14. Next step
 
-Read-only file-content access is next. It must consume a validated
-`DirectoryEntry`, validate the file cluster chain through the existing table
-layer, bound every data read to the volume and partition view, reject the root
-and dot entries where appropriate, and add its own host and QEMU evidence. It
-must not add a write path or mount a volume that the metadata layer rejected.
+Read-only file-content access is implemented in `nova_filesystem::fat::file`;
+see [FAT-FILE-READING.md](FAT-FILE-READING.md). The next layer is a read-only
+path and mount boundary that resolves names across directories and opens the
+final entry through `FileReader`. It must keep the storage and filesystem
+trust boundaries and must not add a write path.
 
 [Back to top](#read-only-fat-directory-enumeration)
