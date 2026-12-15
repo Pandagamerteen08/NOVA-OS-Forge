@@ -805,7 +805,7 @@ def render_all():
     Both generated files are counted like every other file, and both change
     size when they are written. The loop repeats until the numbers settle.
     """
-    current_readme = _read(README_PATH)
+    current_readme = _read(README_PATH).replace("\r\n", "\n")
     overrides = {}
     page = ""
     readme = current_readme
@@ -815,9 +815,16 @@ def render_all():
         languages = gather_languages(overrides)
         page = render_page(totals, languages, placeholders)
         readme = _replace_block(current_readme, render_readme_block(languages))
+        # Count generated sizes with LF endings on every host. A Windows
+        # checkout can hold CRLF in README.md, and using its raw size here
+        # would make the committed page differ from a clean Linux checkout.
         wanted = {
-            "documentation/LANGUAGES.md": len(page.encode("utf-8")),
-            "README.md": len(readme.encode("utf-8")),
+            "documentation/LANGUAGES.md": len(
+                page.replace("\r\n", "\n").encode("utf-8")
+            ),
+            "README.md": len(
+                readme.replace("\r\n", "\n").encode("utf-8")
+            ),
         }
         if wanted == overrides:
             break
@@ -843,8 +850,8 @@ def main(argv=None):
 
     page, readme = render_all()
 
-    page_ok = _read(REPORT_PATH) == page
-    readme_ok = _read(README_PATH) == readme
+    page_ok = _read(REPORT_PATH).replace("\r\n", "\n") == page
+    readme_ok = _read(README_PATH).replace("\r\n", "\n") == readme
 
     # An unstaged file is not in `git ls-files`, so the count would change
     # when the commit lands and break the CI check on every host. A page that
