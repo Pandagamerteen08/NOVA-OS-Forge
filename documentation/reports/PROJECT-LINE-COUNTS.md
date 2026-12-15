@@ -10,7 +10,7 @@ python core/cli.py line-counts
 Use `python core/cli.py line-counts --check` to fail when the committed
 report is stale.
 
-- **Source commit:** `a834c4e3bd234ab1b0f5df6bf92e62e00322fab3`
+- **Source commit:** `f5321bbe74340c1bca311e13ef7058b808ca09a1`
 - **Source commit date:** 2026-12-15
 - **Generation date:** 2026-12-15 (source commit date, UTC)
 - **Working tree dirty:** yes
@@ -25,8 +25,8 @@ informational; `--check` verifies the measured content.
 | Metric                                      |  Value |
 | ------------------------------------------- | -----: |
 | Total tracked text files (included)         |    746 |
-| Total physical lines                        | 93,663 |
-| Total source-code lines                     | 67,746 |
+| Total physical lines                        | 93,670 |
+| Total source-code lines                     | 67,753 |
 | Total configuration and build-tooling lines |  1,294 |
 | Total documentation lines                   | 18,945 |
 | Total third-party text lines                |  5,678 |
@@ -40,12 +40,12 @@ informational; `--check` verifies the measured content.
 | ------------------------------------------------ | ----: | -----: |
 | Kernel source                                    |    44 | 19,748 |
 | Shared Rust crates                               |    89 | 39,217 |
-| Host-side development and build tools            |    42 |  8,781 |
+| Host-side development and build tools            |    42 |  8,788 |
 | Build configuration and repository configuration |    25 |  1,294 |
 | Third-party and vendored material                |    11 |  5,678 |
 | Documentation                                    |    90 | 18,945 |
 | Other tracked text files                         |   445 |      0 |
-| **All included text files**                      |   746 | 93,663 |
+| **All included text files**                      |   746 | 93,670 |
 
 ## Per-extension totals
 
@@ -61,7 +61,7 @@ informational; `--check` verifies the measured content.
 | `.lock`        |     1 |    123 |
 | `.md`          |    92 | 20,281 |
 | `.ps1`         |    11 |  1,208 |
-| `.py`          |    15 |  6,612 |
+| `.py`          |    15 |  6,619 |
 | `.rs`          |   109 | 58,554 |
 | `.sh`          |    15 |    168 |
 | `.svg`         |     8 |     87 |
@@ -271,7 +271,7 @@ repository, not GitHub's language bar.
 | Host-side development and build tools            | `core/report_toolchains.py`                                           |   123 | `.py`          |
 | Host-side development and build tools            | `core/test.py`                                                        |    32 | `.py`          |
 | Host-side development and build tools            | `core/test_boot.py`                                                   | 2,452 | `.py`          |
-| Host-side development and build tools            | `core/test_line_counts.py`                                            |   226 | `.py`          |
+| Host-side development and build tools            | `core/test_line_counts.py`                                            |   233 | `.py`          |
 | Host-side development and build tools            | `core/verify.py`                                                      |   353 | `.py`          |
 | Host-side development and build tools            | `core/vm.py`                                                          |   100 | `.py`          |
 | Host-side development and build tools            | `scripts/unix/boot-test.sh`                                           |     7 | `.sh`          |

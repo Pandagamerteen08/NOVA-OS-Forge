@@ -92,10 +92,10 @@ The current mark is temporary; a logo designer will create the final mark.
 | ------------------------ | ----: | --------: | --------------------: |
 | Rust                     |   109 | 1,861,593 |                 87.9% |
 | PowerShell               |    11 |    39,577 |                  1.9% |
-| Python                   |    15 |   210,155 |                  9.9% |
+| Python                   |    15 |   210,611 |                  9.9% |
 | Shell                    |    15 |     4,395 |                  0.2% |
 | Linker Script            |     1 |     2,735 |                  0.1% |
-| **All source languages** |   151 | 2,118,455 |                100.0% |
+| **All source languages** |   151 | 2,118,911 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files

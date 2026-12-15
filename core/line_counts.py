@@ -538,11 +538,11 @@ def _report_label():
 def _comparable(text):
     """Return report text without the informational source metadata."""
     normalized = text.replace("\r\n", "\n")
-    kept = [
-        line
-        for line in normalized.split("\n")
-        if not line.startswith(METADATA_PREFIXES)
-    ]
+    kept = []
+    for line in normalized.split("\n"):
+        candidate = line[2:] if line.startswith("- ") else line
+        if not candidate.startswith(METADATA_PREFIXES):
+            kept.append(line)
     return "\n".join(kept)
 
 

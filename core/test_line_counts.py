@@ -83,6 +83,13 @@ class ClassificationTests(unittest.TestCase):
     def test_placeholders_are_other_text(self):
         self.assertEqual(line_counts._category("kernel/.gitkeep"), line_counts.CATEGORY_OTHER)
 
+    def test_comparable_ignores_generated_metadata(self):
+        first = "# Report\n- **Source commit:** `aaa`\n- **Working tree dirty:** no\n| Total | 2 |\n"
+        second = "# Report\n- **Source commit:** `bbb`\n- **Working tree dirty:** yes\n| Total | 2 |\n"
+        self.assertEqual(
+            line_counts._comparable(first), line_counts._comparable(second)
+        )
+
     def test_extension(self):
         self.assertEqual(line_counts._extension("kernel/src/main.rs"), ".rs")
         self.assertEqual(line_counts._extension("README.md"), ".md")
