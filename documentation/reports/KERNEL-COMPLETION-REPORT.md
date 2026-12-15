@@ -19,18 +19,24 @@ baseline, not an approved complete kernel foundation.
 
 - **x87/SSE ownership:** `crates/cpu/src/fpu.rs` defines the 512-byte,
   16-byte-aligned `FXSAVE` layout and host-tested default state. Boot calls
-  `arch::x86_64::fpu::initialize()` after CPUID checks to clear `CR0.EM`/`TS`,
-  set `CR0.MP`, enable `CR4.OSFXSR`/`OSXMMEXCPT`, reset x87 and load default
-  MXCSR. Each user slot owns an `FxSaveArea`; every timer switch and blocking
-  syscall uses `FXSAVE`, every resume uses `FXRSTOR`, and return to boot resets
-  the FPU. The QEMU concurrent test runs PID-derived XMM0, x87 control-word and
-  MXCSR values in both tasks and checks them across 120 preemptions.
+  `arch::x86_64::fpu::initialize()` after CPUID checks to clear `CR0.EM`/`TS`
+  and `CR4.OSXSAVE`, set `CR0.MP`, enable `CR4.OSFXSR`/`OSXMMEXCPT` and load a
+  full default `FxSaveArea`. Clearing `CR4.OSXSAVE` prevents AVX/AVX-512 upper
+  state from being active while the kernel switches only legacy `FXSAVE`
+  state. Each user slot owns an `FxSaveArea`; every timer switch and blocking
+  syscall uses `FXSAVE`, every resume uses `FXRSTOR`, sequential ring-3 entry
+  loads a fresh default state, and user exit or return to boot clears XMM/x87
+  state. The QEMU concurrent test runs PID-derived XMM0, x87 control-word and
+  MXCSR values in both tasks and checks them across repeated timer preemptions
+  (the exact count for each run is in the boot evidence).
 - **User frame validation:** saved ring-3 selectors must be the exact user
   code/data selectors, RIP/RSP must be canonical lower-half addresses, and
   RFLAGS is reduced to arithmetic flags plus DF and IF. This runs on scheduler
-  resume, on every syscall frame, and on the live timer frame before a no-switch
-  `iretq`. A ring-3 `RFLAGS.NT` attempt is included in the QEMU user test.
-  Invalid ring-3 syscall frames terminate the task as a contained fault.
+  resume, on every syscall frame, and on the live interrupt frame in the timer
+  preempt path before saving or returning through `iretq`. Invalid ring-3
+  syscall or timer frames terminate only the offending task as a contained
+  fault instead of aborting the scheduler. A ring-3 `RFLAGS.NT` attempt is
+  included in the QEMU user test.
 - **Process lifecycle:** `nova-process` and the kernel add parent/child records,
   `SYS_SPAWN` (embedded ELF copy, 16 KiB bound), `SYS_WAIT`, `SYS_YIELD`,
   `SYS_GETPPID`, a scheduler `Blocked` state, wake-on-child-exit/fault, child
@@ -66,7 +72,7 @@ baseline, not an approved complete kernel foundation.
 | Freestanding Clippy | **PASS** — default, `block-test`, `exception-test`, `page-fault-test` features |
 | Freestanding check | **PASS** — `cargo check --workspace --target x86_64-unknown-none` |
 | QEMU six-entry suite | **PASS** — normal, exception, page_fault, block, driver, DMA |
-| Normal-entry new checks | **PASS** — 120 user preemptions, FPU/SSE isolation passed, spawn/wait/yield passed, frames reclaimed, DF=1 and NT tests survived |
+| Normal-entry new checks | **PASS** — user preemptions at or above the threshold, FPU/SSE isolation passed, spawn/wait/yield passed, frames reclaimed, DF=1 and NT tests survived |
 | Repository verification | **PASS** — `python core/cli.py verify` |
 | Physical hardware | **NOT RUN** — no checklist item has physical evidence |
 | CI for the final implementation commit | Recorded in the closeout handoff and GitHub Actions; not inferred from earlier runs |
@@ -85,7 +91,7 @@ the known-good ISO remains unchanged at SHA-256
 | Physical frames, page tables, W^X, address spaces | Implemented with failure-path tests | Host allocator/page-table tests and QEMU process tests; retryable teardown and overlap rejection added. Corrupted page-table stress and allocator fault injection are still missing. |
 | Scheduler, preemption, blocked/wait/yield | Implemented for fixed bounded task table | QEMU concurrent preemption and spawn/wait tests; no general thread API, signals, priorities or idle service. |
 | FPU/x87/SSE isolation | Implemented | Host layout tests and QEMU per-task XMM0/FCW/MXCSR isolation across preemption. `#XM`/`#MF` user-fault containment exists through the generic user-fault policy but has no dedicated QEMU test. |
-| Process creation and wait | Implemented bounded | `SYS_SPAWN`/`SYS_WAIT` with parent/child status and reclamation; no disk-backed ELF, signals, process tree services or general loader. |
+| Process creation and wait | Implemented bounded | `SYS_SPAWN`/`SYS_WAIT` with parent/child status and reclamation. Known limit: a child whose parent exits without `SYS_WAIT` is not automatically reaped and holds its bounded slot until teardown. No disk-backed ELF, signals, process tree services or general loader. |
 | Syscall validation | Implemented | User pointer, canonical address, selector and RFLAGS validation; QEMU malformed pointer and NT tests. |
 | Storage/filesystem boundary | Read-only block-test path only | FAT/GPT/partition/mount boundary in block-test build; no general VFS, file descriptors, file syscalls or kernel writable filesystem. This is a later subsystem decision. |
 | Drivers/hardware | QEMU profile only | PS/2 keyboard self-test, ATA PIO read-only, PCI/ACPI/ECAM, QEMU edu MSI/DMA. No production driver model, IOMMU, networking, audio, GPU stack, mouse, AHCI or physical hardware validation. |

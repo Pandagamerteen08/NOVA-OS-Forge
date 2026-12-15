@@ -84,7 +84,7 @@ pub fn create_child(
     let handle = unsafe { (*table()).create_child(parent_pid) }.map_err(CreateError::Table)?;
     let slot = handle.slot;
 
-    let mut space = match process::create() {
+    let space = match process::create() {
         Ok(space) => space,
         Err(error) => {
             let _ = unsafe { (*table()).destroy(handle.pid) };
@@ -92,25 +92,28 @@ pub fn create_child(
         }
     };
 
-    let loaded = match loader::load(&mut space, image) {
+    // Publish the space in its lifecycle slot before loading. Failure cleanup
+    // then uses the same retryable teardown path as a normal process destroy,
+    // so a frame release error keeps the ownership metadata instead of
+    // dropping a local AddressSpace value.
+    // Safety: the slot is unique and the boot path is single-core.
+    unsafe {
+        core::ptr::addr_of_mut!(SPACES[slot]).write(space);
+    }
+
+    // Safety: the slot was just initialized and this boot path owns it.
+    let space = unsafe { &mut *core::ptr::addr_of_mut!(SPACES[slot]) };
+    let loaded = match loader::load(space, image) {
         Ok(loaded) => loaded,
         Err(error) => {
-            let _ = space.destroy();
-            let _ = unsafe { (*table()).destroy(handle.pid) };
+            let _ = destroy(handle.pid);
             return Err(CreateError::Load(error));
         }
     };
 
     if let Err(error) = space.verify() {
-        let _ = space.destroy();
-        let _ = unsafe { (*table()).destroy(handle.pid) };
+        let _ = destroy(handle.pid);
         return Err(CreateError::Verify(error));
-    }
-
-    // Safety: the slot is unique and the boot path is single-core.
-    unsafe {
-        let destination = core::ptr::addr_of_mut!(SPACES[slot]);
-        destination.write(space);
     }
 
     unsafe {

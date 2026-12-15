@@ -24,10 +24,10 @@ measured content, independent of the current commit or tree status.
 | Metric                                      |  Value |
 | ------------------------------------------- | -----: |
 | Total tracked text files (included)         |    752 |
-| Total physical lines                        | 97,677 |
-| Total source-code lines                     | 70,850 |
+| Total physical lines                        | 97,713 |
+| Total source-code lines                     | 70,875 |
 | Total configuration and build-tooling lines |  1,300 |
-| Total documentation lines                   | 19,849 |
+| Total documentation lines                   | 19,860 |
 | Total third-party text lines                |  5,678 |
 | Total other tracked text lines              |      0 |
 | Tracked binary files excluded               |     13 |
@@ -37,14 +37,14 @@ measured content, independent of the current commit or tree status.
 
 | Category                                         | Files |  Lines |
 | ------------------------------------------------ | ----: | -----: |
-| Kernel source                                    |    45 | 21,114 |
+| Kernel source                                    |    45 | 21,139 |
 | Shared Rust crates                               |    91 | 40,881 |
 | Host-side development and build tools            |    42 |  8,855 |
 | Build configuration and repository configuration |    25 |  1,300 |
 | Third-party and vendored material                |    11 |  5,678 |
-| Documentation                                    |    93 | 19,849 |
+| Documentation                                    |    93 | 19,860 |
 | Other tracked text files                         |   445 |      0 |
-| **All included text files**                      |   752 | 97,677 |
+| **All included text files**                      |   752 | 97,713 |
 
 ## Per-extension totals
 
@@ -58,10 +58,10 @@ measured content, independent of the current commit or tree status.
 | `.jsonc`       |     1 |      8 |
 | `.ld`          |     1 |    110 |
 | `.lock`        |     1 |    123 |
-| `.md`          |    95 | 21,185 |
+| `.md`          |    95 | 21,196 |
 | `.ps1`         |    11 |  1,208 |
 | `.py`          |    15 |  6,655 |
-| `.rs`          |   112 | 61,584 |
+| `.rs`          |   112 | 61,609 |
 | `.sh`          |    15 |    171 |
 | `.svg`         |     8 |     87 |
 | `.toml`        |    27 |    356 |
@@ -133,7 +133,7 @@ repository, not GitHub's language bar.
 | Kernel source                                    | `kernel/src/arch/x86_64/context.rs`                                   |   119 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/cpuid.rs`                                     |   134 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/ecam.rs`                                      |   610 | `.rs`          |
-| Kernel source                                    | `kernel/src/arch/x86_64/fpu.rs`                                       |   251 | `.rs`          |
+| Kernel source                                    | `kernel/src/arch/x86_64/fpu.rs`                                       |   244 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/gdt.rs`                                       |   242 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/idt.rs`                                       | 1,125 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/interrupts.rs`                                |   974 | `.rs`          |
@@ -154,7 +154,7 @@ repository, not GitHub's language bar.
 | Kernel source                                    | `kernel/src/arch/x86_64/process.rs`                                   |   984 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/syscall.rs`                                   |   357 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/tss.rs`                                       |   169 | `.rs`          |
-| Kernel source                                    | `kernel/src/arch/x86_64/user.rs`                                      |   159 | `.rs`          |
+| Kernel source                                    | `kernel/src/arch/x86_64/user.rs`                                      |   162 | `.rs`          |
 | Kernel source                                    | `kernel/src/arch/x86_64/validation.rs`                                |   435 | `.rs`          |
 | Kernel source                                    | `kernel/src/drivers/ata.rs`                                           | 2,344 | `.rs`          |
 | Kernel source                                    | `kernel/src/drivers/edu.rs`                                           |   793 | `.rs`          |
@@ -165,11 +165,11 @@ repository, not GitHub's language bar.
 | Kernel source                                    | `kernel/src/lib.rs`                                                   |    18 | `.rs`          |
 | Kernel source                                    | `kernel/src/logging.rs`                                               |    76 | `.rs`          |
 | Kernel source                                    | `kernel/src/main.rs`                                                  | 1,485 | `.rs`          |
-| Kernel source                                    | `kernel/src/process.rs`                                               |   306 | `.rs`          |
-| Kernel source                                    | `kernel/src/sched.rs`                                                 | 2,062 | `.rs`          |
+| Kernel source                                    | `kernel/src/process.rs`                                               |   309 | `.rs`          |
+| Kernel source                                    | `kernel/src/sched.rs`                                                 | 2,068 | `.rs`          |
 | Kernel source                                    | `kernel/src/serial.rs`                                                |   120 | `.rs`          |
 | Kernel source                                    | `kernel/src/user_images.rs`                                           |   843 | `.rs`          |
-| Kernel source                                    | `kernel/src/user_sched.rs`                                            | 1,393 | `.rs`          |
+| Kernel source                                    | `kernel/src/user_sched.rs`                                            | 1,413 | `.rs`          |
 | Shared Rust crates                               | `crates/acpi/Cargo.toml`                                              |    11 | `.toml`        |
 | Shared Rust crates                               | `crates/acpi/src/dsdt.rs`                                             |    83 | `.rs`          |
 | Shared Rust crates                               | `crates/acpi/src/fadt.rs`                                             |   111 | `.rs`          |
@@ -410,17 +410,17 @@ repository, not GitHub's language bar.
 | Documentation                                    | `documentation/reports/CI-REPAIR-REPORT.md`                           |   183 | `.md`          |
 | Documentation                                    | `documentation/reports/K4-COMPLETION-REPORT.md`                       |   351 | `.md`          |
 | Documentation                                    | `documentation/reports/KERNEL-COMPLETION-CRITERIA.md`                 |   257 | `.md`          |
-| Documentation                                    | `documentation/reports/KERNEL-COMPLETION-REPORT.md`                   |   130 | `.md`          |
+| Documentation                                    | `documentation/reports/KERNEL-COMPLETION-REPORT.md`                   |   136 | `.md`          |
 | Documentation                                    | `documentation/reports/KERNEL-HARDWARE-VALIDATION-PLAN.md`            |   430 | `.md`          |
 | Documentation                                    | `documentation/reports/KERNEL-V1-READINESS.md`                        |   306 | `.md`          |
 | Documentation                                    | `documentation/reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT.md` |   474 | `.md`          |
 | Documentation                                    | `documentation/reports/PHASE-3-CLOSEOUT.md`                           |   117 | `.md`          |
 | Documentation                                    | `documentation/reports/PROJECT-LINE-COUNTS.md`                        |   881 | `.md`          |
-| Documentation                                    | `documentation/scheduling/CONCURRENT-USER-PREEMPTION.md`              |   158 | `.md`          |
+| Documentation                                    | `documentation/scheduling/CONCURRENT-USER-PREEMPTION.md`              |   162 | `.md`          |
 | Documentation                                    | `documentation/scheduling/CONTEXT-SWITCH.md`                          |   118 | `.md`          |
 | Documentation                                    | `documentation/scheduling/PREEMPTION.md`                              |   116 | `.md`          |
 | Documentation                                    | `documentation/scheduling/SCHEDULER.md`                               |   133 | `.md`          |
-| Documentation                                    | `documentation/security/SECURITY-BASELINE.md`                         |   152 | `.md`          |
+| Documentation                                    | `documentation/security/SECURITY-BASELINE.md`                         |   153 | `.md`          |
 | Documentation                                    | `documentation/storage/BLOCK-DEVICE.md`                               |   208 | `.md`          |
 | Documentation                                    | `documentation/storage/FAT-VALIDATION.md`                             |   490 | `.md`          |
 | Documentation                                    | `documentation/storage/GPT.md`                                        |   373 | `.md`          |

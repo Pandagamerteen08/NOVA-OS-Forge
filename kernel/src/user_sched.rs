@@ -12,10 +12,9 @@
 //! next ready task or restore the kernel root and return to the boot test.
 //!
 //! The test owns its own scheduler instance and its own task slots, so it
-//! does not change the existing sequential loader and isolation tests. The
-//! concurrent path saves and restores the general-purpose register frame only.
-//! Floating-point and SIMD state is not context-switched and the user test
-//! programs use integer registers only.
+//! does not change the existing sequential loader and isolation tests. Each
+//! user slot owns an `FxSaveArea`; the concurrent path switches the complete
+//! general-purpose frame and x87/SSE state with `FXSAVE`/`FXRSTOR`.
 
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -299,10 +298,14 @@ pub fn sanitize_syscall_frame(frame: *mut u64) -> Result<(), &'static str> {
     unsafe {
         let cs = *frame.add(FRAME_CS);
 
-        if cs != u64::from(USER_CODE_SELECTOR | 3) {
+        if cs & 3 != 3 {
             // Ring-0 `int 0x80` calls have a 20-word frame and keep the kernel
             // RFLAGS image.
             return Ok(());
+        }
+
+        if cs != u64::from(USER_CODE_SELECTOR | 3) {
+            return Err("the syscall user code selector is invalid");
         }
 
         if *frame.add(FRAME_SS) != u64::from(USER_DATA_SELECTOR | 3) {
@@ -513,12 +516,34 @@ pub fn preempt(selected: Option<TaskId>) {
         return;
     }
 
+    // Safety: this is a ring-3 frame, interrupts are disabled, and the current
+    // slot is live.
+    let slot_used = unsafe { (*slots())[usize::from(current)].used };
+
+    if !slot_used {
+        return;
+    }
+
     // Safety: CS has RPL 3, so the processor pushed the five-word
     // privilege-change frame including SS.
     let saved_ss = unsafe { core::ptr::read_volatile((frame_pointer as *const u64).add(FRAME_SS)) };
+    let saved_rip =
+        unsafe { core::ptr::read_volatile((frame_pointer as *const u64).add(FRAME_RIP)) };
+    let saved_rsp =
+        unsafe { core::ptr::read_volatile((frame_pointer as *const u64).add(FRAME_RSP)) };
+    let expected_cs = u64::from(USER_CODE_SELECTOR | 3);
+    let expected_ss = u64::from(USER_DATA_SELECTOR | 3);
 
-    if (saved_ss & 3) != 3 {
-        return;
+    // A ring-3 task can change its own RSP (for example to a non-canonical
+    // value) and wait for a timer tick without touching the stack. Validate
+    // the live frame here, before saving or returning through `iretq`; an
+    // invalid frame terminates only the offending task.
+    if saved_cs != expected_cs
+        || saved_ss != expected_ss
+        || saved_rip >= USER_ADDRESS_LIMIT
+        || saved_rsp >= USER_ADDRESS_LIMIT
+    {
+        fault_current(13, 0, saved_rip, 0);
     }
 
     // Normalize the live hardware frame before any path can return through
@@ -531,15 +556,10 @@ pub fn preempt(selected: Option<TaskId>) {
         core::ptr::write_volatile(flags_pointer, sanitize_user_rflags(flags));
     }
 
-    // Safety: this is a ring-3 frame, interrupts are disabled, and the current
-    // slot is live. Save its x87/SSE state before writing the general frame.
+    // Safety: this is a ring-3 frame with a live slot, interrupts are
+    // disabled, and the x87/SSE state is saved before writing the frame.
     unsafe {
         let slot = &mut (*slots())[usize::from(current)];
-
-        if !slot.used {
-            return;
-        }
-
         fpu::save(&mut slot.fpu);
     }
 

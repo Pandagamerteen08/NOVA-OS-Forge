@@ -998,6 +998,12 @@ pub fn leave_user() -> ! {
         }
     }
 
+    // Safety: interrupts are disabled and FPU initialization succeeded. The
+    // boot context must not inherit the exiting task's x87/SSE register state.
+    unsafe {
+        crate::arch::x86_64::fpu::reset_current();
+    }
+
     // Safety: the boot context is live and the interrupted stack is abandoned.
     unsafe {
         context::switch(core::ptr::addr_of_mut!(USER_SYSCALL_CONTEXT), target);

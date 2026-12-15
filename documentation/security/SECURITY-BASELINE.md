@@ -72,7 +72,8 @@ processes. They are not a certification and do not cover general applications.
   [PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md).
 
 Limits: one processor and a fixed bounded task/process table, per-task
-x87/SSE state with eager `FXSAVE`/`FXRSTOR`, one shared TSS RSP0 stack that
+x87/SSE state with eager `FXSAVE`/`FXRSTOR` (`CR4.OSXSAVE` is cleared; AVX and
+wider state are not enabled), one shared TSS RSP0 stack that
 relies on gates clearing IF, kernel mapped in every user space (no KPTI),
 bounded `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD` process calls, no signals/threads,
 no filesystem-backed loader or application file ABI, no MAC or capability

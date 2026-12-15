@@ -92,16 +92,20 @@ preemption, syscall and tick tests still run before this test.
 
 - Syscall entry preserves the ABI callee-saved registers; the entry trampoline
   is a `global_asm!` block (`nova_enter_user`) that clears general registers
-  and enters with `iretq` without using SSE instructions (SSE is not enabled in
-  the kernel).
+  and enters with `iretq`. The kernel loads a fresh default x87/SSE
+  `FxSaveArea` before sequential ring-3 entry and resets the state on exit;
+  `CR4.OSXSAVE` is kept clear so legacy `FXSAVE`/`FXRSTOR` owns all active
+  user SIMD state.
 - `nova_syscall_stub` executes `cld` before pushing registers or calling Rust,
   so a ring-3 `std` cannot make kernel string operations run backwards. The
   saved user RFLAGS still restore the caller's DF on `iretq`. The DF=1
   `SYS_WRITE` regression is part of both concurrent test programs.
-- `user_sched::preempt` validates saved frames, sanitizes the live RFLAGS
-  before any `iretq` (including the no-switch path), saves/restores a per-task
-  `FxSaveArea` with `FXSAVE`/`FXRSTOR`, and checks exact user selectors and
-  canonical RIP/RSP before restore.
+- `user_sched::preempt` validates the live ring-3 interrupt frame (exact
+  selectors, canonical RIP/RSP) before saving it, terminates only the offending
+  task via a contained fault if invalid, and sanitizes RFLAGS before any
+  `iretq` (including the no-switch path). It saves/restores a per-task
+  `FxSaveArea` with `FXSAVE`/`FXRSTOR`; `resume_slot` keeps a final invariant
+  check before restoring a frame.
 - `process::destroy` rejects a running process, retries address-space release
   with the slot intact, clears the slot only after frame release succeeds and
   removes the process-table record last; `user_sched::run` attempts cleanup of

@@ -17,7 +17,6 @@
 use core::arch::asm;
 use core::arch::x86_64::__cpuid;
 
-use nova_cpu::fpu::DEFAULT_MXCSR;
 pub use nova_cpu::fpu::FxSaveArea;
 
 /// CPUID leaf 1 EDX bit for `FXSAVE`/`FXRSTOR`.
@@ -43,6 +42,10 @@ const CR4_OSFXSR: u64 = 1 << 9;
 
 /// CR4 bit 10: enable `#XM` for unmasked SIMD floating-point exceptions.
 const CR4_OSXMMEXCPT: u64 = 1 << 10;
+
+/// CR4 bit 18: enable XSAVE and extended processor state. NOVA keeps this
+/// clear so legacy `FXSAVE`/`FXRSTOR` owns all enabled user SIMD state.
+const CR4_OSXSAVE: u64 = 1 << 18;
 
 /// Reads CR0.
 ///
@@ -126,8 +129,10 @@ fn cpu_supports_fxsave() -> Result<(), &'static str> {
 /// Enables native x87 and SSE state and loads the default state on this CPU.
 ///
 /// This checks CPUID for FXSR, SSE and SSE2, clears `CR0.EM` and `CR0.TS`,
-/// sets `CR0.MP`, and sets `CR4.OSFXSR` and `CR4.OSXMMEXCPT`. It then runs
-/// `FNINIT` and loads [`DEFAULT_MXCSR`].
+/// sets `CR0.MP`, sets `CR4.OSFXSR` and `CR4.OSXMMEXCPT`, and clears
+/// `CR4.OSXSAVE` so AVX/AVX-512 extended state cannot be active while the
+/// kernel switches only legacy `FXSAVE` state. It then loads the default
+/// x87/SSE state with `FXRSTOR`.
 ///
 /// # Safety
 ///
@@ -150,30 +155,23 @@ pub unsafe fn initialize() -> Result<(), &'static str> {
     }
 
     let cr4 = unsafe { read_cr4() };
-    let new_cr4 = cr4 | CR4_OSFXSR | CR4_OSXMMEXCPT;
+    let new_cr4 = (cr4 & !CR4_OSXSAVE) | CR4_OSFXSR | CR4_OSXMMEXCPT;
 
     if new_cr4 != cr4 {
         // Safety: CPL0 preconditions are documented on this function; only
-        // OSFXSR and OSXMMEXCPT are added.
+        // OSFXSR and OSXMMEXCPT are added and OSXSAVE is cleared.
         unsafe {
             write_cr4(new_cr4);
         }
     }
 
-    // Reset x87 state and load the default MXCSR after enabling the units.
+    // Reset every x87/SSE register and load the default controls after
+    // enabling the units. This also clears any XMM state left by firmware.
     //
     // Safety: CPL0 with interrupts disabled; CR0.EM is clear and
     // CR4.OSFXSR is set above.
     unsafe {
-        asm!("fninit", options(nostack, preserves_flags));
-
-        let default_mxcsr = DEFAULT_MXCSR;
-        asm!(
-            "ldmxcsr [{}]",
-            in(reg) &default_mxcsr,
-            options(nostack, preserves_flags)
-        );
-
+        reset_current();
         crate::serial::write_line("[FPU] x87/SSE state enabled.");
     }
 
@@ -236,16 +234,11 @@ pub unsafe fn restore(area: &FxSaveArea) {
 /// [`initialize`] must have succeeded. Any live user state on this CPU is
 /// discarded.
 pub unsafe fn reset_current() {
-    // Safety: CPL0, interrupts disabled and FPU initialized are caller
-    // obligations. `fninit` and `ldmxcsr` operate on the current CPU only.
+    // Safety: CPL0, interrupts disabled and CR4.OSFXSR enabled are caller
+    // obligations. `FxSaveArea::default_state` is a valid legacy state with
+    // zero registers, the default x87 control word and default MXCSR.
+    let default_state = FxSaveArea::default_state();
     unsafe {
-        asm!("fninit", options(nostack, preserves_flags));
-
-        let default_mxcsr = DEFAULT_MXCSR;
-        asm!(
-            "ldmxcsr [{}]",
-            in(reg) &default_mxcsr,
-            options(nostack, preserves_flags)
-        );
+        restore(&default_state);
     }
 }

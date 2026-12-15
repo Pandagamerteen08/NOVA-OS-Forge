@@ -10,6 +10,7 @@
 
 use core::ptr;
 
+use super::fpu;
 use super::gdt::{USER_CODE_SELECTOR, USER_DATA_SELECTOR};
 use super::paging::layout::{USER_CODE_BASE, USER_STACK_TOP};
 
@@ -107,9 +108,8 @@ core::arch::global_asm!(
         push rdi
 
         // Clear every general-purpose register after the frame is complete,
-        // so ring 3 cannot read kernel GPR state. This sequential test path
-        // does not use x87/SSE; the concurrent scheduler restores a fresh
-        // per-task FxSaveArea before every ring-3 entry.
+        // so ring 3 cannot read kernel GPR state. The caller loads a fresh
+        // default x87/SSE FxSaveArea before entering ring 3.
         xor eax, eax
         xor ebx, ebx
         xor ecx, ecx
@@ -143,10 +143,13 @@ unsafe extern "C" {
 /// The entry and stack must be mapped with user permissions, the user segments
 /// must exist in the active GDT, and the TSS must hold a valid ring-0 stack.
 pub unsafe fn enter_user_at(entry: u64, stack_top: u64) -> ! {
-    // Safety: the caller checked the mappings. The assembly trampoline builds
-    // the five-word `iretq` frame, clears every general-purpose register,
-    // and enters ring 3 with maskable interrupts disabled.
-    unsafe { nova_enter_user(entry, stack_top, 0x2) }
+    // Safety: the caller checked the mappings and FPU initialization ran with
+    // interrupts disabled. Load fresh x87/SSE state so sequential ring-3 entry
+    // never inherits kernel or firmware XMM/x87 values.
+    unsafe {
+        fpu::reset_current();
+        nova_enter_user(entry, stack_top, 0x2)
+    }
 }
 
 /// Enters ring 3 at the K4.10 fixed program and stack.
