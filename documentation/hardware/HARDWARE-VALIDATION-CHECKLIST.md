@@ -13,9 +13,9 @@ remains **Kernel implementation complete, hardware verification outstanding**.
 
 | Evidence category | Current state |
 | --- | --- |
-| Implemented and host-tested | 957 workspace tests and host checks passed; CI-verified at `c123799`. |
-| Implemented and QEMU-tested | Six-entry suite passed locally on clean candidate ISO (exact hash in the manifest); repeated in Windows and Linux CI QEMU jobs. |
-| CI-verified | GitHub Actions run `49598813360` at `c123799` passed all six jobs. |
+| Implemented and host-tested | 957 workspace tests and host checks passed; CI-verified at `fa12b84`. |
+| Implemented and QEMU-tested | Six-entry suite passed locally on clean candidate ISO `e579ee8a...`; repeated in Windows and Linux CI QEMU jobs. |
+| CI-verified | GitHub Actions run `49605510010` at `fa12b84` passed all six jobs. |
 | Physically hardware-tested | None; every checklist item below is open. |
 | Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration/desktop, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, disk-backed ELF, process-creation syscall, signals and threads. |
 

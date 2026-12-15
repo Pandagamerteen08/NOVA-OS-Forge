@@ -29,15 +29,20 @@ keeps them. A removed document is not current guidance.
 | Current status | [PROJECT-STATUS](../PROJECT-STATUS.md) |
 | Boot path and boot milestones | [BOOT-PLAN](boot/BOOT-PLAN.md) |
 | Test levels and evidence rules | [TESTING-STRATEGY](testing/TESTING-STRATEGY.md) |
+| Evidence labels and release-readiness terms | [EVIDENCE-LABELS](development/EVIDENCE-LABELS.md) |
 | Development commands and review flow | [DEVELOPMENT-WORKFLOW](development/DEVELOPMENT-WORKFLOW.md) |
 | AI-assisted roles, review and evidence policy | [AI-ASSISTED-ENGINEERING](development/AI-ASSISTED-ENGINEERING.md) |
 | Repository structure and future subsystem layout | [REPOSITORY-STRUCTURE](architecture/REPOSITORY-STRUCTURE.md) |
 | ISO artifact paths, hashes, promotion and rollback | [ISO-ARTIFACT-MANAGEMENT](development/ISO-ARTIFACT-MANAGEMENT.md) |
+| Files inside the current ISO | [ISO-CONTENTS](development/ISO-CONTENTS.md) |
+| Four kernel images and boot modes | [ISO-KERNEL-IMAGE-ANALYSIS](development/ISO-KERNEL-IMAGE-ANALYSIS.md) |
+| ISO reproducibility findings | [ISO-REPRODUCIBILITY](development/ISO-REPRODUCIBILITY.md) |
 | Optional development-container evaluation | [DEV-CONTAINER-EVALUATION](development/DEV-CONTAINER-EVALUATION.md) |
 | Enforced repository rules | [REPOSITORY-AND-ENGINEERING-STANDARDS](development/REPOSITORY-AND-ENGINEERING-STANDARDS.md) |
 | Settled decisions and open questions | [NOVA-OS-PROJECT-DECISIONS](development/NOVA-OS-PROJECT-DECISIONS.md) |
 | Language roles and toolchain policy | [LANGUAGE-AND-TOOLCHAIN-PLAN](development/LANGUAGE-AND-TOOLCHAIN-PLAN.md) |
 | Generated language counts | [LANGUAGES](LANGUAGES.md) |
+| Generated physical line counts | [reports/PROJECT-LINE-COUNTS](reports/PROJECT-LINE-COUNTS.md) |
 | Security model | [SECURITY-BASELINE](security/SECURITY-BASELINE.md) |
 | Public security policy | [SECURITY](../SECURITY.md) |
 
@@ -104,6 +109,7 @@ keeps them. A removed document is not current guidance.
 | Document | What it answers |
 | --- | --- |
 | [reports/KERNEL-V1-READINESS](reports/KERNEL-V1-READINESS.md) | Kernel v1 target, subsystem inventory, evidence, gaps and conclusion |
+| [reports/PROJECT-LINE-COUNTS](reports/PROJECT-LINE-COUNTS.md) | Generated physical line counts for every tracked text file |
 | [reports/K4-COMPLETION-REPORT](reports/K4-COMPLETION-REPORT.md) | Historical K4.12 to K4.15 completion, evidence, limits and next milestone at close-out |
 | [reports/PHASE-3-CLOSEOUT](reports/PHASE-3-CLOSEOUT.md) | Phase 3 review findings, evidence and limits |
 | [reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT](reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT.md) | Linker, build, K4 and graphics validation evidence |

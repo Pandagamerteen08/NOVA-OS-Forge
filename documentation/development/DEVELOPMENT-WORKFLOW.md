@@ -32,6 +32,8 @@ build       build the kernel and a validated ISO candidate
 boot-test   boot the ISO in QEMU and check the serial markers
 vm          open the graphical virtual machine
 verify      check repository structure and references
+languages   write or check the language summary (--check)
+line-counts write or check the line-count report (--check)
 report      report installed host toolchains
 clean       remove disposable staging; --preview shows the plan
 ```

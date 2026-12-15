@@ -83,6 +83,15 @@ jobs:
       - name: Check the language summary is current
         run: ${{ matrix.python }} core/cli.py languages --check
 
+      # The line-count report is generated from the tracked files. Check it
+      # on Ubuntu so a stale inventory fails the required host job.
+      - name: Run shared tooling tests
+        run: ${{ matrix.python }} -m unittest discover -s core -p 'test_*.py'
+
+      - name: Check the project line-count report is current
+        if: matrix.os == 'ubuntu-latest'
+        run: ${{ matrix.python }} core/cli.py line-counts --check
+
       - name: Lint Markdown documentation
         if: matrix.os == 'ubuntu-latest'
         run: npx --yes markdownlint-cli2@0.24.2

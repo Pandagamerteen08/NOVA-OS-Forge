@@ -19,9 +19,9 @@ delete any ISO.
 
 | Role | Path | Size (bytes) | SHA-256 | State |
 | --- | --- | ---: | --- | --- |
-| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | 21,137,408 | see manifest | Built from the final closeout commit; boot-tested; **not promoted** |
+| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | 21,137,408 | `e579ee8a49656c909c547ba6f7f9f9140164e0b3d7285a0f27b4ac6bc07c38d8` | Built from `fa12b84`; boot-tested; **not promoted** |
 | Previous known-good UEFI ISO | `build/known-good/nova-os-uefi-working.iso` | 18,962,432 | `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` | Retained, unchanged |
-| Previous candidate backup | `build/candidate/nova-os-uefi-previous.iso` | 21,137,408 | `4caaa9a8c1cca958446a48c280ad3f5f54b0d60fbca17d73a6f90e7913075000` | Automatic backup from the dirty closeout build; not promoted |
+| Previous candidate backup | `build/candidate/nova-os-uefi-previous.iso` | 21,137,408 | `53651adc7cc27d389e86d5c6f9dd01fce3860401af461f940ab0f22633883f26` | Automatic backup from the previous candidate build; not promoted |
 | Previous known-good backup | `build/known-good/nova-os-uefi-previous.iso` | 4,675,584 | `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676` | Preserved legacy backup; not the current known-good |
 | Legacy ISO | `build/nova-os-uefi.iso` | 4,675,584 | `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676` | Same bytes as the legacy known-good backup; not active tooling output |
 
@@ -31,12 +31,14 @@ checksum file `build/candidate/nova-os-uefi-candidate.iso.sha256` and manifest
 size. The known-good checksum file
 `build/known-good/nova-os-uefi-working.iso.sha256` matches the known-good ISO.
 
-ISO builds are not byte-for-byte reproducible. Two closeout builds with the
-same source tree produced different hashes (`8bd30acd...` from `74d425a` and
-`edf0c876...` from `c123799`), so treat each SHA-256 as a per-build identifier.
-Use the manifest's `source_commit` and `source_dirty` fields for source
-association, and never compare hashes across rebuilds. Reproducible builds
-would need fixed image timestamps and recorded toolchain versions.
+ISO builds are not byte-for-byte reproducible by default. Closeout builds from
+different commits produced different hashes (`8bd30acd...` from `74d425a`,
+`edf0c876...` from `c123799`, and `e579ee8a...` from `fa12b84`). The causes,
+fixed-date experiment and limits are in
+[ISO-REPRODUCIBILITY.md](ISO-REPRODUCIBILITY.md). Treat each SHA-256 as a
+per-build identifier and use the manifest's `source_commit` and `source_dirty`
+fields for source association. The current build tool does not pin image
+timestamps; fixing that is a recommended change that has not been applied.
 
 Other local paths:
 
@@ -76,11 +78,11 @@ time.
 tree, and requires both the manifest and the boot-test evidence to carry that
 same commit with `source_dirty: false`. The earlier baseline candidate
 `5a7e7c95...` was built before this metadata was added, so it has no commit
-fields and cannot be promoted by the hardened check. The current candidate
-The current candidate was built cleanly from the final closeout commit and carries matching
-`source_commit`/`source_dirty: false` fields in its manifest and boot evidence.
-The exact SHA-256 is in `build/candidate/nova-os-uefi-candidate.json` and
-`build/candidate/nova-os-uefi-candidate.iso.sha256`.
+fields and cannot be promoted by the hardened check. The current candidate,
+SHA-256
+`e579ee8a49656c909c547ba6f7f9f9140164e0b3d7285a0f27b4ac6bc07c38d8`, was
+built cleanly from `fa12b84` and carries matching `source_commit`/`source_dirty:
+false` fields in its manifest and boot evidence.
 
 That enforces local Git correspondence only. A Git commit is not a signature
 bound inside the ISO; reviewers must still confirm the commit passed the
@@ -250,6 +252,15 @@ Do not promote or roll back by hand-editing the manifest or evidence files.
   or its backup by hand without explicit owner approval.
 - Build outputs, ISO files, checksums, manifests and reports stay untracked.
   Do not add `build/` content to Git or weaken `/build/` in `.gitignore`.
+
+## Related ISO documents
+
+- [ISO-CONTENTS.md](ISO-CONTENTS.md) — every file inside the current
+  development ISO, its purpose and provenance.
+- [ISO-KERNEL-IMAGE-ANALYSIS.md](ISO-KERNEL-IMAGE-ANALYSIS.md) — analysis of
+  the four kernel images and the recommendation to keep them separate.
+- [ISO-REPRODUCIBILITY.md](ISO-REPRODUCIBILITY.md) — observed timestamp
+  variance and the fixed-date experiment.
 
 ## Current state and owner decisions
 

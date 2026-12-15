@@ -73,6 +73,7 @@ The current mark is temporary; a logo designer will create the final mark.
 - [Build and test](#build-and-test)
 - [Repository layout](#repository-layout)
 - [Contributing and security](#contributing-and-security)
+- [AI-assisted engineering](#ai-assisted-engineering)
 - [Licence](#licence)
 
 [Back to top](#nova-os)
@@ -89,12 +90,12 @@ The current mark is temporary; a logo designer will create the final mark.
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   109 | 1,861,593 |                 89.0% |
+| Rust                     |   109 | 1,861,593 |                 87.9% |
 | PowerShell               |    11 |    39,577 |                  1.9% |
-| Python                   |    13 |   182,539 |                  8.7% |
+| Python                   |    15 |   210,158 |                  9.9% |
 | Shell                    |    15 |     4,395 |                  0.2% |
 | Linker Script            |     1 |     2,735 |                  0.1% |
-| **All source languages** |   149 | 2,090,839 |                100.0% |
+| **All source languages** |   151 | 2,118,458 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
@@ -220,7 +221,7 @@ The detailed capability table, evidence and limits are in
 - The six-entry QEMU suite (normal, exception, page-fault, block, driver and
   DMA) and the six-job GitHub Actions workflow define the required validation.
   On 2026-12-15 the clean six-entry suite passed on the final candidate ISO
-  (21,137,408 bytes, built from the final closeout commit; exact hash in the manifest): at least six timer
+  (21,137,408 bytes, built from `fa12b84`; SHA-256 `e579ee8a...`): at least six timer
   preemptions per entry (exact counts vary per run), two DF=1 `SYS_WRITE` regression outputs,
   keyboard IRQ decoding, logging records and the duplicate-vector-claim
   regression in all six entries, and FAT12/FAT16/FAT32 mount checks. All six CI
@@ -272,6 +273,11 @@ are:
 | [AI-ASSISTED-ENGINEERING](documentation/development/AI-ASSISTED-ENGINEERING.md) | Roles, parallel work, review, approval and evidence policy for AI-assisted work |
 | [REPOSITORY-STRUCTURE](documentation/architecture/REPOSITORY-STRUCTURE.md) | Current tree assessment and proposed future subsystem layout |
 | [ISO-ARTIFACT-MANAGEMENT](documentation/development/ISO-ARTIFACT-MANAGEMENT.md) | Candidate and known-good ISO paths, hashes, promotion and rollback policy |
+| [ISO-CONTENTS](documentation/development/ISO-CONTENTS.md) | Every file in the current development ISO, its purpose and provenance |
+| [ISO-KERNEL-IMAGE-ANALYSIS](documentation/development/ISO-KERNEL-IMAGE-ANALYSIS.md) | The four kernel images and the recommendation to keep them separate |
+| [ISO-REPRODUCIBILITY](documentation/development/ISO-REPRODUCIBILITY.md) | Observed ISO build variance and the fixed-date experiment |
+| [EVIDENCE-LABELS](documentation/development/EVIDENCE-LABELS.md) | Implemented, host-tested, QEMU-tested, CI-verified, hardware-tested and release-ready |
+| [PROJECT-LINE-COUNTS](documentation/reports/PROJECT-LINE-COUNTS.md) | Generated physical line counts for every tracked text file |
 | [DEV-CONTAINER-EVALUATION](documentation/development/DEV-CONTAINER-EVALUATION.md) | Proposal and open questions for an optional Linux development container |
 | [ARCHITECTURE-DIAGRAM](documentation/ARCHITECTURE-DIAGRAM.md) | Theme-neutral Mermaid overview of the boot, runtime and storage path |
 | [STORAGE-ARCHITECTURE](documentation/storage/STORAGE-ARCHITECTURE.md) | The read-only storage layers and trust boundaries |
@@ -354,6 +360,20 @@ test.
 
 Report a security problem through GitHub private vulnerability reporting as
 described in [SECURITY.md](SECURITY.md). Do not open a public issue.
+
+[Back to top](#nova-os)
+
+## AI-assisted engineering
+
+NOVA OS uses AI agents for implementation, testing, research, documentation and
+review. Independent work runs concurrently when it is safe. Each agent has
+explicit file ownership and coordinated dependencies. Independent review and
+real test evidence are required. Human owner approval remains necessary for
+architecture and other designated decisions. AI-generated work meets the same
+engineering standards as other contributions.
+
+Read the [AI-assisted engineering policy](documentation/development/AI-ASSISTED-ENGINEERING.md)
+and [AGENTS.md](AGENTS.md) for the full rules.
 
 [Back to top](#nova-os)
 

@@ -279,29 +279,4 @@ inflate activity.
 
 ---
 
-## 11. Completion checklist
-
-Before an AI-assisted task is called complete:
-
-- [ ] Baseline and final Git state were checked; uncommitted work was
-      preserved.
-- [ ] Every agent read `AGENTS.md`; file ownership did not overlap.
-- [ ] Changes are in scope, match the architecture and contain no silent
-      dependency or toolchain changes.
-- [ ] Required Rust checks and repository verification ran, with exact results
-      recorded.
-- [ ] Boot-affecting changes have a QEMU run on the candidate ISO; known-good
-      artifacts are untouched.
-- [ ] Every `unsafe` block or changed low-level invariant is justified and
-      documented.
-- [ ] Independent review (and security review where required) is complete and
-      findings are resolved or recorded.
-- [ ] Documentation, status labels, relative links and generated language
-      counts are current.
-- [ ] The report says PASS / FAIL / NOT RUN honestly, lists hashes actually
-      observed and states what could not be tested.
-- [ ] Owner decisions still needed are written down instead of guessed.
-
----
-
 [Back to top](#nova-os-ai-assisted-engineering-policy)

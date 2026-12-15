@@ -36,6 +36,25 @@ third-party icon sets are used. The text uses a system sans-serif fallback.
 The badges do not duplicate the NOVA mark. The single mark file remains
 [`assets/branding/nova-mark.svg`](../branding/nova-mark.svg).
 
+## GitHub-native and Shields.io comparison
+
+The badge options were compared before keeping these assets:
+
+- **GitHub Actions status badges** are dynamic and maintainable, but their
+  label, layout and colours are fixed by GitHub. They cannot reproduce the
+  custom 250 x 40 artwork or the project-specific wording.
+- **GitHub repository features** provide social previews and repository
+  metadata, not arbitrary README badges. They are not a replacement for this
+  folder.
+- **Shields.io** provides dynamic CI, stars, forks, issues and last-commit
+  badges, and static text/colour/logo badges. It cannot reproduce the custom
+  vector shapes, palette and 250 x 40 composition used here.
+- **Custom SVGs** are the only option that preserves the current appearance.
+  They are tracked, small and render on GitHub without a build step.
+
+Conclusion: retain all seven SVG badges and this folder. Dynamic repository
+facts remain Shields.io badges in the root README; no asset was deleted.
+
 ## Status and provenance
 
 These badges are temporary. They may be replaced when the final NOVA OS logo and

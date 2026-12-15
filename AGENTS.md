@@ -100,6 +100,7 @@ cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
 cargo clippy -p nova-kernel --features block-test --target x86_64-unknown-none -- -D warnings
 python core/cli.py verify
 python core/cli.py languages --check
+python core/cli.py line-counts --check
 ```
 
 Also run `cargo check --workspace --exclude nova-kernel` for host compile
@@ -135,7 +136,9 @@ For documentation-only changes:
 - If tracked source files were added, removed or renamed, stage them and run
   `python core/cli.py languages` to regenerate `documentation/LANGUAGES.md` and
   the README language block; then run `python core/cli.py languages --check`.
-  Do not hand-edit generated language counts.
+  Also run `python core/cli.py line-counts` to regenerate
+  `documentation/reports/PROJECT-LINE-COUNTS.md`; then run
+  `python core/cli.py line-counts --check`. Do not hand-edit generated counts.
 
 A formatting or Clippy failure is a failure, even if tests pass. CI
 (`.github/workflows/rust-check.yml`) must remain at least as strict as these
