@@ -7,9 +7,11 @@ implements this trait; see [PARTITION-VIEW.md](PARTITION-VIEW.md). Phase 4 item
 4 hardened those two layers: a partition entry cannot be forged, enumeration is
 transactional and transport errors are preserved. Phase 5 adds read-only FAT12,
 FAT16 and FAT32 metadata validation over the partition view; see
-[FAT-VALIDATION.md](FAT-VALIDATION.md). No filesystem is mounted and no write
-path exists.
-**Last reviewed:** 2026-12-14
+[FAT-VALIDATION.md](FAT-VALIDATION.md). A read-only mount boundary with bounded
+file handles now sits above the validated FAT layers and is exercised by the
+block-test entry; see [FAT-MOUNT.md](../filesystems/FAT-MOUNT.md). No general
+VFS, application file interface or write path exists.
+**Last reviewed:** 2026-12-15
 
 ## Purpose
 
@@ -114,6 +116,11 @@ The block-test entry:
   `nova_storage::fat`.
 - Reuses each view to read representative FAT table entries and validate
   bounded chains through `nova_filesystem::fat`.
+- Runs a separate mount pass with a fresh partition view per FAT variant:
+  constructs `ReadOnlyFatMount`, reads a file in parts, reads an empty
+  long-name file, interleaves two nested-file handles, checks rejection of a
+  directory/missing path/bad chain/dot-dot, fills and empties the eight-slot
+  table and rejects a stale handle.
 - Never sends a write command.
 
 Ordinary boot has no ATA module, no ATA call and no `[ATA]`, `[STORAGE]`,
@@ -140,10 +147,10 @@ verification. They cover:
 `cargo test -p nova-storage` runs 159 tests in total: 13 for this layer, 43 for
 GPT, 21 for the partition view, 12 for the generic bounded range and 67 for FAT
 validation, plus three `compile_fail` doctests that prove a caller cannot build
-a `PartitionEntry`, reach a range-based `PartitionView` or fabricate a
-`FatVolume`. `cargo test -p nova-filesystem` adds 23 tests for packed FAT12,
-FAT16 and FAT32 entry decoding, copy selection, exact reads, marker classes and
-bounded chain validation.
+a `PartitionEntry`, reach a range-based `PartitionView` or fabricate a `FatVolume`. `cargo test -p nova-filesystem` now runs 121 tests covering packed
+FAT12, FAT16 and FAT32 entry decoding, copy selection, exact reads, marker
+classes, bounded chains, directories, long names, file reading, path resolution
+and the read-only mount/handle layer.
 
 QEMU exercises the same generic reader through the real ATA transport on the
 disposable 40 MiB disk. The boot log contains:
@@ -181,18 +188,21 @@ be reviewed separately.
   [GPT.md](GPT.md). No MBR-only or hybrid-MBR fallback.
 - One partition view at a time per transport; see
   [PARTITION-VIEW.md](PARTITION-VIEW.md).
-- Read-only FAT metadata, table/chain validation and short directory
-  enumeration only. No file-content access, partition mounting or FAT copy
-  repair.
+- Read-only FAT metadata, table/chain validation, directory/path/file layers
+  and a read-only mount with bounded handles. No VFS, application file
+  interface, writable mount or FAT copy repair.
 - No write support, GPT repair, recovery or hotplug.
 - No physical-hardware validation.
 
 ## Next step
 
-Bounded read-only directory enumeration now builds on this block layer. The
-next milestone is read-only file-content access. It must use a validated FAT
-volume, check every FAT entry and cluster chain, bound every data read, and
-must not add a write path or mount a volume that this layer rejected. See
-[FAT-DIRECTORIES](../filesystems/FAT-DIRECTORIES.md).
+Read-only directory enumeration, long names, file-content reading, path
+resolution and a validated mount with bounded handles now build on this block
+layer; see [FAT-DIRECTORIES](../filesystems/FAT-DIRECTORIES.md),
+[FAT-PATH-RESOLUTION](../filesystems/FAT-PATH-RESOLUTION.md) and
+[FAT-MOUNT](../filesystems/FAT-MOUNT.md). The next storage work is outside the
+read-only block layer: a general VFS/application file interface and
+filesystem-backed ELF loading, while still adding no write path without the
+required corruption and power-loss validation.
 
 [Back to top](#read-only-block-device-abstraction)

@@ -8,6 +8,14 @@ complete.
 **Repository state:** `main` at `3237c00` plus uncommitted K4.12 to K4.15 work.
 The work was not committed or pushed.
 
+> **Current-state note (2026-12-15):** This is the historical K4 close-out
+> record. Its sequential-execution and no-filesystem limits describe K4.15.
+> Later local Kernel v1 work adds concurrent ring-3 preemption, a read-only FAT
+> mount boundary with bounded file handles, PS/2 keyboard input and a boot
+> logging sink. See [KERNEL-V1-READINESS](KERNEL-V1-READINESS.md),
+> [PROJECT-STATUS](../../PROJECT-STATUS.md) and
+> [CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md).
+
 ## A. Result
 
 | Milestone | Status | Basis |

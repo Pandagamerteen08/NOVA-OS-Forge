@@ -37,11 +37,47 @@ processes. They are not a certification and do not cover general applications.
 - Ring-3 faults with a live loaded process are contained and recorded. Ring-0
   faults remain fatal and are never reported as user errors.
 - Process teardown releases only owned user data and table frames. Shared
-  kernel frames are excluded by construction.
+  kernel, HHDM and APIC MMIO root entries are excluded from the owned list;
+  `AddressSpace::verify` checks all three shared entries. Copying the APIC MMIO
+  entry into every user root lets a timer interrupt acknowledge its EOI while
+  ring 3 is active without weakening supervision.
+- Only user-fault vectors from ring 3 are contained in a live process; NMI,
+  double fault, machine check and ring-0 faults remain fatal kernel paths.
+- Address-space operations validate intermediate table entries for user/write
+  policy during both lookup and new-page mapping, reject five-level paging
+  (LA57), bound table/data frame counts, and flush TLB entries after permission
+  or mapping changes.
+- Syscall entry clears the direction flag (`cld`) at the start of
+  `nova_syscall_stub` before touching the stack or calling Rust, so a ring-3
+  `std` cannot reverse kernel string copies; the saved user RFLAGS still
+  restore DF on `iretq`. Both concurrent test processes set DF and call
+  `SYS_WRITE` on a user string, and the harness requires exactly two outputs.
+- `SYS_ADD` uses checked addition and returns `ERROR_ARGUMENT` on overflow or
+  when a sum lands in the reserved error range, so a successful result cannot
+  be mistaken for an error. PIDs are capped below the error range.
+- A bounded concurrent test now preempts two ring-3 processes with the timer
+  interrupt, switching saved frames and CR3 in separate address spaces; it
+  checks exit codes, user-fault count, kernel-root restoration and exact frame
+  reclamation. `preempt` verifies that the saved `CS` and `SS` have RPL 3
+  before saving or switching; teardown clears the static address-space slot
+  before destroying it and attempts cleanup of both processes. See
+  [CONCURRENT-USER-PREEMPTION.md](../scheduling/CONCURRENT-USER-PREEMPTION.md).
+- The kernel heap is accessed only through an interrupt-safe atomic guard and a
+  closure-scoped mutable reference; no `&'static mut` escapes. Duplicate
+  initialization is rejected. See [KERNEL-HEAP.md](../memory/KERNEL-HEAP.md).
+- The PS/2 keyboard handler drains at most 16 controller bytes per interrupt,
+  ignores auxiliary-port bytes, drains them during controller reads, uses a
+  bounded fixed queue with overflow counting, bounds-checks the I/O APIC index
+  on release, and releases its route and IDT gate after the boot test. See
+  [PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md).
 
-Limits: one processor, sequential user execution, kernel mapped in every user
-space (no KPTI), no process-creation call, no signals, no filesystem loader,
-no MAC or capability model. Every process has the same syscall rights.
+Limits: one processor, two-process concurrent test path only (no general
+scheduler service), no FPU/SSE/x87 context switching (`CR4.OSFXSR` is not
+enabled, so ring-3 SSE faults), one shared TSS RSP0 stack that relies on gates
+clearing IF, kernel mapped in every user space (no KPTI), no process-creation
+call, no signals, no filesystem-backed loader or application file ABI, no MAC
+or capability model. Every process has the same syscall rights. Not a security
+certification and not tested on physical hardware.
 
 ## Storage safety
 
@@ -72,8 +108,15 @@ no MAC or capability model. Every process has the same syscall rights.
 - Select a FAT copy deterministically: copy 0 for FAT12, FAT16 and mirrored
   FAT32; the validated active copy when FAT32 mirroring is disabled. Do not
   compare, trust or repair copies silently.
-- Do not treat FAT metadata or table validation as mounting. Neither layer reads
-  a directory entry or file data, and neither has a write method.
+- Keep the read-only FAT mount a distinct trust boundary. `ReadOnlyFatMount::new`
+  accepts only a parser-generated partition view and validates the volume
+  itself. It owns the view and exposes no raw device, absolute LBA or write
+  method. Its eight-slot handle table uses generation counters and rejects
+  stale or invalid handles; a failed open or read leaves slots and offsets
+  unchanged. Each read revalidates the chain and is capped at the current
+  logical sector. See [FAT-MOUNT.md](../filesystems/FAT-MOUNT.md).
+- Do not treat metadata/table validation or a read-only mount as a general VFS or
+  writable filesystem; neither has a write method or application file ABI.
 - Preserve device failures. A transport error keeps its failing LBA and the
   original device error, and is never reported as a malformed table.
 - Keep the storage path read-only until writes have power-loss, partial-write

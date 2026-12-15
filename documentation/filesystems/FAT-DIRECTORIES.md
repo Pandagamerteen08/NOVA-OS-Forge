@@ -6,8 +6,9 @@ validation passed CI at `442c70b` (run `49443455012`, all six jobs).
 Read-only file-content reading and absolute path resolution now build on this
 layer; see [FAT-FILE-READING.md](FAT-FILE-READING.md) and
 [FAT-PATH-RESOLUTION.md](FAT-PATH-RESOLUTION.md). This is a read-only
-filesystem submilestone below the roadmap's desktop phases. No volume is
-mounted and no write path exists.
+filesystem submilestone below the roadmap's desktop phases. This layer itself
+does not mount a volume; a separate validated read-only mount boundary now
+exists in [FAT-MOUNT.md](FAT-MOUNT.md). No write path exists.
 **Last reviewed:** 2026-12-15
 
 ## 1. Scope and layer boundary
@@ -363,10 +364,13 @@ Local evidence:
   [FAT-FILE-READING.md](FAT-FILE-READING.md). Path resolution and path-based
   file opening are provided separately; see
   [FAT-PATH-RESOLUTION.md](FAT-PATH-RESOLUTION.md). Directory enumeration
-  itself still has no mount, VFS, cache or permissions model.
+  itself still has no mount, VFS, cache or permissions model; the separate
+  read-only mount/handle layer is [FAT-MOUNT.md](FAT-MOUNT.md).
 - No text decoding, display conversion, Unicode normalization, timestamps or
   creation metadata. Long names stay as UTF-16 code units.
-- No mount, VFS, cache, permissions model or file descriptor table.
+- This layer has no mount, VFS, cache, permissions model or file descriptor
+  table. The separate read-only mount layer provides bounded file handles
+  (`ReadOnlyFatMount`) and is exercised in the block-test entry.
 - No FAT copy comparison, repair, formatting or recovery.
 - No write path.
 - Only FAT12, FAT16 and FAT32; not exFAT or NTFS.
@@ -383,10 +387,12 @@ Local evidence:
 Read-only file-content access is implemented in `nova_filesystem::fat::file`;
 see [FAT-FILE-READING.md](FAT-FILE-READING.md). Read-only path resolution is
 implemented in `nova_filesystem::fat::path`; see
-[FAT-PATH-RESOLUTION.md](FAT-PATH-RESOLUTION.md). The next layer is a read-only
-mount boundary that binds one validated volume to a small kernel-facing
-service with explicit lifetimes, still without a write path or a general VFS.
-It must keep the storage and filesystem trust boundaries and must not fabricate
-validated objects.
+[FAT-PATH-RESOLUTION.md](FAT-PATH-RESOLUTION.md). The read-only mount boundary
+that binds one validated volume to bounded file handles is implemented in
+`nova_filesystem::fat::mount`; see [FAT-MOUNT.md](FAT-MOUNT.md). It is exercised
+by the block-test QEMU entry, still without a write path or a general VFS. Next
+work outside this layer is a VFS or application-facing read-only file
+interface and filesystem-backed ELF loading; trust boundaries must remain and
+validated objects must never be fabricated.
 
 [Back to top](#read-only-fat-directory-enumeration)

@@ -3,10 +3,11 @@
 **Status:** Phase 4 items 2 and 4 are implemented, host-tested and
 QEMU-verified. The parser publishes partitions only through a bounded,
 caller-owned list, so a partial table is never reported as a valid one. GPT
-recovery writes, partition mounting and general writable storage do not exist.
-This parser feeds the bounded partition view in
+recovery writes and general writable storage do not exist. GPT itself does not
+mount; this parser feeds the bounded partition view in
 [PARTITION-VIEW.md](PARTITION-VIEW.md), which in turn feeds read-only FAT
-metadata validation in [FAT-VALIDATION.md](FAT-VALIDATION.md).
+metadata validation in [FAT-VALIDATION.md](FAT-VALIDATION.md) and the separate
+validated read-only mount boundary in [FAT-MOUNT](../filesystems/FAT-MOUNT.md).
 **Last reviewed:** 2026-12-14
 
 ## 1. Purpose and scope
@@ -356,8 +357,9 @@ harness reject `[GPT]`, `[PARTITION]` and `[FAT]` output from ordinary boot.
 
 - No GPT writes, repair, restore, promotion or backup reconstruction.
 - No hybrid MBR support and no MBR-only partition fallback.
-- No partition mounting and no directory or file access. The bounded
-  partition view and FAT metadata validator are separate read-only layers.
+- GPT does not mount, open directories or access files. The bounded partition
+  view, FAT validators and read-only mount boundary are separate layers above
+  it; see [FAT-MOUNT](../filesystems/FAT-MOUNT.md). There is no write path.
 - No interpretation of partition-type semantics, attribute bits or entry
   extension bytes.
 - No support for GPT revision other than 1.0.

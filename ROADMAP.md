@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-15
-**Repository baseline:** `main` at `3291643` (read-only FAT path QEMU evidence; implementation at `c7b9e1d`) plus the documentation close-out. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
+**Repository baseline:** `main` at `4823a5d` (read-only FAT path resolution documentation; last CI-verified commit, all six jobs passed in run `49451615983`). Local Kernel v1 integration changes are uncommitted on top of `4823a5d`; see [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -26,13 +26,32 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline                                                    |
 | 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues                           |
 | 3     | ACPI, PCI, device resources and drivers                       | Complete through D3.6; QEMU-verified; no physical hardware           |
-| 4     | Storage, filesystems and core services                        | In progress: long-name directories done; file access next            |
+| 4     | Storage, filesystems and core services                        | In progress: read-only storage and FAT mount boundary complete locally; VFS, file syscalls and writes pending |
 | 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only                                            |
 | 6     | Desktop environment                                           | Planned                                                              |
 | 7     | Applications, SDK and user-space runtimes                     | Planned                                                              |
 | 8     | Installer, updates and recovery                               | Planned                                                              |
 | 9     | Additional CPU architectures                                  | Deferred                                                             |
 | 10    | Foreign application compatibility                             | Deferred                                                             |
+
+## Kernel v1 integration (local, uncommitted)
+
+Local work on top of `4823a5d` completes the declared first-generation kernel
+scope in software and is awaiting the full six-entry QEMU run, commit, CI and
+physical-hardware validation. Scope: execution and syscall hardening; bounded
+locked kernel heap; isolated user address spaces; real timer-preempted
+concurrent ring-3 processes; checked ELF64 loading and syscall ABI; read-only
+ATA/GPT/partition/FAT stack with a mount and bounded file handles; PS/2 keyboard
+driver with a bounded queue; bounded logging core wired at boot; QEMU harness
+checks and CI. Deliberately outside Kernel v1: networking, audio, pointer input,
+GPU acceleration, desktop, SMP, IOMMU, writable filesystems, general VFS and
+disk-backed ELF loading. On 2026-12-15 the final local six-entry QEMU suite
+passed for ISO `5a7e7c95...`: 74 to 90 timer preemptions per entry (normal
+74), two DF=1 `SYS_WRITE` regression outputs, keyboard IRQ decoding and
+logging records in all six entries, and FAT mount checks in the block entry.
+CI must pass for the pushed commit. See
+[KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md) for evidence
+and limits.
 
 ## 1. Boot and kernel entry
 
@@ -47,11 +66,10 @@ Implemented in the baseline:
 - Panic handler that reports and halts.
 - QEMU/OVMF ISO build and boot-test scripts.
 
-Not yet established:
-
-- Complete ownership of descriptor tables and interrupt state.
-- Complete ownership of page tables and memory mappings.
-- A stable interrupt and timer subsystem.
+Established after the initial baseline (see sections 2 to 4): ownership of the
+GDT, TSS, IDT and page tables; an APIC/IOAPIC timer and IRQ route; the scheduler,
+context switching and preemption; ring-3 execution and process isolation;
+locking of the bootstrap heap; and the PS/2 keyboard and boot logging routes.
 
 ## 2. CPU foundations and exceptions (K2)
 
@@ -325,9 +343,15 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 **Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The Phase 3 device-resource foundation is complete; Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete.
 Read-only FAT12, FAT16 and FAT32 metadata validation, table entries, bounded
 cluster chains, short and long directory enumeration with name-metadata
-validation, read-only file-content streaming and absolute path resolution are
-complete, host-tested and passed the local six-entry QEMU suite. They have no
-write path or mount.
+validation, read-only file-content streaming, absolute path resolution and a
+read-only mount boundary with bounded file handles are implemented and
+host-tested. Local Kernel v1 work adds concurrent ring-3 timer preemption, a
+PS/2 keyboard driver and a boot logging sink. On 2026-12-15 the final local
+six-entry QEMU suite passed for ISO `5a7e7c95...`: 74 to 90 timer preemptions
+per entry (normal 74), two DF=1 `SYS_WRITE` regression outputs, keyboard IRQ
+decoding and logging records in all six entries, and FAT mount checks in the
+block entry. CI must pass for the pushed commit. There is no general VFS, file
+syscall or write path.
 
 Dependencies:
 
@@ -344,9 +368,10 @@ Sequence:
 5. Single-core scheduler and kernel threads. Complete in K4.6.
 6. Context switching, preemption, syscall entry, user mode, ELF64 loading, a
    syscall ABI, process lifecycle, reclamation and isolation. Complete in K4.7
-   through K4.15. K4 is complete. Phase 3 is closed. Phase 4 items 1 to 4 are
-   complete, and Phase 5 read-only FAT metadata and table/chain validation are
-   complete.
+   through K4.15. Concurrent two-process ring-3 timer preemption is implemented
+   locally on top of K4. K4 is complete. Phase 3 is closed. Phase 4 items 1 to 4
+   are complete, Phase 5 read-only FAT layers are complete through path
+   resolution, and a read-only mount boundary is implemented locally.
 7. SMP only after per-CPU state and synchronization are designed.
 
 Keep IF disabled until all required interrupt gates and controller paths are installed and tested.
@@ -910,8 +935,9 @@ Validation:
 - Workspace: 522 tests, 0 failed. Host and freestanding Clippy pass with
   `-D warnings`.
 
-Limits: one processor, sequential user execution, no KPTI, no concurrent
-process isolation test, no SMP, no physical-hardware test.
+Limits at K4.15 close-out: one processor, sequential user execution, no KPTI, no
+concurrent process isolation test, no SMP, no physical-hardware test. Local
+Kernel v1 work adds concurrent ring-3 preemption as described above.
 
 K4 is complete. The completion record is
 [documentation/reports/K4-COMPLETION-REPORT.md](documentation/reports/K4-COMPLETION-REPORT.md).
@@ -939,7 +965,7 @@ Not implemented:
 - The ACPI namespace (AML). The DSDT is validated and not interpreted.
 - General resource assignment and a general driver model. One QEMU device is matched and initialized.
 - IOMMU isolation. DMA addresses are physical and the device is not confined.
-- Writable storage, partition mounting or a filesystem. ATA is read-only and exists only in the block-test menu entry. The partition view reads blocks and mounts nothing.
+- At Phase 3 close-out: writable storage, partition mounting or a filesystem. ATA is read-only and exists only in the block-test menu entry. The partition view itself reads blocks and mounts nothing; later Phase 4 and local Kernel v1 work added read-only FAT layers and a bounded read-only mount boundary above it, but still no writable filesystem or general VFS.
 
 Next work:
 
@@ -1183,7 +1209,7 @@ hardware is not verified.
 
 ## 6. Driver framework
 
-**Status:** Minimal framework, one QEMU device.
+**Status:** Minimal framework, one QEMU device; PS/2 keyboard driver uses its own route.
 
 Implemented for one QEMU device:
 
@@ -1192,6 +1218,13 @@ Implemented for one QEMU device:
 - One MSI route through the existing IRQ registry.
 - A constrained DMA range validator and one real 4 KiB transfer.
 - Controlled failure and cleanup paths.
+
+The local Kernel v1 work adds a separate PS/2 keyboard driver over the i8042
+controller. It initializes the controller, claims dedicated vector `0x61` with a
+concrete IDT stub and IRQ registry entry, routes ISA IRQ1 through I/O APIC GSI1,
+and decodes scan-code set 1 through `nova-input` into a bounded key queue. It
+does not use the descriptor framework or a general device-resource allocation
+model.
 
 Still missing:
 
@@ -1226,9 +1259,11 @@ bounded read-only partition view, the storage trust-boundary hardening,
 read-only FAT12/FAT16/FAT32 volume metadata validation, read-only FAT table
 entry and bounded cluster-chain validation, short and long directory
 enumeration with name validation, read-only file-content streaming and
-read-only path resolution are complete and CI-verified. No partition-mount
-layer, VFS or write path exists. Phase 4 items 1 to 4 and these FAT
-submilestones are complete; a read-only mount boundary is next.
+read-only path resolution are complete and CI-verified. A read-only mount
+boundary with a fixed table of eight bounded file handles is implemented and
+verified locally in the block QEMU entry (uncommitted). No general VFS, file
+syscall interface or write path exists. Phase 4 items 1 to 4 and these FAT
+submilestones are complete.
 
 Sequence:
 
@@ -1266,7 +1301,14 @@ Sequence:
    Read-only file-content access is implemented in
    `nova_filesystem::fat::file`; see
    [documentation/filesystems/FAT-FILE-READING.md](documentation/filesystems/FAT-FILE-READING.md).
-   A read-only path and mount boundary is next.
+   Read-only absolute paths are implemented in `nova_filesystem::fat::path`; see
+   [documentation/filesystems/FAT-PATH-RESOLUTION.md](documentation/filesystems/FAT-PATH-RESOLUTION.md).
+   `nova_filesystem::fat::mount` adds the read-only mount boundary
+   (`ReadOnlyFatMount`) with eight generation-checked file handles, validated
+   opens, bounded reads and stale-handle rejection. The block QEMU entry mounts
+   FAT12, FAT16 and FAT32 and verifies two-call, empty long-name, interleaved,
+   failure, table-full and stale-handle behavior locally (uncommitted). A
+   general VFS and file syscalls are next.
 8. Write support only after power-loss and corruption behaviour are tested.
    Not started.
 9. NOVA-native filesystem only after requirements are established. Not
@@ -1340,13 +1382,32 @@ passed run `49450948389` (all six jobs).
 See
 [documentation/filesystems/FAT-PATH-RESOLUTION.md](documentation/filesystems/FAT-PATH-RESOLUTION.md).
 
+The read-only mount boundary in `crates/filesystem/src/fat/mount.rs` owns a
+validated `PartitionView` and `FatVolume`, rejects root and directory targets,
+validates the complete chain before changing a handle slot, and returns at most
+the remainder of the current logical sector from each `read`. Failed reads leave
+the stored offset unchanged and EOF returns zero. Each read reopens and skips
+from offset zero, which costs O(offset) I/O until a cache exists. Local block
+QEMU evidence on 2026-12-15 covers all three FAT variants, with independent
+harness checksums/counters/failure checks and an unchanged disposable image.
+Disk-backed ELF loading, a VFS namespace, file syscalls, permissions, repair,
+FAT copy comparison and writes remain unimplemented.
+
 Never use the host's primary Windows disk for early storage experiments.
 
 ## 9. Input, audio and networking
 
-**Status:** Planned / scaffold.
+**Status:** Input partial (PS/2 keyboard only); audio and networking scaffolds.
 
-These subsystems depend on device discovery, resource ownership, interrupts and memory management. Implement them incrementally against QEMU devices before physical hardware.
+`nova-input` implements a host-tested PS/2 scan-code set 1 decoder with
+modifier tracking and fixed-capacity event queue. Local Kernel v1 work adds
+`kernel/src/drivers/keyboard.rs`, which initializes the i8042 controller, routes
+ISA IRQ1 through I/O APIC GSI1 to vector `0x61`, decodes bytes in the interrupt
+handler and queues bounded events. QEMU monitor injection of `a`, `b` and
+`shift-x` produced eight decoded events in order with no unsupported bytes,
+overflows or stuck modifiers (local evidence, uncommitted). Keyboard layout
+translation, typematic repeat, pointer input, USB/HID, audio and networking do
+not exist; `crates/audio` and `crates/networking` are scaffold-only crates.
 
 ## 10. Desktop, applications and SDK
 
@@ -1358,9 +1419,12 @@ Prerequisites:
 - Scheduler, user/kernel boundary and syscalls. Exists through K4.
 - Storage and filesystem interfaces. The read-only block interface, GPT
   validator, bounded partition view, FAT metadata, FAT table/chain, directory
-  enumeration, file-content streaming and path resolution layers exist; a
-  mount boundary, general VFS and writable interface are missing.
-- Input and display abstractions. Missing.
+  enumeration, file-content streaming, path resolution and read-only mount
+  boundary exist; a general VFS, file syscalls, disk-backed ELF loading and a
+  writable interface are missing.
+- Input and display abstractions. Only a PS/2 keyboard driver and firmware
+  framebuffer exist; pointer input, display abstraction beyond the framebuffer
+  and GPU acceleration are missing.
 - Native executable format and ABI decisions. The static ELF64 loader and
   syscall ABI exist; a stable application ABI and dynamic linking do not.
 
@@ -1371,7 +1435,8 @@ A multi-language application ecosystem is a long-term product goal, not a kernel
 **Status:** Complete in QEMU through D3.6; committed at `413e4a3` and present
 on `main` at `46a9b17`. No physical-hardware verification. Phase 4 items 1 to
 4 and the read-only FAT metadata, table/chain, directory, file-content and
-path-resolution milestones are complete; a read-only mount boundary is next.
+path-resolution milestones are complete, and a read-only FAT mount boundary is
+implemented and verified locally in the block entry (uncommitted).
 
 The phase covers D3.1 validated ACPI tables, D3.2 ECAM reads, D3.3 BAR
 validation and resource claims, D3.4 one matched driver with MSI, D3.5

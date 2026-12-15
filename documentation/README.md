@@ -43,16 +43,20 @@ keeps them. A removed document is not current guidance.
 | [MASTER-ARCHITECTURE-AND-ROADMAP](MASTER-ARCHITECTURE-AND-ROADMAP.md) | Operating model, phases, ports, HAL and driver boundaries |
 | [architecture/DESIGN-PRINCIPLES](architecture/DESIGN-PRINCIPLES.md) | Rules that shape the kernel and the project |
 | [memory/KERNEL-VIRTUAL-LAYOUT](memory/KERNEL-VIRTUAL-LAYOUT.md) | Kernel virtual layout, protection boundaries and bootstrap heap |
+| [memory/KERNEL-HEAP](memory/KERNEL-HEAP.md) | Locked bootstrap heap, marker validation, closure access and limits |
 | [interrupts/ACPI-MADT](interrupts/ACPI-MADT.md) | ACPI RSDP, MADT parsing and interrupt-controller topology |
 | [acpi/ACPI-TABLES](acpi/ACPI-TABLES.md) | Validated FADT, MCFG and DSDT support and the AML boundary |
 | [hardware/PCI-ECAM](hardware/PCI-ECAM.md) | PCI Express ECAM address math, bus-window mapping and QEMU reads |
 | [hardware/PCI-RESOURCES](hardware/PCI-RESOURCES.md) | BAR decoding, controlled sizing, resource claims and limits |
-| [hardware/DEVICE-DRIVERS](hardware/DEVICE-DRIVERS.md) | Driver matching, MSI, constrained DMA and read-only ATA PIO evidence |
+| [hardware/DEVICE-DRIVERS](hardware/DEVICE-DRIVERS.md) | Driver matching, MSI, constrained DMA, read-only ATA PIO and keyboard self-test evidence |
+| [input/PS2-KEYBOARD](input/PS2-KEYBOARD.md) | i8042 initialization, IRQ1 routing, scan-code decoding and bounded queue |
+| [logging/KERNEL-LOGGING](logging/KERNEL-LOGGING.md) | Log levels, filter, bounded inline buffer and COM1 kernel sink |
 | [interrupts/APIC-TIMER-IRQ](interrupts/APIC-TIMER-IRQ.md) | Local APIC timer, PIT source and controlled I/O APIC route |
 | [interrupts/IRQ-FRAMEWORK](interrupts/IRQ-FRAMEWORK.md) | General IRQ registration, dispatch rules and acknowledgement |
 | [scheduling/SCHEDULER](scheduling/SCHEDULER.md) | Timer calibration, round-robin scheduler policy and boot evidence |
 | [scheduling/CONTEXT-SWITCH](scheduling/CONTEXT-SWITCH.md) | Kernel context switch, first frame and two-task test |
 | [scheduling/PREEMPTION](scheduling/PREEMPTION.md) | Timer-driven preemption and the two-task test |
+| [scheduling/CONCURRENT-USER-PREEMPTION](scheduling/CONCURRENT-USER-PREEMPTION.md) | Concurrent ring-3 processes, timer frame switching, exit/fault paths and limits |
 | [syscalls/SYSCALL-ENTRY](syscalls/SYSCALL-ENTRY.md) | `int 0x80` gate, ABI, call table, pointer rules and boot checks |
 | [usermode/USER-MODE](usermode/USER-MODE.md) | Ring-3 segments, user pages, entry and exit |
 | [processes/PROCESS-MODEL](processes/PROCESS-MODEL.md) | ELF64 loading, process lifecycle, address spaces, isolation and reclamation |
@@ -68,7 +72,9 @@ keeps them. A removed document is not current guidance.
 | [filesystems/FAT-DIRECTORIES](filesystems/FAT-DIRECTORIES.md) | Read-only FAT12/FAT16/FAT32 root and subdirectory enumeration, short-entry rules, bounded long-name reconstruction, UTF-16 and checksum validation, errors, tests, QEMU fixture and limits |
 | [filesystems/FAT-FILE-READING](filesystems/FAT-FILE-READING.md) | Read-only FAT12/FAT16/FAT32 file-content streaming, chain validation policy, bounds, errors, tests, QEMU fixtures and limits |
 | [filesystems/FAT-PATH-RESOLUTION](filesystems/FAT-PATH-RESOLUTION.md) | Read-only absolute FAT path resolution, UTF-16 comparison policy, early-stop lookup, bounds, errors, tests, QEMU fixtures and limits |
+| [filesystems/FAT-MOUNT](filesystems/FAT-MOUNT.md) | Read-only FAT mount boundary, generation-checked file handles, reads, errors, tests and block-test entry evidence |
 | [hardware/HARDWARE](hardware/HARDWARE.md) | Hardware matrix, development machine and driver order |
+| [hardware/HARDWARE-VALIDATION-CHECKLIST](hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Required physical-hardware validation beyond QEMU |
 | [desktop/DESKTOP](desktop/DESKTOP.md) | Desktop layers, components, applications and packaging |
 | [FUTURE-DIRECTIONS](FUTURE-DIRECTIONS.md) | Format support levels, foreign compatibility and ports |
 
@@ -88,7 +94,8 @@ keeps them. A removed document is not current guidance.
 
 | Document | What it answers |
 | --- | --- |
-| [reports/K4-COMPLETION-REPORT](reports/K4-COMPLETION-REPORT.md) | K4.12 to K4.15 completion, evidence, limits and the next milestone |
+| [reports/KERNEL-V1-READINESS](reports/KERNEL-V1-READINESS.md) | Kernel v1 target, subsystem inventory, evidence, gaps and conclusion |
+| [reports/K4-COMPLETION-REPORT](reports/K4-COMPLETION-REPORT.md) | Historical K4.12 to K4.15 completion, evidence, limits and next milestone at close-out |
 | [reports/PHASE-3-CLOSEOUT](reports/PHASE-3-CLOSEOUT.md) | Phase 3 review findings, evidence and limits |
 | [reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT](reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT.md) | Linker, build, K4 and graphics validation evidence |
 | [reports/CI-REPAIR-REPORT](reports/CI-REPAIR-REPORT.md) | The six failing CI checks, the root causes, the fixes, the regression guards and the GitHub language rules |

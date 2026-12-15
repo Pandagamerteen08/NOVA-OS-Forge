@@ -1,6 +1,14 @@
 # User mode (K4.10)
 
-**Status:** Complete and QEMU-verified on 2026-12-12.
+**Status:** K4.10 milestone complete and QEMU-verified on 2026-12-12.
+**Current state (2026-12-15):** This page is the K4.10 fixed-program record.
+Later milestones add per-process address spaces, validated ELF64 loading,
+user-pointer checks, containment of user faults and a bounded two-process
+timer-preemptive test; see [PROCESS-MODEL](../processes/PROCESS-MODEL.md) and
+[CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md). The
+entry trampoline is now a `global_asm!` block that does not execute SSE
+instructions; the concurrent path enters user frames with `RFLAGS = 0x202`.
+The K4.10 limits below describe that milestone.
 
 K4.10 runs a program at ring 3. The program calls two syscalls, checks their
 results and exits. The kernel checks the exit code.

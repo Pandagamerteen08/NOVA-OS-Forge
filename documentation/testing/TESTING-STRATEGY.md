@@ -7,29 +7,35 @@ passing result means. A successful build is not proof of runtime correctness.
 
 ## Current automated checks
 
-As of 2026-12-15, after the read-only FAT path resolution change:
+As of 2026-12-15, with uncommitted Kernel v1 integration changes on top of the CI-verified `4823a5d` baseline:
 
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
 - Host and freestanding Clippy with `-D warnings`: available, run, and in CI.
-- Unit tests: 879 in total across 44 suites, 0 failed. Relevant suites:
-  `nova-elf` 32, `nova-process` 20, `nova-syscall` 9, `nova-sched` 22,
-  `nova-storage` 159 (13 block-device, 43 GPT, 21 partition view, 12 generic
-  range and 67 FAT-validation tests, plus 3 compile-fail doctests),
-  `nova-filesystem` 107 (FAT12/FAT16/FAT32 entry decoding, copy selection,
-  chain traversal, malformed chains, recorded reads, short directory
-  enumeration with name validation, long-name reconstruction, malformed
-  long-name rejection including reserved ordinal bits, streaming file reads
-  with chain, boundary and content checks, and absolute path resolution with
-  early-stop directory lookup, UTF-16 comparison, bounds and failed-lookup
-  read discipline),
-  `nova-drivers` 60 and
-  `nova-acpi` 47.
+  CI also runs `cargo clippy -p nova-kernel --features block-test --target
+  x86_64-unknown-none -- -D warnings` so block-test-only code is linted.
+- The committed `4823a5d` baseline had 879 tests across 44 suites, 0 failed.
+  Local Kernel v1 work adds tests in `nova-filesystem` (121 total, including
+  14 mount-boundary tests), `nova-input` (30: scan-code set 1 decoding,
+  modifiers, prefix/Pause handling, unsupported bytes and a bounded queue),
+  `nova-logging` (23: levels, filters, inline buffer, truncation and sink
+  contract), `nova-memory` (251 total, including heap marker bitmaps and
+  size/range validation), `nova-syscall` (12, including checked `SYS_ADD`) and
+  `nova-process` (20, including the PID cap). The full host workspace run (957
+  tests), formatting, host/freestanding Clippy, block-test-feature Clippy,
+  `nova verify` and the language check pass for this change; other baseline
+  suite counts were recorded at their earlier milestones.
 - Structure verification: available and run.
-- One consolidated ISO with four menu entries: available and run locally.
-  The normal entry checks the ELF loader, syscalls, process lifecycle,
-  isolation, reclamation and all earlier markers. CI builds the ISO and boots
-  all four required entries, plus driver and DMA checks, on Windows and Linux.
+- One consolidated ISO with four menu entries and a six-entry QEMU suite:
+  normal, exception, page-fault, block, driver and DMA. The normal entry
+  checks the ELF loader, syscalls, process lifecycle, isolation, reclamation,
+  concurrent user preemption with the DF=1 `SYS_WRITE` regression, PS/2
+  keyboard injection and logging records. CI builds the ISO and runs all six
+  entries on Windows and Linux. On 2026-12-15 the final local six-entry suite
+  passed for ISO `5a7e7c95...`: 74 to 90 timer preemptions per entry (normal
+  74), two `[USER] DF=1 test` outputs, keyboard IRQ decoding in all six entries,
+  logging records, and FAT mount checks in the block entry. CI is required for
+  the pushed commit.
 - The required serial markers live in `core/boot_markers.json`. The
   Python harness reads that file; the PowerShell wrapper uses the same Python
   harness. `nova verify` checks the shared manifest. The two old copies
@@ -61,6 +67,15 @@ As of 2026-12-15, after the read-only FAT path resolution change:
   FAT32 fixture disables mirroring and uses active FAT 1. The normal kernel
   must emit no `[ATA]`, `[STORAGE]`, `[GPT]`, `[PARTITION]` or `[FAT]`
   marker.
+- The Kernel v1 block checks mount FAT12, FAT16 and FAT32 through
+  `ReadOnlyFatMount` and verify handle-based reads with independent expected
+  data: a 13-byte `SMALL.BIN` read in two calls, an empty long-name
+  `/Café Menu.txt`, interleaved `DEEP.BIN` (600 bytes, four reads) and
+  `INNER.TXT` (300 bytes, two reads), directory/missing/bad-chain/dot-dot
+  rejections, an eight-handle table-full rejection, stale-handle rejection
+  after close and zero live handles at release. The harness checks every
+  checksum, size, read count and failure reason, and requires the disposable
+  image SHA-256 to be unchanged.
 - The long-filename local `nova boot-test --all` passed all six entries. The
   block log reported selected copy 0 for FAT12 and FAT16, selected copy 1 for
   FAT32, expected entries and chains, a traversal-limit failure, expected short
@@ -103,6 +118,40 @@ As of 2026-12-15, after the read-only FAT path resolution change:
   checks six successful and seven failed path results with independent
   content and requires the unchanged disposable image SHA-256
   (`eaf2e7aa...`).
+- The mount boundary adds 14 tests in `nova-filesystem/src/fat/tests.rs`
+  covering constructor validation, UTF-8 and UTF-16 opens, root and directory
+  rejection, whole-chain validation before a slot changes, empty and
+  multi-sector reads, interleaved handles, EOF, offset preservation on failed
+  reads, the fixed table limit, generation-checked stale handles and checked
+  offset arithmetic. The block QEMU entry passed locally on 2026-12-15 with
+  three FAT variants and the independent mount checks above.
+- The concurrent normal-boot test starts two independent ring-3 processes in
+  separate address spaces. Each first sets DF in ring 3 and calls `SYS_WRITE`
+  on `[USER] DF=1 test\n`, clears DF, then runs 500,000 iterations of
+  `SYS_GETPID`/`SYS_ADD` and a final `SYS_EXIT`; the kernel requires at least
+  six timer preemptions and checks exit codes 24 and 25, stable PIDs, restored
+  kernel root and reclaimed process frames. Final local normal QEMU output on
+  2026-12-15 reported 74 timer preemptions in the normal entry (74 to 90 across
+  the six entries), `[SCHED] User process
+  exit codes: 24, 25`, `[SCHED] Kernel root active: yes`,
+  `[SCHED] Concurrent process frames reclaimed: yes` and the passed marker. The
+  harness independently parses both process creation lines (entries
+  `0x6003a00000` and `0x6003b00000`), requires at least six preemptions,
+  verifies each exit code equals its PID plus 10 and requires exactly two
+  `[USER] DF=1 test` outputs.
+- The keyboard test initializes the i8042 controller, routes IRQ1 via I/O APIC
+  GSI1 to vector `0x61` and waits with interrupts enabled. After the harness
+  sees `[INPUT] PS/2 keyboard ready.`, it sends `sendkey a 50`, `sendkey b 50`
+  and `sendkey shift-x 50` through the same QEMU stdio monitor used for menu
+  selection. The harness compares all eight decoded events (A, A, B, B,
+  ShiftLeft, X, X, ShiftLeft with make/break and shift state) and requires
+  eight scancode bytes, at least one IRQ, zero unsupported bytes, zero queue
+  overflows and released modifiers. Local normal QEMU passed on 2026-12-15.
+- The logging boot test emits one filtered INFO record through the COM1 sink
+  and filters a DEBUG record. The harness requires
+  `[INFO] [BOOT] Kernel diagnostics channel active.` and
+  `[LOG] Kernel logging core active: emitted=1 filtered=1.` Existing boot
+  diagnostics still use direct serial writes.
 - Directory metadata validation passed run `49443455012` at `442c70b`; file
   reading passed run `49444770796` at `c1528f6`; path resolution passed run
   `49450221718` at `c7b9e1d`. Each passed all six jobs. The QEMU fixture
@@ -149,10 +198,13 @@ a display still points at it, and a flaky test blocks a merge.
 ## Continuous integration
 
 The workflow `.github/workflows/rust-check.yml` runs on every push to `main`.
-On 2026-12-11 the whole workflow passed at commit `84197ed` (run 71): host
-checks on Windows, Linux, Unix, and macOS, Clippy on both the host and the
-freestanding target, the ISO build and QEMU boot on Windows and Linux, and the
-advisory FreeBSD tooling check.
+The last CI-verified baseline for this work is `4823a5d` (run `49451615983`,
+all six jobs passed). The local Kernel v1 integration changes are uncommitted
+and have not yet run in CI; the pushed commit must pass all six jobs before it
+is treated as verified. On 2026-12-11 the workflow also passed at commit
+`84197ed` (run 71), establishing the host, Clippy, ISO, QEMU and advisory
+FreeBSD job layout. The workflow now also runs Clippy on the freestanding
+block-test kernel (`--features block-test`).
 
 A green run is evidence for the commit it ran on, not for later commits.
 Re-read the run for the commit you are reviewing.
@@ -190,8 +242,17 @@ A passing process test must show behavior, not just a success return:
 - Ring-0 faults remain fatal and are not classified as user errors.
 - The switch, preemption and timer checks still pass after process teardown.
 
-These checks ran in the normal QEMU boot on 2026-12-12. The process path is
-single-core and sequential; the tests do not prove concurrent isolation.
+These sequential isolation checks ran in the normal QEMU boot on 2026-12-12.
+The local Kernel v1 concurrent test runs two independent ring-3 processes with
+separate address spaces under timer preemption on one processor. It records at
+least six user preemptions (74 observed in the local normal entry on
+2026-12-15, with 74 to 90 across the six entries), distinct
+PID-derived exit codes 24 and 25, stable PID results across preemption, two
+`[USER] DF=1 test` outputs from the DF=1 `SYS_WRITE` regression, restoration of
+the kernel root and an unchanged free-frame count. This shows
+concurrent execution and cleanup; the earlier cross-process fault tests show
+isolation. It does not prove preemptive isolation under SMP, and FPU/SIMD state
+is not saved or switched.
 
 ## Current test limits
 
@@ -199,10 +260,18 @@ single-core and sequential; the tests do not prove concurrent isolation.
   hand-built unit tests.
 - No out-of-memory injection. Capacity limits and a partial-load cleanup path
   are tested instead.
-- No physical-hardware run.
-- No concurrent two-process isolation test; user execution is sequential.
+- No physical-hardware run; the
+  [hardware validation checklist](../hardware/HARDWARE-VALIDATION-CHECKLIST.md)
+  records the tests that remain outstanding.
+- No FPU/SIMD context switching. CR4.OSFXSR is not enabled, ring-3 SSE
+  faults, and the user test programs use integer state only.
+- Single processor only; no SMP, IOMMU, KPTI, demand paging or copy-on-write.
+- The concurrent test proves independent execution, preemption and cleanup;
+  isolation is proven by the sequential cross-process fault tests, not by
+  simultaneous concurrent memory faults.
 - The exception and page-fault builds prove controlled fault entry, but NMI,
-  double-fault and machine-check delivery remain unverified.
+  double-fault and machine-check delivery remain unverified; the hardening
+  filter keeps those vectors fatal.
 
 ## Storage test priorities
 
@@ -226,14 +295,18 @@ single-core and sequential; the tests do not prove concurrent isolation.
   cycles and mid-chain transport failures. Its directory tests cover fixed
   roots, FAT32 root chains, multi-cluster subdirectories, early terminators,
   wrong-volume starts, malformed chains before data reads, reserved attributes,
-  invalid clusters, directory sizes and exact sector reads. File-content access
-  remains unimplemented.
+  invalid clusters, directory sizes and exact sector reads. It now also covers
+  file-content streaming, absolute-path resolution and the read-only mount
+  boundary with its 14 mount tests, for 121 `nova-filesystem` tests total. The
+  mount was exercised locally in the block QEMU entry on 2026-12-15; the full
+  six-entry suite passed for ISO `5a7e7c95...` and CI must pass for the pushed
+  commit.
 - Large disks above 2 TB.
 - Hybrid-MBR rejection and non-512-byte logical-block fixtures are covered;
   MBR-only layouts remain unsupported.
-- Filesystem metadata validation.
-- Interrupted writes.
-- External-device removal.
+- Mount cache and VFS namespace tests, then disk-backed ELF loading.
+- Interrupted writes, external-device removal, recovery and read-only media
+  behavior on physical hardware.
 - Read-only media.
 - Recovery behavior. The GPT parser reports primary-only and backup-only
   validation but does not repair a copy.

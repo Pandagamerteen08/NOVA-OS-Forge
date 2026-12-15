@@ -1,6 +1,10 @@
 # Interrupt-driven preemption (K4.8)
 
-**Status:** Complete and QEMU-verified on 2026-12-12.
+**Status:** K4.8 milestone complete and QEMU-verified on 2026-12-12.
+**Current state (2026-12-15):** This kernel-task preemption path still runs at
+boot. A separate bounded test now preempts two ring-3 user processes with the
+timer interrupt, switching saved user frames and CR3; see
+[CONCURRENT-USER-PREEMPTION](CONCURRENT-USER-PREEMPTION.md).
 
 K4.8 makes the timer interrupt switch tasks. Two kernel tasks run their own
 loops with interrupts enabled. Each 100 Hz tick selects the next task and moves
@@ -88,8 +92,11 @@ preemption test and confirms that the timer still works with preemption off.
   after the test.
 - Only two tasks and one processor. There is no priority, load balancing or
   idle task.
-- No user mode, floating-point state or guard pages. K4.9 adds syscall
-  entry: [SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md).
+- At K4.8: no user mode, floating-point state or guard pages. K4.9 later adds
+  syscall entry ([SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md)) and the bounded
+  concurrent user test adds ring-3 timer preemption
+  ([CONCURRENT-USER-PREEMPTION](CONCURRENT-USER-PREEMPTION.md)); FPU/SIMD state
+  is still not context-switched.
 - The final switch leaves the last interrupt frame on the task stack. The test
   then stops using those stacks.
 - Physical hardware was not tested.

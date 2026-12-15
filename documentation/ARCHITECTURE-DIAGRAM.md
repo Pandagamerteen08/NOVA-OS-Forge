@@ -7,8 +7,10 @@ The diagram is a system map, not a call graph. Solid arrows show the main boot
 and runtime path. Dotted arrows show supporting relationships. The storage path
 is read-only and reaches FAT root and subdirectory enumeration with short and
 long filenames, resolves absolute paths with early-stop lookup, and streams
-regular file contents through `FileReader`. It does not mount a filesystem,
-provide a general VFS or write storage.
+regular file contents through `FileReader`, and exposes a validated read-only
+FAT mount boundary with bounded generation-checked handles. Mounting exists
+only through that bounded layer (and only in the block-test path with a
+disposable disk); it does not provide a general VFS or write storage.
 
 ## GitDiagram freshness
 
@@ -35,8 +37,9 @@ The regenerated diagram is version 2, names 17 parts and includes "Disk and
 partitions" and "FAT filesystem" (`fat.rs`). It does not show the FAT table and
 chain or the directory code as separate parts. It is a coarse AI overview that
 reads a sample of files, not a substitute for this page. The hosted version
-predates the file-content reading and path-resolution milestones. The editable
-Mermaid source below is the detailed map and is updated with each milestone.
+predates the file-content reading, path-resolution, mount, PS/2 keyboard,
+logging and concurrent user-preemption milestones. The editable Mermaid source
+below is the detailed map and is updated with each milestone.
 
 ## Theme behavior
 
@@ -51,6 +54,7 @@ flowchart TD
 subgraph group_boot["Boot and Platform"]
   node_kernel_entry["Kernel Entry<br/>[main.rs]"]
   node_serial["Serial Diagnostics<br/>[serial.rs]"]
+  node_logging["Kernel Logging Sink<br/>[logging.rs]"]
   node_acpi["ACPI Discovery<br/>[madt.rs]"]
 end
 
@@ -67,11 +71,13 @@ subgraph group_execution["Interrupts and Execution"]
   node_processes["Process Management<br/>[lib.rs]"]
   node_elf_loader["ELF64 Loading<br/>[lib.rs]"]
   node_syscalls["Syscall Entry<br/>[lib.rs]"]
+  node_user_sched["Concurrent User Preemption<br/>[user_sched.rs]"]
 end
 
 subgraph group_devices["Devices and Display"]
   node_pci["PCI Enumeration<br/>[pci.rs]"]
   node_edu_driver["EDU Device Driver<br/>[edu.rs]"]
+  node_keyboard["PS/2 Keyboard<br/>[keyboard.rs]"]
   node_graphics["Framebuffer Graphics<br/>[lib.rs]"]
 end
 
@@ -84,6 +90,7 @@ subgraph group_storage["Read-only Storage"]
   node_fat_directories["FAT Directories and Long Names<br/>[directory.rs]"]
   node_fat_paths["FAT Path Resolution<br/>[path.rs]"]
   node_fat_files["FAT File Reading<br/>[file.rs]"]
+  node_fat_mount["Read-only FAT Mount<br/>[mount.rs]"]
   node_block_disk[("Block Device")]
 end
 
@@ -91,6 +98,8 @@ node_bootloader(("UEFI / Limine"))
 
 node_bootloader -->|"boots"| node_kernel_entry
 node_kernel_entry -->|"initializes"| node_serial
+node_kernel_entry -->|"initializes"| node_logging
+node_kernel_entry -.->|"runs"| node_user_sched
 node_kernel_entry -->|"initializes"| node_cpu_platform
 node_kernel_entry -.->|"validates"| node_memory_validation
 node_kernel_entry -.->|"discovers"| node_acpi
@@ -103,8 +112,10 @@ node_page_tables -.->|"isolates"| node_processes
 node_processes -.->|"loads"| node_elf_loader
 node_processes -.->|"uses"| node_syscalls
 node_interrupts -.->|"preempts"| node_scheduler
+node_interrupts -.->|"preempts"| node_user_sched
 node_kernel_entry -.->|"enumerates"| node_pci
 node_kernel_entry -->|"registers"| node_edu_driver
+node_kernel_entry -->|"tests IRQ1"| node_keyboard
 node_kernel_entry -.->|"presents"| node_graphics
 node_ata -->|"reads"| node_block_disk
 node_ata -->|"provides blocks"| node_gpt
@@ -114,9 +125,11 @@ node_fat -->|"supplies entries"| node_fat_table
 node_fat_table -->|"enumerates"| node_fat_directories
 node_fat_directories -->|"resolves"| node_fat_paths
 node_fat_paths -->|"opens entries"| node_fat_files
+node_fat_files -->|"streams via handles"| node_fat_mount
 
 click node_kernel_entry "https://github.com/pandagamerteen08/nova-os-forge/blob/main/kernel/src/main.rs"
 click node_serial "https://github.com/pandagamerteen08/nova-os-forge/blob/main/kernel/src/serial.rs"
+click node_logging "https://github.com/pandagamerteen08/nova-os-forge/blob/main/kernel/src/logging.rs"
 click node_acpi "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/acpi/src/madt.rs"
 click node_memory_validation "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/memory/src/lib.rs"
 click node_frame_allocator "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/memory/src/frame.rs"
@@ -127,8 +140,10 @@ click node_scheduler "https://github.com/pandagamerteen08/nova-os-forge/blob/mai
 click node_processes "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/process/src/lib.rs"
 click node_elf_loader "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/elf/src/lib.rs"
 click node_syscalls "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/syscall/src/lib.rs"
+click node_user_sched "https://github.com/pandagamerteen08/nova-os-forge/blob/main/kernel/src/user_sched.rs"
 click node_pci "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/drivers/src/pci.rs"
 click node_edu_driver "https://github.com/pandagamerteen08/nova-os-forge/blob/main/kernel/src/drivers/edu.rs"
+click node_keyboard "https://github.com/pandagamerteen08/nova-os-forge/blob/main/kernel/src/drivers/keyboard.rs"
 click node_graphics "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/graphics/src/lib.rs"
 click node_ata "https://github.com/pandagamerteen08/nova-os-forge/blob/main/kernel/src/drivers/ata.rs"
 click node_gpt "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/storage/src/gpt.rs"
@@ -138,6 +153,7 @@ click node_fat_table "https://github.com/pandagamerteen08/nova-os-forge/blob/mai
 click node_fat_directories "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/filesystem/src/fat/directory.rs"
 click node_fat_paths "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/filesystem/src/fat/path.rs"
 click node_fat_files "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/filesystem/src/fat/file.rs"
+click node_fat_mount "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/filesystem/src/fat/mount.rs"
 ```
 
 [Back to top](#nova-os-architecture-diagram)

@@ -1,6 +1,11 @@
 # Calibrated timer and single-core scheduler (K4.6)
 
-**Status:** Complete and QEMU-verified on 2026-12-12.
+**Status:** K4.6 milestone complete and QEMU-verified on 2026-12-12.
+**Current state (2026-12-15):** The scheduler policy is unchanged. Later
+milestones add cooperative kernel switching ([CONTEXT-SWITCH](CONTEXT-SWITCH.md)),
+timer-driven kernel preemption ([PREEMPTION](PREEMPTION.md)) and bounded
+two-process ring-3 preemption ([CONCURRENT-USER-PREEMPTION](CONCURRENT-USER-PREEMPTION.md)).
+The K4.6 limits below describe that milestone, not the current kernel.
 
 K4.6 turns the K4.4 test timer into a calibrated 100 Hz tick. It adds a
 round-robin scheduler with kernel task records, reserved stacks, policy checks

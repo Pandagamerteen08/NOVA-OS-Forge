@@ -1,0 +1,133 @@
+# PS/2 Keyboard Input and Kernel Driver
+
+**Status:** The hardware-independent input core and the kernel PS/2 keyboard
+driver are implemented, host-tested and locally QEMU-verified on 2026-12-15.
+The driver is exercised by a bounded boot self-test with real IRQ delivery and
+QEMU monitor key injection. No user-facing input API or desktop consumer exists.
+
+## 1. Layers
+
+| Layer | Owner | Responsibility |
+| --- | --- | --- |
+| Input core | `crates/input` | Scan-code set 1 decoder, modifier tracking, fixed-capacity event queue |
+| Kernel driver | `kernel/src/drivers/keyboard.rs` | i8042 initialization, IRQ route and handler, queue access, boot self-test |
+| Interrupts | `kernel/src/arch/x86_64/{idt.rs,interrupts.rs}` | Vector `0x61` stub/gate and I/O APIC route for ISA IRQ1 |
+| Harness | `core/test_boot.py` | Sends monitor keys after the ready marker and validates the decoded sequence and counters |
+
+## 2. Input core (`nova-input`)
+
+- `ScancodeDecoder` decodes PS/2 scan-code set 1 make/break bytes, extended
+  `0xE0` keys, the fixed Pause sequence after `0xE1`, unknown scan codes and
+  left/right modifier keys.
+- `KeyCode` identifies physical keys; `KeyEvent` is `{ code, pressed }`.
+- `Modifiers` tracks shift, control, alt and caps lock.
+- `KeyQueue<N>` is a bounded fixed-capacity queue with overflow counting;
+  pushing into a full queue rejects the newest event and increments the
+  overflow counter.
+- The crate is `no_std`, allocation-free and contains no `unsafe`.
+
+## 3. Kernel driver and interrupt route
+
+1. With interrupts disabled, the driver initializes the i8042 controller:
+   disables both ports, flushes pending output, enables IRQ1 in the controller
+   configuration byte while keeping the keyboard clock enabled, enables the
+   keyboard port, enables scanning (`0xF4`) and consumes the `0xFA` ACK.
+2. `interrupts::claim_keyboard_vector` installs the vector `0x61` gate
+   (`nova_irq_keyboard`), registers the handler in `nova-irq`, then programs
+   the I/O APIC entry for ISA IRQ1 (GSI from the MADT override, otherwise 1)
+   masked first and unmasked only after the gate and handler are live.
+3. The handler runs with `IF` clear. It drains at most 16 output bytes per
+   interrupt, discards auxiliary-port bytes, counts scancode bytes, decodes each
+   byte and pushes complete events into a `KeyQueue<64>`. It does not write the
+   local APIC; the shared dispatch path sends EOI after the handler returns.
+4. Main-loop access to the shared state happens only inside a
+   `without_interrupts` critical section; the handler can therefore never race
+   with the consumer on a single processor.
+5. `release_keyboard_vector` masks the I/O APIC entry, unregisters the handler
+   and clears the gate. Teardown then disables the i8042 keyboard port and
+   restores the saved controller configuration with IRQ1 cleared.
+
+## 4. Boot self-test and QEMU evidence
+
+The self-test runs near the end of boot, after graphics and before
+`[BOOT] NOVA kernel is alive.` It enables interrupts and prints
+`[INPUT] PS/2 keyboard ready.`. It waits up to 2 seconds of calibrated TSC time
+for the first injected byte; if no input arrives it restores the controller,
+releases the route, prints `[INPUT] PS/2 keyboard self-test skipped: no injected
+input.` and returns cleanly. After the first event it allows up to 5 seconds in
+total for the eight decoded events. The host harness
+sees the ready marker in the serial log and sends three QEMU monitor commands:
+
+```text
+sendkey a 50
+sendkey b 50
+sendkey shift-x 50
+```
+
+Expected sequence: A press/release, B press/release, ShiftLeft press, X
+press/release while Shift is held, ShiftLeft release. Observed local QEMU
+normal boot on 2026-12-15:
+
+```text
+[INPUT] PS/2 keyboard ready.
+[INPUT] Key event: A pressed=yes shift=no.
+[INPUT] Key event: A pressed=no shift=no.
+[INPUT] Key event: B pressed=yes shift=no.
+[INPUT] Key event: B pressed=no shift=no.
+[INPUT] Key event: ShiftLeft pressed=yes shift=yes.
+[INPUT] Key event: X pressed=yes shift=yes.
+[INPUT] Key event: X pressed=no shift=yes.
+[INPUT] Key event: ShiftLeft pressed=no shift=no.
+[INPUT] Keyboard IRQ count: 8
+[INPUT] Scancode bytes: 8
+[INPUT] Key events: 8
+[INPUT] Unsupported bytes: 0
+[INPUT] Queue overflows: 0
+[INPUT] Modifier state: shift=no ctrl=no alt=no.
+[INPUT] PS/2 keyboard test passed.
+```
+
+The harness compares the full event sequence, requires a positive IRQ count,
+8 scancode bytes, 8 events, zero unsupported bytes, zero queue overflows and
+released modifiers. All six local QEMU entries passed this check on 2026-12-15.
+The test route is released and the controller torn down after the check.
+
+## 5. Tests
+
+- `cargo test -p nova-input`: 30 passed (decoder sequences, modifiers, extended
+  and Pause handling, unknown codes, queue order/capacity/overflow/clear).
+- QEMU normal boot verifies controller initialization, I/O APIC IRQ1 delivery,
+  the IDT handler path, queue handoff, cleanup and serial markers.
+- The normal boot marker manifest requires the keyboard ready and passed
+  markers when the harness runs; a manual boot without injected keys skips the
+  self-test after 2 seconds without reporting failure.
+
+## 6. Limits
+
+- Emulated PS/2 keyboard through the i8042 controller only; no USB HID,
+  serial console input, virtual keyboard or physical hardware validation.
+- Scan-code set 1 only. There is no keyboard-layout translation, character
+  encoding, typematic repeat generation, LED control or key remapping.
+- No pointer/mouse driver, no input subsystem service and no event delivery to
+  user processes, desktop or shells. Events are consumed by the boot self-test
+  and the route is released afterwards.
+- One handler and one fixed-capacity queue; the queue drops the newest event on
+  overflow and counts it.
+- The test assumes the QEMU monitor injects keys after the ready marker. On a
+  manual or physical boot without injection the first-byte wait skips after
+  2 seconds and boot continues cleanly; the harness still requires the passed
+  marker on the next QEMU validation run.
+- Single processor only; no interrupt affinity or shared IRQ lines.
+
+## 7. Code
+
+- `crates/input/src/lib.rs`: decoder, modifiers, `KeyEvent`, `KeyQueue`.
+- `kernel/src/drivers/keyboard.rs`: driver, handler, bounded self-test.
+- `kernel/src/arch/x86_64/idt.rs`: `nova_irq_keyboard` stub (vector `0x61`).
+- `kernel/src/arch/x86_64/interrupts.rs`: `claim_keyboard_vector`,
+  `release_keyboard_vector`, saved I/O APIC state.
+- `kernel/src/main.rs`: keyboard self-test call near the end of boot, before
+  the liveness marker.
+- `core/test_boot.py`, `core/boot_markers.json`: monitor injection and checks.
+
+[Back to top](#ps2-keyboard-input-and-kernel-driver)

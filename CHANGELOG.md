@@ -7,6 +7,113 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Kernel v1 integration (local, uncommitted)
+
+### Added
+
+- Concurrent ring-3 timer preemption in `kernel/src/user_sched.rs` (new):
+  two independent processes with separate CR3 roots execute `SYS_GETPID`,
+  `SYS_ADD` and `SYS_EXIT` concurrently. The timer saves and restores a 22-word
+  interrupt frame, switches address spaces and round-robins; task exit or a
+  contained fault ends one task, resumes the next or restores the kernel root
+  and boot context, and collects exit codes. Both user programs set DF in ring 3
+  and call `SYS_WRITE` on a 17-byte string before clearing DF; the final local
+  six-entry QEMU suite reports 74 to 90 timer preemptions per entry (normal 74),
+  exit codes 24 and 25 (PID+10), kernel root active, all process frames
+  reclaimed and two `[USER] DF=1 test` outputs.
+- Read-only FAT mount boundary in `crates/filesystem/src/fat/mount.rs` (new):
+  `ReadOnlyFatMount<D>` validates its own `PartitionView`, owns the validated
+  `FatVolume`, and exposes `open_path`, `open_path_utf16`, `read`, `close`,
+  `file_offset`, `file_size`, `open_file_count` and a fixed table of
+  `MAX_OPEN_FILES = 8` generation-checked `FileHandle` values. Root and
+  directory targets, malformed paths, bad chains and stale handles are
+  rejected; failed reads leave offsets unchanged and EOF returns zero. The
+  block-test kernel mounts FAT12, FAT16 and FAT32 and the harness verifies
+  two-call, empty long-name, interleaved, failure, table-full and
+  stale-handle results against independent expectations.
+- PS/2 keyboard driver in `kernel/src/drivers/keyboard.rs` (new) using the
+  tested `nova-input` scan-code set 1 decoder, modifier tracking and bounded
+  `KeyQueue`. It initializes the i8042 controller, claims vector `0x61` with a
+  dedicated IDT stub and IRQ registry entry, routes ISA IRQ1 through I/O APIC
+  GSI1 and drains bounded bytes in the handler. The self-test runs near the end
+  of boot, skips cleanly without injected input (2-second first-byte window),
+  and teardown disables the keyboard port and restores the saved configuration
+  with IRQ1 cleared. The QEMU harness injects `a`, `b` and `shift-x` through
+  the monitor after `[INPUT] PS/2 keyboard ready.`; the kernel decodes eight
+  IRQ-driven events in order with zero unsupported bytes, zero overflows and
+  released modifiers in all six entries.
+- Kernel logging sink in `kernel/src/logging.rs` (new) over `nova-logging`:
+  a COM1 `Sink`, a bounded inline `LogBuffer<160>` and an INFO level filter.
+  Boot emits `[INFO] [BOOT] Kernel diagnostics channel active.` and filters a
+  DEBUG record; QEMU reports `[LOG] Kernel logging core active: emitted=1 filtered=1.`
+- New QEMU harness checks and markers in `core/boot_markers.json` and
+  `core/test_boot.py` for concurrent preemption, keyboard injection and
+  decoding, logging records and FAT mount results. The concurrent check
+  independently parses both process creation PIDs (entries `0x6003a00000` and
+  `0x6003b00000`), requires at least six preemptions, checks exit codes equal
+  PID+10 and requires exactly two DF=1 `SYS_WRITE` outputs. The normal kernel
+  still emits no storage markers.
+
+### Changed
+
+- Execution and syscall hardening: `SYS_ADD` now uses checked addition and
+  rejects overflow and error-range results; syscall invocation preserves
+  required registers; user entry uses a `global_asm!` trampoline; only
+  contained user-fault vectors are classified as user faults while NMI,
+  double-fault and machine-check remain fatal. `AddressSpace` rejects empty
+  roots, intermediate USER/WRITABLE entries and LA57, requires shared
+  kernel/HHDM/APIC root mappings, clones the supervisor-only APIC MMIO root
+  entry for end-of-interrupt writes, attempts every frame release and
+  invalidates the TLB. IDT gate operations are bounds-checked, scheduler slices
+  are a bounds-guarded fixed atomic array, and PIDs stay below the syscall
+  error range.
+- Kernel heap synchronization and validation: interrupt-safe atomic guard and
+  closure access, duplicate initialization rejection and no aliasing mutable
+  static reference in `kernel/src/heap.rs`; marker-bitmap, size-mismatch and
+  range-overflow checks in `crates/memory/src/heap.rs`.
+- Independent-review hardening: the syscall entry stub clears DF (`cld`) before
+  Rust and both concurrent processes exercise DF=1 `SYS_WRITE`; `preempt`
+  reads and checks saved CS RPL 3 before reading SS and requires both CS and SS
+  RPL 3; `process::destroy` clears the static address-space
+  slot before destroying and `user_sched::run` attempts cleanup of both
+  processes; `map_new_page` checks USER/WRITABLE on existing intermediate
+  entries; keyboard release bounds-checks the I/O APIC index and controller
+  reads drain auxiliary bytes; the ATA mount prints measured read counts. CI
+  lints the freestanding block-test kernel feature.
+- `FileReader::skip` supports the mount boundary; existing path, directory,
+  file, table, partition, GPT and ATA behavior is preserved.
+- Documentation and tests now describe the FAT mount boundary, concurrent user
+  execution, heap locking, keyboard input, logging sink and the remaining
+  limitations; the known-good ISO is unchanged.
+
+### Validation
+
+- Crate tests: `nova-filesystem` 121, `nova-input` 30, `nova-logging` 23,
+  `nova-memory` 251, `nova-syscall` 12, `nova-process` 20. Full host workspace:
+  957 tests passed; host/freestanding Clippy, block-test-feature Clippy,
+  formatting, `nova verify` and the language summary check pass.
+- Local QEMU on 2026-12-15: the final six-entry `boot-test --all --timeout 150`
+  suite passed for ISO `5a7e7c95...` with all six entries (`QEMU BOOT TEST
+  PASSED` in each, `CONSOLIDATED BOOT SUITE PASSED`), 74 to 90 timer
+  preemptions per entry (normal 74), two `[USER] DF=1 test` outputs, keyboard
+  IRQ decoding in all six entries, logging evidence, and block FAT12/FAT16/FAT32
+  mount reads, failure/table-full/stale checks and an unchanged disposable image
+  hash.
+- Host/freestanding validation: 957 workspace tests passed, host Clippy
+  all-targets, freestanding Clippy, freestanding block-test-feature Clippy,
+  formatting check and `nova verify` passed. The final independent audit found
+  no critical/high findings.
+- Latest local candidate ISO: 21,104,640 bytes, SHA-256
+  `5a7e7c95ed6970ec4360ed6bfc91162c9c449685c3c8e619003029dfe2b64539`; it was not
+  promoted. The known-good ISO remains 18,962,432 bytes, SHA-256
+  `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+  GitHub Actions all-six-job validation is required for the pushed commit.
+- Limits: QEMU only, no physical-hardware validation; FPU/SIMD state is not
+  context-switched; one processor with no SMP or IOMMU; no general VFS, file
+  syscalls, writable filesystem or disk-backed ELF loading; keyboard support is
+  PS/2 scan-code set 1 only (a boot self-test that releases its IRQ route);
+  existing boot diagnostics remain direct serial writes.
+
 ## Read-only FAT path resolution
 
 ### Added

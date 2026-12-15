@@ -1,6 +1,7 @@
 # Kernel virtual layout, protection and heap (K3.4)
 
-**Status:** Complete and QEMU-verified on 2026-12-12.
+**Status:** Complete and QEMU-verified on 2026-12-12; heap locking and
+process-space sharing updated 2026-12-15.
 
 NOVA now gives each part of its kernel image its own page permissions, maps a
 fixed heap window with guard pages, and runs a bootstrap heap on those pages.
@@ -46,10 +47,12 @@ The heap window is one 1 MiB region: 256 4 KiB pages.
 K4.12 to K4.15 add a 64 MiB user window at `0x0000_0060_0000_0000`. Each
 process has a private low-half chain below it. The last four pages hold a
 16 KiB non-executable stack; the rest is mapped only for loaded ELF segments.
-The root copies the kernel and HHDM root entries, so the kernel image stays
-supervisor-only and reachable after a CR3 switch. Process teardown releases
-the private data and table frames and never the shared kernel frames. See
-[PROCESS-MODEL](../processes/PROCESS-MODEL.md).
+The root copies the kernel, HHDM and APIC MMIO root entries, so the kernel image
+stays supervisor-only and reachable after a CR3 switch and a timer interrupt can
+send an APIC EOI while ring 3 is active. `AddressSpace::verify` checks all three
+shared entries. Process teardown releases the private data and table frames and
+never the shared kernel frames. See [PROCESS-MODEL](../processes/PROCESS-MODEL.md)
+and [CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md).
 
 K4.3 adds the APIC window above the heap. Its first page is the local APIC.
 The next pages hold up to 32 I/O APICs in MADT order. All pages use PAT entry
@@ -98,8 +101,14 @@ allocator:
 - Allocation stores no header. The caller passes the original size when it
   releases a block, and a release fails if any block in the run is not
   allocated.
-- It does not use the Rust `alloc` crate and has no locking.
-- Boot is single-core with interrupts disabled.
+- It does not use the Rust `alloc` crate. Every kernel access now goes through
+  an interrupt-safe `HeapGuard`: save flags, clear `IF`, take an atomic spin
+  lock, use the heap only inside a closure, release the lock, restore flags. No
+  `&'static mut` reference can escape the guard.
+- Initialization is one-shot; a second call fails. The allocator markers now
+  use bitmaps with explicit `SizeMismatch` and `RangeOverflow` errors; see
+  [KERNEL-HEAP.md](KERNEL-HEAP.md).
+- The guard protects one processor only. There is no SMP lock protocol or test.
 
 The frame allocator supplies 256 frames. The kernel zeroes each frame through
 the HHDM, maps it into the heap window, and then initializes the heap. The boot
@@ -131,8 +140,9 @@ K3.4 close-out QEMU boot on 2026-12-12:
 - The K4.4 normal boot has 667 image leaves: 68 text, 13 rodata, 1 boot data
   and 585 data. It owns 17 switch frames after the APIC window is added. These
   are current values, not a replacement for the K3.4 record.
-- Workspace tests: 367 passed, 0 failed. The memory crate has 236 tests,
-  including 156 paging tests, 11 layout tests and 9 heap tests.
+- Workspace tests at K3.4: 367 passed, 0 failed. The current `nova-memory`
+  crate has 251 passing host tests, including the original heap tests and the
+  new marker-bitmap, size-mismatch and range-overflow tests.
 
 ## Limits
 
@@ -140,9 +150,12 @@ K3.4 close-out QEMU boot on 2026-12-12:
   read-only kernel text would halt and was not attempted. K4.15 does provoke
   real ring-3 protection faults on user code, data and stacks.
 - The heap is fixed at 1 MiB. Growing it needs new mapping work.
-- The heap needs the original size on free and has no `alloc` integration.
+- The heap needs the original size on free and has no `alloc` integration. The
+  kernel wrapper exposes only `initialize` and `self_test`; no general kernel
+  allocation consumer exists yet.
 - Guard pages exist around the heap only. Kernel stacks are not guarded.
-- The heap is single-core and has no lock.
+- The heap guard is single-core only; there is no SMP policy or inter-processor
+  test.
 - User address spaces exist. Demand paging, copy-on-write, stack growth and
   kernel page-fault recovery remain later work.
 - Physical hardware was not tested.
@@ -154,7 +167,8 @@ K3.4 close-out QEMU boot on 2026-12-12:
 - `crates/memory/src/heap.rs`: block heap and 9 host tests.
 - `kernel/src/arch/x86_64/paging/layout.rs`: linker symbols, page protection,
   heap mapping and checks.
-- `kernel/src/heap.rs`: heap initialization and boot self-test.
+- `kernel/src/heap.rs`: interrupt-safe `HeapGuard`, closure access, heap
+  initialization and boot self-test. See [KERNEL-HEAP.md](KERNEL-HEAP.md).
 - `kernel/linker.ld`: section boundary symbols and page-aligned bss end. See
   [LINKER-SCRIPT](../development/LINKER-SCRIPT.md) for its Git visibility and
   build wiring.

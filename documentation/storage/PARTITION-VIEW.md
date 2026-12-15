@@ -1,11 +1,13 @@
 # Bounded Read-Only Partition View
 
 **Status:** Phase 4 item 4 is implemented, host-tested and QEMU-verified. This
-page records the partition layer between GPT validation and a future
-filesystem. Phase 5 uses this view to validate FAT12, FAT16 and FAT32 metadata;
-see [FAT-VALIDATION.md](FAT-VALIDATION.md). Mounting, directory traversal and
+page records the partition layer between GPT validation and the filesystem
+layers. Phase 5 uses this view to validate FAT12, FAT16 and FAT32 metadata; see
+[FAT-VALIDATION.md](FAT-VALIDATION.md). This layer itself does not mount or
+traverse directories; read-only FAT directory, file, path and validated mount
+layers now exist above it (see [FAT-MOUNT](../filesystems/FAT-MOUNT.md)), while
 writes do not exist.
-**Last reviewed:** 2026-12-14
+**Last reviewed:** 2026-12-15
 
 ## 1. Purpose and scope
 
@@ -295,8 +297,10 @@ non-block entry.
 
 - One partition view at a time per transport. The transport moves into the
   view; the kernel borrows one disk for each view in turn.
-- No partition mounting and no directory or file access. FAT metadata and
-  table/chain validation are separate read-only layers.
+- This partition layer has no filesystem mount and no directory or file
+  access. FAT metadata, table/chain, directory, file, path and mount layers are
+  separate read-only layers above it; see
+  [FAT-MOUNT](../filesystems/FAT-MOUNT.md).
 - No partition type or attribute interpretation.
 - No writable view, no GPT repair and no FAT copy repair.
 - No cache: every read reaches the transport.
@@ -304,10 +308,12 @@ non-block entry.
 
 ## 12. Next step
 
-The bounded read-only FAT table layer now uses this view; see
-[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md). A later
-milestone may add bounded read-only directory and file access on a validated
-FAT volume. It must not accept a volume or partition view that the earlier
-layers rejected, and it must not add a write path.
+The bounded read-only FAT table, directory, file, path and mount/handle layers
+now build on this view; see
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md) and
+[FAT-MOUNT](../filesystems/FAT-MOUNT.md). They never accept a volume or
+partition view that an earlier layer rejected, and they add no write path. Next
+work outside these layers is a general VFS or application-facing file interface
+and filesystem-backed ELF loading.
 
 [Back to top](#bounded-read-only-partition-view)

@@ -3,10 +3,10 @@
 ![NOVA OS mark](assets/branding/nova-mark.svg)
 
 NOVA OS is an experimental x86-64 operating system written in Rust. It boots
-through UEFI and Limine and has a read-only FAT storage foundation. It is not
-usable yet.
+through UEFI and Limine, runs preemptive concurrent ring-3 processes, and has a
+read-only FAT mount boundary with bounded file handles. It is not usable yet.
 
-UEFI + Limine · read-only storage foundation · pre-1.0
+UEFI + Limine · read-only FAT mount boundary · pre-1.0
 
 The current mark is temporary; a logo designer will create the final mark.
 
@@ -87,12 +87,12 @@ The current mark is temporary; a logo designer will create the final mark.
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   105 | 1,672,584 |                 88.5% |
-| PowerShell               |    11 |    39,577 |                  2.1% |
-| Python                   |    13 |   170,510 |                  9.0% |
+| Rust                     |   109 | 1,858,104 |                 89.1% |
+| PowerShell               |    11 |    39,577 |                  1.9% |
+| Python                   |    13 |   180,071 |                  8.6% |
 | Shell                    |    15 |     4,395 |                  0.2% |
 | Linker Script            |     1 |     2,735 |                  0.1% |
-| **All source languages** |   145 | 1,889,801 |                100.0% |
+| **All source languages** |   149 | 2,084,882 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
@@ -184,11 +184,13 @@ Linux and Unix systems. It is not based on Windows, Linux or Unix, and it does
 not claim compatibility with them.
 
 The kernel owns its page tables, runs isolated ELF64 test processes in ring 3,
-and has a read-only storage path from ATA through GPT, a bounded partition view
-and FAT12/FAT16/FAT32 metadata, allocation-table entries, bounded cluster
-chains and short directory enumeration. NOVA OS is not usable yet: there is no
-mounted filesystem, file-content access, writable storage, network stack or
-desktop.
+and preempts two independent user processes from the local APIC timer. Its
+read-only storage path runs from ATA through GPT, a bounded partition view,
+FAT12/FAT16/FAT32 validation, tables, directories, files, absolute paths and a
+validated mount boundary with bounded file handles. It also has a PS/2 keyboard
+driver and a bounded kernel logging sink. NOVA OS is not usable yet: there is no
+general VFS, file syscall interface, disk-backed ELF loader, writable storage,
+network stack, audio, GPU acceleration, pointer input or desktop.
 
 The detailed capability table, evidence and limits are in
 [PROJECT-STATUS.md](PROJECT-STATUS.md).
@@ -199,36 +201,53 @@ The detailed capability table, evidence and limits are in
 
 - Boots on QEMU/OVMF through UEFI and Limine, with COM1 serial diagnostics and
   Limine framebuffer output.
-- Owns its GDT/TSS/IDT and page tables; has a 4 KiB frame allocator, a preemptive
-  single-core scheduler, ring-3 ELF64 processes, validated syscalls, and process
-  isolation and reclamation.
+- Owns its GDT/TSS/IDT and page tables; has a 4 KiB frame allocator, a locked
+  bootstrap heap, a preemptive single-core scheduler, ring-3 ELF64 processes,
+  validated syscalls, process isolation and reclamation, and a concurrent
+  two-process timer-preemption test with CR3 switching and frame reclamation.
 - Enumerates PCI and PCI Express ECAM devices; has one QEMU `edu` driver with MSI
-  and constrained DMA, and a read-only ATA PIO path used only by the block-test
-  entry.
+  and constrained DMA, a read-only ATA PIO path used only by the block-test
+  entry, a PS/2 keyboard driver over i8042 IRQ1 with a bounded key queue, and a
+  kernel logging sink at boot.
 - Validates GPT, exposes one bounded partition view, and validates
-  FAT12/FAT16/FAT32 metadata, allocation-table entries and bounded cluster
-  chains. It enumerates root and subdirectory entries with short 8.3 names and
-  validated long filenames, with checked bounds. All storage paths are
-  read-only.
-- Host tests, the six-entry QEMU suite and the six-job GitHub Actions workflow
-  pass. Physical hardware has not been tested.
+  FAT12/FAT16/FAT32 metadata, allocation-table entries, bounded cluster chains,
+  directory entries with short 8.3 names and validated long filenames, file
+  contents and absolute paths. A read-only mount with a fixed table of eight
+  generation-checked file handles is exercised by the block-test entry. All
+  storage paths are read-only.
+- The six-entry QEMU suite (normal, exception, page-fault, block, driver and
+  DMA) and the six-job GitHub Actions workflow define the required validation.
+  On 2026-12-15 the final local six-entry suite passed on candidate ISO
+  `5a7e7c95...` (21,104,640 bytes): 74 to 90 timer preemptions per entry (normal
+  74), two DF=1 `SYS_WRITE` regression outputs, keyboard IRQ decoding in all
+  six entries, logging records and FAT12/FAT16/FAT32 mount checks. All six CI
+  jobs are required for the pushed commit. Physical hardware has not been
+  tested.
 
 [Back to top](#nova-os)
 
 ## Known limitations
 
-- No mounted filesystem, file opening or file-content access. Directory
-  enumeration returns short names and validated UTF-16 long names; it does not
-  decode them to display text.
+- The read-only FAT mount boundary and its file handles exist in the kernel
+  block-test path; there is no general VFS, file syscall interface, path
+  namespace, permission model or disk-backed ELF loading. Mount reads reopen and
+  skip from offset zero on each call, so I/O grows with the offset and nothing
+  is cached.
 - No writable storage, formatting, repair or FAT copy comparison. The ATA path is
   read-only.
 - QEMU and OVMF only; physical hardware has not been validated.
 - One processor, one ATA primary master and no SMP, IOMMU or general driver
-  model.
-- No KPTI, demand paging, copy-on-write, signals, threads, process-creation
-  syscall or POSIX environment.
-- No network stack, audio, input stack, GPU driver, compositor or desktop.
-- No installer, release or stable ABI. The project is pre-1.0 and experimental.
+  model. Kernel mappings are present in every user address space (no KPTI).
+- Floating-point and SIMD state is not saved or switched, CR4.OSFXSR is not
+  enabled, and ring-3 SSE faults. There is no demand paging, copy-on-write,
+  signals, threads, process-creation syscall or POSIX environment.
+- Input is limited to a PS/2 keyboard over i8042 scan-code set 1 with no layout
+  translation. The keyboard driver runs as a boot self-test and releases its
+  IRQ route afterward. There is no pointer input, USB/HID, network stack,
+  audio, GPU driver, compositor or desktop.
+- The kernel logging core is wired to a COM1 sink at boot; existing boot
+  diagnostics still call the serial helpers directly. No installer, release or
+  stable ABI exists. The project is pre-1.0 and experimental.
 
 See [PROJECT-STATUS.md](PROJECT-STATUS.md) and the [roadmap](ROADMAP.md) for the
 full limits and planned work.
@@ -252,6 +271,13 @@ are:
 | [FAT-DIRECTORIES](documentation/filesystems/FAT-DIRECTORIES.md) | The read-only short-entry root and subdirectory milestone |
 | [FAT-FILE-READING](documentation/filesystems/FAT-FILE-READING.md) | The read-only FAT12/FAT16/FAT32 file-content streaming milestone |
 | [FAT-PATH-RESOLUTION](documentation/filesystems/FAT-PATH-RESOLUTION.md) | The read-only absolute FAT path resolution and file-opening milestone |
+| [FAT-MOUNT](documentation/filesystems/FAT-MOUNT.md) | The read-only FAT mount boundary and bounded file handles |
+| [KERNEL-HEAP](documentation/memory/KERNEL-HEAP.md) | Locked bootstrap heap, marker validation and limits |
+| [PS2-KEYBOARD](documentation/input/PS2-KEYBOARD.md) | i8042 initialization, IRQ1 routing and scan-code decoding |
+| [KERNEL-LOGGING](documentation/logging/KERNEL-LOGGING.md) | Logging core, COM1 sink and boot diagnostic record |
+| [CONCURRENT-USER-PREEMPTION](documentation/scheduling/CONCURRENT-USER-PREEMPTION.md) | Concurrent ring-3 preemption, frame switching and limits |
+| [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md) | Kernel v1 scope, subsystem evidence, gaps and conclusion |
+| [HARDWARE-VALIDATION-CHECKLIST](documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Physical-hardware tests still required beyond QEMU |
 | [TESTING-STRATEGY](documentation/testing/TESTING-STRATEGY.md) | Test levels, evidence rules and QEMU policy |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, commands and review flow |
 | [SECURITY.md](SECURITY.md) | Private vulnerability reporting |
@@ -281,7 +307,8 @@ payloads are tracked in `tools/`; do not download replacements.
 
 The build writes one consolidated ISO with four kernels and four Limine menu
 entries. The normal, exception, page-fault and block-test kernels stay isolated.
-Detailed host, build, test and promotion rules are in
+The QEMU suite runs all six entries: normal, exception, page-fault, block,
+driver and DMA. Detailed host, build, test and promotion rules are in
 [CONTRIBUTING.md](CONTRIBUTING.md) and the
 [testing strategy](documentation/testing/TESTING-STRATEGY.md).
 

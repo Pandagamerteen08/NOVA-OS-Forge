@@ -4,14 +4,17 @@
 `no_std`, allocation-free read-only block-device API, an ATA backend, a
 read-only GPT validator, a bounded read-only partition view, a trust-boundary
 hardening pass, read-only FAT12, FAT16 and FAT32 volume validation, and
-read-only FAT table entry and cluster-chain validation. No filesystem is
-mounted and no directory or file is accessible. The block API is in
+read-only FAT table entry and cluster-chain validation. A read-only FAT mount
+boundary with bounded file handles is implemented in `nova-filesystem` and
+exercised on the block-test entry across FAT12, FAT16 and FAT32; there is still
+no VFS, application file ABI or write path. The block API is in
 [BLOCK-DEVICE.md](BLOCK-DEVICE.md), the GPT design is in [GPT.md](GPT.md), the
 partition view is in [PARTITION-VIEW.md](PARTITION-VIEW.md), FAT metadata is in
 [FAT-VALIDATION.md](FAT-VALIDATION.md), table and chain access is in
-[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md), and the QEMU
-evidence is in [hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
-**Last reviewed:** 2026-12-14
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md), the mount
+boundary is in [FAT-MOUNT](../filesystems/FAT-MOUNT.md), and the QEMU evidence
+is in [hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
+**Last reviewed:** 2026-12-15
 
 NOVA OS should use storage efficiently and explain where every meaningful
 category of space goes. It must not hide arbitrary or unexplained fixed
@@ -139,8 +142,20 @@ boot sector and, on a declared FAT32 volume, the FSInfo sector and backup boot
 sector. It calculates the FAT variant from the cluster count, checks the BPB,
 geometry and FAT-entry capacity, and returns a private-field `FatVolume` only
 after every structural check passes. It reads no FAT table, directory entry or
-file data. FAT12, FAT16 and FAT32 are supported; exFAT and mounting are not.
-See [FAT-VALIDATION.md](FAT-VALIDATION.md).
+file data. FAT12, FAT16 and FAT32 are supported; exFAT is not. Mounting is a
+separate read-only layer above this validator; see
+[FAT-VALIDATION.md](FAT-VALIDATION.md) and [FAT-MOUNT.md](../filesystems/FAT-MOUNT.md).
+
+`nova_filesystem::fat::ReadOnlyFatMount` consumes one parser-generated
+partition view, validates the volume again in its constructor and owns the
+validated view, volume and a fixed table of up to eight generation-tagged
+handles. It resolves absolute paths, validates a complete file chain before a
+slot changes, and serves reads by reopening, skipping to the stored offset and
+returning at most the bytes left in the current logical sector. A failed read
+leaves the offset unchanged; a stale or full handle is rejected explicitly. It
+has no raw-device access, no caching, no write method and no VFS/application
+interface. The kernel block test exercises all three mounts; see
+[FAT-MOUNT.md](../filesystems/FAT-MOUNT.md).
 
 `nova_filesystem::fat::FatTable` consumes the same view and validated volume.
 It selects copy 0 for FAT12, FAT16 and mirrored FAT32, and the validated active
@@ -178,12 +193,17 @@ write. See
 ## 5. Filesystems
 
 Read-only FAT12, FAT16 and FAT32 volume metadata validation is implemented in
-`nova-storage`. Read-only FAT table entries, bounded cluster chains and short
-directory enumeration are implemented in `nova-filesystem`. These layers do
-not mount a volume or open file content. The designs and limits are in
+`nova-storage`. Read-only FAT table entries, bounded cluster chains, short
+directory enumeration, long names, file content readers and absolute path
+resolution are implemented in `nova-filesystem`. Those layers themselves do not
+mount a volume; the separate `ReadOnlyFatMount` layer mounts one validated view
+read-only and serves bounded file handles. The designs and limits are in
 [FAT-VALIDATION.md](FAT-VALIDATION.md),
-[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md) and
-[FAT-DIRECTORIES](../filesystems/FAT-DIRECTORIES.md).
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md),
+[FAT-DIRECTORIES](../filesystems/FAT-DIRECTORIES.md),
+[FAT-FILE-READING](../filesystems/FAT-FILE-READING.md),
+[FAT-PATH-RESOLUTION](../filesystems/FAT-PATH-RESOLUTION.md) and
+[FAT-MOUNT.md](../filesystems/FAT-MOUNT.md).
 
 Potential later read/write support:
 
@@ -194,7 +214,8 @@ Potential later read/write support:
 
 Filesystem support must be tested for correctness, recovery, permissions,
 large volumes and power loss. Read-only support must be labelled separately
-from full read/write support. Metadata validation is not mounting.
+from full read/write support. Metadata validation is not mounting, and a
+read-only mount boundary is not a writable filesystem or a general VFS.
 
 NOVA filesystem research topics: crash consistency or journaling, metadata and
 data checksums, permissions and ownership, compression, snapshots, encryption,

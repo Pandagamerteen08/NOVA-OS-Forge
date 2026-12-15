@@ -1,6 +1,14 @@
 # Local APIC timer and controlled I/O APIC routing (K4.4)
 
-**Status:** Complete and QEMU-verified on 2026-12-12.
+**Status:** K4.4 milestone complete and QEMU-verified on 2026-12-12.
+**Current state (2026-12-15):** The calibrated 100 Hz timer now drives
+scheduler preemption and a bounded two-process ring-3 preemption test. Every
+process address space copies the APIC MMIO root entry (PML4 index 320 for
+`nova_apic::MMIO_VIRTUAL_BASE = 0xffff_a000_0000_0000`) so timer EOI works
+while ring 3 is active. A second I/O APIC route for ISA IRQ1 delivers the PS/2
+keyboard vector `0x61` during its boot test; see
+[PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md) and
+[CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md).
 
 K4.4 adds two interrupt sources, one delivery path for each, and a bounded test
 that proves real interrupt delivery through the IDT.
@@ -120,8 +128,10 @@ and cleanup marker.
 
 ## Limits
 
-- Interrupts are disabled after the test. There is no running tick source for
-  a scheduler.
+- At K4.4: interrupts are disabled after the test and no running tick source
+exists. Later milestones add the calibrated 100 Hz tick, scheduler preemption
+and bounded concurrent ring-3 preemption; interrupts remain disabled outside
+those bounded windows.
 - K4.4 hard-coded one PIT route and the local timer for the controlled test.
   K4.5 adds general registration and dispatch in
   [IRQ-FRAMEWORK](IRQ-FRAMEWORK.md).

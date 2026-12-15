@@ -1,7 +1,7 @@
 # NOVA OS Master Architecture and Roadmap
 
 **Status:** Canonical architecture direction
-**Last updated:** 2026-12-13
+**Last updated:** 2026-12-15
 
 This document defines NOVA OS architecture and long-term direction. `ROADMAP.md` owns detailed subsystem status, dependencies, risks, tests and exit criteria. `PROJECT-STATUS.md` is the concise implementation snapshot.
 
@@ -32,10 +32,14 @@ documented kernel layout and runs a bootstrap heap. Limine's tables stay
 allocated and unchanged.
 
 NOVA has a minimal driver registry, one QEMU device demonstration, a
-read-only block-device foundation, a read-only GPT parser and a bounded
-read-only partition view, but no general driver model, IOMMU, partition-mount
-layer, filesystem, writable storage stack, network stack, SMP or desktop
-environment.
+read-only block-device foundation, a read-only GPT parser, a bounded read-only
+partition view and a read-only FAT12/FAT16/FAT32 stack with a validated mount
+boundary and bounded file handles exercised by the block test on all three
+variants. It also has a host-tested PS/2 keyboard core with a kernel i8042
+driver for IRQ1, a bounded logging core wired to a COM1 boot diagnostic channel
+and an interrupt-safe locked bootstrap heap. It has no general driver model,
+IOMMU, VFS, application-facing filesystem ABI, writable storage stack, network
+stack, SMP or desktop environment.
 
 GDT, TSS and IDT are implemented, activated, and validated by reading the live
 processor state back. A controlled `UD2` test produces a real invalid-opcode
@@ -59,10 +63,15 @@ adds a reusable process table, address-space map/protect/unmap/destroy and
 frame reclamation. K4.15 proves cross-process and kernel isolation, W^X and
 controlled user faults. K4 is complete.
 
-User processes run sequentially on one processor. There is no KPTI, demand
-paging, copy-on-write, process-creation syscall, signal, filesystem loader or
-POSIX environment. The kernel stays mapped, supervisor-only, in every user
-address space.
+User processes have per-process address spaces, validated ELF loading,
+syscalls and isolation. A bounded concurrent preemption test now runs two ring-3
+processes on one processor under the local APIC timer, switching saved user
+frames and CR3; the sequential tests remain intact. Floating-point/SIMD state is
+not context-switched, and one TSS RSP0 stack is reused because gates clear IF
+(see `scheduling/CONCURRENT-USER-PREEMPTION.md`). There is no SMP, KPTI, demand
+paging, copy-on-write, process-creation syscall, signal, filesystem-backed ELF
+loader, application file syscall or POSIX environment. The kernel stays mapped,
+supervisor-only, in every user address space.
 
 PCI discovery through the legacy configuration mechanism, PCI Express ECAM configuration reads, and BAR decoding/sizing/resource claims are implemented and QEMU-verified. ACPI RSDP, XSDT, MADT and the FADT/MCFG/DSDT foundation are implemented and QEMU-verified. A minimal driver registry, one mapped `edu` BAR, one MSI route, a constrained 4 KiB DMA transfer and a read-only ATA PIO path are QEMU-verified. A general driver model, IOMMU isolation and the ACPI namespace are not implemented.
 
@@ -150,13 +159,14 @@ GPU implementation depends on memory management, PCI discovery, resource ownersh
 
 ## 9. Storage, services and user space
 
-Storage work begins with safe block-device abstractions and disposable disk images. Read-only GPT validation, a bounded read-only partition view and the trust boundary between them are complete; read-only filesystem support is next. A partition entry is parser-produced and cannot be forged, so a validated partition is a type-level guarantee rather than a comment. Power-loss and corruption behaviour must be tested before real-disk writes are considered.
+Storage work begins with safe block-device abstractions and disposable disk images. Read-only GPT validation, a bounded read-only partition view, FAT12/FAT16/FAT32 metadata/table/directory/file/path layers and a validated read-only FAT mount boundary with bounded file handles are complete and exercised through emulated ATA. There is no VFS, writable filesystem, application file syscall or filesystem-backed ELF loader yet. A partition entry and a `FatVolume` are parser-produced and cannot be forged, so validated storage objects are type-level guarantees rather than comments. Power-loss and corruption behaviour must be tested before real-disk writes are considered.
 
-Processes, user mode, syscalls, scheduling, enforcement and ELF loading now
-exist as a tested foundation. Application runtimes, libraries and a broad
-application-language ecosystem remain product-layer work. The next kernel
-prerequisite is the remaining Phase 4 storage sequence and a general driver
-model. The bounded Phase 3 device-resource work is complete.
+Processes, user mode, syscalls, scheduling, enforcement, ELF loading and a
+bounded two-process preemptive user scheduler now exist as a tested foundation.
+Application runtimes, libraries and a broad application-language ecosystem
+remain product-layer work. Kernel-side gaps include a general driver model,
+VFS/application file interfaces, writable storage, networking, audio, a desktop
+input router and SMP. The bounded Phase 3 device-resource work is complete.
 
 Storage capacity must use decimal SI labels for decimal quantities and IEC
 labels for binary quantities, and must distinguish physical, partition,
@@ -165,7 +175,7 @@ filesystem, reserved, used and available space. The policy is recorded in
 validator and partition view in `nova-storage` are complete and QEMU-verified
 through the ATA PIO backend. GPT enumeration is transactional into
 caller-owned bounded storage, and a transport error is never reported as a
-malformed table. Partition mounting, filesystems and writes do not exist yet.
+malformed table. A validated read-only FAT mount boundary and file-handle layer exist in `nova-filesystem`; a general VFS, application filesystem ABI and all writes do not exist yet.
 
 ## 10. System phases
 
@@ -175,7 +185,7 @@ malformed table. Partition mounting, filesystems and writes do not exist yet.
 | 1     | First boot and framebuffer                                | Baseline complete                                                                  |
 | 2     | CPU foundations, memory management, exceptions/interrupts | Complete through K4; maintenance continues                                         |
 | 3     | ACPI, PCI, device resources and drivers                   | Complete in QEMU through D3.6; general driver model and ACPI namespace remain      |
-| 4     | Storage and core services                                 | In progress: directory enumeration complete; file access next                      |
+| 4     | Storage and core services                                 | Read-only FAT mount and handles verified; VFS and writes deferred                  |
 | 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                                             |
 | 6     | Desktop environment                                       | Planned                                                                            |
 | 7     | Applications and SDK                                      | Planned                                                                            |
@@ -202,6 +212,11 @@ malformed table. Partition mounting, filesystems and writes do not exist yet.
 - `../PROJECT-STATUS.md`: implementation snapshot.
 - `storage/GPT.md`: read-only GPT parser, recovery policy, tests and limits.
 - `storage/PARTITION-VIEW.md`: bounded read-only partition device, geometry and bounds.
+- `filesystems/FAT-MOUNT.md`: read-only FAT mount boundary and file handles.
+- `input/PS2-KEYBOARD.md`: PS/2 keyboard decoder and kernel IRQ1 driver.
+- `logging/KERNEL-LOGGING.md`: bounded logging core and COM1 diagnostic channel.
+- `memory/KERNEL-HEAP.md`: bootstrap heap and interrupt-safe access guard.
+- `scheduling/CONCURRENT-USER-PREEMPTION.md`: timer-preempted ring-3 test path.
 - `boot/BOOT-PLAN.md`: boot workflow.
 - `development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`: language policy and toolchain stages.
 - `development/NOVA-OS-PROJECT-DECISIONS.md`: decision record.

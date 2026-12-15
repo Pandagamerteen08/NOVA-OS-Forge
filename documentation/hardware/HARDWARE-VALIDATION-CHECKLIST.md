@@ -1,0 +1,215 @@
+# NOVA OS Physical-Hardware Validation Checklist
+
+This checklist records the tests that must be run on physical x86-64 machines
+before claiming hardware support. QEMU/OVMF evidence is not a substitute for any
+item here. A checklist item is complete only when the recorded evidence includes
+the machine, firmware, ISO hash, exact boot entry and observable result.
+
+## Test record header
+
+Record these fields once per machine and boot run before any result is accepted:
+
+| Field | Required value |
+| --- | --- |
+| Test date and tester | ISO date and responsible person |
+| Machine | Vendor, model, board revision and serial/label |
+| Firmware | UEFI vendor, version, date, Secure Boot state and CSM/legacy state |
+| Firmware settings | Secure Boot, TPM, virtualization, USB legacy, SATA mode, fast boot |
+| CPU | Vendor, family/model/stepping, logical CPU count, reported feature bits |
+| Memory | Installed size/channel layout and usable memory reported by Limine |
+| Storage under test | Model, interface (SATA/IDE/USB), firmware revision and capacity |
+| Keyboard/input | Built-in or external PS/2 keyboard model, connector path |
+| Display | Output connector, monitor model/native resolution, GPU/firmware path |
+| NOVA artifact | Candidate ISO path, size, SHA-256 and whether it is promoted |
+| Boot entry | Limine menu entry key (normal, exception, page_fault, block) |
+| Serial capture | COM1 cable/adapter, baud rate, log file name and hash |
+| Result | Pass, fail, blocked or not tested, with exact failing step |
+
+Start from the current unpromoted candidate ISO (21,104,640 bytes, SHA-256
+`5a7e7c95ed6970ec4360ed6bfc91162c9c449685c3c8e619003029dfe2b64539` at the time
+of writing) and keep the known-good ISO unchanged at 18,962,432 bytes, SHA-256
+`a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+If the ISO is rebuilt, update the artifact fields before testing; never record a
+result against an unrecorded binary.
+
+## Required physical tests
+
+### P1. UEFI, Limine handoff and early boot
+
+- Boot from USB or optical media on the target machine with the recorded
+  firmware settings. Capture the Limine menu over COM1 and select each required
+  entry.
+- Record Limine version, loaded kernel path, memory-map entry count, HHDM base,
+  framebuffer physical address and ACPI RSDP address/revision from the serial
+  log.
+- Confirm COM1 diagnostics remain readable to the liveness halt message on the
+  normal entry and that the exception and page-fault entries load only their
+  intended kernels.
+- Expected evidence: serial log with `[BOOT] Kernel entry point reached.`,
+  `[MEMORY] Memory map validation successful.`, `[MEMORY] HHDM
+  self-translation verified.`, framebuffer translation and the expected
+  `Limine loaded menu kernel` path from the harness.
+- Record any firmware that fails to provide the requested framebuffer, memory
+  map, RSDP or HHDM; mark the boot failed rather than inferring a fix.
+
+### P2. CPU feature detection and paging mode
+
+- Record the serial lines for `[CPU] Vendor`, `[CPU] Features detected`, paging
+  capability, physical address width and active paging validation.
+- Test on at least one 4-level paging machine and, if available, one machine
+  with 5-level paging (LA57) enabled. User address-space creation must reject
+  LA57 rather than silently misconfigure paging; record the rejection result.
+- Confirm NX and PAT are reported and that page-protection tests behave as
+  claimed. Do not claim support for a CPU whose required features are missing.
+- Expected evidence: exact CPUID vendor/feature strings and pass/fail for live
+  paging validation and kernel/HHDM/framebuffer translation.
+
+### P3. GDT, TSS, IDT and controlled exception paths
+
+- Boot the normal entry and record the live GDTR, IDTR, CS, DS, ES, SS, TR and
+  TSS descriptor values from the descriptor-validation lines.
+- Boot the `exception` entry and record the `UD2` vector 6 report (error code,
+  CS, RIP, RFLAGS) and the three IST probe stack pointers.
+- Boot the `page_fault` entry and record vector 14, error code, CR2, RIP and
+  RFLAGS for the controlled fault.
+- Verify the expected stack pointer lies inside the correct IST stack for each
+  probe. If the machine supports deliberate NMI/double-fault/machine-check
+  injection under a controlled test mode, record the setup and result
+  separately; do not force these faults on an ordinary boot.
+- Expected evidence: descriptor read-back values, exception report lines,
+  IST probe results and confirmation that ring-0 faults stay fatal.
+
+### P4. Memory map, physical frames, MMIO and heap
+
+- Record the usable-memory region summary, free-frame count before and after the
+  QEMU-style allocation self-test, and the APIC/framebuffer/ECAM mapping lines.
+- Confirm the APIC MMIO window is supervisor-only and that PAT uncacheable
+  mapping works on the physical firmware path (not just QEMU).
+- Record heap initialization and self-test markers, and confirm duplicate
+  initialization rejection is documented if a probe path is used.
+- Check that no frame or MMIO mapping overlaps firmware-reserved, ACPI-reclaim,
+  ACPI-NVS or kernel regions reported by firmware.
+- Expected evidence: memory-map checksum/count, printable physical ranges,
+  allocator free-frame counts, translation results and heap markers.
+
+### P5. Local APIC, I/O APIC, PIT and timer delivery
+
+- Record the local APIC ID, PAT/APIC window access result, I/O APIC version and
+  redirection-entry count, and the MADT IRQ0/IRQ1 GSI mapping (including any
+  override).
+- Record timer calibration counts per 100 Hz tick, measured tick frequency, PIT
+  frequency, local APIC timer vector, registered vector counts, and the
+  controlled test's timer/PIT/spurious/unhandled counts.
+- Confirm the 8259 PIC is masked and that no unexpected spurious or unhandled
+  interrupts appear during an idle soak.
+- Expected evidence: `[IRQ]` initialization/test lines, measured tick rate,
+  registry dispatch counts and zero or explained spurious/unhandled counts.
+
+### P6. PS/2 keyboard input on real i8042 hardware
+
+- Test with a real PS/2 keyboard (built-in or USB-to-PS/2 adapter that presents
+  an i8042-compatible controller). Record whether the firmware exposes the
+  keyboard through i8042 or only through USB HID; a USB-only machine is a
+  documented platform limitation, not a pass.
+- Verify controller initialization, ACK of enable scanning, IRQ1 routing through
+  I/O APIC GSI1 to vector `0x61`, and the decoded make/break events for `A`, `B`
+  and `Shift+X` (or an equivalent physical key sequence recorded with the test).
+- Check that scan-code set 1 is present, no unsupported bytes or queue overflows
+  occur, modifiers release cleanly and the test reports a bounded timeout rather
+  than hanging if no key is pressed.
+- Expected evidence: `[INPUT]` initialization/event/counter lines, key mapping
+  table used for the physical keyboard and serial log of the required sequence.
+
+### P7. PS/2 pointer and other input boundaries
+
+- Confirm and record that PS/2 mouse/pointer input is not supported by this
+  kernel version and that no pointer events are claimed. If an i8042 auxiliary
+  port exists, verify auxiliary bytes are discarded without corrupting keyboard
+  events.
+- Record USB keyboard/mouse availability as an unsupported platform fact unless
+  a future USB/HID driver is explicitly under test.
+
+### P8. ATA PIO read-only storage on physical controllers
+
+- Use a disposable test disk or USB/IDE adapter on the legacy primary channel
+  supported by the firmware and the block-test entry. Record controller mode
+  (IDE/legacy vs AHCI-only), drive model, firmware and reported capacity.
+- Boot the `block` entry only. Record IDENTIFY model/capacity/sector size,
+  first/middle/last sector checksums, out-of-range and empty-read rejections,
+  the complete GPT/partition/FAT/mount results and `Read-only test complete; no
+  write command issued.`
+- Confirm the disposable image hash is unchanged after boot. Verify that the
+  normal entry does not touch ATA ports or emit `[ATA]`, `[STORAGE]`, `[GPT]`,
+  `[PARTITION]` or `[FAT]`.
+- Record any timeout, bus hang, BIOS-assisted translation or controller quirk.
+  Machines with AHCI-only storage are untested and must be recorded as blocked
+  for this version, not passed.
+- Expected evidence: ATA capacity and model, sector checksums matching the host
+  image, bounds rejections, storage/FAT results and before/after media hash.
+
+### P9. GPT and FAT media on real devices
+
+- Prepare a disposable GPT disk containing NOVA-DATA and FAT12, FAT16 and FAT32
+  test partitions with known fixture contents; record image SHA-256 before and
+  after boot and whether the device was write-blocked in hardware or firmware.
+- Verify protective MBR, primary and backup GPT headers, partition count/names,
+  partition-view geometry and payload checksums, FAT12/FAT16/FAT32 validation,
+  tables/chains, directory and long-name results, file reads and paths.
+- Verify the mount checks: `SMALL.BIN` two-part read, empty `/Café Menu.txt`,
+  interleaved `DEEP.BIN` and `INNER.TXT`, directory/missing/bad-chain/dot-dot
+  rejections, eight-handle table-full rejection, stale-handle rejection and zero
+  live handles at end.
+- Test at least one intentionally corrupted chain or backup GPT header on a
+  separate disposable image and record the typed rejection; no repair is
+  expected.
+- Expected evidence: complete `[GPT]`, `[PARTITION]`, `[FAT]` and mount lines,
+  independent host checksum comparison, unchanged image hash and unsupported
+  media notes (large >2 TB disks, non-512-byte sectors, MBR-only layouts remain
+  out of scope or untested).
+
+### P10. Framebuffer and display output
+
+- Record the firmware-provided framebuffer physical address, resolution, pitch,
+  bits per pixel and whether it is available on every tested connector
+  (internal panel and external output where applicable).
+- Verify the NOVA boot screen renders without corruption and that the liveness
+  markers appear in serial. Record any firmware that provides no linear
+  framebuffer.
+- Expected evidence: `[GRAPHICS]` resolution/pitch/bpp lines, a photo or captured
+  screenshot of the boot screen and a note that no GPU acceleration, modesetting
+  or compositor exists.
+
+### P11. Shutdown, halt and reboot behavior
+
+- Confirm the normal path reaches `[BOOT] CPU entering halt state.` without
+  unexpected resets or interrupt storms on the target machine.
+- Verify reset power-cycle behavior manually and record whether the machine
+  requires a cold power cycle. Do not claim ACPI shutdown or reboot support; this
+  kernel version has a controlled halt only.
+- Expected evidence: final serial lines, observation duration (at least five
+  minutes for a halt soak) and any firmware reset/wake behavior.
+
+### P12. Stress and soak
+
+- Run at least 50 consecutive normal boots from the same recorded ISO on at least
+  one physical machine, or a documented smaller number if firmware prevents it.
+- Run repeated normal entries and record the concurrent process preemption count
+  (minimum six required), exit codes, kernel-root restoration, frame
+  reclamation, keyboard sequence, logging records and free-frame counts.
+- Record timer tick rate, spurious interrupts, unhandled interrupts and any
+  keyboard queue overflow over the soak. Test a deliberate key burst and record
+  whether events are dropped by the bounded queue.
+- Expected evidence: boot/run ledger, per-run pass/fail, minimum/maximum
+  preemption counts, frame-count stability and any failing serial log.
+
+## Completion and reporting rules
+
+- Keep each failed or blocked item explicit. Do not mark an item pass from QEMU,
+  code inspection or a similar machine's result.
+- Attach the raw serial log, candidate ISO SHA-256, machine/firmware header and
+  any test-media image hashes to the report.
+- Any fix discovered on physical hardware returns through the normal review,
+  test, QEMU, CI and artifact-promotion process; the known-good ISO is never
+  replaced by an unverified candidate.
+- The software-side status and remaining scope are recorded in
+  [KERNEL-V1-READINESS](../reports/KERNEL-V1-READINESS.md).

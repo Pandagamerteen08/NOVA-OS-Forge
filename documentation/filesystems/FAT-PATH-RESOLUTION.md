@@ -3,9 +3,10 @@
 **Status:** Implemented in `nova-filesystem`, host-tested, locally
 QEMU-verified and CI-verified at `c7b9e1d` (run `49450221718`, all six jobs).
 The QEMU fixture and harness update is `3291643`. This is a read-only
-filesystem-layer capability below the roadmap's desktop phases. No volume is
-mounted, no VFS, path namespace, file descriptor table or permissions model
-exists, and there is no write path.
+filesystem-layer capability below the roadmap's desktop phases. The resolver
+itself mounts no volume and has no VFS, path namespace, file descriptor table or
+permissions model; a separate validated mount boundary with bounded handles now
+uses it in [FAT-MOUNT.md](FAT-MOUNT.md). There is no write path.
 
 ## 1. Purpose and architecture
 
@@ -328,8 +329,10 @@ Observed local evidence:
 
 Limits:
 
-- No mount, VFS, general path namespace, file descriptor table, open-file
-  cache, permissions model, symlinks or file creation/deletion/rename.
+- The path layer itself has no mount, VFS, general path namespace, file
+  descriptor table, open-file cache, permissions model, symlinks or file
+  creation/deletion/rename; the separate read-only mount/handle layer is in
+  [FAT-MOUNT.md](FAT-MOUNT.md).
 - No write path, FAT update or repair; no exFAT or NTFS.
 - Long names are compared as UTF-16 code units with ASCII-only folding; there
   is no Unicode normalization, full Unicode case folding or locale rule.
@@ -343,8 +346,9 @@ Limits:
 
 ## 10. Next step
 
-A read-only mount boundary and file-handle layer would be the next logical
-step: bind one validated volume to a small kernel-facing service with explicit
-lifetimes, while still having no write path, no general VFS and no application
-loading. It must keep the existing storage and filesystem trust boundaries and
-must not fabricate validated objects.
+A read-only mount boundary and file-handle layer now exist in
+[FAT-MOUNT.md](FAT-MOUNT.md): `ReadOnlyFatMount` binds one validated volume to
+bounded handles with explicit lifetimes, still with no write path, no general
+VFS and no application loading. It is exercised on the block-test entry across
+FAT12, FAT16 and FAT32. Still outside that layer: a VFS, application-facing
+file ABI, filesystem-backed ELF loading and any writable filesystem.

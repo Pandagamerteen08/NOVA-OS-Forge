@@ -1,7 +1,8 @@
 # NOVA OS Desktop and Applications
 
-**Status:** Proposal. No desktop, window, input or application code exists.
-**Last reviewed:** 2026-12-12
+**Status:** Proposal for desktop/application layers. No desktop, window,
+compositor, session, pointer router, shell or application code exists.
+**Last reviewed:** 2026-12-15
 
 This page merges the former desktop architecture, desktop components and
 application architecture documents. It describes the intended user
@@ -13,9 +14,18 @@ final branding, themes or application names.
 - A firmware framebuffer that `nova-graphics` can draw into.
 - Verified drawing primitives and a 5x7 text font.
 - One 1024x768 display reported by the firmware.
+- Kernel process/user-mode foundations: per-process address spaces, validated
+  ELF64 loading, ring-3 execution, six syscalls, containment of user faults and
+  a bounded two-process timer-preemptive test.
+- A host-tested PS/2 keyboard decoder plus a kernel i8042/IRQ1 driver, exercised
+  by a bounded boot self-test with QEMU-injected keys. There is no desktop
+  input router, pointer driver, event delivery to user processes or runtime
+  input service yet.
+- A read-only FAT mount/file-handle layer verified in the block-test build;
+  there is no VFS or application file syscall.
 
-There is no input, window, compositor, session, process model or user mode.
-Everything below is planned.
+There is no window manager, compositor, session, display abstraction, shell or
+application runtime. Everything below is planned.
 
 ## 2. Layering
 

@@ -2,6 +2,10 @@
 
 **Status:** K4.9 entry, K4.10 ring-3 caller and K4.13 ABI and pointer checks are
 complete and QEMU-verified on 2026-12-12.
+**Updated 2026-12-15:** `SYS_ADD` is now checked, PID values are capped below
+the syscall error range, and a bounded two-process preemptive test calls
+`SYS_GETPID`/`SYS_ADD` across timer preemption (see
+[CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md)).
 
 ## ABI
 
@@ -13,8 +17,8 @@ complete and QEMU-verified on 2026-12-12.
 | Result | `rax` |
 | Error values | `0xffff_ffff_ffff_ffff` and the next four values |
 | ABI version | `0x040d`, returned by `SYS_VERSION` |
-| Preserved registers | Callee-saved `rbp`, `rbx`, `r12` to `r15` |
-| Clobbered registers | `rcx`, `r11` from the interrupt path; `rdi`, `rsi`, `rdx` hold arguments |
+| Preserved registers | Callee-saved `rbp`, `rbx`, `r12` to `r15` are saved and restored by the stub; the kernel test helper `syscall::invoke` declares every caller-saved clobber explicitly |
+| Clobbered registers | Caller-saved registers may change; `rax` holds the result, and `rdi`, `rsi`, `rdx` carry arguments on entry |
 | Stack | The TSS ring-0 stack; the kernel abandons it on exit or fault |
 | Interrupts | Clear during the handler; restored by `iretq` |
 
@@ -41,7 +45,7 @@ current error set cannot collide with them. A future ABI change must bump
 | Number | Name | Arguments | Success result |
 | --- | --- | --- | --- |
 | 0 | `SYS_PING` | None | `0x41564f4e` (`NOVA`) |
-| 1 | `SYS_ADD` | `a`, `b` | `a + b`, wrapping |
+| 1 | `SYS_ADD` | `a`, `b` | `a + b`, checked; overflow returns `ERROR_ARGUMENT` |
 | 2 | `SYS_VERSION` | None | `0x040d` |
 | 3 | `SYS_EXIT` | Status | Does not return |
 | 4 | `SYS_GETPID` | None | Calling PID |
@@ -51,6 +55,10 @@ current error set cannot collide with them. A future ABI change must bump
 `SYS_WRITE` writes raw bytes to COM1, not to a terminal device. No terminal
 subsystem exists. Length must be 1 to 256 bytes. The user range must be
 readable in the calling process.
+
+`SYS_ADD` uses checked addition. An overflow, or a sum equal to one of the
+top-five reserved error values, returns `ERROR_ARGUMENT`, so no successful
+result can be confused with an error.
 
 There is no yield call. The scheduler handoff runs from the timer interrupt,
 not from a user request.
@@ -68,9 +76,12 @@ not from a user request.
 6. The handler returns a value in `rax`; `iretq` restores `RIP`, `CS` and
    `RFLAGS`.
 
-`SYS_EXIT` and a contained user fault do not use step 6. They restore the saved
-kernel CR3, flush cached translations, and switch to the boot context that
-started the process.
+`SYS_EXIT` and a contained user fault do not use step 6. In the concurrent
+scheduler path they finish the current task and either switch CR3 to the next
+ready user task and resume its saved 22-word frame with `iretq`, or restore the
+kernel CR3 and return to the boot context when no task remains. The sequential
+path restores the kernel CR3 and returns to the saved boot context. CR3 switches
+flush cached translations.
 
 ## User-pointer rule
 
@@ -118,7 +129,15 @@ Ring-3 checks from loaded ELF programs:
 - `SYS_WRITE` writes a read-only code-page buffer (`NOVA-ELF-A`).
 - An unknown number returns `ERROR_INVALID`.
 - `SYS_EXIT(7)` ends process A normally.
-- `SYS_ADD` still works from the preemptive kernel loops.
+- The concurrent P and Q processes each set `DF` in ring 3 and call `SYS_WRITE`
+  on `[USER] DF=1 test\n` before clearing `DF`, then call `SYS_GETPID` and
+  checked `SYS_ADD` 500,000 times each across timer preemption and exit with
+  `PID + 10`; observed exit codes are 24 and 25 (74 timer preemptions in the
+  final local normal boot, with 74 to 90 across the six entries).
+- Syscall entry executes `cld` before saving registers or calling Rust, so the
+  DF=1 user call cannot reverse kernel string copies; the user's saved RFLAGS
+  restore DF on `iretq`. The host harness requires exactly two
+  `[USER] DF=1 test` outputs, one from each concurrent process.
 
 QEMU output includes:
 
@@ -129,8 +148,9 @@ NOVA-ELF-A
 
 ## Tests
 
-- `nova-syscall` has 9 host tests for results, wrapping, the ABI version, error
-  values, unknown numbers and distinct call numbers.
+- `nova-syscall` now has 12 host tests for results, checked addition and
+error-range rejection, the ABI version, error values, unknown numbers and
+distinct call numbers; `nova-process` has 20 tests including the PID cap.
 - The kernel checks direct calls and calls during timer preemption.
 - Ring-3 programs cover valid and rejected pointers.
 - The boot harness requires the syscall marker and the loader/isolation marker.
@@ -138,7 +158,7 @@ NOVA-ELF-A
 
 ## Limits
 
-- Six calls. No memory, file, device, time or process-creation service.
+- Six calls. No memory, file, device, time, yield or process-creation service.
 - `SYS_WRITE` has no terminal object, escapes, formatting or buffering.
 - No copy-out syscall, so the write-permission path is tested only by address
   space unit checks, not from ring 3.
@@ -154,7 +174,8 @@ NOVA-ELF-A
 - `kernel/src/arch/x86_64/syscall.rs`: gate, stub, dispatch, PID and copy-in.
 - `kernel/src/arch/x86_64/process.rs`: range walk and `copy_from_user`.
 - `kernel/src/arch/x86_64/idt.rs`: controlled user-fault path.
-- `kernel/src/sched.rs`: exit path, loaded-process tests and checks.
+- `kernel/src/sched.rs`: exit path, loaded-process tests and checks; delegates
+to `kernel/src/user_sched.rs` while the concurrent user scheduler is active.
 - `core/test_boot.py` (and the PowerShell wrapper that calls it): required markers.
 
 K4.8 record: [PREEMPTION](../scheduling/PREEMPTION.md).

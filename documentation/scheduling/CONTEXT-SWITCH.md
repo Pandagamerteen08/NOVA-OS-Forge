@@ -1,6 +1,10 @@
 # Kernel context switching (K4.7)
 
-**Status:** Complete and QEMU-verified on 2026-12-12.
+**Status:** K4.7 milestone complete and QEMU-verified on 2026-12-12.
+**Current state (2026-12-15):** The switch remains the return-to-boot mechanism
+for the sequential tests and the concurrent user scheduler; ring-3 timer
+preemption uses a saved 22-word user interrupt frame instead (see
+[CONCURRENT-USER-PREEMPTION](CONCURRENT-USER-PREEMPTION.md)).
 
 K4.7 adds a cooperative kernel context switch and a two-task switch test on top
 of the K4.6 scheduler. Two tasks run on their reserved stacks, alternate through

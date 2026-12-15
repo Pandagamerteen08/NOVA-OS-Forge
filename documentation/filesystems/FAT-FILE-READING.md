@@ -4,8 +4,10 @@
 locally and CI-verified at `c1528f6` (run `49444770796`). The QEMU fixture and
 checker are in `89f974e`. Path-based opening now builds on this layer through
 `open_file_path*`; see [FAT-PATH-RESOLUTION.md](FAT-PATH-RESOLUTION.md). This
-is a read-only filesystem submilestone below the roadmap's desktop phases. No
-volume is mounted, no VFS exists and no write path exists.
+is a read-only filesystem submilestone below the roadmap's desktop phases. This
+file layer itself does not mount a volume; the separate validated read-only
+mount boundary is [FAT-MOUNT.md](FAT-MOUNT.md). No VFS exists and no write path
+exists.
 
 ## 1. Purpose and architecture
 
@@ -246,11 +248,12 @@ Observed local evidence:
 
 ## 8. Limits
 
-- No mount, VFS, file descriptor table, open-file cache or permission model.
-  The caller enumerates a directory and opens an entry, or uses the
-  filesystem-layer path API in
+- This file layer has no mount, VFS, file descriptor table, open-file cache or
+  permission model. The caller enumerates a directory and opens an entry, or
+  uses the filesystem-layer path API in
   [FAT-PATH-RESOLUTION.md](FAT-PATH-RESOLUTION.md) to resolve and open a
-  regular file.
+  regular file. The separate read-only mount boundary in
+  [FAT-MOUNT.md](FAT-MOUNT.md) provides bounded handles over these APIs.
 - No writes, file creation, deletion, truncation, copy repair or FAT update.
 - No file timestamps, attributes change or creation metadata.
 - Long names stay UTF-16 code units; the file API uses the short-name entry.
@@ -265,8 +268,9 @@ Observed local evidence:
 ## 9. Next step
 
 Read-only path resolution is implemented in `fat/path.rs`; see
-[FAT-PATH-RESOLUTION.md](FAT-PATH-RESOLUTION.md). A read-only mount boundary
-would be the next layer: bind one validated volume to a small kernel-facing
-service with explicit lifetimes and define how that service is exposed,
-without mounting a general VFS or adding a write path. It must keep the
-existing storage and filesystem trust boundaries.
+[FAT-PATH-RESOLUTION.md](FAT-PATH-RESOLUTION.md). A validated read-only mount
+boundary with bounded file handles is implemented in `fat/mount.rs`; see
+[FAT-MOUNT.md](FAT-MOUNT.md). It binds one validated volume to explicit handle
+lifetimes without mounting a general VFS or adding a write path, and is
+exercised by the block-test QEMU entry. Next work outside this layer is a VFS
+or application-facing file interface and filesystem-backed ELF loading.

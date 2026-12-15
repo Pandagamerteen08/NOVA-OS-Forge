@@ -220,7 +220,9 @@ page-fault boots emit no `[FAT]` marker.
 - This table layer does not enumerate a directory or read file content. The
   later directory layer is in
   [FAT-DIRECTORIES](FAT-DIRECTORIES.md).
-- No mount, VFS, cache, write, repair, mirroring, format or recovery.
+- This table layer has no mount, VFS, cache, write, repair, mirroring, format
+  or recovery; the separate read-only mount boundary with bounded file handles
+  is documented in [FAT-MOUNT.md](FAT-MOUNT.md).
 - Only FAT12, FAT16 and FAT32; not exFAT or NTFS.
 - No FAT copy comparison or synchronization.
 - The free-cluster count is not updated or trusted.
@@ -229,8 +231,10 @@ page-fault boots emit no `[FAT]` marker.
   traversal limit for cycles rather than identifying the cycle members.
 - The filesystem parser is compiled into the kernel only through the
   `block-test` feature.
-- Read-only file-content access remains the next milestone. Directory
-  enumeration is complete in [FAT-DIRECTORIES](FAT-DIRECTORIES.md); file
-  content must add its own cluster-content bounds checks.
+- Read-only file-content access, path resolution and the mount boundary are
+  implemented in [FAT-FILE-READING](FAT-FILE-READING.md),
+  [FAT-PATH-RESOLUTION](FAT-PATH-RESOLUTION.md) and
+  [FAT-MOUNT](FAT-MOUNT.md); this table layer itself still only validates
+  entries and chains.
 
 [Back to top](#read-only-fat-table-and-cluster-chain-validation)

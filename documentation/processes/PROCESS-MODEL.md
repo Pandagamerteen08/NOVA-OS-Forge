@@ -1,6 +1,11 @@
 # User process model (K4.11 to K4.15)
 
 **Status:** K4.11 through K4.15 complete and QEMU-verified on 2026-12-12.
+**Current state (2026-12-15):** A bounded two-process timer-preemptive test was
+added on top of this foundation (see
+[CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md)). The
+K4 close-out evidence and limits below are preserved as the original milestone
+record.
 
 NOVA moved from one hand-built ring-3 program to a tested user-process
 foundation:
@@ -11,8 +16,11 @@ foundation:
 - K4.14 added reusable lifecycle, address-space and frame-reclamation code.
 - K4.15 added isolation, write-xor-execute and controlled user faults.
 
-The boot tests still execute processes sequentially on one processor. NOVA
-does not claim concurrent multitasking.
+The sequential process tests still execute one process at a time on one
+processor. A separate bounded concurrent test now runs two ring-3 processes
+with timer-driven preemption, separate CR3 roots and frame reclamation; NOVA
+does not claim a general multitasking process service, SMP or FPU/SIMD context
+switching.
 
 ## Ownership boundary
 
@@ -24,7 +32,8 @@ does not claim concurrent multitasking.
 | `kernel::arch::x86_64::loader` | Kernel | Maps a validated plan, copies bytes and creates the stack |
 | `kernel::process` | Kernel | Joins a process record, an ELF image and one address space |
 | `nova-sched` | Host-tested policy | Task kind, state and round-robin selection |
-| `kernel::sched` | Kernel | User task entry, context switch, exit and fault return path |
+| `kernel::sched` | Kernel | User task entry, sequential path, exit/fault routing and delegation to the concurrent path |
+| `kernel::user_sched` | Kernel | Bounded two-process concurrent scheduler: own task slots, saved user frames, CR3 switch, timer preemption and test |
 
 A scheduler task is not a process. The task record controls selection. The
 process record controls lifecycle, PID and memory ownership. One user task is
@@ -43,10 +52,13 @@ The approved user window is 64 MiB:
 The stack top is `0x0000_0060_0400_0000`. The stack is 16 KiB, and the initial
 `rsp` is 16-byte aligned. The stack is not growable. An access beyond it faults.
 
-Each process root copies the kernel and HHDM root entries from the active
-kernel tree. The process cannot change those entries because they need ring 0.
-Kernel code, kernel data, kernel stacks and the HHDM stay reachable after the
-CR3 switch. The kernel image remains supervisor-only in every user space.
+Each process root copies the kernel, HHDM and APIC MMIO root entries from the
+active kernel tree. The APIC MMIO entry is required so a timer interrupt can
+send its local APIC end-of-interrupt while ring 3 is active; it stays
+supervisor-only. `AddressSpace::verify` checks all three shared entries. The
+process cannot change them because they need ring 0. Kernel code, kernel data,
+kernel stacks, the HHDM and the APIC registers stay reachable after the CR3
+switch. The kernel image remains supervisor-only in every user space.
 
 The root also owns every page-table frame below the user window. A destroyed
 space releases those tables and its data frames. Shared kernel table frames are
@@ -80,8 +92,11 @@ data. It creates the non-executable stack and requires the entry page to be
 non-writable and executable.
 
 The executable source is an explicit in-memory `&[u8]`. The boot test builds
-small valid ELF images from machine-code blocks. NOVA has no filesystem. This
-is test support, not filesystem support.
+small valid ELF images from machine-code blocks. A read-only FAT mount boundary
+now exists in `nova-filesystem` and is exercised by the block-test build (see
+[FAT-MOUNT](../filesystems/FAT-MOUNT.md)), but there is no application file
+syscall and no filesystem-backed ELF loader; the process tests are still
+in-memory test support.
 
 ## Lifecycle
 
@@ -125,7 +140,9 @@ A fault from ring 3 with a live loaded process is contained:
 
 1. The exception entry records the vector, error code, CR2 and RIP.
 2. The process becomes `Faulted` with status `0x8000_0000_0000_0000 | vector`.
-3. The kernel root returns and the saved boot context resumes.
+3. In the sequential path the kernel root returns and the saved boot context
+   resumes. In the concurrent path the task is finished and the next ready task
+   or the boot context resumes after CR3 is restored.
 4. The boot test checks the fault and destroys the process.
 
 A fault from ring 0 keeps the fatal kernel path. The handler prints the full
@@ -227,15 +244,20 @@ four further fault-only images, the malformed image and the oversized image all
 returned the allocator to 279 allocated frames. Three further create/run/destroy
 cycles did the same.
 
+Later concurrent evidence on 2026-12-15: the normal QEMU boot printed two
+processes, 18 user preemptions, exit codes 24 and 25, kernel root active and all
+concurrent process frames reclaimed, followed by
+`[SCHED] Concurrent user process test passed.`
+
 ## Tests
 
 | Check | Result |
 | --- | --- |
-| `cargo test --workspace` | 522 passed, 0 failed |
+| K4 close-out `cargo test --workspace` (at that milestone) | 522 passed, 0 failed |
 | `nova-elf` | 32 tests |
 | `nova-process` | 20 tests |
 | `nova-sched` | 22 tests |
-| `nova-syscall` | 9 tests |
+| `nova-syscall` | 12 tests now (9 at K4 close-out) |
 | Host Clippy, all targets except the kernel, `-D warnings` | Pass |
 | Freestanding Clippy, `-D warnings` | Pass |
 | Normal QEMU boot | Pass |
@@ -246,9 +268,17 @@ cycles did the same.
 
 - Four process slots, 40 table frames and 128 user data frames per space.
   Limits fail with an explicit error.
-- One process runs at a time. The scheduler record and round-robin policy exist,
-  but the boot test does not run two user processes concurrently.
-- No loader from a filesystem; images are in-memory test data.
+- The sequential tests still run one process at a time. A separate bounded
+  concurrent path runs two ring-3 processes under timer preemption with saved
+  frames, separate CR3 roots and frame reclamation; see
+  [CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md). It
+  switches general-purpose registers only: FPU/SIMD/x87 state is not saved and
+  `CR4.OSFXSR` is not enabled, so ring-3 SSE faults. It reuses one shared TSS
+  RSP0 stack because every gate clears IF.
+- No loader from a filesystem; images are in-memory test data. A read-only FAT
+  mount exists only in the block-test build (see
+  [FAT-MOUNT](../filesystems/FAT-MOUNT.md)); there is no file syscall or
+  filesystem-backed ELF loader.
 - No dynamic linking, shared libraries, ASLR, demand paging or copy-on-write.
 - No process creation syscall, wait, signals, threads or floating-point state.
 - The kernel is mapped in every user space. KPTI is not implemented.

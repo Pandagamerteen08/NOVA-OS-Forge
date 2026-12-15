@@ -1,6 +1,12 @@
 # General IRQ registration and dispatch (K4.5)
 
-**Status:** Complete and QEMU-verified on 2026-12-12.
+**Status:** K4.5 milestone complete and QEMU-verified on 2026-12-12.
+**Current state (2026-12-15):** The same registry now also carries temporary
+`edu`-driver vector `0x60` and PS/2 keyboard vector `0x61` claims. The keyboard
+route is programmed through I/O APIC GSI1 (or the MADT override), unmasked only
+after its gate and handler are registered, and released after the boot test;
+see [PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md). The timer handler acknowledges
+before a preemption switch so the timer cannot stay in service on another task.
 
 K4.5 turns the hard-coded K4.4 interrupt handlers into a general device-vector
 registry. The kernel registers a handler for a vector, the shared entry frame
@@ -52,11 +58,15 @@ the EOI policy in one place and makes a handler easy to host-test.
 
 | Vector | Handler | Source |
 | --- | --- | --- |
-| `0x50` | Timer counter | Local APIC timer |
+| `0x50` | Timer counter and scheduler preemption | Local APIC timer |
 | `0x51` | I/O APIC counter | 8254 PIT through I/O APIC |
+| `0x60` | QEMU `edu` driver test | MSI; claimed and released by the driver test |
+| `0x61` | PS/2 keyboard | I/O APIC GSI1; claimed and released by the keyboard boot test |
 
 The spurious vector `0xff` has a gate but no registry entry. It is counted
-separately.
+separately. `0x60` and `0x61` have dedicated assembly stubs, IDT gates and
+I/O APIC/MSI resources owned only for their bounded tests. A handler is never
+installed before its gate, and an I/O APIC route is masked until both are live.
 
 ## Boot checks
 
@@ -104,10 +114,13 @@ unhandled-count and dispatch-check markers.
 ## Limits
 
 - One handler per vector. There are no shared interrupt lines.
-- No IRQ affinity, priority, masking or level/edge metadata in the registry.
-- No device driver registers a handler yet. The only users are the K4.4 test
-  routes.
-- Interrupts are still disabled after the test. There is no scheduler tick.
+- No IRQ affinity, priority, masking or level/edge metadata in the registry;
+  route masking is handled directly by the I/O APIC programming code.
+- Device routes (`0x60` edu MSI, `0x61` PS/2 keyboard IRQ1) exist only for
+  bounded tests and are released afterwards; there is no general persistent
+  driver interrupt service or hotplug/unload path.
+- The timer route drives scheduler calibration and preemption tests; there is
+  no idle task loop or runtime device service.
 - Only the bootstrap processor is tested. No SMP startup exists.
 - Physical hardware was not tested.
 
@@ -116,7 +129,8 @@ unhandled-count and dispatch-check markers.
 - `crates/irq/src/lib.rs`: registry, vector policy, dispatch and host tests.
 - `kernel/src/arch/x86_64/interrupts.rs`: registration, dispatch and the
   registration and dispatch checks.
-- `kernel/src/arch/x86_64/idt.rs`: interrupt entry frame and gate installation.
+- `kernel/src/arch/x86_64/idt.rs`: interrupt entry frame, driver/keyboard
+  stubs and gate installation.
 - `core/test_boot.py` (and the PowerShell wrapper that calls it): required markers.
 
 K4.4 record: [APIC-TIMER-IRQ](APIC-TIMER-IRQ.md).

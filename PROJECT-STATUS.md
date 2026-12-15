@@ -1,7 +1,7 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-15
-**Repository baseline:** `main` at `3291643` (read-only FAT path QEMU evidence; implementation at `c7b9e1d`) plus the documentation close-out. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` (run `49174625686`). FAT12, FAT16 and FAT32 volume metadata validation is CI-verified at `b4c73bc` (run `49385055055`). The table and chain layer is CI-verified at `8a33bae` (run `49395599140`). The directory layer and its documentation close-out are CI-verified at `880e0f8` (run `49422208704`). The directory evidence commit `7c5ad51` passed all six jobs in run `49423303395`. The earlier documentation run `49417731870` at `39886e8` also passed all six jobs. Long-filename reconstruction is CI-verified at `c0f2969` (run `49432990430`), which passed all six jobs. Directory name metadata validation is CI-verified at `442c70b` (run `49443455012`, all six jobs). Read-only FAT file-content access is CI-verified at `c1528f6` (run `49444770796`, all six jobs). Read-only FAT path resolution is CI-verified at `c7b9e1d` (run `49450221718`, all six jobs); its QEMU fixture commit is `3291643`.
+**Repository baseline:** `main` at `4823a5d` (read-only FAT path resolution documentation; last CI-verified commit, all six jobs passed in run `49451615983`). **Local working tree:** uncommitted Kernel v1 integration changes on top of `4823a5d`; on 2026-12-15 the final local six-entry QEMU suite (`boot-test --all`) passed for candidate ISO `5a7e7c95...` (21,104,640 bytes) with 74 to 90 timer preemptions per entry (normal 74), two DF=1 `SYS_WRITE` outputs, keyboard and logging evidence and FAT mount checks; the full host workspace (957 tests), freestanding checks, Clippy, formatting and `nova verify` pass, and the final independent audit found no critical/high findings; commit and CI verification remain outstanding on push. See [KERNEL-V1-READINESS.md](documentation/reports/KERNEL-V1-READINESS.md). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` (run `49174625686`). FAT12, FAT16 and FAT32 volume metadata validation is CI-verified at `b4c73bc` (run `49385055055`). The table and chain layer is CI-verified at `8a33bae` (run `49395599140`). The directory layer and its documentation close-out are CI-verified at `880e0f8` (run `49422208704`). The directory evidence commit `7c5ad51` passed all six jobs in run `49423303395`. The earlier documentation run `49417731870` at `39886e8` also passed all six jobs. Long-filename reconstruction is CI-verified at `c0f2969` (run `49432990430`), which passed all six jobs. Directory name metadata validation is CI-verified at `442c70b` (run `49443455012`, all six jobs). Read-only FAT file-content access is CI-verified at `c1528f6` (run `49444770796`, all six jobs). Read-only FAT path resolution is CI-verified at `c7b9e1d` (run `49450221718`, all six jobs); its QEMU fixture commit is `3291643`.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 This is the detailed evidence record. The root [README](README.md) has the short overview and links back here.
@@ -24,14 +24,14 @@ NOVA OS is an independent operating-system research and development project. It 
 | Page-table reader, walk and live translation (K3.2) | Complete and QEMU-verified; read-only | K3.2-A validates PML5E, PML4E, PDPTE and PDE entries. K3.2-B adds the read-only walker for four- and five-level paging and 4 KiB, 2 MiB and 1 GiB leaves. K3.2-C reads Limine's live page tables through the checked HHDM reader. K3.2-D translates the kernel entry point, the HHDM root and the framebuffer in QEMU. No table, control register or TLB entry is changed. |
 | Page-table ownership, allocation and mapping API (K3.3) | Complete and QEMU-verified (K3.3-A to K3.3-G) | The frame ownership registry, reservations, kernel store, mapping clone, verified CR3 switch, TLB invalidation and page-fault reporting are implemented. NOVA runs on its own page tables after boot. Close-out validation passed: 347 tests, three ISO builds and three QEMU boots. |
 | Kernel virtual address space, protection and heap (K3.4) | Complete and QEMU-verified | Documented kernel layout, per-section page permissions, 1 MiB heap with guard pages and a boot self-test. |
-| Kernel heap | Bootstrap allocator complete and QEMU-verified | 64-byte block bitmap over the fixed window. No `alloc` integration, no lock and no growth. |
-| Interrupt-controller discovery (K4.1) | Complete and QEMU-verified | ACPI RSDP, XSDT and MADT parsing reports the local APIC base, 1 local APIC, 1 I/O APIC and 5 interrupt overrides. No controller is programmed and interrupts stay disabled. |
-| APIC groundwork (K4.2) | Complete and QEMU-verified | `IA32_APIC_BASE` matches the MADT local APIC address. The local and I/O APIC one-page MMIO windows validate. No controller register is touched. |
+| Kernel heap | Bootstrap allocator complete, QEMU-verified and locked (local Kernel v1 work) | 64-byte block bitmap over the fixed 1 MiB window with guard pages and marker-bitmap validation. Access uses an interrupt-safe atomic lock and closure guard; duplicate initialization is rejected. `nova-memory` has 251 host tests. No `alloc` integration and no growth. |
+| Interrupt-controller discovery (K4.1) | Complete and QEMU-verified | ACPI RSDP, XSDT and MADT parsing reports the local APIC base, 1 local APIC, 1 I/O APIC and 5 interrupt overrides. This milestone covers discovery only; controller programming follows in K4.4 and later routes. |
+| APIC groundwork (K4.2) | Complete and QEMU-verified | `IA32_APIC_BASE` matches the MADT local APIC address. The local and I/O APIC one-page MMIO windows validate. This groundwork milestone reads no controller register; register reads follow in K4.3. |
 | PAT/UC mapping and APIC register access (K4.3) | Complete and QEMU-verified | PAT entry 4 is uncacheable. A 33-page APIC virtual window has unmapped guards. Local APIC ID, version, spurious vector and task priority are read. I/O APIC ID and version are read. |
 | Local APIC timer and controlled IRQ route (K4.4) | Complete and QEMU-verified | Three timer ticks and ten PIT interrupts were delivered through real gates and local APIC EOI. Sources are masked and interrupts are disabled after the test. |
 | General IRQ registration and dispatch (K4.5) | Complete and QEMU-verified | `nova-irq` registers one handler per device vector, rejects reserved and duplicate vectors, and dispatches the K4.4 timer and PIT routes. The boot test matched registry counters to handler counts with 0 unhandled interrupts. |
-| Calibrated timer and single-core scheduling (K4.6) | Complete and QEMU-verified | The local APIC timer is calibrated against the PIT and TSC to 628,418 counts per 100 Hz tick. The timed window delivered 5 ticks at 98 Hz. A round-robin scheduler with 3 kernel task records passed its policy test. Context switching is not included. |
-| IRQ controllers and timer | Partial: general registration; one tested route | The local APIC timer runs at a calibrated 100 Hz tick and one PIT I/O APIC route works through the registry. There is no other device route. |
+| Calibrated timer and single-core scheduling (K4.6) | Complete and QEMU-verified | The local APIC timer is calibrated against the PIT and TSC to 628,418 counts per 100 Hz tick. The timed window delivered 5 ticks at 98 Hz. A round-robin scheduler with 3 kernel task records passed its policy test. This milestone defined the policy; context switching was added in K4.7 and preemption in K4.8. |
+| IRQ controllers and timer | Partial: local APIC timer, PIT route and PS/2 keyboard IRQ1 route | The local APIC timer runs at a calibrated 100 Hz tick; the PIT path is verified through the registry; the PS/2 keyboard driver routes ISA IRQ1 through I/O APIC GSI1 to vector `0x61` (local Kernel v1 work). There is no general device IRQ allocation or MSI-X/INTx fallback. |
 | PCI/ACPI discovery | Partial: D3.1 through D3.6 complete in QEMU; no ACPI namespace | Legacy PCI and ECAM both report 5 devices in QEMU. ACPI discovery passes. SATA and SMBus BARs are decoded, sized and claimed; the display BAR is skipped. One QEMU `edu` device is matched, mapped, given an MSI and used for constrained DMA; a read-only ATA path reads a disposable disk. There is no ACPI namespace, general driver model or IOMMU. |
 | ACPI table foundation (D3.1) | Complete and QEMU-verified | Validated table view, FADT, MCFG and DSDT. 47 `nova-acpi` tests. QEMU: FADT revision 3 (244 bytes), DSDT 8428 bytes with a valid streamed checksum, one ECAM region for segment 0 buses 0 through 255 at `0xe0000000`. AML is not interpreted. |
 | PCI Express ECAM access (D3.2) | Complete and QEMU-verified | One 1 MiB bus window at `0xffffb00000000000`, read-only, no-execute and uncacheable through PAT, between guard pages. All 256 pages are checked as reserved before mapping; later buses remap the leaves in place and invalidate them. QEMU: 256 buses, 8209 reads, 5 devices; all 5 match legacy enumeration. The window is unmapped after the probe. No writes, BARs, bus mastering, DMA or driver claims. |
@@ -40,29 +40,99 @@ NOVA OS is an independent operating-system research and development project. It 
 | Constrained DMA (D3.5) | Complete and QEMU-verified | Host-tested range validation checks address limit, transfer size, alignment, zero length, capacity and overflow. One 4 KiB page was round-tripped through `edu`; bus mastering was masked, enabled and restored; completion was polled with a timeout. No IOMMU and no isolation claim. |
 | Read-only ATA PIO (D3.6) | Complete and QEMU-verified | Dedicated `block-test` build only. Ordinary boot has no ATA module or call. i440fx primary master, IDENTIFY and LBA28 READ SECTOR, 512-byte sectors, polling. A disposable 1 MiB image produced matching first/middle/last checksums, bounds and length checks, and an unchanged SHA-256. No write command and no filesystem. |
 | Read-only block abstraction (Phase 4 item 1) | Implemented, host-tested, QEMU-verified | `nova-storage` provides `Geometry`, `BlockDevice` and `BlockReader` with checked capacity, range, alignment, size and transfer-limit rules. 13 block tests use an in-memory device. The ATA backend implements `BlockDevice`; block-test reads first/middle/last sectors through the generic reader. No write API, allocation or filesystem. |
-| Read-only GPT validation (Phase 4 item 2) | Implemented, host-tested, QEMU-verified | `nova_storage::gpt` validates the protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names. Entries are published only through a caller-owned `PartitionList`, and transport errors outrank malformed-table results when both copies fail. 43 GPT tests. The block-test boot validates a two-partition disposable GPT through ATA and confirms both copies and an unchanged image. No write, repair, mount or physical-hardware test. |
-| Bounded partition view (Phase 4 item 3) | Implemented, host-tested, QEMU-verified | `nova_storage::partition::PartitionView` exposes one parser-validated GPT entry as a bounded read-only block device. Logical block zero is the partition start; block count, block size, transfer limit and alignment describe the partition only. Relative LBAs use checked arithmetic. 21 partition tests record every absolute LBA the transport sees. The block-test boot reads `NOVA-DATA`, and the harness compares the payload checksums with the image. No filesystem, mount or write. |
+| Read-only GPT validation (Phase 4 item 2) | Implemented, host-tested, QEMU-verified | `nova_storage::gpt` validates the protective MBR, primary and backup headers, header and entry-array CRC32, usable ranges, overlaps, duplicate GUIDs and UTF-16LE names. Entries are published only through a caller-owned `PartitionList`, and transport errors outrank malformed-table results when both copies fail. 43 GPT tests. The block-test boot validates a two-partition disposable GPT through ATA and confirms both copies and an unchanged image. No write, repair or physical-hardware test; this layer does not mount (mounting is a separate read-only filesystem layer above). |
+| Bounded partition view (Phase 4 item 3) | Implemented, host-tested, QEMU-verified | `nova_storage::partition::PartitionView` exposes one parser-validated GPT entry as a bounded read-only block device. Logical block zero is the partition start; block count, block size, transfer limit and alignment describe the partition only. Relative LBAs use checked arithmetic. 21 partition tests record every absolute LBA the transport sees. The block-test boot reads `NOVA-DATA`, and the harness compares the payload checksums with the image. No filesystem or write in this layer; read-only FAT and mount layers sit above it. |
 | Storage trust-boundary hardening (Phase 4 item 4) | Implemented, host-tested, QEMU-verified | `PartitionEntry` has private fields and read-only getters, and only the parser builds it, so a fabricated range cannot become a partition. `PartitionView::from_range` was removed and `nova_storage::range::BlockRange` is a separate generic range that makes no GPT claim. `gpt::parse` fills a caller-owned `PartitionList` and leaves it empty on every error; `GptError::BothCopiesFailed` keeps both read failures and `GptError::EntryArrayChanged` reports a changed array. Entry extension bytes have an explicit policy. 91 storage tests at that close-out. |
 | Read-only FAT volume validation (Phase 5) | Implemented, host-tested, QEMU-verified, CI-verified | `nova_storage::fat` validates FAT12, FAT16 and FAT32 boot sectors through a parser-validated `PartitionView`. It checks the variant thresholds, BPB consistency, checked geometry, FAT entry capacity, FAT32 extended flags and root cluster, FSInfo, and a declared backup boot sector. `FatVolume` has private fields and no public constructor. 67 FAT tests; QEMU reports the expected geometry for all three variants on a 40 MiB disposable GPT image. GitHub Actions run `49385055055` passed all six jobs. This metadata layer has no mount, directory, file or write path; the filesystem layer above it now enumerates directories. |
 | Read-only FAT table and chains (filesystem submilestone) | Implemented, host-tested, QEMU-verified, CI-verified | `nova_filesystem::fat` consumes the validated `FatVolume` and the same bounded `PartitionView`. It decodes packed FAT12 entries across sector boundaries, FAT16 little-endian entries and FAT32 low-28-bit entries, selects copy 0 or the active FAT32 copy deterministically, and bounds every chain by the data-cluster count. 23 original host tests; the block entry reports table, entry and chain results for all three variants and the harness compares them with independent expectations. GitHub Actions run `49395599140` passed all six jobs. No mount, file, copy comparison, repair or write at this layer. |
 | Read-only FAT file content (filesystem submilestone) | Implemented, host-tested, QEMU-verified, CI-verified | `nova_filesystem::fat::file` adds `FileReader` and `FatTable::open_file`. A validated `DirectoryEntry` opens a regular file; the complete chain is validated before any data sector is read. The reader streams the declared size through caller-owned buffers with one bounded sector buffer, never exposes bytes past the declared size, accepts extra clusters without reading them and rejects directory entries, short chains and invalid or cyclic chains. 16 new file tests; 93 `nova-filesystem` tests total. QEMU reads a small, multi-cluster, fragmented, partial-final-sector and empty file in FAT12, FAT16 and FAT32 and rejects a bad-chain file before data reads. Local six-entry suite passed; disposable image SHA-256 unchanged. GitHub Actions run `49444770796` at `442c70b`→`c1528f6` passed all six jobs. No mount, path resolution, copy repair or write. |
 | Read-only FAT path resolution (filesystem submilestone) | Implemented, host-tested, QEMU-verified, CI-verified | `nova_filesystem::fat::path` adds `resolve_path`, `resolve_path_utf16`, `open_file_path` and `open_file_path_utf16`. Absolute `/` paths are pre-validated with 1024-unit path, 32-component and 255-unit component limits, then resolved iteratively through validated directories; `.`/`..`, traversal through regular files and opening directories are rejected. Matching uses validated UTF-16 long names and short 8.3 names with documented ASCII-only folding; no Unicode normalization is claimed. Lookup stops at the first match and reads only required directory sectors; regular files open only through `FatTable::open_file`, so failed lookups never read file data. 14 new tests; 107 `nova-filesystem` tests and 879 workspace tests pass. QEMU resolves six successful and seven failed paths per FAT variant; the harness checks sizes, chain lengths, read counts, checksums and failure reasons. Local six-entry suite passed; disposable image SHA-256 unchanged. GitHub Actions run `49450221718` at `c7b9e1d` passed all six jobs; QEMU fixture commit `3291643`. No mount, VFS, file descriptor table, permissions or write path. |
+| Read-only FAT mount boundary (Kernel v1, local work) | Implemented, host-tested, QEMU-verified in block entry; uncommitted | `nova_filesystem::fat::mount` adds `ReadOnlyFatMount<D>` (validates its own `PartitionView`, owns `FatVolume`), `FileHandle`, `MountError` and a fixed table of `MAX_OPEN_FILES = 8` generation-checked handles. `open_path`/`open_path_utf16` resolve implementation-validated paths, reject root and directories, and validate the full chain before a slot changes; `read` returns at most the remainder of the current logical sector without filling past the declared size, fails without advancing the offset, and returns zero at EOF; `close`, `file_offset` and `file_size` complete the API. 14 new mount tests; `nova-filesystem` now has 121 tests. The block-test entry mounts FAT12, FAT16 and FAT32 and the harness independently checks a two-call 13-byte read, a long-name empty file, interleaved 600-byte/300-byte reads, path/non-regular/chain rejections, table-full and stale-handle rejection, and zero handles at release. Local block QEMU boot passed on 2026-12-15. Reads reopen and skip from offset zero (O(offset) I/O amplification); there is no cache, VFS, permissions model, file syscall or write path. |
 | Read-only FAT directories and long filenames (filesystem submilestone) | Implemented, host-tested, QEMU-verified, CI-verified | `nova_filesystem::fat::directory` enumerates fixed FAT12/FAT16 roots and FAT32 root and subdirectory chains. It parses short 8.3 entries and reconstructs validated long filenames as bounded UTF-16 code units. It maps the `0x05` name escape, validates every first cluster and directory size, rejects non-dot directories without a cluster, and bounds fixed-root and cluster-data reads. It also rejects reserved long-name ordinal bits and malformed short 8.3 names (empty base, invalid padding, forbidden characters and misplaced dots) with typed errors while preserving OEM bytes. 77 `nova-filesystem` tests total; the block entry reports root and subdirectory entries, long-name code units and summaries for all three variants, and the harness compares every value and requires one malformed sequence to fail with the expected reason. The full local six-entry QEMU suite passed; the disposable image SHA-256 was unchanged. GitHub Actions run `49432990430` at `c0f2969` passed all six jobs. The earlier short-name layer is CI-verified at `880e0f8` (run `49422208704`); its evidence commit `7c5ad51` passed run `49423303395`. No mount, copy repair or write. File-content streaming is provided by the file-content submilestone above. |
-| Driver framework | Minimal, one QEMU driver | Descriptor registration and matching, one BAR handoff, one MSI route and one DMA policy exist. No unload, general resource manager, MSI-X, INTx fallback, IOMMU or physical-hardware support. |
+| Driver framework | Minimal; one QEMU `edu` driver plus PS/2 keyboard route | Descriptor registration and matching, one BAR handoff, one MSI route and one DMA policy exist for `edu`. The PS/2 keyboard driver owns its own i8042 initialization and IRQ1 route rather than using the descriptor framework. No unload, general resource manager, MSI-X, INTx fallback, IOMMU or physical-hardware support. |
 | GPU driver or acceleration | Not implemented | Firmware framebuffer remains the only display path. |
-| Storage/filesystems | Read-only block, GPT, partition, FAT metadata, FAT table/chain, directory enumeration, file-content streaming and path-based file opening | One generic read-only reader over one ATA primary master in QEMU. LBA28, one sector per polled command. GPT revision 1.0 validation is complete, one parser-validated partition can be read through its own bounded device, FAT12/FAT16/FAT32 volume metadata can be validated through that view, FAT entries and bounded cluster chains can be read through the filesystem layer, short and long directory entries can be enumerated, regular file contents can be streamed through `FileReader` within the declared size, and absolute paths can resolve validated entries and open regular files through that reader. The public API cannot fabricate a partition, FAT volume, entry, chain, directory or file contents. No partition mount, VFS, file descriptor table, permissions model, write path, repair or physical disk. |
-| Context switching (K4.7) | Complete and QEMU-verified | A cooperative switch saves the callee-saved registers and changes the stack. Two tasks entered in the order `A B A B` with four switches and returned to boot. Preemption is not included. |
+| Storage/filesystems | Read-only block, GPT, partition, FAT metadata, table/chain, directories, file contents, absolute paths and mount/file-handle boundary | One generic read-only reader over one ATA primary master in QEMU. LBA28, one sector per polled command. GPT revision 1.0 validation is complete, one parser-validated partition can be read through its own bounded device, FAT12/FAT16/FAT32 volume metadata can be validated through that view, FAT entries and bounded chains can be read, short and long directory entries can be enumerated, regular file contents can be streamed, absolute paths can be resolved, and `ReadOnlyFatMount` serves up to eight generation-checked file handles with two-call and interleaved reads verified in the block entry. The public API cannot fabricate a partition, FAT volume, entry, chain, directory or mount; mount errors leave the handle table unchanged and failed reads do not advance offsets. There is no general VFS, file descriptor inheritance, file syscall, permissions model, cache, write path, repair or physical-disk verification. |
+| Context switching (K4.7) | Complete and QEMU-verified | Cooperative switch milestone: saves callee-saved registers, changes the stack, and ran two tasks in the order `A B A B` with four switches before returning to boot. Timer preemption and user-frame switching were added in K4.8 and the concurrent test below. |
 | User process model (K4.11) | Complete and QEMU-verified | Private page-table root with shared kernel mappings; user code and stack frames; scheduler task D of kind User; exit code 7; kernel root restored. K4.12 to K4.15 replaced the one-off process with the general path below. |
 | ELF64 user-program loader (K4.12) | Complete and QEMU-verified | `nova-elf` validates static x86-64 `ET_EXEC` images with checked arithmetic and a 64 MiB user window. Loader maps per-segment permissions, zero-fills memory, creates a 16 KiB NX stack and validates the entry. 32 host tests. Four images load and run in QEMU. |
-| Syscall ABI and user-pointer checks (K4.13) | Complete and QEMU-verified | Six calls (ping, add, version, exit, get-PID, serial write), ABI `0x040d`, five error classes. Every buffer page is permission-checked before a copy. Ring 3 rejects kernel, noncanonical, unmapped and overlong buffers. 9 crate tests. |
-| Process lifecycle and reclamation (K4.14) | Complete and QEMU-verified | `nova-process` enforces six states, monotonic PIDs and legal transitions (20 tests). AddressSpace map/protect/unmap/destroy releases owned data and table frames, never shared kernel frames. Four processes plus three repeated cycles return the allocator from 279 to 279 frames. |
-| Isolation, W^X and user faults (K4.15) | Complete and QEMU-verified | Cross-process reads and writes, kernel reads, code writes, `UD2` and stack execution all terminate only the offending process with recorded vector, error and address. Code is read-only/executable; stacks are NX. Ring-0 faults stay fatal. |
-| User mode (K4.10) | Complete and QEMU-verified | One ring-3 program on two user pages. It checked two syscall results and exited with code 7. No per-process address space or loader. |
-| Syscall entry (K4.9) | Complete and QEMU-verified | `int 0x80` gate with 3 calls. Ping, add and version returned the expected values; an unknown number was rejected; 1952 calls ran under preemption. Ring 0 only. |
-| Preemptive scheduling (K4.8) | Complete and QEMU-verified | Timer interrupts switch two tasks. Eight switches in the order B A B A B A B A; both loops advanced; preemption is disabled after the test. |
-| Scheduler, processes and user mode | Implemented and QEMU-verified | Round-robin policy, kernel task records, cooperative switching, timer preemption, ring 3, ELF64 loading, validated syscalls, process lifecycle, reclamation and isolation exist. User processes run sequentially on one processor; this is not concurrent multitasking. |
+| Syscall ABI and user-pointer checks (K4.13) | Complete and QEMU-verified; hardened in local Kernel v1 work | Six calls (ping, add, version, exit, get-PID, serial write), ABI `0x040d`, five error classes. Every buffer page is permission-checked before a copy. Ring 3 rejects kernel, noncanonical, unmapped and overlong buffers. `SYS_ADD` now uses checked addition and returns `ERROR_ARGUMENT` on overflow or an error-range result; the dispatch entry preserves required registers across the Rust call. 12 `nova-syscall` tests. |
+| Process lifecycle and reclamation (K4.14) | Complete and QEMU-verified; hardened in local Kernel v1 work | `nova-process` enforces six states, monotonic PIDs below the syscall error range and legal transitions (20 tests). AddressSpace map/protect/unmap/destroy rejects empty roots, intermediate USER/WRITABLE entries and LA57, releases owned frames, never shared kernel frames, attempts all frame releases and invalidates the TLB; each process root clones the supervisor-only APIC MMIO PML4 entry needed for end-of-interrupt writes. Four processes plus three repeated cycles return the allocator from 279 to 279 frames. |
+| Isolation, W^X and user faults (K4.15) | Complete and QEMU-verified; hardened in local Kernel v1 work | Cross-process reads and writes, kernel reads, code writes, `UD2` and stack execution all terminate only the offending process with recorded vector, error and address. Code is read-only/executable; stacks are NX. Only contained user-fault vectors are classified as user errors; NMI, double-fault and machine-check remain fatal. During concurrent execution a fault ends only the current user task and restores the kernel root. |
+| User mode (K4.10) | Complete and QEMU-verified | Initial ring-3 milestone: one program on two user pages checked two syscall results and exited with code 7. Per-process address spaces and the ELF64 loader were added in K4.11 to K4.15 and are covered below. |
+| Syscall entry (K4.9) | Complete and QEMU-verified | Initial ring-0 `int 0x80` gate test with 3 calls: ping, add and version returned the expected values, an unknown number was rejected and 1952 calls ran under preemption. Ring-3 syscall entry and user-pointer checks followed in K4.10 to K4.13 and the concurrent user test. |
+| Preemptive scheduling (K4.8) | Complete and QEMU-verified | Initial kernel-task timer preemption milestone: eight switches in the order B A B A B A B A, both loops advanced, and preemption was disabled after the test. Concurrent ring-3 preemption below uses the same timer route. |
+| Scheduler, processes and user mode | Implemented and QEMU-verified (concurrent ring-3 preemption local, uncommitted) | Round-robin policy, kernel task records, cooperative switching, timer preemption, ring 3, ELF64 loading, validated syscalls, process lifecycle, reclamation and isolation exist. Two independent ring-3 processes now run concurrently under timer preemption with CR3 switching, per-task interrupt frames and exit-code collection: final local six-entry QEMU run reports 74 to 90 timer preemptions per entry (normal 74), exit codes `24, 25`, kernel root active and frames reclaimed. General-purpose registers and flags are saved; FPU/SIMD state is not. There is no SMP, process-creation syscall, wait or signals. |
+| Concurrent ring-3 preemption (Kernel v1, local work) | Implemented, QEMU-verified locally; uncommitted | `kernel/src/user_sched.rs` owns a separate scheduler and task slots so the sequential loader tests stay unchanged. The timer interrupt saves the 22-word frame on the TSS ring-0 stack, advances round-robin, switches CR3 and resumes the selected frame through `iretq`; `SYS_EXIT` and contained faults finish a task and either resume the next task or restore the boot root/context. Images P and Q each set DF in ring 3 and call `SYS_WRITE` on `[USER] DF=1 test\n` before clearing DF, then run 500,000 iterations of `SYS_ADD` with `SYS_GETPID` and `SYS_EXIT`; the test requires at least 6 preemptions and equality of the allocator frame count before and after. Final local six-entry QEMU passed on 2026-12-15 with 74 to 90 timer preemptions per entry (normal 74), exit codes 24 and 25 (PID+10), kernel root active, frames reclaimed and two DF=1 outputs. The harness independently parses the two process creation PIDs, asserts exit codes equal PID+10 and preemptions of at least 6. The test allocates fixed task slots and one shared TSS RSP0 stack; syscall and interrupt gates clear IF before using it. FPU/SSE state is not saved or switched. |
+| Execution and kernel hardening (Kernel v1, local work) | Implemented, host-tested and QEMU-verified locally; uncommitted | User entry uses a `global_asm!` trampoline that builds an `iretq` frame with IF set. User-fault filtering handles only contained user-fault vectors. Address-space creation/verification rejects missing shared kernel/HHDM/APIC mappings, empty roots, intermediate USER/WRITABLE flags and LA57; teardown attempts every frame release and invalidates the TLB. IDT gate installation/clearing is bounds-checked. Scheduler slice storage is an atomic fixed array with a bounds guard. `SYS_ADD` is checked and PIDs stay below the syscall error range. The syscall entry stub executes `cld` before Rust, and both concurrent processes exercise DF=1 `SYS_WRITE`; `preempt` validates saved CS/SS RPL 3; teardown clears the address-space slot before destroy and attempts both process cleanups; `map_new_page` checks intermediate USER/WRITABLE bits. Host and block-test-feature Clippy pass with `-D warnings`; the concurrent normal QEMU test exercises user-mode entry, syscall preservation and teardown. |
+| PS/2 keyboard input (Kernel v1, local work) | Implemented, host-tested, QEMU-verified locally; uncommitted | `nova-input` provides a PS/2 scan-code set 1 decoder (E0/E1/Pause sequences, modifiers, key-press/release events, unsupported-byte handling) and a fixed-capacity `KeyQueue`; 30 host tests. `kernel/src/drivers/keyboard.rs` initializes the i8042 controller, claims vector `0x61` with a dedicated IDT stub and `nova-irq` registration, routes ISA IRQ1 through I/O APIC GSI1, drains bounded bytes in the handler, decodes events and pushes them to a 64-entry queue. The QEMU harness sends `a`, `b` and `shift-x` through the monitor after `[INPUT] PS/2 keyboard ready.`; the kernel decoded eight IRQ-delivered events in order (A, B, Shift+X make/break) with zero unsupported bytes, zero overflows and all modifiers released in all six entries. The self-test runs near the end of boot, skips cleanly without injected input after a 2-second first-byte window, and teardown disables the keyboard port and restores the saved configuration with IRQ1 cleared; the route is released after the test. PS/2 set 1 only; no layout translation, typematic repeat or pointer input. |
+| Kernel logging core (Kernel v1, local work) | Core implemented and host-tested; kernel sink wired at boot; uncommitted | `nova-logging` supplies levels, filters, an inline bounded `LogBuffer`, a `Sink` contract and filtered record helpers; 23 host tests. `kernel/src/logging.rs` implements a COM1 sink and emits an INFO boot record (`[INFO] [BOOT] Kernel diagnostics channel active.`) while filtering a DEBUG record. QEMU normal boot passed with `[LOG] Kernel logging core active: emitted=1 filtered=1.` Existing boot diagnostics still call the serial helpers directly. |
+| Input, logging, networking, audio, device manager, HAL and security crates | Implemented input/logging; other subsystem crates remain scaffolds | `crates/input` and `crates/logging` contain tested implementations wired into the kernel as described above. `crates/networking`, `crates/audio`, `crates/device-manager`, `crates/hal` and `crates/security` each contain only `MODULE_NAME` and no behavior. Kernel hardening lives in the kernel, `nova-memory`, `nova-process` and `nova-syscall`, not in the `nova-security` scaffold. |
 | Desktop environment | Planned | No compositor, window manager or desktop shell. |
 | Physical hardware compatibility | Not verified | QEMU validation does not establish laptop hardware support. |
+
+## Kernel v1 integration (local, uncommitted)
+
+Kernel v1 integration work is present in the local working tree on top of
+`4823a5d`. It is not yet committed or CI-verified. The full scope, subsystem
+inventory, evidence and limitations are in
+[documentation/reports/KERNEL-V1-READINESS.md](documentation/reports/KERNEL-V1-READINESS.md).
+
+What changed locally:
+
+- **Execution and security hardening:** checked `SYS_ADD` with error-range
+  rejection, preserved registers across the syscall invoke, a `global_asm!`
+  user-entry trampoline, contained-user-fault filtering, address-space
+  validation (empty roots, intermediate USER/WRITABLE entries in lookup and
+  mapping, LA57, shared APIC MMIO root entry), full frame-release attempts,
+  TLB invalidation, IDT gate bounds and scheduler slice bounds. The syscall
+  entry stub clears DF (`cld`) before Rust and both concurrent processes
+  exercise a DF=1 `SYS_WRITE`; `preempt` checks saved CS/SS RPL 3, address-space
+  slots are cleared before destroy, and cleanup attempts both processes.
+- **Concurrent ring-3 preemption:** two independent user processes run
+  concurrently under the local APIC timer with saved 22-word frames, CR3
+  switching, exit-code collection and frame reclamation. The existing
+  sequential process, isolation, switch, preemption and tick tests are kept.
+- **Read-only FAT mount boundary:** `ReadOnlyFatMount` with eight
+  generation-checked handles, validated opens, bounded reads, stale-handle
+  rejection and no write path. The block-test entry exercises FAT12, FAT16 and
+  FAT32 and the harness independently verifies checksums, counts and failures.
+- **PS/2 keyboard driver:** i8042 initialization, IRQ1 routed through the I/O
+  APIC to vector `0x61`, bounded handler drain, scan-code set 1 decode and a
+  64-entry key queue. The QEMU harness injects `a`, `b` and `shift-x` through
+  the monitor and checks the decoded sequence and counters.
+- **Locked kernel heap:** interrupt-safe atomic guard and closure access, no
+  aliasing mutable static reference, duplicate initialization rejection and
+  marker-bitmap validation in `nova-memory`.
+- **Logging core wired at boot:** `nova-logging` levels, filter, inline
+  buffer and sink contract, with a COM1 sink emitting one INFO boot record and
+  filtering DEBUG. Existing diagnostics remain direct serial writes.
+- **Harness and markers:** `core/boot_markers.json` and `core/test_boot.py`
+  require the concurrent, keyboard and logging evidence and verify keyboard
+  injection, mount checksums/counters/failures and unchanged disposable images.
+  The harness independently parses concurrent process creation PIDs, requires at
+  least six preemptions, checks exit codes equal PID+10 and requires two
+  `[USER] DF=1 test` outputs; CI also lints the block-test kernel feature.
+
+Local verification on 2026-12-15:
+
+| Check | Result |
+| --- | --- |
+| Normal QEMU entry | Final local pass on 2026-12-15: 74 user preemptions, exit codes 24 and 25, two DF=1 `SYS_WRITE` outputs, keyboard sequence and logging records. |
+| Block QEMU entry | Passed the FAT12/FAT16/FAT32 mount reads, failure and table-full checks and unchanged image hash on 2026-12-15. |
+| Full six-entry `boot-test --all` | Passed on 2026-12-15 for ISO `5a7e7c95...`: all six entries (normal, exception, page_fault, block, driver, dma) and `CONSOLIDATED BOOT SUITE PASSED`; keyboard IRQ decoding passed in all six entries. |
+| Crate tests | `nova-filesystem` 121, `nova-input` 30, `nova-logging` 23, `nova-memory` 251, `nova-syscall` 12, `nova-process` 20; full host workspace run 957 tests passed, plus host/freestanding Clippy, block-test feature Clippy, formatting and `nova verify`. |
+| Latest local candidate ISO | `build/candidate/nova-os-uefi-candidate.iso`, 21,104,640 bytes, SHA-256 `5a7e7c95ed6970ec4360ed6bfc91162c9c449685c3c8e619003029dfe2b64539`; not promoted. |
+| Known-good ISO | Unchanged: 18,962,432 bytes, SHA-256 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`. |
+| Independent audit | Final audit completed with no critical/high findings; medium/low findings fixed (CS-before-SS frame validation, keyboard self-test relocation/clean skip/teardown, asm memory constraints, docs/classification, harness wording). |
+| CI for local changes | Not yet run for the uncommitted changes; the last CI-verified commit is the baseline `4823a5d`. All six GitHub Actions jobs must pass for the pushed commit. |
+
+Honest limits of this integration: QEMU only, no physical-hardware validation;
+FPU/SIMD state is not context-switched and ring-3 SSE faults; one processor and
+no SMP or IOMMU; no KPTI; no general VFS, file syscalls, writable filesystem or
+disk-backed ELF load; mount reads have O(offset) I/O amplification and no cache;
+keyboard support is PS/2 set 1 only; the logging channel is wired at boot while
+existing diagnostics remain direct serial; physical hardware validation is
+still outstanding.
 
 ## FAT directory metadata validation
 
@@ -579,9 +649,9 @@ and the advisory FreeBSD job. Physical hardware has not verified this change.
 
 ## Workspace maturity
 
-The repository contains a Rust workspace with 23 members. The kernel, boot-protocol, graphics, memory, scheduler, syscall, ELF and process crates contain working, tested code. The other subsystem crates are compile-only scaffolds unless their individual implementation and tests establish otherwise.
+The repository contains a Rust workspace with 23 members (the kernel plus 22 crates). Implemented and tested modules are the kernel, `boot-protocol`, `acpi`, `apic`, `irq`, `sched`, `cpu`, `memory`, `graphics`, `drivers`, `storage`, `logging`, `time`, `syscall`, `elf`, `input`, `process` and `filesystem`. The `hal`, `device-manager`, `security`, `networking` and `audio` crates contain only a `MODULE_NAME` constant and are compile-only scaffolds; kernel hardening lives in the kernel and the tested memory, process and syscall crates rather than in `nova-security`.
 
-A workspace member or directory is not evidence that a subsystem is implemented.
+A workspace member or directory is not evidence that a subsystem is implemented. `nova-input` and `nova-logging` are implemented and wired into the kernel through the PS/2 keyboard driver and boot logging sink respectively; `nova-networking` and `nova-audio` are not.
 
 ## K4 close-out
 
@@ -628,10 +698,12 @@ K4 close-out sizes:
 | K4.11 baseline kernel | 2,863,632 bytes |
 | K4.11 baseline ISO | 6,801,408 bytes |
 
-Limits: one processor, sequential user execution, kernel mapped in every user
-space (no KPTI), no filesystem, no dynamic linking, no process-creation
-syscall, no signals, no demand paging, no out-of-memory injection, no
-SMP and no physical-hardware verification.
+Limits at K4 close-out: one processor, sequential user execution, kernel mapped
+in every user space (no KPTI), no filesystem, no dynamic linking, no
+process-creation syscall, no signals, no demand paging, no out-of-memory
+injection, no SMP and no physical-hardware verification. Concurrent ring-3
+preemption and the read-only FAT mount boundary are added by the local Kernel
+v1 integration work described at the top of this document.
 
 ## Phase 3 close-out
 
@@ -892,7 +964,7 @@ Exit criteria:
 
 Limits:
 
-- Ring 0 only. No user mode or privilege check.
+- At this milestone: ring 0 only, with no user mode or privilege check.
 - Plain integer arguments. No pointer validation.
 - Three calls. No file, memory, process or time service.
 - One processor. Physical hardware was not tested.
@@ -1267,7 +1339,7 @@ Exit criteria:
 - APIC register formats and base decoding are host-tested.
 - The local APIC base matches the MADT and the base MSR.
 - Every APIC MMIO window validates.
-- No controller register is touched and interrupts remain disabled.
+- At this milestone no controller register is touched and interrupts remain disabled.
 
 Limits:
 
@@ -1399,7 +1471,8 @@ Limits:
   text or to a guard page was not attempted, because a real fault halts.
 - The heap is fixed at 1 MiB and has no growth path.
 - Release needs the original size; there is no `alloc` crate integration and
-  no lock. Early boot is single-core with interrupts disabled.
+  no lock at that close-out (local Kernel v1 work adds an interrupt-safe lock).
+  Early boot is single-core with interrupts disabled.
 - Only the heap has guard pages. Kernel stacks are not guarded.
 - Physical hardware was not tested.
 
@@ -1721,11 +1794,18 @@ Preserve `build/` outputs between builds. Do not remove known-good images or fir
 
 ## Immediate engineering priorities
 
-1. Add general IRQ registration and acknowledgement, then use the tested
-   timer path for a scheduler tick.
-2. Extend ACPI beyond MADT and harden interrupt-safe kernel services.
-3. Establish a native driver/resource framework before attempting GPU initialization.
-4. Harden the heap: a general allocator interface, growth and guarded stacks.
+1. Complete the six-entry QEMU suite, commit and push the Kernel v1 integration
+   changes, and verify all six GitHub Actions jobs for that commit.
+2. Run the [hardware validation checklist](documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md)
+   on representative physical x86-64 machines; record firmware, CPU, APIC/IOAPIC,
+   PS/2, ATA, media and framebuffer results.
+3. Add FPU/SIMD state management before any user program may use SSE/AVX, and
+   design per-CPU state before SMP.
+4. Extend the read-only FAT mount toward a general VFS and file syscalls, then
+   disk-backed ELF loading and a writable filesystem only after corruption and
+   power-loss behavior are defined.
+5. Keep networking, audio, pointer input, GPU acceleration and desktop work
+   outside Kernel v1 until the validated hardware and driver model exists.
 
 ## Language policy summary
 

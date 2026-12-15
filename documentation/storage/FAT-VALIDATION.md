@@ -5,9 +5,10 @@ CI-verified. It validates the metadata of one FAT volume through the existing
 bounded partition view. It does not read a FAT table, traverse a chain,
 enumerate a directory, access a file or mount the volume. The separate
 read-only table and chain layer is documented in
-[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md). No write path
-exists.
-**Last reviewed:** 2026-12-14
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md). A read-only
+mount boundary with bounded file handles now exists above the validated layers;
+see [FAT-MOUNT](../filesystems/FAT-MOUNT.md). No write path exists.
+**Last reviewed:** 2026-12-15
 
 ## 1. Purpose and scope
 
@@ -475,11 +476,15 @@ table-and-chain layer has its own evidence in
 
 ## 15. Next step
 
-The read-only table, chain and directory layers are complete; see
-[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md) and
-[FAT-DIRECTORIES](../filesystems/FAT-DIRECTORIES.md). Read-only file-content
-access is next. It must build on this validated geometry, use the checked table
-and directory layers with its own data bounds, and must not add a write path or
-mount a volume that this layer rejected.
+The read-only table, chain, directory, long-name, file-content, path-resolution
+and mount/handle layers are complete; see
+[FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md),
+[FAT-DIRECTORIES](../filesystems/FAT-DIRECTORIES.md),
+[FAT-FILE-READING](../filesystems/FAT-FILE-READING.md),
+[FAT-PATH-RESOLUTION](../filesystems/FAT-PATH-RESOLUTION.md) and
+[FAT-MOUNT](../filesystems/FAT-MOUNT.md). The metadata layer itself still
+does not mount or access files. Next work is outside this layer: a VFS or
+application-facing read-only file interface and filesystem-backed ELF loading,
+still without adding a write path or mounting a view this validator rejected.
 
 [Back to top](#read-only-fat12-fat16-and-fat32-validation)
