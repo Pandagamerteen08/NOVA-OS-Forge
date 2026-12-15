@@ -944,6 +944,7 @@ fn long_name_reason(error: &LongNameError) -> &'static str {
     match error {
         LongNameError::MissingLastEntry { .. } => "long-name-last-entry",
         LongNameError::DuplicateLastEntry { .. } => "long-name-duplicate-last",
+        LongNameError::ReservedOrdinalBits { .. } => "long-name-ordinal-reserved",
         LongNameError::InvalidOrdinal { .. } => "long-name-ordinal",
         LongNameError::OutOfOrderOrdinal { .. } => "long-name-order",
         LongNameError::ExcessEntry { .. } => "long-name-excess",
