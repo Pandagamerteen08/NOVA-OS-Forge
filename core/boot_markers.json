@@ -658,6 +658,10 @@
       "description": "read-only FAT file content reading completion"
     },
     {
+      "text": "[FAT] Read-only FAT path resolution complete.",
+      "description": "read-only FAT path resolution completion"
+    },
+    {
       "text": "[ATA] Read-only test complete; no write command issued.",
       "description": "ATA read-only completion"
     }

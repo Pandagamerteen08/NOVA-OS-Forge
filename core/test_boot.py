@@ -222,6 +222,13 @@ FAT_FILE = re.compile(
 FAT_FILE_FAIL = re.compile(
     r"\[FAT\] (FAT12|FAT16|FAT32) malformed file ([A-Z0-9.]+): failed ([a-z-]+)\."
 )
+FAT_PATH = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) path ([a-z0-9-]+) -> ([A-Z0-9.]+): "
+    r"size=(\d+) chain=(\d+) read=(\d+) checksum=0x([0-9a-f]+) head=([0-9a-f]+|none)\."
+)
+FAT_PATH_FAIL = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) path ([a-z0-9-]+): failed ([a-z0-9-]+)\."
+)
 
 FAT_TABLE_EXPECTED = {
     "FAT12": (0, 1),
@@ -278,16 +285,18 @@ FAT_DIRECTORY_EXPECTED = {
             ("FRAG.BIN", 0x20, 24, 1100, None),
             ("EMPTY.BIN", 0x20, 0, 0, None),
             ("BADCHAIN.BIN", 0x20, 18, 600, None),
+            ("BADDIR", 0x10, 7, 0, None),
         ],
-        "root_summary": (10, 13, 0, 2, "yes"),
+        "root_summary": (11, 13, 0, 2, "yes"),
         "directory_start": 2,
         "directory": [
             (".", 0x10, 2, 0, None),
             ("..", 0x10, 0, 0, None),
-            ("INNER.TXT", 0x20, 0, 0, "Rocket 🚀 Launch.bin"),
+            ("INNER.TXT", 0x20, 28, 300, "Rocket 🚀 Launch.bin"),
+            ("NESTED", 0x10, 29, 0, None),
             ("LAST.BIN", 0x20, 0, 0, "A Rather Long Subdirectory Name.bin"),
         ],
-        "directory_summary": (4, 32, 3, 2, "yes"),
+        "directory_summary": (5, 31, 3, 2, "yes"),
         "malformed_start": 48,
         "malformed": "long-name-checksum",
     },
@@ -303,16 +312,18 @@ FAT_DIRECTORY_EXPECTED = {
             ("FRAG.BIN", 0x20, 24, 1100, None),
             ("EMPTY.BIN", 0x20, 0, 0, None),
             ("BADCHAIN.BIN", 0x20, 18, 600, None),
+            ("BADDIR", 0x10, 7, 0, None),
         ],
-        "root_summary": (10, 13, 0, 2, "yes"),
+        "root_summary": (11, 13, 0, 2, "yes"),
         "directory_start": 2,
         "directory": [
             (".", 0x10, 2, 0, None),
             ("..", 0x10, 0, 0, None),
-            ("INNER.TXT", 0x20, 0, 0, "Rocket 🚀 Launch.bin"),
+            ("INNER.TXT", 0x20, 28, 300, "Rocket 🚀 Launch.bin"),
+            ("NESTED", 0x10, 29, 0, None),
             ("LAST.BIN", 0x20, 0, 0, "A Rather Long Subdirectory Name.bin"),
         ],
-        "directory_summary": (4, 32, 3, 2, "yes"),
+        "directory_summary": (5, 31, 3, 2, "yes"),
         "malformed_start": 48,
         "malformed": "long-name-checksum",
     },
@@ -328,15 +339,17 @@ FAT_DIRECTORY_EXPECTED = {
             ("FRAG.BIN", 0x20, 24, 1100, None),
             ("EMPTY.BIN", 0x20, 0, 0, None),
             ("BADCHAIN.BIN", 0x20, 18, 600, None),
+            ("BADDIR", 0x10, 7, 0, None),
         ],
-        "root_summary": (10, 13, 2, 2, "yes"),
+        "root_summary": (11, 13, 2, 2, "yes"),
         "directory_start": 48,
         "directory": [
             (".", 0x10, 48, 0, None),
             ("..", 0x10, 0, 0, None),
-            ("INNER.TXT", 0x20, 0, 0, "Rocket 🚀 Launch.bin"),
+            ("INNER.TXT", 0x20, 28, 300, "Rocket 🚀 Launch.bin"),
+            ("NESTED", 0x10, 29, 0, None),
         ],
-        "directory_summary": (3, 2, 1, 1, "yes"),
+        "directory_summary": (4, 2, 1, 1, "yes"),
         "malformed_start": 49,
         "malformed": "long-name-checksum",
     },
@@ -801,6 +814,29 @@ FAT_FILE_CHAINS = {
     "EMPTY.BIN": 0,
 }
 
+FAT_INNER_CONTENT = _file_pattern(17, 300)
+FAT_DEEP_CONTENT = _file_pattern(23, 600)
+FAT_LEAF_CONTENT = _file_pattern(29, 17)
+
+FAT_PATH_EXPECTED = {
+    "root-short": ("SMALL.BIN", FAT_FILE_CONTENT["SMALL.BIN"], FAT_FILE_CHAINS["SMALL.BIN"]),
+    "root-long": ("HELLO.TXT", b"", 0),
+    "one-dir-short": ("INNER.TXT", FAT_INNER_CONTENT, 1),
+    "one-dir-long": ("INNER.TXT", FAT_INNER_CONTENT, 1),
+    "nested": ("DEEP.BIN", FAT_DEEP_CONTENT, 2),
+    "deep": ("LEAF.BIN", FAT_LEAF_CONTENT, 1),
+}
+
+FAT_PATH_FAIL_EXPECTED = {
+    "missing": "not-found",
+    "through-file": "not-a-directory",
+    "malformed-directory": "directory-bad-cluster",
+    "open-directory": "is-directory",
+    "open-root": "is-directory",
+    "bad-file-chain": "file-bad-cluster",
+    "dot-dot": "invalid-dot-dot",
+}
+
 
 def _fat12_tables():
     """Return the two FAT12 copies used by the chain fixture."""
@@ -812,6 +848,7 @@ def _fat12_tables():
         (8, 8), (9, 10), (10, 9), (12, 50),             (14, 15), (15, 0), (16, 17), (17, 0xFF2),
             (18, 19), (19, 0xFF7), (20, 0xFFF), (48, 0xFFF), (49, 0xFFF),
             (21, 0xFFF), (22, 23), (23, 0xFFF), (24, 27), (25, 26), (26, 0xFFF), (27, 25),
+            (28, 0xFFF), (29, 0xFFF), (30, 31), (31, 0xFFF), (32, 0xFFF), (33, 0xFFF),
 
     ):
         _set_fat12_entry(valid, index, value)
@@ -834,6 +871,7 @@ def _fat16_tables():
         (16, 17), (17, 0xFFF2), (18, 19), (19, 0xFFF7),
         (20, 0xFFFF), (48, 0xFFFF), (49, 0xFFFF), (4097, 0xFFFF),
         (21, 0xFFFF), (22, 23), (23, 0xFFFF), (24, 27), (25, 26), (26, 0xFFFF), (27, 25),
+        (28, 0xFFFF), (29, 0xFFFF), (30, 31), (31, 0xFFFF), (32, 0xFFFF), (33, 0xFFFF),
     ):
         _set_fat16_entry(valid, index, value)
 
@@ -859,6 +897,7 @@ def _fat32_tables():
         (18, 19), (19, 0x0FFFFFF7), (20, 0x0FFFFFFF),
         (48, 0x0FFFFFFF), (49, 0x0FFFFFFF), (65526, 0x0FFFFFFF),
         (21, 0x0FFFFFFF), (22, 23), (23, 0x0FFFFFFF), (24, 27), (25, 26), (26, 0x0FFFFFFF), (27, 25),
+        (28, 0x0FFFFFFF), (29, 0x0FFFFFFF), (30, 31), (31, 0x0FFFFFFF), (32, 0x0FFFFFFF), (33, 0x0FFFFFFF),
     ):
         _set_fat32_entry(active, index, value)
 
@@ -959,6 +998,7 @@ def _root_slots(subdir_cluster):
     slots.append(_directory_entry(b"FRAG    BIN", 0x20, 24, 1100))
     slots.append(_directory_entry(b"EMPTY   BIN", 0x20, 0, 0))
     slots.append(_directory_entry(b"BADCHAINBIN", 0x20, 18, 600))
+    slots.append(_directory_entry(b"BADDIR     ", 0x10, 7, 0))
     slots.append(bytes(32))
     return slots
 
@@ -970,7 +1010,31 @@ def _subdir_slots(subdir_cluster):
         _directory_entry(b"..         ", 0x10),
     ]
     slots.extend(_lfn_slots(b"INNER   TXT", "Rocket 🚀 Launch.bin"))
-    slots.append(_directory_entry(b"INNER   TXT", 0x20))
+    slots.append(_directory_entry(b"INNER   TXT", 0x20, 28, 300))
+    slots.append(_directory_entry(b"NESTED     ", 0x10, 29, 0))
+    return slots
+
+
+def _nested_slots(subdir_cluster):
+    """Build the second-level directory with its file and nested directory."""
+    slots = [
+        _directory_entry(b".          ", 0x10, 29),
+        _directory_entry(b"..         ", 0x10, subdir_cluster),
+        _directory_entry(b"DEEP    BIN", 0x20, 30, 600),
+        _directory_entry(b"LEVEL2     ", 0x10, 32, 0),
+    ]
+    slots.append(bytes(32))
+    return slots
+
+
+def _level2_slots():
+    """Build the third-level directory with its regular file."""
+    slots = [
+        _directory_entry(b".          ", 0x10, 32),
+        _directory_entry(b"..         ", 0x10, 29),
+        _directory_entry(b"LEAF    BIN", 0x20, 33, 17),
+    ]
+    slots.append(bytes(32))
     return slots
 
 
@@ -1019,6 +1083,11 @@ def _write_fat_directories(data):
             _write_directory_sector(data, first_lba, subdir + 1, [])
             _write_directory_sector(data, first_lba, subdir + 2, _subdir_tail_slots())
 
+        _write_directory_sector(
+            data, first_lba, first_data + 29 - 2, _nested_slots(subdir_cluster)
+        )
+        _write_directory_sector(data, first_lba, first_data + 32 - 2, _level2_slots())
+
         malformed_cluster = 49 if variant == "FAT32" else 48
         _write_directory_sector(
             data, first_lba, first_data + malformed_cluster - 2, _malformed_slots()
@@ -1050,6 +1119,10 @@ def _write_fat_file_clusters(data):
         write_cluster(27, frag[512:1024], 0x00)
         write_cluster(25, frag[1024:], 0xDD)
         write_cluster(26, b"", 0xCC)
+        write_cluster(28, FAT_INNER_CONTENT, 0xEE)
+        write_cluster(30, FAT_DEEP_CONTENT[:512], 0xCC)
+        write_cluster(31, FAT_DEEP_CONTENT[512:], 0xCC)
+        write_cluster(33, FAT_LEAF_CONTENT, 0xDD)
 
 
 def _create_block_disk():
@@ -1570,6 +1643,70 @@ def _check_fat_files(text, missing):
             )
 
 
+def _check_fat_paths(text, missing):
+    """Compare path resolution results with independent expected values."""
+    for variant in ("FAT12", "FAT16", "FAT32"):
+        observed = {}
+        duplicate = False
+
+        for match in FAT_PATH.finditer(text):
+            if match.group(1) != variant:
+                continue
+
+            label = match.group(2)
+            if label in observed:
+                duplicate = True
+
+            observed[label] = (
+                match.group(3),
+                int(match.group(4)),
+                int(match.group(5)),
+                int(match.group(6)),
+                int(match.group(7), 16),
+                match.group(8),
+            )
+
+        expected = {}
+
+        for label, (name, content, chain) in FAT_PATH_EXPECTED.items():
+            head = content[:16]
+            expected[label] = (
+                name,
+                len(content),
+                chain,
+                len(content),
+                _fnv1a(content),
+                head.hex() if head else "none",
+            )
+
+        if duplicate or observed != expected:
+            p.failed("The " + variant + " path file results do not match the fixture.")
+            missing.append(variant + " path file results")
+        else:
+            p.ok(
+                variant
+                + " path file results matched: "
+                + ", ".join(sorted(expected))
+            )
+
+        failures = [
+            (match.group(2), match.group(3))
+            for match in FAT_PATH_FAIL.finditer(text)
+            if match.group(1) == variant
+        ]
+        desired_failures = sorted(FAT_PATH_FAIL_EXPECTED.items())
+
+        if sorted(failures) != desired_failures:
+            p.failed("The " + variant + " path failure results do not match the fixture.")
+            missing.append(variant + " path failure results")
+        else:
+            p.ok(
+                variant
+                + " path failures matched: "
+                + ", ".join(label for label, _ in desired_failures)
+            )
+
+
 def _check_block(text, missing, expected, image, before_hash):
     capacity = BLOCK_CAPACITY.search(text)
 
@@ -1641,6 +1778,7 @@ def _check_block(text, missing, expected, image, before_hash):
     _check_fat_tables(text, missing)
     _check_fat_directories(text, missing)
     _check_fat_files(text, missing)
+    _check_fat_paths(text, missing)
 
     after_hash = hashlib.sha256(image.read_bytes()).hexdigest()
 

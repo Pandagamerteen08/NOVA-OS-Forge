@@ -11,7 +11,7 @@ use nova_drivers::ata::{
 };
 use nova_filesystem::fat::{
     ChainError, DirectoryEntry, DirectoryError, DirectorySlot, DirectorySummary, FatEntry,
-    FatEntryKind, FatTable, FileError, LongNameError,
+    FatEntryKind, FatTable, FileError, LongNameError, PathError, PathSyntaxError, ResolvedPath,
 };
 use nova_storage::fat::{self, BackupBootSectorStatus, FatVariant, FatVolume, FsInfoStatus};
 use nova_storage::gpt::{self, CopyStatus, Guid, PartitionEntry, PartitionList};
@@ -239,6 +239,7 @@ pub fn report() {
         crate::serial::write_line("[FAT] Read-only FAT directory enumeration complete.");
         crate::serial::write_line("[FAT] Read-only FAT long-name reconstruction complete.");
         crate::serial::write_line("[FAT] Read-only FAT file content reading complete.");
+        crate::serial::write_line("[FAT] Read-only FAT path resolution complete.");
         crate::serial::write_line("[ATA] Read-only test complete; no write command issued.");
     }
 }
@@ -696,7 +697,9 @@ fn report_fat_directories(table: &mut FatTable<'_, BorrowedDisk<'_>>, variant: F
     }) {
         Ok(summary) => {
             write_fat_directory_summary(variant, Some(start), &summary);
-            report_fat_malformed_directory(table, variant) && report_fat_files(table, variant)
+            report_fat_malformed_directory(table, variant)
+                && report_fat_files(table, variant)
+                && report_fat_paths(table, variant)
         }
         Err(error) => {
             unsafe {
@@ -919,6 +922,280 @@ fn report_fat_files(table: &mut FatTable<'_, BorrowedDisk<'_>>, variant: FatVari
 
             true
         }
+    }
+}
+
+struct PathFileFixture {
+    label: &'static str,
+    path: &'static str,
+    name: &'static [u8; 11],
+}
+
+const FAT_PATH_FILES: [PathFileFixture; 6] = [
+    PathFileFixture {
+        label: "root-short",
+        path: "/SMALL.BIN",
+        name: b"SMALL   BIN",
+    },
+    PathFileFixture {
+        label: "root-long",
+        path: "/Café Menu.txt",
+        name: b"HELLO   TXT",
+    },
+    PathFileFixture {
+        label: "one-dir-short",
+        path: "/SUBDIR/INNER.TXT",
+        name: b"INNER   TXT",
+    },
+    PathFileFixture {
+        label: "one-dir-long",
+        path: "/SUBDIR/Rocket 🚀 Launch.bin",
+        name: b"INNER   TXT",
+    },
+    PathFileFixture {
+        label: "nested",
+        path: "/SUBDIR/NESTED/DEEP.BIN",
+        name: b"DEEP    BIN",
+    },
+    PathFileFixture {
+        label: "deep",
+        path: "/SUBDIR/NESTED/LEVEL2/LEAF.BIN",
+        name: b"LEAF    BIN",
+    },
+];
+
+struct PathFailureFixture {
+    label: &'static str,
+    path: &'static str,
+}
+
+const FAT_PATH_FAILURES: [PathFailureFixture; 7] = [
+    PathFailureFixture {
+        label: "missing",
+        path: "/SUBDIR/NOPE.TXT",
+    },
+    PathFailureFixture {
+        label: "through-file",
+        path: "/SMALL.BIN/CHILD.TXT",
+    },
+    PathFailureFixture {
+        label: "malformed-directory",
+        path: "/BADDIR/CHILD.TXT",
+    },
+    PathFailureFixture {
+        label: "open-directory",
+        path: "/SUBDIR",
+    },
+    PathFailureFixture {
+        label: "open-root",
+        path: "/",
+    },
+    PathFailureFixture {
+        label: "bad-file-chain",
+        path: "/BADCHAIN.BIN",
+    },
+    PathFailureFixture {
+        label: "dot-dot",
+        path: "/SUBDIR/../SMALL.BIN",
+    },
+];
+
+/// Resolves the path fixtures and opens regular files through the path API.
+///
+/// Each successful path is resolved to its expected validated entry, opened
+/// through `open_file_path`, streamed in bounded chunks and printed with its
+/// size, chain length, read count, FNV-1a checksum and first sixteen bytes.
+/// Failed paths print a stable reason so the harness can verify missing,
+/// non-directory, directory-open, malformed directory chain, invalid syntax
+/// and malformed file chain results.
+fn report_fat_paths(table: &mut FatTable<'_, BorrowedDisk<'_>>, variant: FatVariant) -> bool {
+    for fixture in &FAT_PATH_FILES {
+        let resolved = match table.resolve_path(fixture.path) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                write_fat_path_failure(variant, fixture.label, path_reason(&error));
+                return false;
+            }
+        };
+        let entry = match resolved {
+            ResolvedPath::Entry(entry) if !entry.is_directory() => entry,
+            _ => {
+                write_fat_path_failure(variant, fixture.label, "unexpected-target");
+                return false;
+            }
+        };
+
+        if entry.name().raw() != fixture.name {
+            write_fat_path_failure(variant, fixture.label, "wrong-entry");
+            return false;
+        }
+
+        let mut reader = match table.open_file_path(fixture.path) {
+            Ok(reader) => reader,
+            Err(error) => {
+                write_fat_path_failure(variant, fixture.label, path_reason(&error));
+                return false;
+            }
+        };
+        let declared = reader.file_size();
+
+        if declared != u64::from(entry.file_size()) {
+            write_fat_path_failure(variant, fixture.label, "size-mismatch");
+            return false;
+        }
+
+        let chain = reader.chain_length();
+        let mut buffer = [0u8; 300];
+        let mut read = 0u64;
+        let mut checksum = 0x811c_9dc5u32;
+        let mut head = [0u8; 16];
+        let mut head_length = 0usize;
+
+        loop {
+            let count = match reader.read(&mut buffer) {
+                Ok(count) => count,
+                Err(error) => {
+                    write_fat_path_failure(variant, fixture.label, file_reason(&error));
+                    return false;
+                }
+            };
+
+            if count == 0 {
+                break;
+            }
+
+            if count > buffer.len() {
+                return false;
+            }
+
+            checksum = fnv1a_update(checksum, &buffer[..count]);
+
+            if head_length < head.len() {
+                let room = head.len() - head_length;
+                let take = if count < room { count } else { room };
+                head[head_length..head_length + take].copy_from_slice(&buffer[..take]);
+                head_length += take;
+            }
+
+            read += count as u64;
+        }
+
+        if read != declared || reader.remaining() != 0 {
+            write_fat_path_failure(variant, fixture.label, "read-count");
+            return false;
+        }
+
+        unsafe {
+            crate::serial::write_string("[FAT] ");
+            crate::serial::write_string(variant.name());
+            crate::serial::write_string(" path ");
+            crate::serial::write_string(fixture.label);
+            crate::serial::write_string(" -> ");
+            write_fat_raw_name(entry.name().raw());
+            crate::serial::write_string(": size=");
+            crate::write_number(declared);
+            crate::serial::write_string(" chain=");
+            crate::write_number(chain);
+            crate::serial::write_string(" read=");
+            crate::write_number(read);
+            crate::serial::write_string(" checksum=");
+            crate::write_hex_u64(u64::from(checksum));
+            crate::serial::write_string(" head=");
+            write_fat_head(&head[..head_length]);
+            crate::serial::write_line(".");
+        }
+    }
+
+    for fixture in &FAT_PATH_FAILURES {
+        match table.open_file_path(fixture.path) {
+            Ok(_) => {
+                unsafe {
+                    crate::serial::write_string("[FAT] ");
+                    crate::serial::write_string(variant.name());
+                    crate::serial::write_string(" path ");
+                    crate::serial::write_string(fixture.label);
+                    crate::serial::write_line(": accepted.");
+                }
+
+                return false;
+            }
+            Err(error) => write_fat_path_failure(variant, fixture.label, path_reason(&error)),
+        }
+    }
+
+    true
+}
+
+fn write_fat_path_failure(variant: FatVariant, label: &'static str, reason: &'static str) {
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(variant.name());
+        crate::serial::write_string(" path ");
+        crate::serial::write_string(label);
+        crate::serial::write_string(": failed ");
+        crate::serial::write_string(reason);
+        crate::serial::write_line(".");
+    }
+}
+
+fn path_reason(error: &PathError<&'static str>) -> &'static str {
+    match error {
+        PathError::InvalidPath { kind } => match kind {
+            PathSyntaxError::Empty => "invalid-empty",
+            PathSyntaxError::RelativePath => "invalid-relative",
+            PathSyntaxError::DotComponent => "invalid-dot",
+            PathSyntaxError::DotDotComponent => "invalid-dot-dot",
+            PathSyntaxError::Nul => "invalid-nul",
+            PathSyntaxError::InvalidUtf16 { .. } => "invalid-utf16",
+        },
+        PathError::PathTooLong { .. } => "path-too-long",
+        PathError::ComponentTooLong { .. } => "component-too-long",
+        PathError::TooManyComponents { .. } => "too-many-components",
+        PathError::NotFound { .. } => "not-found",
+        PathError::NotDirectory { .. } => "not-a-directory",
+        PathError::IsDirectory => "is-directory",
+        PathError::DirectoryWithoutCluster { .. } => "directory-without-cluster",
+        PathError::Directory { error, .. } => directory_path_reason(error),
+        PathError::File(error) => match error {
+            FileError::Chain(chain) => match chain {
+                ChainError::Entry(_) => "file-chain-read",
+                ChainError::FreeCluster { .. } => "file-free-cluster",
+                ChainError::ReservedCluster { .. } => "file-reserved-cluster",
+                ChainError::BadCluster { .. } => "file-bad-cluster",
+                ChainError::InvalidNextCluster { .. } => "file-invalid-next-cluster",
+                ChainError::TraversalLimit { .. } => "file-traversal-limit",
+            },
+            FileError::IsDirectory => "file-is-directory",
+            FileError::MissingCluster { .. } => "file-missing-cluster",
+            FileError::WrongVolume { .. } => "file-wrong-volume",
+            FileError::ChainTooShort { .. } => "file-chain-too-short",
+            FileError::Entry(_) => "file-entry-read-error",
+            FileError::Read { .. } => "file-read-error",
+            FileError::RegionOutsideVolume { .. } => "file-region-outside-volume",
+            FileError::ChainChanged { .. } => "file-chain-changed",
+            FileError::ArithmeticOverflow => "file-overflow",
+        },
+    }
+}
+
+fn directory_path_reason(error: &DirectoryError<&'static str>) -> &'static str {
+    match error {
+        DirectoryError::WrongVolume { .. } => "directory-wrong-volume",
+        DirectoryError::RootUnavailable { .. } => "directory-root-unavailable",
+        DirectoryError::RegionOutsideVolume { .. } => "directory-region-outside-volume",
+        DirectoryError::Chain(chain) => match chain {
+            ChainError::Entry(_) => "directory-chain-read-error",
+            ChainError::FreeCluster { .. } => "directory-free-cluster",
+            ChainError::ReservedCluster { .. } => "directory-reserved-cluster",
+            ChainError::BadCluster { .. } => "directory-bad-cluster",
+            ChainError::InvalidNextCluster { .. } => "directory-invalid-next-cluster",
+            ChainError::TraversalLimit { .. } => "directory-traversal-limit",
+        },
+        DirectoryError::ChainLengthMismatch { .. } => "directory-chain-length-mismatch",
+        DirectoryError::Read { .. } => "directory-read-error",
+        DirectoryError::Entry { .. } => "directory-entry-invalid",
+        DirectoryError::LongName { .. } => "directory-long-name-invalid",
+        DirectoryError::ArithmeticOverflow => "directory-arithmetic-overflow",
     }
 }
 
