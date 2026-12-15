@@ -7,7 +7,45 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
-## Kernel v1 integration (committed and CI-verified)
+## Kernel v1 closeout (2026-12-15)
+
+### Added
+
+- Duplicate IRQ vector claims are rejected before any IDT gate or I/O APIC
+  route is changed, with a QEMU regression marker in every boot entry.
+- `AGENTS.md`, the AI-assisted engineering policy, repository-structure and
+  Dev Container evaluations, and the ISO artifact-management policy.
+- Candidate manifests and boot evidence record `source_commit` and
+  `source_dirty`; `promote-known-good` requires a clean matching `HEAD`.
+- Markdown lint configuration and a CI Markdown lint step.
+
+### Changed
+
+- Keyboard initialization now restores the saved controller configuration when
+  post-configuration setup fails, and early-failure cleanup is documented as
+  best effort.
+- Stale comments in process, loader, keyboard and FAT mount code were corrected.
+- README icon alignment, status/readiness/testing/hardware/roadmap documents
+  and documentation links were reconciled with the closeout evidence.
+
+### Validation
+
+- **Host-tested:** 957 workspace tests; host, freestanding and block-test
+  Clippy; formatting; `nova verify`; Markdown lint (87 files); relative-link
+  check (87 files, 0 broken); language summary.
+- **QEMU-tested:** clean six-entry suite for candidate ISO `8bd30acd...` built
+  from `74d425a`; 74 to 106 timer preemptions per entry (normal 83), two DF=1
+  `SYS_WRITE` outputs, keyboard and logging evidence, duplicate-vector-claim
+  regression and FAT mount checks.
+- **CI-verified:** GitHub Actions run `49596611210` (run 178) at `74d425a`
+  passed all six jobs.
+- **Physically hardware-tested:** none.
+- **Artifacts:** clean candidate 21,137,408 bytes, SHA-256
+  `8bd30acdbb6471de26bba56c1d9b64c0b73db91885d65df8b9e1877807536995`,
+  unpromoted; known-good unchanged at 18,962,432 bytes, SHA-256
+  `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+
+## Kernel v1 integration baseline (CI-verified)
 
 ### Added
 

@@ -132,8 +132,8 @@ Ring-3 checks from loaded ELF programs:
 - The concurrent P and Q processes each set `DF` in ring 3 and call `SYS_WRITE`
   on `[USER] DF=1 test\n` before clearing `DF`, then call `SYS_GETPID` and
   checked `SYS_ADD` 500,000 times each across timer preemption and exit with
-  `PID + 10`; observed exit codes are 24 and 25 (74 timer preemptions in the
-  final local normal boot, with 74 to 90 across the six entries).
+  `PID + 10`; observed exit codes are 24 and 25 (83 timer preemptions in the
+  final clean normal boot, with 74 to 106 across the six entries).
 - Syscall entry executes `cld` before saving registers or calling Rust, so the
   DF=1 user call cannot reverse kernel string copies; the user's saved RFLAGS
   restore DF on `iretq`. The host harness requires exactly two

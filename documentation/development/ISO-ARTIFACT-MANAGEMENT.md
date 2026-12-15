@@ -19,9 +19,9 @@ delete any ISO.
 
 | Role | Path | Size (bytes) | SHA-256 | State |
 | --- | --- | ---: | --- | --- |
-| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | 21,104,640 | `5a7e7c95ed6970ec4360ed6bfc91162c9c449685c3c8e619003029dfe2b64539` | Built and boot-tested locally; **not promoted** |
+| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | 21,137,408 | `8bd30acdbb6471de26bba56c1d9b64c0b73db91885d65df8b9e1877807536995` | Built from clean `74d425a`; boot-tested; **not promoted** |
 | Previous known-good UEFI ISO | `build/known-good/nova-os-uefi-working.iso` | 18,962,432 | `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` | Retained, unchanged |
-| Previous candidate backup | `build/candidate/nova-os-uefi-previous.iso` | 21,092,352 | `43eb7e98bf19fb85f04121c339aa7ff7844ebc834b6e5b073101a34f9f38fd2e` | Automatic backup from the last candidate build |
+| Previous candidate backup | `build/candidate/nova-os-uefi-previous.iso` | 21,137,408 | `4caaa9a8c1cca958446a48c280ad3f5f54b0d60fbca17d73a6f90e7913075000` | Automatic backup from the dirty closeout build; not promoted |
 | Previous known-good backup | `build/known-good/nova-os-uefi-previous.iso` | 4,675,584 | `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676` | Preserved legacy backup; not the current known-good |
 | Legacy ISO | `build/nova-os-uefi.iso` | 4,675,584 | `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676` | Same bytes as the legacy known-good backup; not active tooling output |
 
@@ -69,9 +69,9 @@ time.
 tree, and requires both the manifest and the boot-test evidence to carry that
 same commit with `source_dirty: false`. The earlier baseline candidate
 `5a7e7c95...` was built before this metadata was added, so it has no commit
-fields and cannot be promoted by the hardened check. A closeout candidate
-built cleanly from the final commit carries matching fields; see the final
-verification record for its commit and hash.
+fields and cannot be promoted by the hardened check. The current candidate
+`8bd30acd...` was built cleanly from `74d425a` and carries matching
+`source_commit`/`source_dirty: false` fields in its manifest and boot evidence.
 
 That enforces local Git correspondence only. A Git commit is not a signature
 bound inside the ISO; reviewers must still confirm the commit passed the
@@ -244,16 +244,18 @@ Do not promote or roll back by hand-editing the manifest or evidence files.
 
 ## Current state and owner decisions
 
-- The candidate ISO `5a7e7c95...` has passed the local six-entry QEMU suite and
-  its source baseline has passed CI, but it has **not** been promoted. The
-  known-good ISO remains `a90508b4...`.
+- The clean candidate ISO `8bd30acd...` was built from `74d425a`, passed the
+  local six-entry QEMU suite, and carries matching `source_commit` and
+  `source_dirty: false` metadata. It has **not** been promoted. The known-good
+  ISO remains `a90508b4...`.
 - Promotion of the candidate requires explicit owner approval before running
   `promote-known-good`.
 - Legacy/untracked files (`build/nova-os-uefi.iso`, the legacy files under
-  `build/known-good/`, and the old candidate backup) are preserved. Any
+  `build/known-good/`, and the previous candidate backup) are preserved. Any
   cleanup requires owner approval; none was performed by this policy.
-- Recording the source commit, dirty state and tool versions in build metadata,
-  and enforcing those fields in promotion, is a recommended future tooling
-  change. It was not implemented in this documentation change.
+- Source commit and dirty-state capture is implemented in `core/project.py`,
+  `core/build.py` and `core/test_boot.py`; promotion enforces a clean matching
+  `HEAD`. Recording toolchain versions and build time remains a future
+  improvement.
 
 [Back to top](#nova-os-iso-and-release-artifact-management)

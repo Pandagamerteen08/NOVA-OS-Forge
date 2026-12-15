@@ -9,15 +9,15 @@ passing result means. A successful build is not proof of runtime correctness.
 
 | Category | Status on 2026-12-15 |
 | --- | --- |
-| Implemented and host-tested | 957 workspace tests, formatting, host/freestanding checks, Clippy (including block-test feature) and `nova verify` passed. |
-| Implemented and QEMU-tested | Six-entry suite passed locally for candidate ISO `5a7e7c95...`: normal, exception, page-fault, block, driver and DMA entries. |
-| CI-verified | GitHub Actions run `49580153245` at `2d5f922` passed all six jobs: host checks on Windows, Linux and macOS; QEMU validation on Windows and Linux; advisory FreeBSD tooling. |
+| Implemented and host-tested | 957 workspace tests, formatting, host/freestanding checks, Clippy (including block-test feature), `nova verify`, Markdown lint and relative-link checks passed. |
+| Implemented and QEMU-tested | Six-entry suite passed locally for clean candidate ISO `8bd30acd...` built from `74d425a`: normal, exception, page-fault, block, driver and DMA entries. |
+| CI-verified | GitHub Actions run `49596611210` at `74d425a` passed all six jobs: host checks on Windows, Linux and macOS; QEMU validation on Windows and Linux; advisory FreeBSD tooling. |
 | Physically hardware-tested | None. All checklist items remain open. |
 | Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration, desktop, SMP, IOMMU, KPTI, demand paging, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, process creation syscall, signals and threads. |
 
 ## Current automated checks
 
-As of 2026-12-15, at commit `2d5f922` (Kernel v1 source in `3e29367`), CI-verified in run `49580153245` on top of the earlier `4823a5d` baseline:
+As of 2026-12-15, at closeout commit `74d425a` (Kernel v1 baseline `2d5f922`, source `3e29367`), CI-verified in run `49596611210` on top of the earlier `4823a5d` baseline:
 
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
@@ -33,8 +33,9 @@ As of 2026-12-15, at commit `2d5f922` (Kernel v1 source in `3e29367`), CI-verifi
   size/range validation), `nova-syscall` (12, including checked `SYS_ADD`) and
   `nova-process` (20, including the PID cap). The full host workspace run (957
   tests), formatting, host/freestanding Clippy, block-test-feature Clippy,
-  `nova verify` and the language check passed locally and in CI for `2d5f922`;
-  other baseline suite counts were recorded at their earlier milestones.
+  `nova verify`, Markdown lint, relative-link checks and the language check
+  passed locally and in CI for `74d425a`; other baseline suite counts were
+  recorded at their earlier milestones.
 - Structure verification: available and run.
 - One consolidated ISO with four menu entries and a six-entry QEMU suite:
   normal, exception, page-fault, block, driver and DMA. The normal entry
@@ -42,10 +43,11 @@ As of 2026-12-15, at commit `2d5f922` (Kernel v1 source in `3e29367`), CI-verifi
   concurrent user preemption with the DF=1 `SYS_WRITE` regression, PS/2
   keyboard injection and logging records. CI builds the ISO and runs all six
   entries on Windows and Linux. On 2026-12-15 the final local six-entry suite
-  passed for ISO `5a7e7c95...`: 74 to 90 timer preemptions per entry (normal
-  74), two `[USER] DF=1 test` outputs, keyboard IRQ decoding in all six entries,
-  logging records, and FAT mount checks in the block entry. CI passed all six
-  jobs for commit `2d5f922` in run `49580153245`. No physical-hardware run has
+  passed for clean ISO `8bd30acd...`: 74 to 106 timer preemptions per entry
+  (normal 83), two `[USER] DF=1 test` outputs, keyboard IRQ decoding, logging
+  records and the duplicate-vector-claim regression in all six entries, and FAT
+  mount checks in the block entry. CI passed all six jobs for commit `74d425a`
+  in run `49596611210`. No physical-hardware run has
   been made; the [hardware validation checklist](../hardware/HARDWARE-VALIDATION-CHECKLIST.md)
   lists the open tests.
 - The required serial markers live in `core/boot_markers.json`. The
@@ -142,8 +144,8 @@ As of 2026-12-15, at commit `2d5f922` (Kernel v1 source in `3e29367`), CI-verifi
   on `[USER] DF=1 test\n`, clears DF, then runs 500,000 iterations of
   `SYS_GETPID`/`SYS_ADD` and a final `SYS_EXIT`; the kernel requires at least
   six timer preemptions and checks exit codes 24 and 25, stable PIDs, restored
-  kernel root and reclaimed process frames. Final local normal QEMU output on
-  2026-12-15 reported 74 timer preemptions in the normal entry (74 to 90 across
+  kernel root and reclaimed process frames. Final clean normal QEMU output on
+  2026-12-15 reported 83 timer preemptions in the normal entry (74 to 106 across
   the six entries), `[SCHED] User process
   exit codes: 24, 25`, `[SCHED] Kernel root active: yes`,
   `[SCHED] Concurrent process frames reclaimed: yes` and the passed marker. The
@@ -210,10 +212,11 @@ a display still points at it, and a flaky test blocks a merge.
 ## Continuous integration
 
 The workflow `.github/workflows/rust-check.yml` runs on every push to `main`.
-The current CI-verified commit is `2d5f922` (run `49580153245`, run 177, all
+The current CI-verified commit is `74d425a` (run `49596611210`, run 178, all
 six jobs passed: Host checks on Windows, Linux and macOS; Consolidated QEMU
-boot validation on Windows and Linux; advisory FreeBSD tooling). The prior
-baseline `4823a5d` passed run `49451615983`. On 2026-12-11 the workflow also
+boot validation on Windows and Linux; advisory FreeBSD tooling). The Kernel v1
+baseline `2d5f922` passed run `49580153245`; the prior baseline `4823a5d`
+passed run `49451615983`. On 2026-12-11 the workflow also
 passed at commit `84197ed` (run 71), establishing the host, Clippy, ISO, QEMU
 and advisory FreeBSD job layout. The workflow also runs Clippy on the
 freestanding block-test kernel (`--features block-test`).
@@ -257,8 +260,8 @@ A passing process test must show behavior, not just a success return:
 These sequential isolation checks ran in the normal QEMU boot on 2026-12-12.
 The Kernel v1 concurrent test runs two independent ring-3 processes with
 separate address spaces under timer preemption on one processor. It records at
-least six user preemptions (74 observed in the local normal entry on
-2026-12-15, with 74 to 90 across the six entries), distinct
+least six user preemptions (83 observed in the clean normal entry on
+2026-12-15, with 74 to 106 across the six entries), distinct
 PID-derived exit codes 24 and 25, stable PID results across preemption, two
 `[USER] DF=1 test` outputs from the DF=1 `SYS_WRITE` regression, restoration of
 the kernel root and an unchanged free-frame count. This shows
@@ -311,8 +314,8 @@ is not saved or switched.
   file-content streaming, absolute-path resolution and the read-only mount
   boundary with its 14 mount tests, for 121 `nova-filesystem` tests total. The
   mount was exercised locally in the block QEMU entry on 2026-12-15; the full
-  six-entry suite passed for ISO `5a7e7c95...` and CI passed all six jobs for
-  commit `2d5f922` (run `49580153245`).
+  six-entry suite passed for clean ISO `8bd30acd...` and CI passed all six jobs
+  for commit `74d425a` (run `49596611210`).
 - Large disks above 2 TB.
 - Hybrid-MBR rejection and non-512-byte logical-block fixtures are covered;
   MBR-only layouts remain unsupported.

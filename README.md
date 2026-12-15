@@ -219,10 +219,11 @@ The detailed capability table, evidence and limits are in
   storage paths are read-only.
 - The six-entry QEMU suite (normal, exception, page-fault, block, driver and
   DMA) and the six-job GitHub Actions workflow define the required validation.
-  On 2026-12-15 the final local six-entry suite passed on candidate ISO
-  `5a7e7c95...` (21,104,640 bytes): 74 to 90 timer preemptions per entry (normal
-  74), two DF=1 `SYS_WRITE` regression outputs, keyboard IRQ decoding in all
-  six entries, logging records and FAT12/FAT16/FAT32 mount checks. All six CI
+  On 2026-12-15 the clean six-entry suite passed on candidate ISO
+  `8bd30acd...` (21,137,408 bytes, built from `74d425a`): 74 to 106 timer
+  preemptions per entry (normal 83), two DF=1 `SYS_WRITE` regression outputs,
+  keyboard IRQ decoding, logging records and the duplicate-vector-claim
+  regression in all six entries, and FAT12/FAT16/FAT32 mount checks. All six CI
   jobs are required for the pushed commit. Physical hardware has not been
   tested.
 
