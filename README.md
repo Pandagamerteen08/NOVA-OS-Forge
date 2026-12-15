@@ -1,6 +1,8 @@
 # NOVA OS
 
-![NOVA OS mark](assets/branding/nova-mark.svg)
+<p align="center">
+  <img src="assets/branding/nova-mark.svg" width="96" height="96" alt="NOVA OS mark">
+</p>
 
 NOVA OS is an experimental x86-64 operating system written in Rust. It boots
 through UEFI and Limine, runs preemptive concurrent ring-3 processes, and has a
@@ -87,12 +89,12 @@ The current mark is temporary; a logo designer will create the final mark.
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   109 | 1,858,104 |                 89.1% |
+| Rust                     |   109 | 1,861,593 |                 89.1% |
 | PowerShell               |    11 |    39,577 |                  1.9% |
-| Python                   |    13 |   180,071 |                  8.6% |
+| Python                   |    13 |   182,145 |                  8.7% |
 | Shell                    |    15 |     4,395 |                  0.2% |
 | Linker Script            |     1 |     2,735 |                  0.1% |
-| **All source languages** |   149 | 2,084,882 |                100.0% |
+| **All source languages** |   149 | 2,090,445 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
@@ -265,6 +267,11 @@ are:
 | [ROADMAP.md](ROADMAP.md) | Detailed milestones, dependencies and exit criteria |
 | [CHANGELOG.md](CHANGELOG.md) | The latest meaningful change and its validation |
 | [documentation/README.md](documentation/README.md) | The complete technical documentation index |
+| [AGENTS.md](AGENTS.md) | Durable instructions for AI coding agents and contributors |
+| [AI-ASSISTED-ENGINEERING](documentation/development/AI-ASSISTED-ENGINEERING.md) | Roles, parallel work, review, approval and evidence policy for AI-assisted work |
+| [REPOSITORY-STRUCTURE](documentation/architecture/REPOSITORY-STRUCTURE.md) | Current tree assessment and proposed future subsystem layout |
+| [ISO-ARTIFACT-MANAGEMENT](documentation/development/ISO-ARTIFACT-MANAGEMENT.md) | Candidate and known-good ISO paths, hashes, promotion and rollback policy |
+| [DEV-CONTAINER-EVALUATION](documentation/development/DEV-CONTAINER-EVALUATION.md) | Proposal and open questions for an optional Linux development container |
 | [ARCHITECTURE-DIAGRAM](documentation/ARCHITECTURE-DIAGRAM.md) | Theme-neutral Mermaid overview of the boot, runtime and storage path |
 | [STORAGE-ARCHITECTURE](documentation/storage/STORAGE-ARCHITECTURE.md) | The read-only storage layers and trust boundaries |
 | [FAT-TABLE-AND-CHAINS](documentation/filesystems/FAT-TABLE-AND-CHAINS.md) | The read-only FAT table and cluster-chain milestone |
@@ -337,8 +344,10 @@ third-party/      Third-party inventory and notices
 
 ## Contributing and security
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and the
+Read [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md) and the
 [repository standards](documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md).
+AI coding agents and their coordinators must also follow the
+[AI-assisted engineering policy](documentation/development/AI-ASSISTED-ENGINEERING.md).
 Run the smallest check that covers your change, and state what you could not
 test.
 

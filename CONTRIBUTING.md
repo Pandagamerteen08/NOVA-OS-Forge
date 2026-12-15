@@ -10,6 +10,9 @@ NOVA OS is experimental and has one maintainer.
 
 Read the project documents first:
 
+- [`AGENTS.md`](AGENTS.md) for the durable instructions that every contributor
+  and AI coding agent must follow (read it directly if your tool does not load
+  it automatically).
 - [`README.md`](README.md) for the current state.
 - [`PROJECT-STATUS.md`](PROJECT-STATUS.md) for the implementation snapshot.
 - [`documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md`](documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md)
@@ -17,6 +20,8 @@ Read the project documents first:
 - [`documentation/storage/GPT.md`](documentation/storage/GPT.md) for the
   read-only GPT contract and its limits.
 - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) for expected behaviour.
+- [`documentation/development/AI-ASSISTED-ENGINEERING.md`](documentation/development/AI-ASSISTED-ENGINEERING.md)
+  for AI-assisted roles, review, approval gates and evidence rules.
 
 For a large change, open an issue before you write code. Explain the problem,
 the design you propose, and what you will not change.
@@ -32,6 +37,11 @@ the design you propose, and what you will not change.
 
 The development host is not the target. Every host builds the kernel for
 `x86_64-unknown-none`. Building on macOS does not make NOVA a macOS program.
+
+An optional Linux development container is under evaluation only; no
+`.devcontainer/` configuration is committed. See
+[`documentation/development/DEV-CONTAINER-EVALUATION.md`](documentation/development/DEV-CONTAINER-EVALUATION.md)
+for the proposal and open approval questions.
 
 ## Required tools
 
@@ -95,12 +105,19 @@ tasks select the correct entry point for the host automatically.
 
 A failed build never removes the previous candidate ISO. The known-good ISO
 in `build/known-good/` and the OVMF variable store are never written by a
-build or a test.
+build or a test. Candidate verification, SHA-256 commands, promotion criteria
+and rollback are defined in
+[`documentation/development/ISO-ARTIFACT-MANAGEMENT.md`](documentation/development/ISO-ARTIFACT-MANAGEMENT.md).
+Promotion needs explicit owner approval.
 
 ## Formatting
 
 Run `sh scripts/unix/nova.sh format`. Rust formatting is part of the build gate. A
 pull request with unformatted Rust fails CI.
+
+Markdown files use the tracked `.markdownlint-cli2.jsonc` configuration. With
+Node.js and npx available, run `npx --yes markdownlint-cli2@0.24.2`. CI runs this
+check on Ubuntu.
 
 ## Contribution workflow
 
@@ -157,6 +174,15 @@ To propose a change:
 
 Do not change the bootloader, the boot architecture or the x86-64-first
 direction without the owner's approval.
+
+## AI-assisted contributions
+
+AI-generated code and documentation follow the same rules as manually written
+work. Read [`AGENTS.md`](AGENTS.md) and
+[`documentation/development/AI-ASSISTED-ENGINEERING.md`](documentation/development/AI-ASSISTED-ENGINEERING.md).
+Use one owner per file, keep parallel work independent, obtain independent
+review for meaningful changes and report only checks that actually ran. Agent
+count or generated volume is not evidence of quality.
 
 ## Licensing of contributions
 

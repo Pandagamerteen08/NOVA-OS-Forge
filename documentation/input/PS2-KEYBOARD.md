@@ -54,8 +54,9 @@ The self-test runs near the end of boot, after graphics and before
 `[INPUT] PS/2 keyboard ready.`. It waits up to 2 seconds of calibrated TSC time
 for the first injected byte; if no input arrives it restores the controller,
 releases the route, prints `[INPUT] PS/2 keyboard self-test skipped: no injected
-input.` and returns cleanly. After the first event it allows up to 5 seconds in
-total for the eight decoded events. The host harness
+input.` and returns cleanly. After the first event arrives, the same 5-second
+deadline measured from self-test start applies to the eight decoded events. The
+host harness
 sees the ready marker in the serial log and sends three QEMU monitor commands:
 
 ```text

@@ -7,7 +7,7 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
-## Kernel v1 integration (local, uncommitted)
+## Kernel v1 integration (committed and CI-verified)
 
 ### Added
 
@@ -88,26 +88,32 @@ date is not used as a cumulative release history.
 
 ### Validation
 
-- Crate tests: `nova-filesystem` 121, `nova-input` 30, `nova-logging` 23,
-  `nova-memory` 251, `nova-syscall` 12, `nova-process` 20. Full host workspace:
-  957 tests passed; host/freestanding Clippy, block-test-feature Clippy,
-  formatting, `nova verify` and the language summary check pass.
-- Local QEMU on 2026-12-15: the final six-entry `boot-test --all --timeout 150`
-  suite passed for ISO `5a7e7c95...` with all six entries (`QEMU BOOT TEST
-  PASSED` in each, `CONSOLIDATED BOOT SUITE PASSED`), 74 to 90 timer
-  preemptions per entry (normal 74), two `[USER] DF=1 test` outputs, keyboard
-  IRQ decoding in all six entries, logging evidence, and block FAT12/FAT16/FAT32
-  mount reads, failure/table-full/stale checks and an unchanged disposable image
-  hash.
-- Host/freestanding validation: 957 workspace tests passed, host Clippy
-  all-targets, freestanding Clippy, freestanding block-test-feature Clippy,
-  formatting check and `nova verify` passed. The final independent audit found
-  no critical/high findings.
-- Latest local candidate ISO: 21,104,640 bytes, SHA-256
-  `5a7e7c95ed6970ec4360ed6bfc91162c9c449685c3c8e619003029dfe2b64539`; it was not
-  promoted. The known-good ISO remains 18,962,432 bytes, SHA-256
-  `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
-  GitHub Actions all-six-job validation is required for the pushed commit.
+- **Host-tested:** `nova-filesystem` 121, `nova-input` 30, `nova-logging` 23,
+  `nova-memory` 251, `nova-syscall` 12, `nova-process` 20; full workspace 957
+  tests passed. Host/freestanding Clippy, block-test-feature Clippy, formatting,
+  `nova verify` and the language summary check passed locally and in CI for
+  commit `2d5f922`.
+- **QEMU-tested (local candidate ISO):** on 2026-12-15 the final six-entry
+  `boot-test --all --timeout 150` suite passed for ISO `5a7e7c95...` with all
+  six entries (`QEMU BOOT TEST PASSED` in each, `CONSOLIDATED BOOT SUITE
+  PASSED`), 74 to 90 timer preemptions per entry (normal 74), two
+  `[USER] DF=1 test` outputs, keyboard IRQ decoding in all six entries, logging
+  evidence, and block FAT12/FAT16/FAT32 mount reads, failure/table-full/stale
+  checks and an unchanged disposable image hash.
+- **CI-verified:** GitHub Actions workflow `NOVA OS Validation` run
+  `49580153245` (run 177) at `2d5f92233f7c537217d8d2e14afa5db7c8901f87`
+  completed successfully. All six jobs passed: Host checks (Windows, Linux,
+  macOS), Consolidated QEMU boot validation (Windows, Linux) and advisory
+  FreeBSD tooling. The final independent audit found no critical/high findings.
+- **Physically hardware-tested:** none. Physical validation remains outstanding;
+  see the [hardware validation checklist](documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md).
+- **Candidate and known-good ISOs:** the local candidate ISO is 21,104,640
+  bytes, SHA-256
+  `5a7e7c95ed6970ec4360ed6bfc91162c9c449685c3c8e619003029dfe2b64539`, built
+  from Kernel v1 source `3e29367` and not promoted. The known-good ISO remains
+  18,962,432 bytes, SHA-256
+  `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`,
+  unchanged.
 - Limits: QEMU only, no physical-hardware validation; FPU/SIMD state is not
   context-switched; one processor with no SMP or IOMMU; no general VFS, file
   syscalls, writable filesystem or disk-backed ELF loading; keyboard support is

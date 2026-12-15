@@ -83,6 +83,10 @@ jobs:
       - name: Check the language summary is current
         run: ${{ matrix.python }} core/cli.py languages --check
 
+      - name: Lint Markdown documentation
+        if: matrix.os == 'ubuntu-latest'
+        run: npx --yes markdownlint-cli2@0.24.2
+
       # Clippy is separate from the build check so a lint failure is
       # visible and cannot be mistaken for a compile failure.
       - name: Run Clippy on host workspace

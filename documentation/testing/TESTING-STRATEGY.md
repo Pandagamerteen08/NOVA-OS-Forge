@@ -5,17 +5,27 @@
 Every subsystem must define what is tested, how it is tested, and what a
 passing result means. A successful build is not proof of runtime correctness.
 
+## Kernel v1 evidence categories
+
+| Category | Status on 2026-12-15 |
+| --- | --- |
+| Implemented and host-tested | 957 workspace tests, formatting, host/freestanding checks, Clippy (including block-test feature) and `nova verify` passed. |
+| Implemented and QEMU-tested | Six-entry suite passed locally for candidate ISO `5a7e7c95...`: normal, exception, page-fault, block, driver and DMA entries. |
+| CI-verified | GitHub Actions run `49580153245` at `2d5f922` passed all six jobs: host checks on Windows, Linux and macOS; QEMU validation on Windows and Linux; advisory FreeBSD tooling. |
+| Physically hardware-tested | None. All checklist items remain open. |
+| Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration, desktop, SMP, IOMMU, KPTI, demand paging, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, process creation syscall, signals and threads. |
+
 ## Current automated checks
 
-As of 2026-12-15, with uncommitted Kernel v1 integration changes on top of the CI-verified `4823a5d` baseline:
+As of 2026-12-15, at commit `2d5f922` (Kernel v1 source in `3e29367`), CI-verified in run `49580153245` on top of the earlier `4823a5d` baseline:
 
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
 - Host and freestanding Clippy with `-D warnings`: available, run, and in CI.
   CI also runs `cargo clippy -p nova-kernel --features block-test --target
   x86_64-unknown-none -- -D warnings` so block-test-only code is linted.
-- The committed `4823a5d` baseline had 879 tests across 44 suites, 0 failed.
-  Local Kernel v1 work adds tests in `nova-filesystem` (121 total, including
+- The earlier `4823a5d` baseline had 879 tests across 44 suites, 0 failed.
+  Kernel v1 adds tests in `nova-filesystem` (121 total, including
   14 mount-boundary tests), `nova-input` (30: scan-code set 1 decoding,
   modifiers, prefix/Pause handling, unsupported bytes and a bounded queue),
   `nova-logging` (23: levels, filters, inline buffer, truncation and sink
@@ -23,8 +33,8 @@ As of 2026-12-15, with uncommitted Kernel v1 integration changes on top of the C
   size/range validation), `nova-syscall` (12, including checked `SYS_ADD`) and
   `nova-process` (20, including the PID cap). The full host workspace run (957
   tests), formatting, host/freestanding Clippy, block-test-feature Clippy,
-  `nova verify` and the language check pass for this change; other baseline
-  suite counts were recorded at their earlier milestones.
+  `nova verify` and the language check passed locally and in CI for `2d5f922`;
+  other baseline suite counts were recorded at their earlier milestones.
 - Structure verification: available and run.
 - One consolidated ISO with four menu entries and a six-entry QEMU suite:
   normal, exception, page-fault, block, driver and DMA. The normal entry
@@ -34,8 +44,10 @@ As of 2026-12-15, with uncommitted Kernel v1 integration changes on top of the C
   entries on Windows and Linux. On 2026-12-15 the final local six-entry suite
   passed for ISO `5a7e7c95...`: 74 to 90 timer preemptions per entry (normal
   74), two `[USER] DF=1 test` outputs, keyboard IRQ decoding in all six entries,
-  logging records, and FAT mount checks in the block entry. CI is required for
-  the pushed commit.
+  logging records, and FAT mount checks in the block entry. CI passed all six
+  jobs for commit `2d5f922` in run `49580153245`. No physical-hardware run has
+  been made; the [hardware validation checklist](../hardware/HARDWARE-VALIDATION-CHECKLIST.md)
+  lists the open tests.
 - The required serial markers live in `core/boot_markers.json`. The
   Python harness reads that file; the PowerShell wrapper uses the same Python
   harness. `nova verify` checks the shared manifest. The two old copies
@@ -198,13 +210,13 @@ a display still points at it, and a flaky test blocks a merge.
 ## Continuous integration
 
 The workflow `.github/workflows/rust-check.yml` runs on every push to `main`.
-The last CI-verified baseline for this work is `4823a5d` (run `49451615983`,
-all six jobs passed). The local Kernel v1 integration changes are uncommitted
-and have not yet run in CI; the pushed commit must pass all six jobs before it
-is treated as verified. On 2026-12-11 the workflow also passed at commit
-`84197ed` (run 71), establishing the host, Clippy, ISO, QEMU and advisory
-FreeBSD job layout. The workflow now also runs Clippy on the freestanding
-block-test kernel (`--features block-test`).
+The current CI-verified commit is `2d5f922` (run `49580153245`, run 177, all
+six jobs passed: Host checks on Windows, Linux and macOS; Consolidated QEMU
+boot validation on Windows and Linux; advisory FreeBSD tooling). The prior
+baseline `4823a5d` passed run `49451615983`. On 2026-12-11 the workflow also
+passed at commit `84197ed` (run 71), establishing the host, Clippy, ISO, QEMU
+and advisory FreeBSD job layout. The workflow also runs Clippy on the
+freestanding block-test kernel (`--features block-test`).
 
 A green run is evidence for the commit it ran on, not for later commits.
 Re-read the run for the commit you are reviewing.
@@ -243,7 +255,7 @@ A passing process test must show behavior, not just a success return:
 - The switch, preemption and timer checks still pass after process teardown.
 
 These sequential isolation checks ran in the normal QEMU boot on 2026-12-12.
-The local Kernel v1 concurrent test runs two independent ring-3 processes with
+The Kernel v1 concurrent test runs two independent ring-3 processes with
 separate address spaces under timer preemption on one processor. It records at
 least six user preemptions (74 observed in the local normal entry on
 2026-12-15, with 74 to 90 across the six entries), distinct
@@ -299,8 +311,8 @@ is not saved or switched.
   file-content streaming, absolute-path resolution and the read-only mount
   boundary with its 14 mount tests, for 121 `nova-filesystem` tests total. The
   mount was exercised locally in the block QEMU entry on 2026-12-15; the full
-  six-entry suite passed for ISO `5a7e7c95...` and CI must pass for the pushed
-  commit.
+  six-entry suite passed for ISO `5a7e7c95...` and CI passed all six jobs for
+  commit `2d5f922` (run `49580153245`).
 - Large disks above 2 TB.
 - Hybrid-MBR rejection and non-512-byte logical-block fixtures are covered;
   MBR-only layouts remain unsupported.

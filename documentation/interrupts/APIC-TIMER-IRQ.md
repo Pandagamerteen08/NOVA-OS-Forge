@@ -139,6 +139,12 @@ those bounded windows.
   not a wall-clock interval.
 - Only the bootstrap processor is tested. No SMP startup exists.
 - No interrupt is routed to user space.
+- The I/O APIC encoder currently assumes fixed delivery, physical destination,
+  edge-triggered and active-high entries, and programs the low 8 bits of the
+  local APIC ID. MADT interrupt-source polarity/trigger override flags are not
+  applied; physical hardware with such overrides or an APIC ID above 255 needs
+  follow-up work (tracked in the
+  [hardware validation checklist](../hardware/HARDWARE-VALIDATION-CHECKLIST.md)).
 - Physical hardware was not tested.
 
 ## Code

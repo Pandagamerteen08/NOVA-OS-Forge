@@ -5,6 +5,20 @@ before claiming hardware support. QEMU/OVMF evidence is not a substitute for any
 item here. A checklist item is complete only when the recorded evidence includes
 the machine, firmware, ISO hash, exact boot entry and observable result.
 
+## Current status (2026-12-15)
+
+**Physical-hardware validation: not started.** No item P1 to P12 has been run or
+marked complete on physical hardware. The Kernel v1 readiness classification
+remains **Kernel implementation complete, hardware verification outstanding**.
+
+| Evidence category | Current state |
+| --- | --- |
+| Implemented and host-tested | 957 workspace tests and host checks passed; CI-verified at `2d5f922`. |
+| Implemented and QEMU-tested | Six-entry suite passed locally on candidate ISO `5a7e7c95...`; repeated in Windows and Linux CI QEMU jobs. |
+| CI-verified | GitHub Actions run `49580153245` at `2d5f922` passed all six jobs. |
+| Physically hardware-tested | None; every checklist item below is open. |
+| Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration/desktop, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, disk-backed ELF, process-creation syscall, signals and threads. |
+
 ## Test record header
 
 Record these fields once per machine and boot run before any result is accepted:
@@ -27,7 +41,9 @@ Record these fields once per machine and boot run before any result is accepted:
 
 Start from the current unpromoted candidate ISO (21,104,640 bytes, SHA-256
 `5a7e7c95ed6970ec4360ed6bfc91162c9c449685c3c8e619003029dfe2b64539` at the time
-of writing) and keep the known-good ISO unchanged at 18,962,432 bytes, SHA-256
+of writing, built from the Kernel v1 source at `3e29367`; `2d5f922` adds
+documentation only) and keep the known-good ISO unchanged at 18,962,432 bytes,
+SHA-256
 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
 If the ISO is rebuilt, update the artifact fields before testing; never record a
 result against an unrecorded binary.
@@ -60,7 +76,10 @@ result against an unrecorded binary.
   with 5-level paging (LA57) enabled. User address-space creation must reject
   LA57 rather than silently misconfigure paging; record the rejection result.
 - Confirm NX and PAT are reported and that page-protection tests behave as
-  claimed. Do not claim support for a CPU whose required features are missing.
+  claimed. If `CR4.PCIDE` is enabled, confirm CPUID reports INVPCID: the kernel
+  refuses full address-space TLB invalidation without INVPCID (fail-closed).
+  Record the actual CR4 and CPUID values. Do not claim support for a CPU whose
+  required features are missing.
 - Expected evidence: exact CPUID vendor/feature strings and pass/fail for live
   paging validation and kernel/HHDM/framebuffer translation.
 
@@ -102,6 +121,11 @@ result against an unrecorded binary.
   controlled test's timer/PIT/spurious/unhandled counts.
 - Confirm the 8259 PIC is masked and that no unexpected spurious or unhandled
   interrupts appear during an idle soak.
+- Known QEMU-profile restriction: the I/O APIC encoder programs fixed-delivery,
+  physical-destination, edge-triggered, active-high entries and uses the low 8
+  bits of the local APIC ID. MADT polarity/trigger override flags are not
+  applied. Record any machine with an active-low/level-triggered override or a
+  local APIC ID above 255 as an expected failure/restriction, not a pass.
 - Expected evidence: `[IRQ]` initialization/test lines, measured tick rate,
   registry dispatch counts and zero or explained spurious/unhandled counts.
 

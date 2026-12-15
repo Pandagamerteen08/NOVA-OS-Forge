@@ -1,0 +1,228 @@
+# NOVA OS Agent Instructions
+
+This file gives durable working rules for AI coding agents and human
+contributors. Read it before you inspect or change the repository. If your
+client does not load it automatically, open this file yourself and keep its
+rules for the whole task.
+
+- Freebuff support is documented by Freebuff: its root instruction file is
+  `AGENTS.md` (then `CLAUDE.md`). Desktop project instructions are off by
+  default until the user enables them, and content past 64,000 characters is
+  truncated. Check the setting if this file seems ignored.
+- Many other agents support `AGENTS.md`, but support and loading rules differ
+  by client. Some use `CLAUDE.md` or another filename first, and some need a
+  setting. Never assume a tool loads this file automatically.
+- The full engineering policy for AI-assisted work is in
+  [`documentation/development/AI-ASSISTED-ENGINEERING.md`](documentation/development/AI-ASSISTED-ENGINEERING.md).
+
+## Project state and architecture
+
+NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
+usable general-purpose OS and is **not** complete.
+
+- The boot path is UEFI firmware with Limine.
+- The kernel is Rust `no_std` on `x86_64-unknown-none`, built from `kernel/`
+  and shared crates in `crates/`.
+- Host-side tooling is Python 3.8+ with the standard library only (`core/`).
+  Launchers live in `scripts/unix/` and `scripts/windows/`.
+- Bootloader and firmware payloads are tracked in `tools/`. Technical
+  documentation lives under `documentation/`; root files hold the entry point,
+  status, roadmap, changelog, contribution guide and agent instructions.
+  Generated candidate and known-good ISOs live under the ignored `build/`
+  directory.
+
+Kernel v1 targets one declared single-processor, QEMU-supported x86-64 profile:
+UEFI/Limine boot, CPU/GDT/TSS/IDT/exceptions, frame allocation and isolated
+page tables, a locked kernel heap, APIC/IOAPIC/timer/IRQ routing, kernel and
+preemptive concurrent ring-3 scheduling, validated syscalls, static ELF64
+loading, read-only ATA/GPT/partition/FAT mount, PS/2 keyboard input, bounded
+boot logging, and PCI/ACPI plus a QEMU `edu` DMA test.
+
+- QEMU evidence is not physical-hardware validation. Physical hardware has not
+  been tested.
+- The readiness classification is **Kernel implementation complete, hardware
+  verification outstanding** unless newer evidence in
+  [`documentation/reports/KERNEL-V1-READINESS.md`](documentation/reports/KERNEL-V1-READINESS.md)
+  explicitly changes it. Do not claim "Kernel v1 completion achieved" or full
+  OS completion.
+- Deliberately deferred beyond Kernel v1: networking, audio, pointer/USB input,
+  GPU acceleration and desktop, SMP, IOMMU, KPTI, demand paging, copy-on-write,
+  writable filesystems, general VFS and file syscalls, disk-backed ELF loading,
+  a process-creation syscall, signals, and threads. A design document or folder
+  does not make a subsystem exist.
+
+## Engineering expectations
+
+AI-generated work must meet the same standards as manually written work. The
+number of agents, generated lines or finished tasks is not quality evidence.
+
+- Rust and freestanding rules: use the pinned stable toolchain and components
+  from `rust-toolchain.toml`. The kernel stays `no_std`; do not pull `std` or
+  hosted assumptions into it. The host workspace deliberately excludes
+  `nova-kernel`; check it separately for `x86_64-unknown-none`.
+- Keep architecture-specific code in the architecture area, portable policy in
+  crates, and crate code out of kernel internals. Do not duplicate logic
+  between the kernel and a crate.
+- Do not add a dependency or change `Cargo.lock` without a reason, a licence
+  check, and an owner decision for anything non-trivial.
+- Library code must not panic on input-driven conditions. Return errors.
+  Use checked arithmetic for sizes, offsets and indices derived from external
+  input. Validate geometry and buffers before writing.
+- No avoidable `unsafe`. Every `unsafe` block must be small, narrowly
+  interfaced, and carry a comment stating the invariant it relies on. Public
+  contracts that a caller could get wrong must be documented.
+- Preserve security and interrupt invariants when touching low-level code:
+  the syscall entry clears the direction flag (`cld`) before Rust; user frames
+  are validated (CS before SS, both RPL 3) before restore; syscall and kernel
+  interrupt gates clear `IF`; the single-TSS `RSP0` scheme relies on kernel
+  gates keeping interrupts disabled; address-space teardown never releases
+  shared kernel frames and must attempt every owned frame release. FPU/SIMD
+  state is not saved, so ring-3 SSE is not supported. Do not expand these
+  assumptions silently; document a change and test it.
+- Protected paths need an explicit owner exception recorded in the commit
+  message before any change: `tools/` in full (including
+  `tools/limine/limine.c`), `licenses/` and `LICENSE`, `build/known-good/`,
+  `build/candidate/`, `build/tests/`, `build/ovmf-vars.fd`, and `Cargo.lock`
+  (except an intended dependency change). Never edit legal or licence text
+  without approval.
+
+## Required verification
+
+Run the smallest set that covers the change. For any Rust code or workspace
+configuration change, the required set is:
+
+```bash
+cargo fmt --all -- --check
+cargo test --workspace --exclude nova-kernel
+cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings
+cargo check --workspace --target x86_64-unknown-none
+cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
+cargo clippy -p nova-kernel --features block-test --target x86_64-unknown-none -- -D warnings
+python core/cli.py verify
+python core/cli.py languages --check
+```
+
+Also run `cargo check --workspace --exclude nova-kernel` for host compile
+coverage when needed. Run `cargo fmt --all` only when you intend to rewrite
+sources.
+
+For boot-affecting, kernel-runtime, harness or ISO-build changes, also run:
+
+```bash
+python core/cli.py build
+python core/cli.py boot-test --all
+```
+
+The QEMU suite boots the consolidated `build/candidate/` ISO through six
+entries: normal, exception, page-fault, block, driver and DMA. The launchers
+`sh scripts/unix/nova.sh <command>` and
+`scripts/windows/nova.ps1 <command>` run the same shared tooling. Do not
+weaken markers, harness assertions, CI jobs or feature coverage to get a pass.
+
+For documentation-only changes:
+
+- Run `git diff --check`.
+- Run `python core/cli.py verify`.
+- Check every relative link you add or change. `python core/cli.py verify`
+  checks repository structure and selected references, but it does not scan
+  every Markdown link; use a relative-link checker or a careful link-by-link
+  review for new or moved documents.
+- Run the Markdown lint check with Node.js/npx available:
+  `npx --yes markdownlint-cli2@0.24.2`. It uses the tracked
+  `.markdownlint-cli2.jsonc` configuration (`MD013` line length and `MD033`
+  inline HTML are intentionally disabled). CI runs this check on Ubuntu; if
+  Node.js is not available locally, state that it was not run.
+- If tracked source files were added, removed or renamed, stage them and run
+  `python core/cli.py languages` to regenerate `documentation/LANGUAGES.md` and
+  the README language block; then run `python core/cli.py languages --check`.
+  Do not hand-edit generated language counts.
+
+A formatting or Clippy failure is a failure, even if tests pass. CI
+(`.github/workflows/rust-check.yml`) must remain at least as strict as these
+checks.
+
+## Testing and QEMU rules
+
+- Do not claim behavior you did not observe. A build is not a runtime test; a
+  host test is not a QEMU boot; a QEMU boot is not physical-hardware proof; a
+  serial log is not proof of screen appearance.
+- State each check as **PASS**, **FAIL** or **NOT RUN**, with the exact command.
+  Never report NOT RUN as PASS. If a tool is missing or a run times out, say so.
+- Use the current candidate ISO under `build/candidate/`. Never write, change,
+  move or delete `build/known-good/` during ordinary development, builds or
+  tests. Promotion is a separate owner-approved command; do not run it unless
+  the owner explicitly asks.
+- Do not hide failures by changing expectations, weakening tests or editing
+  documentation to match a broken result. Fix the cause or report the defect.
+- Record what was tested, what was not tested, the source commit and the ISO
+  SHA-256 when reporting QEMU results. Never invent a hash, log line, CI run ID
+  or test count.
+
+## Documentation maintenance
+
+- Keep one canonical document per topic under `documentation/`. Update
+  `documentation/README.md` and the README document map when adding, moving or
+  removing a document.
+- Label capability claims honestly: implemented, host-tested, QEMU-tested,
+  CI-verified, physically tested or deliberately deferred. Distinguish current
+  evidence from plans and history.
+- Update status, readiness, testing and hardware-validation documents when the
+  evidence changes. Do not inflate readiness; physical-hardware validation is
+  still outstanding.
+- Keep relative links valid and follow the repository's naming and style
+  rules. Do not duplicate subsystem manuals in `AGENTS.md`; link to them.
+
+## Git and synchronization
+
+- Never force-push, rewrite history, use `git reset --hard` or run destructive
+  clean commands. Preserve existing uncommitted changes; never discard or
+  overwrite another contributor's work.
+- Agents do **not** commit, push, merge or open pull requests unless the
+  coordinator or owner explicitly assigns that action. Stage only the files you
+  own.
+- Use conventional commit prefixes (`feat:`, `fix:`, `docs:`, `refactor:`,
+  `test:`, `build:`, `chore:`). The subject says what changed; the body says
+  why. Keep one coherent change per commit.
+- Push only when the owner asks. After a push, confirm the remote SHA and the
+  GitHub Actions result before calling the work done. Do not claim CI passed
+  without checking the run for the pushed commit.
+- Major changes, broad reorganizations, dependency additions, protected-path
+  exceptions and artifact promotions need owner approval.
+
+## Multi-agent coordination
+
+- One agent owns a file or a shared file at a time. Treat all shared files
+  (`README.md`, `PROJECT-STATUS.md`, `ROADMAP.md`, `CHANGELOG.md`,
+  `documentation/README.md`, shared harness and CI files, manifests) as
+  coordinator-owned unless assigned. Do not let two agents edit one file in
+  parallel.
+- Read this file and the relevant canonical docs before starting. Stay inside
+  your assigned scope and file list. If a sibling owns a change you need,
+  report it to the coordinator; do not edit around them.
+- Work in dependency order. Wait for prerequisite outputs before integrating
+  dependent work. The coordinator owns integration, shared-file decisions,
+  final validation and synchronization, and must run checks on the combined
+  tree, not only on individual patches.
+- Meaningful changes need independent review by someone other than the author.
+  Security-sensitive changes (unsafe code, syscalls, user pointers, privilege
+  boundaries, parsing, DMA, interrupts) need an explicit security review. See
+  the detailed roles, approval gates and review workflow in
+  [`documentation/development/AI-ASSISTED-ENGINEERING.md`](documentation/development/AI-ASSISTED-ENGINEERING.md).
+- If agents disagree, compare the evidence and repository rules, prefer the
+  simplest in-scope option, and let the coordinator or owner decide. Record the
+  decision; do not resolve conflicts by overwriting a sibling's work.
+
+## Honest reporting
+
+Every report must stand alone. Include:
+
+- what changed and which files were touched;
+- the exact verification commands and their observed results
+  (PASS / FAIL / NOT RUN);
+- the commit or artifact hashes you actually saw;
+- tests or environments you could not run;
+- remaining limitations, known gaps and unanswered decisions.
+
+Do not invent agent counts, concurrency, test results, review outcomes or CI
+status. Report incomplete work plainly. Real reproducibility, independent
+review and accurate limits are the evidence of quality.

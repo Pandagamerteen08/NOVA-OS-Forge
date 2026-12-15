@@ -1,5 +1,10 @@
 # Phase 3 Close-Out Review
 
+> **Historical record:** This is the Phase 3 close-out state on 2026-12-13. Its
+> uncommitted/pending-CI wording describes that day, not current `main`. Later
+> work was committed and CI-verified; see
+> [KERNEL-V1-READINESS](KERNEL-V1-READINESS.md) for current state.
+
 **Review date:** 2026-12-13
 **Baseline:** `main` at `1f66edca1955eff066ac0203abc3d95a21fa1bbd`, plus the
 uncommitted working tree for this assignment.

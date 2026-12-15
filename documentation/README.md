@@ -11,6 +11,7 @@ keeps them. A removed document is not current guidance.
 | Document | What it answers |
 | --- | --- |
 | [README](../README.md) | What NOVA OS is, how to build it and where everything lives |
+| [AGENTS](../AGENTS.md) | Durable instructions for AI coding agents and contributors |
 | [PROJECT-STATUS](../PROJECT-STATUS.md) | What works today, with evidence and limits |
 | [ROADMAP](../ROADMAP.md) | Detailed milestones, dependencies and exit criteria |
 | [CHANGELOG](../CHANGELOG.md) | The latest rolling update |
@@ -29,6 +30,10 @@ keeps them. A removed document is not current guidance.
 | Boot path and boot milestones | [BOOT-PLAN](boot/BOOT-PLAN.md) |
 | Test levels and evidence rules | [TESTING-STRATEGY](testing/TESTING-STRATEGY.md) |
 | Development commands and review flow | [DEVELOPMENT-WORKFLOW](development/DEVELOPMENT-WORKFLOW.md) |
+| AI-assisted roles, review and evidence policy | [AI-ASSISTED-ENGINEERING](development/AI-ASSISTED-ENGINEERING.md) |
+| Repository structure and future subsystem layout | [REPOSITORY-STRUCTURE](architecture/REPOSITORY-STRUCTURE.md) |
+| ISO artifact paths, hashes, promotion and rollback | [ISO-ARTIFACT-MANAGEMENT](development/ISO-ARTIFACT-MANAGEMENT.md) |
+| Optional development-container evaluation | [DEV-CONTAINER-EVALUATION](development/DEV-CONTAINER-EVALUATION.md) |
 | Enforced repository rules | [REPOSITORY-AND-ENGINEERING-STANDARDS](development/REPOSITORY-AND-ENGINEERING-STANDARDS.md) |
 | Settled decisions and open questions | [NOVA-OS-PROJECT-DECISIONS](development/NOVA-OS-PROJECT-DECISIONS.md) |
 | Language roles and toolchain policy | [LANGUAGE-AND-TOOLCHAIN-PLAN](development/LANGUAGE-AND-TOOLCHAIN-PLAN.md) |
@@ -83,6 +88,10 @@ keeps them. A removed document is not current guidance.
 | Document | What it answers |
 | --- | --- |
 | [development/DEVELOPMENT-WORKFLOW](development/DEVELOPMENT-WORKFLOW.md) | Day-to-day commands and review flow |
+| [development/AI-ASSISTED-ENGINEERING](development/AI-ASSISTED-ENGINEERING.md) | AI-assisted roles, parallel work, review, approval gates and evidence rules |
+| [development/DEV-CONTAINER-EVALUATION](development/DEV-CONTAINER-EVALUATION.md) | Optional Linux Dev Container analysis, recommendation and approval questions |
+| [development/ISO-ARTIFACT-MANAGEMENT](development/ISO-ARTIFACT-MANAGEMENT.md) | Local ISO artifact paths, verification, promotion, rollback and protection |
+| [architecture/REPOSITORY-STRUCTURE](architecture/REPOSITORY-STRUCTURE.md) | Current repository assessment and proposed future subsystem boundaries |
 | [development/LINKER-SCRIPT](development/LINKER-SCRIPT.md) | Linker script location, build wiring, visibility fix and layout contract |
 | [development/REPOSITORY-AND-ENGINEERING-STANDARDS](development/REPOSITORY-AND-ENGINEERING-STANDARDS.md) | Enforced repository and engineering rules |
 | [development/LANGUAGE-AND-TOOLCHAIN-PLAN](development/LANGUAGE-AND-TOOLCHAIN-PLAN.md) | Language roles, statuses and adoption gates |

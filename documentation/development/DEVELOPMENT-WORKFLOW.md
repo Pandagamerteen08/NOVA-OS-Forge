@@ -49,7 +49,8 @@ shared implementation is in `core/`.
 6. Build and boot: `sh scripts/unix/nova.sh build`, then `sh scripts/unix/nova.sh boot-test`.
 7. Inspect generated artifacts before committing.
 8. Record architectural changes in documentation.
-9. Test boot changes in QEMU before physical hardware.
+9. Lint Markdown when Node.js/npx is available: `npx --yes markdownlint-cli2@0.24.2`.
+10. Test boot changes in QEMU before physical hardware.
 
 ```mermaid
 flowchart TD
@@ -65,6 +66,15 @@ flowchart TD
 
 The exact command set, commit rules and definition of done are in
 [`REPOSITORY-AND-ENGINEERING-STANDARDS.md`](REPOSITORY-AND-ENGINEERING-STANDARDS.md).
+Every contributor and AI coding agent must also read
+[`../../AGENTS.md`](../../AGENTS.md). Parallel and AI-assisted work follows
+[`AI-ASSISTED-ENGINEERING.md`](AI-ASSISTED-ENGINEERING.md). Candidate and
+known-good ISO handling is in
+[`ISO-ARTIFACT-MANAGEMENT.md`](ISO-ARTIFACT-MANAGEMENT.md), the optional Linux
+container proposal is in
+[`DEV-CONTAINER-EVALUATION.md`](DEV-CONTAINER-EVALUATION.md), and the proposed
+future repository layout is in
+[`../architecture/REPOSITORY-STRUCTURE.md`](../architecture/REPOSITORY-STRUCTURE.md).
 The kernel linker script and its layout contract are in
 [`LINKER-SCRIPT.md`](LINKER-SCRIPT.md).
 

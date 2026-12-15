@@ -28,7 +28,7 @@ BlockDevice -> PartitionView -> ReadOnlyFatMount
 | Constructor | `ReadOnlyFatMount::new(view)` validates the volume again and creates a mount with zero handles |
 | Open | `open_path(&str)` and `open_path_utf16(&[u16])` resolve the path, reject the root and directories, validate the complete chain through `FatTable::open_file` before a slot changes, then return a `FileHandle` |
 | Read | `read(handle, out)` reopens and revalidates the entry, skips the stored offset with `FileReader::skip`, and reads at most the bytes remaining in the current logical sector |
-| Close | `close(handle)` invalidates the slot and bumps its generation |
+| Close | `close(handle)` invalidates the slot; the generation increments when the slot is reused |
 | Query | `file_offset(handle)` and `file_size(handle)` require a live handle |
 | Count | `open_file_count()` returns the live slot count |
 | Capacity | `MAX_OPEN_FILES = 8` |
