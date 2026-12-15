@@ -5,7 +5,9 @@
 //! metadata inside the blocks, and no dependence on the Rust `alloc` crate.
 //!
 //! The caller passes the size to [`BlockHeap::deallocate`], because the
-//! allocator stores no header. A bootstrap heap can accept that contract; a
+//! allocator stores no header. Start and end marker bits verify that the
+//! rounded size matches one complete allocation, so a wrong size cannot free
+//! a neighboring allocation. A bootstrap heap can accept that contract; a
 //! future general allocator will hide it behind a safe interface.
 
 /// Allocation granularity in bytes.
@@ -35,6 +37,10 @@ pub enum HeapError {
     UnalignedAddress,
     /// The blocks are not all allocated.
     NotAllocated,
+    /// The rounded size does not match one complete allocation.
+    SizeMismatch,
+    /// The heap window exceeds the address space.
+    RangeOverflow,
     /// No free run of blocks is large enough.
     OutOfMemory,
 }
@@ -49,6 +55,8 @@ impl HeapError {
             Self::OutOfRange => "the heap address is out of range",
             Self::UnalignedAddress => "the heap address is not 64-byte aligned",
             Self::NotAllocated => "the heap blocks are not allocated",
+            Self::SizeMismatch => "the heap size does not match the allocation",
+            Self::RangeOverflow => "the heap window exceeds the address space",
             Self::OutOfMemory => "the kernel heap is out of memory",
         }
     }
@@ -61,6 +69,8 @@ pub struct BlockHeap {
     blocks: usize,
     used_blocks: usize,
     bitmap: [u64; BITMAP_WORDS],
+    starts: [u64; BITMAP_WORDS],
+    ends: [u64; BITMAP_WORDS],
 }
 
 impl BlockHeap {
@@ -74,11 +84,17 @@ impl BlockHeap {
             return Err(HeapError::InvalidSize);
         }
 
+        if start.checked_add(size).is_none() {
+            return Err(HeapError::RangeOverflow);
+        }
+
         Ok(Self {
             start,
             blocks: (size / BLOCK_BYTES) as usize,
             used_blocks: 0,
             bitmap: [0; BITMAP_WORDS],
+            starts: [0; BITMAP_WORDS],
+            ends: [0; BITMAP_WORDS],
         })
     }
 
@@ -112,7 +128,9 @@ impl BlockHeap {
             return Err(HeapError::InvalidAlignment);
         }
 
-        let needed = size.div_ceil(BLOCK_BYTES) as usize;
+        let Ok(needed) = usize::try_from(size.div_ceil(BLOCK_BYTES)) else {
+            return Err(HeapError::OutOfMemory);
+        };
 
         if needed > self.blocks - self.used_blocks {
             return Err(HeapError::OutOfMemory);
@@ -122,10 +140,14 @@ impl BlockHeap {
             return Err(HeapError::OutOfMemory);
         };
 
+        let last = first + needed - 1;
+
         for index in first..first + needed {
             self.set(index);
         }
 
+        Self::set_word_bit(&mut self.starts, first);
+        Self::set_word_bit(&mut self.ends, last);
         self.used_blocks += needed;
 
         Ok(self.start + first as u64 * BLOCK_BYTES)
@@ -151,8 +173,12 @@ impl BlockHeap {
             return Err(HeapError::UnalignedAddress);
         }
 
-        let first = (offset / BLOCK_BYTES) as usize;
-        let needed = size.div_ceil(BLOCK_BYTES) as usize;
+        let Ok(first) = usize::try_from(offset / BLOCK_BYTES) else {
+            return Err(HeapError::OutOfRange);
+        };
+        let Ok(needed) = usize::try_from(size.div_ceil(BLOCK_BYTES)) else {
+            return Err(HeapError::OutOfRange);
+        };
 
         if first >= self.blocks || needed > self.blocks - first {
             return Err(HeapError::OutOfRange);
@@ -164,10 +190,31 @@ impl BlockHeap {
             }
         }
 
+        let last = first + needed - 1;
+
+        // A complete allocation starts at `first`, ends at `last`, and has no
+        // other allocation boundary inside the range. This rejects a rounded
+        // size that is too small or that spans more than one allocation.
+        if !Self::word_bit(&self.starts, first)
+            || !Self::word_bit(&self.ends, last)
+            || (needed > 1
+                && (Self::word_bit(&self.starts, last) || Self::word_bit(&self.ends, first)))
+        {
+            return Err(HeapError::SizeMismatch);
+        }
+
+        for index in (first + 1)..last {
+            if Self::word_bit(&self.starts, index) || Self::word_bit(&self.ends, index) {
+                return Err(HeapError::SizeMismatch);
+            }
+        }
+
         for index in first..first + needed {
             self.clear(index);
         }
 
+        Self::clear_word_bit(&mut self.starts, first);
+        Self::clear_word_bit(&mut self.ends, last);
         self.used_blocks -= needed;
 
         Ok(())
@@ -194,17 +241,32 @@ impl BlockHeap {
 
     /// Returns true when the block is allocated.
     fn get(&self, index: usize) -> bool {
-        (self.bitmap[index / 64] & (1 << (index % 64))) != 0
+        Self::word_bit(&self.bitmap, index)
     }
 
     /// Marks one block allocated.
     fn set(&mut self, index: usize) {
-        self.bitmap[index / 64] |= 1 << (index % 64);
+        Self::set_word_bit(&mut self.bitmap, index);
     }
 
     /// Marks one block free.
     fn clear(&mut self, index: usize) {
-        self.bitmap[index / 64] &= !(1 << (index % 64));
+        Self::clear_word_bit(&mut self.bitmap, index);
+    }
+
+    /// Tests one bit in a fixed-size bitmap word array.
+    fn word_bit(words: &[u64; BITMAP_WORDS], index: usize) -> bool {
+        (words[index / 64] & (1 << (index % 64))) != 0
+    }
+
+    /// Sets one bit in a fixed-size bitmap word array.
+    fn set_word_bit(words: &mut [u64; BITMAP_WORDS], index: usize) {
+        words[index / 64] |= 1 << (index % 64);
+    }
+
+    /// Clears one bit in a fixed-size bitmap word array.
+    fn clear_word_bit(words: &mut [u64; BITMAP_WORDS], index: usize) {
+        words[index / 64] &= !(1 << (index % 64));
     }
 }
 

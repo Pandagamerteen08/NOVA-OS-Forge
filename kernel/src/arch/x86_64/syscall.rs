@@ -36,6 +36,11 @@ core::arch::global_asm!(
 
     .global nova_syscall_stub
     nova_syscall_stub:
+        // A ring-3 caller can set DF with `std`. Clear it before entering
+        // Rust so compiler-generated string operations run forward. The
+        // saved RFLAGS on the interrupt frame still restore the user's DF.
+        cld
+
         push rbp
         push rbx
         push r12
@@ -108,13 +113,16 @@ pub fn stub_address() -> u64 {
 ///
 /// # Safety
 ///
-/// The caller must accept that the callee-saved registers are preserved but
-/// the caller-saved registers `rdi`, `rsi`, `rdx` and `r11` change.
+/// The syscall gate must be installed and the caller must accept that the
+/// caller-saved registers `rax`, `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, `r10`
+/// and `r11` may change and that the handler may modify memory. Callee-saved
+/// registers `rbx`, `rbp` and `r12` through `r15` are preserved by the stub.
 pub unsafe fn invoke(number: u64, a: u64, b: u64, c: u64) -> u64 {
     let result: u64;
 
-    // Safety: the syscall gate is installed and the stub preserves the
-    // registers that the Rust caller expects across the call.
+    // Safety: the syscall gate is installed. The stub and the SysV C handler
+    // clobber every caller-saved register; all of them are declared here so
+    // the compiler cannot keep a live value in one across the call.
     unsafe {
         asm!(
             "int 0x80",
@@ -122,6 +130,10 @@ pub unsafe fn invoke(number: u64, a: u64, b: u64, c: u64) -> u64 {
             inlateout("rdi") a => _,
             inlateout("rsi") b => _,
             inlateout("rdx") c => _,
+            lateout("rcx") _,
+            lateout("r8") _,
+            lateout("r9") _,
+            lateout("r10") _,
             lateout("r11") _,
         );
     }

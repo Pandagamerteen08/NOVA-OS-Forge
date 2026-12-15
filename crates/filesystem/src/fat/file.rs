@@ -210,6 +210,42 @@ impl<'t, 'v, D: BlockDevice> FileReader<'t, 'v, D> {
         Ok(copied)
     }
 
+    /// Skips up to `count` bytes of file content.
+    ///
+    /// Returns the number of bytes skipped. The return value is smaller than
+    /// `count` only at end of file. The skip consumes declared file bytes
+    /// through the same validated chain traversal and bounded sector buffer as
+    /// [`Self::read`], and it never skips past the declared size. A chain or
+    /// read error is returned unchanged; on error, [`Self::position`] and
+    /// [`Self::remaining`] reflect the bytes consumed before the failure.
+    pub fn skip(&mut self, count: u64) -> Result<u64, FileError<D::Error>> {
+        let mut skipped = 0u64;
+        let mut scratch = [0u8; 512];
+
+        while skipped < count && self.remaining > 0 {
+            let wanted = count - skipped;
+            let limit = if self.remaining < wanted {
+                self.remaining
+            } else {
+                wanted
+            };
+            let limit = if limit > scratch.len() as u64 {
+                scratch.len()
+            } else {
+                limit as usize
+            };
+            let taken = self.read(&mut scratch[..limit])?;
+
+            if taken == 0 {
+                break;
+            }
+
+            skipped += taken as u64;
+        }
+
+        Ok(skipped)
+    }
+
     fn load_sector(&mut self, block_size: usize) -> Result<(), FileError<D::Error>> {
         let sectors_per_cluster = u64::from(self.table.volume.sectors_per_cluster());
 

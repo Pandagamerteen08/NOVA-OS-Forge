@@ -1,5 +1,6 @@
 //! Read-only FAT table access, bounded cluster-chain validation, directory
-//! enumeration, bounded path resolution and streaming file-content access.
+//! enumeration, bounded path resolution, streaming file-content access and a
+//! bounded read-only mount boundary with fixed-capacity file handles.
 //!
 //! This layer consumes a [`FatVolume`] that was already validated by
 //! `nova_storage::fat::validate` and a bounded `PartitionView` for the same
@@ -30,6 +31,7 @@ use core::convert::TryFrom;
 
 pub mod directory;
 pub mod file;
+pub mod mount;
 pub mod path;
 
 pub use directory::{
@@ -37,6 +39,7 @@ pub use directory::{
     LongNameError, MAX_LONG_NAME_UNITS, ShortName, long_name_checksum,
 };
 pub use file::{FileError, FileReader};
+pub use mount::{FileHandle, MAX_OPEN_FILES, MountError, ReadOnlyFatMount};
 pub use path::{
     MAX_COMPONENT_UNITS, MAX_COMPONENTS, MAX_PATH_LENGTH, PathError, PathSyntaxError, ResolvedPath,
 };

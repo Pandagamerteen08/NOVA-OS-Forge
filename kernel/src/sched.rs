@@ -12,7 +12,7 @@
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use nova_sched::{Scheduler, TaskId, TaskKind, TaskState, task_kind, task_state};
+use nova_sched::{MAX_TASKS, Scheduler, TaskId, TaskKind, TaskState, task_kind, task_state};
 use nova_syscall::{ERROR_INVALID, PING_VALUE, SYS_ADD, SYS_PING, SYS_VERSION, VERSION_VALUE};
 
 use super::arch::x86_64::context::{self, Context};
@@ -103,7 +103,10 @@ static ORDER_LEN: AtomicU64 = AtomicU64::new(0);
 static ORDER: [AtomicU64; ORDER_CAPACITY] = [const { AtomicU64::new(0) }; ORDER_CAPACITY];
 
 /// Selection count per task identifier.
-static SLICES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+///
+/// The array covers every scheduler task slot, including the reserved idle
+/// slot and the user task, so the timer handler never indexes past the end.
+static SLICES: [AtomicU64; MAX_TASKS] = [const { AtomicU64::new(0) }; MAX_TASKS];
 
 /// Returns the scheduler pointer.
 fn scheduler() -> *mut Scheduler {
@@ -116,12 +119,18 @@ fn scheduler() -> *mut Scheduler {
 pub fn on_tick() -> Option<TaskId> {
     TICK_COUNT.fetch_add(1, Ordering::SeqCst);
 
+    if crate::user_sched::active() {
+        return crate::user_sched::tick();
+    }
+
     // Safety: the kernel is single-core, timer entry clears IF and the boot
     // code reads the scheduler only with interrupts disabled.
     let selected = unsafe { (*scheduler()).tick() };
 
     if let Some(id) = selected {
-        SLICES[usize::from(id)].fetch_add(1, Ordering::SeqCst);
+        if let Some(slice) = SLICES.get(usize::from(id)) {
+            slice.fetch_add(1, Ordering::SeqCst);
+        }
 
         let index = ORDER_LEN.fetch_add(1, Ordering::SeqCst) as usize;
 
@@ -597,6 +606,15 @@ fn preempt_abort(from: *mut Context, reason: &'static str) -> ! {
     }
 }
 
+/// Routes a timer tick to the concurrent user scheduler or kernel preemption.
+pub fn preempt_interrupt(selected: Option<TaskId>) {
+    if crate::user_sched::active() {
+        crate::user_sched::preempt(selected);
+    } else {
+        preempt(selected);
+    }
+}
+
 /// Switches to another task from the timer interrupt.
 ///
 /// The handler already sent end-of-interrupt. The interrupted task resumes when
@@ -941,6 +959,10 @@ static LOADER_CHECKS: AtomicU64 = AtomicU64::new(0);
 /// this switch abandons that stack and returns to the boot context saved by
 /// [`run_user_test`].
 pub fn user_exit(code: u64) -> ! {
+    if crate::user_sched::active() {
+        crate::user_sched::exit_current(code);
+    }
+
     USER_EXIT_CODE.store(code, Ordering::SeqCst);
     crate::process::record_exit(code);
     leave_user()
@@ -991,6 +1013,10 @@ pub fn leave_user() -> ! {
 /// The fault is recorded against the process, the kernel root returns, and the
 /// boot test resumes. Kernel-originated faults never take this path.
 pub fn user_fault(vector: u64, error: u64, instruction_pointer: u64, address: u64) -> ! {
+    if crate::user_sched::active() {
+        crate::user_sched::fault_current(vector, error, instruction_pointer, address);
+    }
+
     unsafe {
         crate::serial::write_line("");
         crate::serial::write_line("[ISOLATION] Controlled user fault.");
@@ -2016,6 +2042,10 @@ pub fn run() -> bool {
     }
 
     if !run_tick_test() {
+        return false;
+    }
+
+    if !crate::user_sched::run() {
         return false;
     }
 

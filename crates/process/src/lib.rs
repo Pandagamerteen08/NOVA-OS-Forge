@@ -138,7 +138,10 @@ impl ProcessTable {
 
         let pid = self.next_pid;
 
-        if pid == u64::MAX {
+        // The syscall ABI reserves the top five u64 values as error results.
+        // Stop one value below that range so a successful SYS_GETPID result
+        // can never equal an error value.
+        if pid >= u64::MAX - 4 {
             return Err(ProcessError::IdExhausted);
         }
 

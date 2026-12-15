@@ -11,7 +11,8 @@ use nova_drivers::ata::{
 };
 use nova_filesystem::fat::{
     ChainError, DirectoryEntry, DirectoryError, DirectorySlot, DirectorySummary, FatEntry,
-    FatEntryKind, FatTable, FileError, LongNameError, PathError, PathSyntaxError, ResolvedPath,
+    FatEntryKind, FatTable, FileError, FileHandle, LongNameError, MAX_OPEN_FILES, MountError,
+    PathError, PathSyntaxError, ReadOnlyFatMount, ResolvedPath,
 };
 use nova_storage::fat::{self, BackupBootSectorStatus, FatVariant, FatVolume, FsInfoStatus};
 use nova_storage::gpt::{self, CopyStatus, Guid, PartitionEntry, PartitionList};
@@ -233,6 +234,10 @@ pub fn report() {
         return;
     }
 
+    if !report_fat_mounts(&mut disk, &*partitions) {
+        return;
+    }
+
     unsafe {
         crate::serial::write_line("[FAT] Read-only FAT validation complete.");
         crate::serial::write_line("[FAT] Read-only FAT table and chain validation complete.");
@@ -240,6 +245,7 @@ pub fn report() {
         crate::serial::write_line("[FAT] Read-only FAT long-name reconstruction complete.");
         crate::serial::write_line("[FAT] Read-only FAT file content reading complete.");
         crate::serial::write_line("[FAT] Read-only FAT path resolution complete.");
+        crate::serial::write_line("[FAT] Read-only FAT mount boundary complete.");
         crate::serial::write_line("[ATA] Read-only test complete; no write command issued.");
     }
 }
@@ -506,6 +512,501 @@ fn report_fat_volumes(disk: &mut Disk, partitions: &PartitionList) -> bool {
     report_fat_volume(disk, &fat12, FatVariant::Fat12)
         && report_fat_volume(disk, &fat16, FatVariant::Fat16)
         && report_fat_volume(disk, &fat32, FatVariant::Fat32)
+}
+
+/// Exercises the read-only FAT mount boundary on every disposable volume.
+///
+/// Each variant gets a fresh mount over its bounded partition view. The mount
+/// validates the volume itself, so the view and volume are not passed
+/// separately. All files are read through handles and every byte is checked by
+/// the host harness against the independent fixture checksum.
+fn report_fat_mounts(disk: &mut Disk, partitions: &PartitionList) -> bool {
+    let mut fat12 = None;
+    let mut fat16 = None;
+    let mut fat32 = None;
+
+    for entry in partitions.iter() {
+        match entry.index() {
+            FAT12_PARTITION_INDEX => fat12 = Some(*entry),
+            FAT16_PARTITION_INDEX => fat16 = Some(*entry),
+            FAT32_PARTITION_INDEX => fat32 = Some(*entry),
+            _ => {}
+        }
+    }
+
+    let (Some(fat12), Some(fat16), Some(fat32)) = (fat12, fat16, fat32) else {
+        unsafe {
+            crate::serial::write_line(
+                "[FAT] A FAT mount partition is missing from the validated list.",
+            );
+        }
+
+        return false;
+    };
+
+    report_fat_mount(disk, &fat12, FatVariant::Fat12)
+        && report_fat_mount(disk, &fat16, FatVariant::Fat16)
+        && report_fat_mount(disk, &fat32, FatVariant::Fat32)
+}
+
+/// Resolves a mount failure to the same stable reason strings as the path API.
+fn mount_reason(error: &MountError<&'static str>) -> &'static str {
+    match error {
+        MountError::Table(_) => "table-error",
+        MountError::Path(error) => path_reason(error),
+        MountError::File(error) => file_reason(error),
+        MountError::HandleTableFull => "handle-table-full",
+        MountError::InvalidHandle => "invalid-handle",
+        MountError::StaleHandle => "stale-handle",
+        MountError::ArithmeticOverflow => "arithmetic-overflow",
+    }
+}
+
+fn write_fat_mount_stage_failure(variant: FatVariant, stage: &'static str, reason: &'static str) {
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(variant.name());
+        crate::serial::write_string(" mount ");
+        crate::serial::write_string(stage);
+        crate::serial::write_string(" failed: ");
+        crate::serial::write_string(reason);
+        crate::serial::write_line(".");
+    }
+}
+
+fn write_fat_mount_error(
+    variant: FatVariant,
+    stage: &'static str,
+    error: &MountError<&'static str>,
+) {
+    write_fat_mount_stage_failure(variant, stage, mount_reason(error));
+}
+
+/// Opens, interleaves and closes files through one validated FAT mount.
+fn report_fat_mount(disk: &mut Disk, entry: &PartitionEntry, expected: FatVariant) -> bool {
+    let view = match PartitionView::new(BorrowedDisk { disk }, entry) {
+        Ok(view) => view,
+        Err(error) => {
+            write_fat_mount_stage_failure(expected, "view", error.description());
+            return false;
+        }
+    };
+    let mut mount = match ReadOnlyFatMount::new(view) {
+        Ok(mount) => mount,
+        Err(error) => {
+            write_fat_mount_stage_failure(expected, "validation", describe_fat_error(&error));
+            return false;
+        }
+    };
+
+    if mount.volume().variant() != expected || mount.open_file_count() != 0 {
+        write_fat_mount_stage_failure(expected, "setup", "variant or handle count mismatch");
+        return false;
+    }
+
+    let small = match mount.open_path("/SMALL.BIN") {
+        Ok(handle) => handle,
+        Err(error) => {
+            write_fat_mount_error(expected, "open SMALL.BIN", &error);
+            return false;
+        }
+    };
+    let mut buffer = [0u8; 300];
+    let mut checksum = 0x811c_9dc5u32;
+    let mut small_read = 0u64;
+    let mut small_reads = 0u64;
+
+    let count = match mount.read(small, &mut buffer[..5]) {
+        Ok(count) => count,
+        Err(error) => {
+            write_fat_mount_error(expected, "read SMALL.BIN", &error);
+            return false;
+        }
+    };
+
+    if count != 5 {
+        write_fat_mount_stage_failure(expected, "read SMALL.BIN", "unexpected first count");
+        return false;
+    }
+
+    checksum = fnv1a_update(checksum, &buffer[..count]);
+    small_read += count as u64;
+    small_reads += 1;
+
+    let count = match mount.read(small, &mut buffer[..300]) {
+        Ok(count) => count,
+        Err(error) => {
+            write_fat_mount_error(expected, "read SMALL.BIN", &error);
+            return false;
+        }
+    };
+
+    if count != 8 {
+        write_fat_mount_stage_failure(expected, "read SMALL.BIN", "unexpected remaining count");
+        return false;
+    }
+
+    checksum = fnv1a_update(checksum, &buffer[..count]);
+    small_read += count as u64;
+    small_reads += 1;
+
+    match mount.read(small, &mut buffer[..1]) {
+        Ok(0) => {}
+        _ => {
+            write_fat_mount_stage_failure(expected, "read SMALL.BIN", "end-of-file probe failed");
+            return false;
+        }
+    }
+
+    let small_size = match mount.file_size(small) {
+        Ok(size) => size,
+        Err(error) => {
+            write_fat_mount_error(expected, "size SMALL.BIN", &error);
+            return false;
+        }
+    };
+    let small_offset = match mount.file_offset(small) {
+        Ok(offset) => offset,
+        Err(error) => {
+            write_fat_mount_error(expected, "offset SMALL.BIN", &error);
+            return false;
+        }
+    };
+
+    if small_size != 13 || small_offset != 13 || small_read != 13 || small_reads != 2 {
+        write_fat_mount_stage_failure(expected, "SMALL.BIN", "size or offset mismatch");
+        return false;
+    }
+
+    if let Err(error) = mount.close(small) {
+        write_fat_mount_error(expected, "close SMALL.BIN", &error);
+        return false;
+    }
+
+    let stale_read = matches!(
+        mount.read(small, &mut buffer[..1]),
+        Err(MountError::StaleHandle)
+    );
+    let stale_close = matches!(mount.close(small), Err(MountError::StaleHandle));
+
+    if !stale_read || !stale_close {
+        write_fat_mount_stage_failure(expected, "stale handle", "closed handle was accepted");
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(expected.name());
+        crate::serial::write_string(" mount SMALL.BIN: size=");
+        crate::write_number(small_size);
+        crate::serial::write_string(" read=");
+        crate::write_number(small_read);
+        crate::serial::write_string(" reads=");
+        crate::write_number(small_reads);
+        crate::serial::write_string(" offset=");
+        crate::write_number(small_offset);
+        crate::serial::write_string(" checksum=");
+        crate::write_hex_u64(u64::from(checksum));
+        crate::serial::write_line(".");
+    }
+
+    let empty = match mount.open_path("/Café Menu.txt") {
+        Ok(handle) => handle,
+        Err(error) => {
+            write_fat_mount_error(expected, "open empty", &error);
+            return false;
+        }
+    };
+    let empty_count = match mount.read(empty, &mut buffer[..1]) {
+        Ok(count) => count,
+        Err(error) => {
+            write_fat_mount_error(expected, "read empty", &error);
+            return false;
+        }
+    };
+    let empty_size = match mount.file_size(empty) {
+        Ok(size) => size,
+        Err(error) => {
+            write_fat_mount_error(expected, "size empty", &error);
+            return false;
+        }
+    };
+    let empty_offset = match mount.file_offset(empty) {
+        Ok(offset) => offset,
+        Err(error) => {
+            write_fat_mount_error(expected, "offset empty", &error);
+            return false;
+        }
+    };
+
+    if empty_count != 0 || empty_size != 0 || empty_offset != 0 || mount.open_file_count() != 1 {
+        write_fat_mount_stage_failure(expected, "empty file", "state mismatch");
+        return false;
+    }
+
+    if let Err(error) = mount.close(empty) {
+        write_fat_mount_error(expected, "close empty", &error);
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(expected.name());
+        crate::serial::write_line(" mount empty: size=0 read=0 checksum=0x811c9dc5.");
+    }
+
+    let deep = match mount.open_path("/SUBDIR/NESTED/DEEP.BIN") {
+        Ok(handle) => handle,
+        Err(error) => {
+            write_fat_mount_error(expected, "open DEEP.BIN", &error);
+            return false;
+        }
+    };
+    let inner = match mount.open_path("/SUBDIR/INNER.TXT") {
+        Ok(handle) => handle,
+        Err(error) => {
+            write_fat_mount_error(expected, "open INNER.TXT", &error);
+            return false;
+        }
+    };
+    let mut deep_checksum = 0x811c_9dc5u32;
+    let mut inner_checksum = 0x811c_9dc5u32;
+    let mut deep_read = 0u64;
+    let mut inner_read = 0u64;
+    let mut deep_reads = 0u64;
+    let mut inner_reads = 0u64;
+
+    while deep_read < 600 || inner_read < 300 {
+        if deep_read < 600 {
+            let count = match mount.read(deep, &mut buffer[..200]) {
+                Ok(count) => count,
+                Err(error) => {
+                    write_fat_mount_error(expected, "read DEEP.BIN", &error);
+                    return false;
+                }
+            };
+            let remaining = 600 - deep_read;
+
+            if count == 0 || count as u64 > remaining {
+                write_fat_mount_stage_failure(expected, "read DEEP.BIN", "unexpected count");
+                return false;
+            }
+
+            deep_checksum = fnv1a_update(deep_checksum, &buffer[..count]);
+            deep_read += count as u64;
+            deep_reads += 1;
+        }
+
+        if inner_read < 300 {
+            let count = match mount.read(inner, &mut buffer[..200]) {
+                Ok(count) => count,
+                Err(error) => {
+                    write_fat_mount_error(expected, "read INNER.TXT", &error);
+                    return false;
+                }
+            };
+            let remaining = 300 - inner_read;
+
+            if count == 0 || count as u64 > remaining {
+                write_fat_mount_stage_failure(expected, "read INNER.TXT", "unexpected count");
+                return false;
+            }
+
+            inner_checksum = fnv1a_update(inner_checksum, &buffer[..count]);
+            inner_read += count as u64;
+            inner_reads += 1;
+        }
+    }
+
+    for handle in [deep, inner] {
+        match mount.read(handle, &mut buffer[..1]) {
+            Ok(0) => {}
+            _ => {
+                write_fat_mount_stage_failure(expected, "interleaved", "end probe failed");
+                return false;
+            }
+        }
+    }
+
+    let deep_size = match mount.file_size(deep) {
+        Ok(size) => size,
+        Err(error) => {
+            write_fat_mount_error(expected, "size DEEP.BIN", &error);
+            return false;
+        }
+    };
+    let deep_offset = match mount.file_offset(deep) {
+        Ok(offset) => offset,
+        Err(error) => {
+            write_fat_mount_error(expected, "offset DEEP.BIN", &error);
+            return false;
+        }
+    };
+    let inner_size = match mount.file_size(inner) {
+        Ok(size) => size,
+        Err(error) => {
+            write_fat_mount_error(expected, "size INNER.TXT", &error);
+            return false;
+        }
+    };
+    let inner_offset = match mount.file_offset(inner) {
+        Ok(offset) => offset,
+        Err(error) => {
+            write_fat_mount_error(expected, "offset INNER.TXT", &error);
+            return false;
+        }
+    };
+
+    if deep_size != 600
+        || deep_offset != 600
+        || deep_read != 600
+        || deep_reads != 4
+        || inner_size != 300
+        || inner_offset != 300
+        || inner_read != 300
+        || inner_reads != 2
+        || mount.open_file_count() != 2
+    {
+        write_fat_mount_stage_failure(expected, "interleaved", "size, offset or count mismatch");
+        return false;
+    }
+
+    for handle in [deep, inner] {
+        if let Err(error) = mount.close(handle) {
+            write_fat_mount_error(expected, "close interleaved", &error);
+            return false;
+        }
+    }
+
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(expected.name());
+        crate::serial::write_string(" mount interleaved: deep-size=");
+        crate::write_number(deep_size);
+        crate::serial::write_string(" deep-read=");
+        crate::write_number(deep_read);
+        crate::serial::write_string(" deep-reads=");
+        crate::write_number(deep_reads);
+        crate::serial::write_string(" deep-checksum=");
+        crate::write_hex_u64(u64::from(deep_checksum));
+        crate::serial::write_string(" inner-size=");
+        crate::write_number(inner_size);
+        crate::serial::write_string(" inner-read=");
+        crate::write_number(inner_read);
+        crate::serial::write_string(" inner-reads=");
+        crate::write_number(inner_reads);
+        crate::serial::write_string(" inner-checksum=");
+        crate::write_hex_u64(u64::from(inner_checksum));
+        crate::serial::write_line(".");
+    }
+
+    let directory = match mount.open_path("/SUBDIR") {
+        Ok(_) => {
+            write_fat_mount_stage_failure(expected, "directory rejection", "open accepted");
+            return false;
+        }
+        Err(error) => mount_reason(&error),
+    };
+    let missing = match mount.open_path("/SUBDIR/NOPE.TXT") {
+        Ok(_) => {
+            write_fat_mount_stage_failure(expected, "missing rejection", "open accepted");
+            return false;
+        }
+        Err(error) => mount_reason(&error),
+    };
+    let bad_chain = match mount.open_path("/BADCHAIN.BIN") {
+        Ok(_) => {
+            write_fat_mount_stage_failure(expected, "chain rejection", "open accepted");
+            return false;
+        }
+        Err(error) => mount_reason(&error),
+    };
+    let dot_dot = match mount.open_path("/SUBDIR/../SMALL.BIN") {
+        Ok(_) => {
+            write_fat_mount_stage_failure(expected, "dot-dot rejection", "open accepted");
+            return false;
+        }
+        Err(error) => mount_reason(&error),
+    };
+
+    if directory != "is-directory"
+        || missing != "not-found"
+        || bad_chain != "bad-cluster"
+        || dot_dot != "invalid-dot-dot"
+    {
+        write_fat_mount_stage_failure(expected, "path failures", "unexpected reason");
+        return false;
+    }
+
+    let mut handles: [Option<FileHandle>; MAX_OPEN_FILES] = [None; MAX_OPEN_FILES];
+
+    for (index, slot) in handles.iter_mut().enumerate() {
+        let handle = match mount.open_path("/EMPTY.BIN") {
+            Ok(handle) => handle,
+            Err(error) => {
+                write_fat_mount_error(expected, "open table slot", &error);
+                return false;
+            }
+        };
+        *slot = Some(handle);
+
+        if mount.open_file_count() != index + 1 {
+            write_fat_mount_stage_failure(expected, "handle table", "open count mismatch");
+            return false;
+        }
+    }
+
+    let full = match mount.open_path("/EMPTY.BIN") {
+        Ok(_) => {
+            write_fat_mount_stage_failure(expected, "handle table", "overflow open accepted");
+            return false;
+        }
+        Err(error) => mount_reason(&error),
+    };
+
+    if full != "handle-table-full" {
+        write_fat_mount_stage_failure(expected, "handle table", "wrong overflow reason");
+        return false;
+    }
+
+    for handle in handles.into_iter().flatten() {
+        if let Err(error) = mount.close(handle) {
+            write_fat_mount_error(expected, "close table slot", &error);
+            return false;
+        }
+    }
+
+    if mount.open_file_count() != 0 {
+        write_fat_mount_stage_failure(expected, "handle table", "handle count not zero");
+        return false;
+    }
+
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(expected.name());
+        crate::serial::write_string(" mount failures: directory=");
+        crate::serial::write_string(directory);
+        crate::serial::write_string(", missing=");
+        crate::serial::write_string(missing);
+        crate::serial::write_string(", bad-chain=");
+        crate::serial::write_string(bad_chain);
+        crate::serial::write_string(", dot-dot=");
+        crate::serial::write_string(dot_dot);
+        crate::serial::write_string(", full=");
+        crate::serial::write_string(full);
+        crate::serial::write_line(", stale=stale-handle.");
+    }
+
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(expected.name());
+        crate::serial::write_line(" mount closed handles: 0.");
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(expected.name());
+        crate::serial::write_line(" read-only mount complete.");
+    }
+
+    true
 }
 
 /// Validates one FAT volume and prints the geometry for the host harness.

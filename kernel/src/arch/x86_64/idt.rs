@@ -63,9 +63,15 @@ const _: () = assert!(size_of::<IdtPointer>() == 10);
 /// Returns the IDT gate for a vector.
 ///
 /// The gate is read from the live IDT memory, not rebuilt from constants.
+/// An out-of-range vector returns the absent gate sentinel instead of reading
+/// outside the table.
 pub fn gate(vector: usize) -> IdtGate {
-    // Safety: the vector is below the IDT entry count and the gate is copied
-    // out of packed memory with an unaligned read.
+    if vector >= IDT_ENTRY_COUNT {
+        return IdtGate::ABSENT;
+    }
+
+    // Safety: the bounds check above keeps the index inside the IDT and the
+    // gate is copied out of packed memory with an unaligned read.
     unsafe { core::ptr::read_unaligned(core::ptr::addr_of!(IDT[vector])) }
 }
 
@@ -356,6 +362,14 @@ core::arch::global_asm!(
         push 0x60
         jmp nova_interrupt_common
 
+    // Dedicated PS/2 keyboard vector. The gate is installed only while the
+    // keyboard driver owns the route.
+    .global nova_irq_keyboard
+    nova_irq_keyboard:
+        push 0
+        push 0x61
+        jmp nova_interrupt_common
+
     // Interrupt gates have no CPU error code. Normalise the frame with a
     // zero error code, then share the register-save path.
     nova_interrupt_common:
@@ -378,7 +392,9 @@ core::arch::global_asm!(
         push r15
 
         // rbx is saved above. Use it to recover the frame after the call.
+        // rsi carries the frame pointer to the Rust dispatch path.
         mov rbx, rsp
+        mov rsi, rsp
         mov rdi, [rsp + 120]
         and rsp, -16
         call nova_interrupt_handler
@@ -496,6 +512,7 @@ unsafe extern "C" {
     fn nova_irq_ioapic();
     fn nova_irq_spurious();
     fn nova_irq_driver();
+    fn nova_irq_keyboard();
 
     #[cfg(feature = "exception-test")]
     fn nova_ist_probe_1();
@@ -523,6 +540,11 @@ pub fn spurious_stub_address() -> u64 {
 /// Returns the dedicated device-driver stub address (vector 0x60).
 pub fn driver_stub_address() -> u64 {
     nova_irq_driver as *const () as u64
+}
+
+/// Returns the dedicated keyboard stub address (vector 0x61).
+pub fn keyboard_stub_address() -> u64 {
+    nova_irq_keyboard as *const () as u64
 }
 
 /// Clears one device interrupt gate.
@@ -623,8 +645,8 @@ pub unsafe fn install_user_interrupt_gate(
 /// the controller before it returns. The assembly frame restores every
 /// general-purpose register and executes `iretq`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nova_interrupt_handler(vector: u64) {
-    super::interrupts::dispatch(vector);
+pub extern "C" fn nova_interrupt_handler(vector: u64, frame: u64) {
+    super::interrupts::dispatch_with_frame(vector, frame);
 }
 
 /// Returns the assembly entry address for an exception vector.
@@ -942,6 +964,19 @@ fn current_stack_pointer() -> u64 {
     value
 }
 
+/// Returns true when an exception vector can be caused by ordinary user code.
+///
+/// NMI (2), double fault (8), machine check (18) and reserved or system
+/// vectors stay fatal even when the frame reports ring 3. They indicate
+/// hardware or kernel state corruption and must never be contained as an
+/// ordinary user-program fault.
+fn is_user_fault_vector(vector: u64) -> bool {
+    matches!(
+        vector,
+        0 | 1 | 3 | 4 | 5 | 6 | 7 | 11 | 12 | 13 | 14 | 16 | 17 | 19 | 20 | 21 | 28 | 29 | 30
+    )
+}
+
 /// Receives normalized CPU exception information from assembly.
 ///
 /// Arguments:
@@ -962,11 +997,12 @@ pub extern "C" fn nova_exception_handler(
     processor_flags: u64,
     fault_address: u64,
 ) -> ! {
-    // A fault raised by a loaded ring-3 process is contained. It is recorded
-    // against that process and control returns to the boot test. A fault from
-    // ring 0 keeps the fatal path below, so kernel corruption is never
-    // mistaken for an ordinary user error.
-    if code_segment & 3 == 3 && crate::process::is_active() {
+    // A genuine user-program fault raised by a loaded ring-3 process is
+    // contained. It is recorded against that process and control returns to
+    // the scheduler. NMI, double fault, machine check and system vectors keep
+    // the fatal path below, as does every ring-0 fault, so kernel or hardware
+    // corruption is never mistaken for an ordinary user error.
+    if code_segment & 3 == 3 && is_user_fault_vector(vector) && crate::process::is_active() {
         crate::sched::user_fault(vector, error_code, instruction_pointer, fault_address);
     }
 

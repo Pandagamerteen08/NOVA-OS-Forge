@@ -1,9 +1,9 @@
 //! Deterministic in-memory ELF64 images for the boot tests.
 //!
-//! NOVA has no filesystem. These images are built at boot from small machine
-//! code blocks and a valid ELF64 header. The loader parses and maps them in
-//! the same way that it would map a future filesystem-provided executable.
-//! This module is test support, not filesystem support.
+//! Ordinary boot has no filesystem-backed executable loader: these images are
+//! generated at boot from small machine-code blocks and a valid ELF64 header.
+//! The block-test build also validates a read-only FAT mount, but it does not
+//! load executable files from disk. This module is test support.
 
 use core::ptr;
 
@@ -43,6 +43,12 @@ pub const PROGRAM_W_BASE: u64 = 0x0000_0060_0390_3000;
 /// Program V base, used by the cross-process-write test against B.
 pub const PROGRAM_V_BASE: u64 = 0x0000_0060_0390_4000;
 
+/// Program P base, used by the concurrent user preemption test.
+pub const PROGRAM_P_BASE: u64 = 0x0000_0060_03a0_0000;
+
+/// Program Q base, used by the concurrent user preemption test.
+pub const PROGRAM_Q_BASE: u64 = 0x0000_0060_03b0_0000;
+
 /// Memory size of program E. It is larger than the frame capacity.
 pub const PROGRAM_E_MEMORY_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -69,6 +75,8 @@ static mut IMAGE_G: Image = Image::EMPTY;
 static mut IMAGE_H: Image = Image::EMPTY;
 static mut IMAGE_W: Image = Image::EMPTY;
 static mut IMAGE_V: Image = Image::EMPTY;
+static mut IMAGE_P: Image = Image::EMPTY;
+static mut IMAGE_Q: Image = Image::EMPTY;
 
 core::arch::global_asm!(
     r#"
@@ -305,6 +313,71 @@ core::arch::global_asm!(
     r#"
     .section .text
 
+    .global nova_image_p_start
+    .global nova_image_p_end
+    nova_image_p_start:
+        /* Set DF in ring 3 before a syscall that copies a user buffer. The
+         * kernel syscall stub must clear DF before entering Rust. */
+        std
+
+        mov eax, 5
+        lea rdi, [rip + 2f]
+        mov esi, 17
+        int 0x80
+        cmp eax, 17
+        jne 9f
+
+        cld
+
+        /* Loop over SYS_ADD long enough for timer preemption, check that
+         * SYS_GETPID stays stable in a callee-saved register, then exit
+         * with pid + 10. */
+        mov eax, 4
+        int 0x80
+        test eax, eax
+        jz 9f
+
+        mov rbx, rax
+        mov r12d, 500000
+
+    1:
+        mov eax, 1
+        mov edi, 20
+        mov esi, 22
+        int 0x80
+        cmp eax, 42
+        jne 9f
+
+        dec r12d
+        jnz 1b
+
+        mov eax, 4
+        int 0x80
+        cmp rax, rbx
+        jne 9f
+
+        mov eax, 3
+        mov edi, ebx
+        add edi, 10
+        int 0x80
+
+    9:
+        cld
+        mov eax, 3
+        mov edi, 0xff
+        int 0x80
+        ud2
+
+    2:
+        .ascii "[USER] DF=1 test\n"
+    nova_image_p_end:
+"#
+);
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
     .global nova_image_h_start
     .global nova_image_h_end
     nova_image_h_start:
@@ -338,6 +411,8 @@ unsafe extern "C" {
     static nova_image_g_end: u8;
     static nova_image_h_start: u8;
     static nova_image_h_end: u8;
+    static nova_image_p_start: u8;
+    static nova_image_p_end: u8;
     static nova_image_w_start: u8;
     static nova_image_w_end: u8;
     static nova_image_v_start: u8;
@@ -448,6 +523,10 @@ pub fn prepare() -> Result<(), &'static str> {
         ptr::addr_of!(nova_image_h_start),
         ptr::addr_of!(nova_image_h_end),
     );
+    let p = code_range(
+        ptr::addr_of!(nova_image_p_start),
+        ptr::addr_of!(nova_image_p_end),
+    );
     let w = code_range(
         ptr::addr_of!(nova_image_w_start),
         ptr::addr_of!(nova_image_w_end),
@@ -519,6 +598,18 @@ pub fn prepare() -> Result<(), &'static str> {
             v,
             v.len() as u64,
         )?;
+        build(
+            &mut *ptr::addr_of_mut!(IMAGE_P),
+            PROGRAM_P_BASE,
+            p,
+            p.len() as u64,
+        )?;
+        build(
+            &mut *ptr::addr_of_mut!(IMAGE_Q),
+            PROGRAM_Q_BASE,
+            p,
+            p.len() as u64,
+        )?;
     }
 
     Ok(())
@@ -537,6 +628,8 @@ pub fn image(index: usize) -> Option<&'static [u8]> {
         7 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_H)).bytes[..IMAGE_H.length] }),
         8 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_W)).bytes[..IMAGE_W.length] }),
         9 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_V)).bytes[..IMAGE_V.length] }),
+        10 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_P)).bytes[..IMAGE_P.length] }),
+        11 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_Q)).bytes[..IMAGE_Q.length] }),
         _ => None,
     }
 }

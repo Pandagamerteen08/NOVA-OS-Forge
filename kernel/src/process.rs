@@ -168,6 +168,19 @@ pub fn active_pid() -> u64 {
     ACTIVE_PID.load(Ordering::SeqCst)
 }
 
+/// Sets the PID that is currently in ring 3.
+///
+/// The concurrent user scheduler calls this on every task switch so syscalls
+/// validate buffers against the running process address space.
+pub fn set_active_pid(pid: u64) {
+    ACTIVE_PID.store(pid, Ordering::SeqCst);
+}
+
+/// Returns the recorded exit code of one live or finished process.
+pub fn exit_code(pid: u64) -> Option<u64> {
+    unsafe { (*table()).get(pid) }.map(|entry| entry.exit_code)
+}
+
 /// Returns true when a loaded process is in ring 3.
 pub fn is_active() -> bool {
     active_pid() != 0
@@ -230,14 +243,17 @@ pub fn destroy(pid: u64) -> Result<(), SpaceError> {
     let tables = space.table_frames();
     let frames = space.user_frames();
 
-    space.destroy()?;
-
-    // Safety: the slot is no longer needed. Replace it with an empty space.
+    // Safety: the slot is no longer needed. Clear it before destroying the
+    // space so an error cannot leave a stale value to be destroyed again.
     unsafe {
         core::ptr::addr_of_mut!(SPACES[slot]).write(AddressSpace::EMPTY);
     }
 
-    unsafe { (*table()).destroy(pid) }.map_err(|_| SpaceError::ReleaseFailed)?;
+    let space_result = space.destroy();
+    let table_result = unsafe { (*table()).destroy(pid) }.map_err(|_| SpaceError::ReleaseFailed);
+
+    space_result?;
+    table_result?;
 
     unsafe {
         crate::serial::write_string("[PROCESS] Destroyed PID ");

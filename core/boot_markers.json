@@ -372,8 +372,40 @@
       "description": "scheduler tick delivery"
     },
     {
+      "text": "[SCHED] Concurrent user processes: 2",
+      "description": "concurrent user process setup"
+    },
+    {
+      "text": "[SCHED] User preemptions: ",
+      "description": "timer preemption between user processes"
+    },
+    {
+      "text": "[SCHED] Concurrent process frames reclaimed: yes",
+      "description": "concurrent user process frame reclamation"
+    },
+    {
+      "text": "[SCHED] Concurrent user process test passed.",
+      "description": "concurrent user process preemption test"
+    },
+    {
       "text": "[SCHED] Scheduler self-test passed.",
       "description": "scheduler self-test"
+    },
+    {
+      "text": "[INPUT] PS/2 keyboard ready.",
+      "description": "PS/2 keyboard ready"
+    },
+    {
+      "text": "[INPUT] PS/2 keyboard test passed.",
+      "description": "PS/2 keyboard test passed"
+    },
+    {
+      "text": "[LOG] Kernel logging core active: emitted=1 filtered=1.",
+      "description": "kernel logging core active"
+    },
+    {
+      "text": "[INFO] [BOOT] Kernel diagnostics channel active.",
+      "description": "kernel logging record delivered"
     },
     {
       "text": "[SCHED] Tick stopped; interrupts disabled.",
@@ -660,6 +692,10 @@
     {
       "text": "[FAT] Read-only FAT path resolution complete.",
       "description": "read-only FAT path resolution completion"
+    },
+    {
+      "text": "[FAT] Read-only FAT mount boundary complete.",
+      "description": "read-only FAT mount boundary completion"
     },
     {
       "text": "[ATA] Read-only test complete; no write command issued.",

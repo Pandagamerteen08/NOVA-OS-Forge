@@ -229,6 +229,25 @@ FAT_PATH = re.compile(
 FAT_PATH_FAIL = re.compile(
     r"\[FAT\] (FAT12|FAT16|FAT32) path ([a-z0-9-]+): failed ([a-z0-9-]+)\."
 )
+FAT_MOUNT_SMALL = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) mount SMALL\.BIN: size=(\d+) read=(\d+) reads=(\d+) "
+    r"offset=(\d+) checksum=0x([0-9a-f]+)\."
+)
+FAT_MOUNT_EMPTY = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) mount empty: size=(\d+) read=(\d+) checksum=0x([0-9a-f]+)\."
+)
+FAT_MOUNT_INTERLEAVED = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) mount interleaved: deep-size=(\d+) deep-read=(\d+) "
+    r"deep-reads=(\d+) deep-checksum=0x([0-9a-f]+) inner-size=(\d+) inner-read=(\d+) "
+    r"inner-reads=(\d+) inner-checksum=0x([0-9a-f]+)\."
+)
+FAT_MOUNT_FAILURES = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) mount failures: ([^\r\n]+)\."
+)
+FAT_MOUNT_FAILURE_TEXT = (
+    "directory=is-directory, missing=not-found, bad-chain=bad-cluster, "
+    "dot-dot=invalid-dot-dot, full=handle-table-full, stale=stale-handle"
+)
 
 FAT_TABLE_EXPECTED = {
     "FAT12": (0, 1),
@@ -408,6 +427,37 @@ FAT_ACCESS_MARKER = "[FAT]"
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 LIMINE_BOOT_PATH = re.compile(r"boot\(\):/boot/limine/([A-Za-z0-9_-]+)")
 
+# The PS/2 keyboard test waits for the harness to inject keys through the
+# QEMU monitor after the kernel route is live. The expected events and byte
+# counts are derived from the three monitor commands, not from kernel output.
+KEYBOARD_READY = "[INPUT] PS/2 keyboard ready."
+KEY_EVENT = re.compile(
+    r"\[INPUT\] Key event: ([A-Za-z0-9]+) pressed=(yes|no) shift=(yes|no)\."
+)
+KEYBOARD_IRQ_COUNT = re.compile(r"\[INPUT\] Keyboard IRQ count: (\d+)")
+KEYBOARD_SCANCODE_BYTES = re.compile(r"\[INPUT\] Scancode bytes: (\d+)")
+KEYBOARD_KEY_EVENTS = re.compile(r"\[INPUT\] Key events: (\d+)")
+KEYBOARD_UNSUPPORTED = re.compile(r"\[INPUT\] Unsupported bytes: (\d+)")
+KEYBOARD_OVERFLOWS = re.compile(r"\[INPUT\] Queue overflows: (\d+)")
+KEYBOARD_MODIFIERS = re.compile(
+    r"\[INPUT\] Modifier state: shift=(yes|no) ctrl=(yes|no) alt=(yes|no)\."
+)
+SCHED_CREATED_A = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003a00000,")
+SCHED_CREATED_B = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003b00000,")
+SCHED_PREEMPTIONS = re.compile(r"\[SCHED\] User preemptions: (\d+)")
+SCHED_EXIT_CODES = re.compile(r"\[SCHED\] User process exit codes: (\d+), (\d+)")
+
+KEYBOARD_EXPECTED_EVENTS = [
+    ("A", "yes", "no"),
+    ("A", "no", "no"),
+    ("B", "yes", "no"),
+    ("B", "no", "no"),
+    ("ShiftLeft", "yes", "yes"),
+    ("X", "yes", "yes"),
+    ("X", "no", "yes"),
+    ("ShiftLeft", "no", "no"),
+]
+
 PCI_DISCOVERED = re.compile(r"\[PCI\] Devices discovered:\s*(\d+)")
 PCI_STORED = re.compile(r"\[PCI\] Devices stored:\s*(\d+)")
 INSTRUCTION_POINTER = re.compile(r"\[EXCEPTION\] Instruction pointer: 0x([0-9a-f]+)")
@@ -487,7 +537,7 @@ def _send_monitor(monitor, command):
         monitor.flush()
     except (BrokenPipeError, OSError) as error:
         raise p.ToolError(
-            "QEMU monitor closed before the menu command could be sent: "
+            "QEMU monitor closed before the command could be sent: "
             + str(error)
         ) from error
 
@@ -625,6 +675,93 @@ def _check_pci(text, missing):
 
     p.failed("PCI device discovery returned no valid inventory.")
     missing.append("valid PCI device inventory")
+
+
+def _check_keyboard(text, missing):
+    """Check decoded PS/2 key events and counters from the keyboard test."""
+    events = KEY_EVENT.findall(text)
+
+    if events != KEYBOARD_EXPECTED_EVENTS:
+        p.failed("The PS/2 keyboard event sequence does not match the injected keys.")
+        missing.append("PS/2 keyboard event sequence")
+    else:
+        p.ok(
+            "PS/2 keyboard event sequence matched: A, B and Shift+X make/break codes in order"
+        )
+
+    irq = KEYBOARD_IRQ_COUNT.findall(text)
+    scancode_bytes = KEYBOARD_SCANCODE_BYTES.findall(text)
+    event_count = KEYBOARD_KEY_EVENTS.findall(text)
+    unsupported = KEYBOARD_UNSUPPORTED.findall(text)
+    overflows = KEYBOARD_OVERFLOWS.findall(text)
+    modifiers = KEYBOARD_MODIFIERS.findall(text)
+
+    summary_ok = (
+        len(irq) == 1
+        and int(irq[0]) >= 1
+        and scancode_bytes == ["8"]
+        and event_count == ["8"]
+        and unsupported == ["0"]
+        and overflows == ["0"]
+        and modifiers == [("no", "no", "no")]
+    )
+
+    if not summary_ok:
+        p.failed("The PS/2 keyboard counters or final modifier state are invalid.")
+        missing.append("PS/2 keyboard counters and modifier state")
+    else:
+        p.ok(
+            "PS/2 keyboard counters matched: IRQ interrupts "
+            + irq[0]
+            + ", 8 scan-code bytes, 8 events, no overflow, modifiers released"
+        )
+
+
+def _check_concurrent_user(text, missing):
+    """Independently verify the concurrent user process preemption evidence."""
+    created_a = SCHED_CREATED_A.findall(text)
+    created_b = SCHED_CREATED_B.findall(text)
+    preemptions = SCHED_PREEMPTIONS.findall(text)
+    exit_codes = SCHED_EXIT_CODES.findall(text)
+
+    if len(created_a) != 1 or len(created_b) != 1:
+        p.failed("The concurrent user processes did not print one creation line each.")
+        missing.append("concurrent user process creation lines")
+    elif len(preemptions) != 1 or int(preemptions[0]) < 6:
+        p.failed("The concurrent user test did not report at least six timer preemptions.")
+        missing.append("concurrent user timer preemptions")
+    elif len(exit_codes) != 1:
+        p.failed("The concurrent user test did not print one exit-code pair.")
+        missing.append("concurrent user exit codes")
+    else:
+        pid_a = int(created_a[0])
+        pid_b = int(created_b[0])
+        code_a, code_b = (int(exit_codes[0][0]), int(exit_codes[0][1]))
+
+        if pid_a == pid_b or code_a != pid_a + 10 or code_b != pid_b + 10:
+            p.failed("The concurrent user exit codes do not match PID + 10.")
+            missing.append("concurrent user exit code derivation")
+        else:
+            p.ok(
+                "Concurrent user processes verified: PIDs "
+                + str(pid_a)
+                + "/"
+                + str(pid_b)
+                + ", "
+                + preemptions[0]
+                + " timer preemptions, exit codes "
+                + str(code_a)
+                + "/"
+                + str(code_b)
+            )
+
+    df_writes = text.count("[USER] DF=1 test")
+
+    if df_writes != 2:
+        p.failed("The DF=1 SYS_WRITE regression test did not produce two user outputs.")
+        missing.append("DF=1 SYS_WRITE regression output")
+    else:
+        p.ok("DF=1 SYS_WRITE regression test produced one output per concurrent process.")
 
 
 def _check_exception_details(text, missing):
@@ -1707,6 +1844,91 @@ def _check_fat_paths(text, missing):
             )
 
 
+def _check_fat_mounts(text, missing):
+    """Compare mount handle reads with independent fixture expected values."""
+    for variant in ("FAT12", "FAT16", "FAT32"):
+        small = [
+            match.groups()[1:]
+            for match in FAT_MOUNT_SMALL.finditer(text)
+            if match.group(1) == variant
+        ]
+        expected_small = (
+            "13",
+            "13",
+            "2",
+            "13",
+            format(_fnv1a(FAT_FILE_CONTENT["SMALL.BIN"]), "x"),
+        )
+
+        if small != [expected_small]:
+            p.failed("The " + variant + " mount SMALL.BIN result does not match the fixture.")
+            missing.append(variant + " mount SMALL.BIN result")
+        else:
+            p.ok(variant + " mount SMALL.BIN matched: two-part read, checksum 0x" + expected_small[4])
+
+        empty = [
+            match.groups()[1:]
+            for match in FAT_MOUNT_EMPTY.finditer(text)
+            if match.group(1) == variant
+        ]
+        expected_empty = ("0", "0", format(_fnv1a(b""), "x"))
+
+        if empty != [expected_empty]:
+            p.failed("The " + variant + " mount empty-file result does not match the fixture.")
+            missing.append(variant + " mount empty-file result")
+        else:
+            p.ok(variant + " mount empty long-name file matched: size=0 read=0")
+
+        interleaved = [
+            match.groups()[1:]
+            for match in FAT_MOUNT_INTERLEAVED.finditer(text)
+            if match.group(1) == variant
+        ]
+        expected_interleaved = (
+            "600",
+            "600",
+            "4",
+            format(_fnv1a(FAT_DEEP_CONTENT), "x"),
+            "300",
+            "300",
+            "2",
+            format(_fnv1a(FAT_INNER_CONTENT), "x"),
+        )
+
+        if interleaved != [expected_interleaved]:
+            p.failed("The " + variant + " mount interleaved read result does not match the fixture.")
+            missing.append(variant + " mount interleaved read result")
+        else:
+            p.ok(
+                variant
+                + " mount interleaved reads matched: DEEP.BIN and INNER.TXT checksums verified"
+            )
+
+        failures = [
+            match.group(2)
+            for match in FAT_MOUNT_FAILURES.finditer(text)
+            if match.group(1) == variant
+        ]
+
+        if failures != [FAT_MOUNT_FAILURE_TEXT]:
+            p.failed("The " + variant + " mount failure results do not match the fixture.")
+            missing.append(variant + " mount failure results")
+        else:
+            p.ok(
+                variant
+                + " mount failures matched: directory, missing, bad-chain, dot-dot, table-full, stale"
+            )
+
+        closed = "[FAT] " + variant + " mount closed handles: 0."
+        complete = "[FAT] " + variant + " read-only mount complete."
+
+        if text.count(closed) != 1 or text.count(complete) != 1:
+            p.failed("The " + variant + " mount completion markers are missing or duplicated.")
+            missing.append(variant + " mount completion markers")
+        else:
+            p.ok(variant + " mount completion markers matched")
+
+
 def _check_block(text, missing, expected, image, before_hash):
     capacity = BLOCK_CAPACITY.search(text)
 
@@ -1779,6 +2001,7 @@ def _check_block(text, missing, expected, image, before_hash):
     _check_fat_directories(text, missing)
     _check_fat_files(text, missing)
     _check_fat_paths(text, missing)
+    _check_fat_mounts(text, missing)
 
     after_hash = hashlib.sha256(image.read_bytes()).hexdigest()
 
@@ -1980,6 +2203,8 @@ def _run_one(argv=None):
             except p.ToolError as error:
                 selection_error = str(error)
             deadline = time.monotonic() + args.timeout
+            keyboard_sent = False
+            keyboard_error = None
 
             while time.monotonic() < deadline:
                 time.sleep(0.5)
@@ -1988,6 +2213,16 @@ def _run_one(argv=None):
                     current = serial_path.read_text(
                         encoding="utf-8", errors="replace"
                     )
+
+                    if not keyboard_sent and KEYBOARD_READY in current:
+                        keyboard_sent = True
+
+                        try:
+                            _send_monitor(monitor_pipe, "sendkey a 50")
+                            _send_monitor(monitor_pipe, "sendkey b 50")
+                            _send_monitor(monitor_pipe, "sendkey shift-x 50")
+                        except p.ToolError as error:
+                            keyboard_error = str(error)
 
                     if all(text in current for text, _label in markers):
                         break
@@ -2078,6 +2313,14 @@ def _run_one(argv=None):
 
     _check_pci(serial, missing)
     _check_frame_reclamation(serial, missing)
+
+    if keyboard_error is not None:
+        p.failed("The PS/2 keyboard key injection failed: " + keyboard_error)
+        missing.append("PS/2 keyboard key injection")
+    else:
+        _check_keyboard(serial, missing)
+
+    _check_concurrent_user(serial, missing)
 
     if args.exception_test:
         _check_exception_details(serial, missing)

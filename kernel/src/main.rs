@@ -27,10 +27,12 @@ use nova_memory::{
 mod arch;
 mod drivers;
 mod heap;
+mod logging;
 mod process;
 mod sched;
 mod serial;
 mod user_images;
+mod user_sched;
 
 // ============================================================
 // LIMINE REQUEST REGION
@@ -486,6 +488,8 @@ pub extern "C" fn _start() -> ! {
         serial::write_line("[BOOT] Serial interface: COM1");
         serial::write_line("[BOOT] Kernel initialization started.");
 
+        let _ = logging::report();
+
         #[cfg(feature = "exception-test")]
         serial::write_line("[TEST] Controlled CPU exception test build.");
 
@@ -860,6 +864,15 @@ pub extern "C" fn _start() -> ! {
                 }
             }
         },
+    }
+
+    // The keyboard self-test runs after all other boot-stage hardware work so
+    // it cannot disturb earlier tests. Without injected input it skips cleanly
+    // instead of failing a manual or physical boot.
+    if !drivers::keyboard::run() {
+        unsafe {
+            serial::write_line("[BOOT] PS/2 keyboard self-test failed.");
+        }
     }
 
     unsafe {

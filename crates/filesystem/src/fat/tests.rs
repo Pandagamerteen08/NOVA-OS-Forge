@@ -4014,3 +4014,642 @@ fn reports_path_error_descriptions() {
         "the resolved file could not be opened"
     );
 }
+
+fn read_mount_all(mount: &mut ReadOnlyFatMount<Disk>, handle: FileHandle) -> Vec<u8> {
+    let mut buffer = [0u8; 256];
+    let mut data = Vec::new();
+
+    loop {
+        let count = mount.read(handle, &mut buffer).expect("mount read");
+
+        if count == 0 {
+            break;
+        }
+
+        assert!(count <= buffer.len());
+        data.extend_from_slice(&buffer[..count]);
+    }
+
+    data
+}
+
+#[test]
+fn mount_opens_reads_and_closes_files_in_all_variants() {
+    let content = pattern(5, 13);
+
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let slots = [make_entry(b"FILE    TXT", ATTR_ARCHIVE, 60, 13)];
+        let entries = [(60, chain_end(kind))];
+        let clusters: Vec<(u32, &[u8])> = vec![(60, &content)];
+        let (view, _volume, reads) = file_fixture(kind, &slots, &entries, &clusters);
+        let mut mount = ReadOnlyFatMount::new(view).expect("mount");
+        let expected_variant = match kind {
+            Kind::Fat12 => nova_storage::fat::FatVariant::Fat12,
+            Kind::Fat16 => nova_storage::fat::FatVariant::Fat16,
+            Kind::Fat32 => nova_storage::fat::FatVariant::Fat32,
+        };
+        assert_eq!(mount.volume().variant(), expected_variant);
+        assert_eq!(mount.open_file_count(), 0);
+        reads.borrow_mut().clear();
+
+        let handle = mount.open_path("/FILE.TXT").expect("open file");
+        assert_eq!(mount.open_file_count(), 1);
+        assert_eq!(mount.file_size(handle).expect("size"), 13);
+        assert_eq!(mount.file_offset(handle).expect("offset"), 0);
+        assert!(!reads_cluster(&reads, kind, 60));
+
+        let mut out = [0u8; 64];
+        assert_eq!(mount.read(handle, &mut out).expect("read"), 13);
+        assert_eq!(&out[..13], &content[..]);
+        assert_eq!(mount.file_offset(handle).expect("offset"), 13);
+        assert_eq!(mount.read(handle, &mut out).expect("end of file"), 0);
+        assert_eq!(mount.file_offset(handle).expect("offset"), 13);
+        assert!(reads_cluster(&reads, kind, 60));
+
+        mount.close(handle).expect("close");
+        assert_eq!(mount.open_file_count(), 0);
+        assert_eq!(mount.read(handle, &mut out), Err(MountError::StaleHandle));
+        assert_eq!(mount.close(handle), Err(MountError::StaleHandle));
+    }
+}
+
+#[test]
+fn mount_resolves_nested_long_and_utf16_paths() {
+    let inner_content = pattern(3, 5);
+    let deep_content = pattern(9, 600);
+
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let (view, _volume, _reads) = nested_path_fixture(kind);
+        let mut mount = ReadOnlyFatMount::new(view).expect("mount");
+
+        let handle = mount
+            .open_path("/SUBDIR/Rocket 🚀 Launch.bin")
+            .expect("open long name");
+        assert_eq!(mount.file_size(handle).expect("size"), 5);
+        assert_eq!(read_mount_all(&mut mount, handle), inner_content);
+        mount.close(handle).expect("close");
+
+        let handle = mount
+            .open_path("/SUBDIR/NEST/DEEP.TXT")
+            .expect("open nested path");
+        assert_eq!(mount.file_size(handle).expect("size"), 600);
+        assert_eq!(read_mount_all(&mut mount, handle), deep_content);
+        assert_eq!(mount.file_offset(handle).expect("offset"), 600);
+        mount.close(handle).expect("close");
+
+        let utf16_path = utf16_units("/SUBDIR/NEST/DEEP.TXT");
+        let handle = mount
+            .open_path_utf16(&utf16_path)
+            .expect("open UTF-16 path");
+        assert_eq!(read_mount_all(&mut mount, handle), deep_content);
+        mount.close(handle).expect("close");
+        assert_eq!(mount.open_file_count(), 0);
+    }
+}
+
+#[test]
+fn mount_interleaves_handles_with_independent_offsets() {
+    let alpha = pattern(1, 10);
+    let beta = pattern(2, 700);
+    let slots = [
+        make_entry(b"ALPHA   BIN", ATTR_ARCHIVE, 60, 10),
+        make_entry(b"BETA    BIN", ATTR_ARCHIVE, 61, 700),
+    ];
+    let entries = [(60, 0xfff), (61, 62), (62, 0xfff)];
+    let clusters: Vec<(u32, &[u8])> = vec![(60, &alpha), (61, &beta[..512]), (62, &beta[512..])];
+    let (view, _volume, _reads) = file_fixture(Kind::Fat12, &slots, &entries, &clusters);
+    let mut mount = ReadOnlyFatMount::new(view).expect("mount");
+
+    let a = mount.open_path("/ALPHA.BIN").expect("open alpha");
+    let b = mount.open_path("/BETA.BIN").expect("open beta");
+    let c = mount.open_path("/ALPHA.BIN").expect("open alpha again");
+    assert_eq!(mount.open_file_count(), 3);
+
+    let mut out = [0u8; 1024];
+    assert_eq!(mount.read(a, &mut out[..4]).expect("alpha first"), 4);
+    assert_eq!(&out[..4], &alpha[..4]);
+    assert_eq!(mount.file_offset(a).expect("alpha offset"), 4);
+    assert_eq!(mount.file_offset(b).expect("beta offset"), 0);
+
+    assert_eq!(mount.read(b, &mut out).expect("beta first"), 512);
+    assert_eq!(&out[..512], &beta[..512]);
+    assert_eq!(mount.file_offset(b).expect("beta offset"), 512);
+    assert_eq!(mount.read(a, &mut out[..6]).expect("alpha rest"), 6);
+    assert_eq!(&out[..6], &alpha[4..]);
+    assert_eq!(mount.read(b, &mut out).expect("beta rest"), 188);
+    assert_eq!(&out[..188], &beta[512..]);
+    assert_eq!(mount.file_offset(b).expect("beta offset"), 700);
+    assert_eq!(mount.read(b, &mut out).expect("beta eof"), 0);
+    assert_eq!(mount.read(c, &mut out[..10]).expect("third handle"), 10);
+    assert_eq!(&out[..10], &alpha[..]);
+
+    mount.close(a).expect("close alpha");
+    assert_eq!(mount.open_file_count(), 2);
+    assert_eq!(mount.read(b, &mut out).expect("beta eof after alpha"), 0);
+    mount.close(b).expect("close beta");
+    mount.close(c).expect("close third");
+    assert_eq!(mount.open_file_count(), 0);
+}
+
+#[test]
+fn mount_reads_zero_length_files_and_empty_output() {
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let slots = [
+            make_entry(b"EMPTY   BIN", ATTR_ARCHIVE, 0, 0),
+            make_entry(b"ZERO    BIN", ATTR_ARCHIVE, 60, 0),
+        ];
+        let entries = [(60, chain_end(kind))];
+        let (view, _volume, reads) = file_fixture(kind, &slots, &entries, &[]);
+        let mut mount = ReadOnlyFatMount::new(view).expect("mount");
+        reads.borrow_mut().clear();
+
+        for path in ["/EMPTY.BIN", "/ZERO.BIN"] {
+            let handle = mount.open_path(path).expect("open empty file");
+            assert_eq!(mount.file_size(handle).expect("size"), 0);
+            assert_eq!(mount.read(handle, &mut [0u8; 8]).expect("read"), 0);
+            assert_eq!(mount.file_offset(handle).expect("offset"), 0);
+            mount.close(handle).expect("close");
+        }
+        assert!(!reads_cluster(&reads, kind, 60));
+        if kind != Kind::Fat32 {
+            assert!(data_read_lbas(&reads, kind).is_empty());
+        }
+    }
+}
+
+#[test]
+fn mount_reads_fragmented_files_in_sector_bounded_calls() {
+    let content = pattern(11, 1100);
+    let mut tail = vec![0xdd; SECTOR];
+    tail[..1100 - 1024].copy_from_slice(&content[1024..]);
+    let extra = vec![0xcc; SECTOR];
+
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let slots = [make_entry(b"FRAG    BIN", ATTR_ARCHIVE, 60, 1100)];
+        let entries = [(60, 75), (75, 61), (61, 90), (90, chain_end(kind))];
+        let clusters: Vec<(u32, &[u8])> = vec![
+            (60, &content[..512]),
+            (75, &content[512..1024]),
+            (61, &tail),
+            (90, &extra),
+        ];
+        let (view, _volume, reads) = file_fixture(kind, &slots, &entries, &clusters);
+        let mut mount = ReadOnlyFatMount::new(view).expect("mount");
+        reads.borrow_mut().clear();
+        let handle = mount.open_path("/FRAG.BIN").expect("open fragmented");
+
+        let mut out = [0u8; 1024];
+        let mut data = Vec::new();
+        assert_eq!(mount.read(handle, &mut out).expect("first"), 512);
+        data.extend_from_slice(&out[..512]);
+        assert_eq!(mount.read(handle, &mut out).expect("second"), 512);
+        data.extend_from_slice(&out[..512]);
+        assert_eq!(mount.read(handle, &mut out).expect("third"), 76);
+        data.extend_from_slice(&out[..76]);
+        assert_eq!(mount.read(handle, &mut out).expect("eof"), 0);
+        assert_eq!(data, content);
+        assert_eq!(mount.file_offset(handle).expect("offset"), 1100);
+        assert_eq!(mount.read(handle, &mut []).expect("empty output"), 0);
+
+        for cluster in [60u32, 75, 61] {
+            assert!(reads_cluster(&reads, kind, cluster));
+        }
+        assert!(!reads_cluster(&reads, kind, 90));
+        assert!(!reads_cluster(&reads, kind, 90));
+        mount.close(handle).expect("close");
+    }
+}
+
+#[test]
+fn mount_rejects_directories_missing_and_invalid_paths_without_changes() {
+    let content = pattern(4, 4);
+    let dir_bytes = slots_bytes(&[
+        make_entry(b".          ", ATTR_DIRECTORY, 70, 0),
+        make_entry(b"..         ", ATTR_DIRECTORY, 0, 0),
+        make_entry(b"CHILD   TXT", ATTR_ARCHIVE, 60, 4),
+    ]);
+    let slots = [
+        make_entry(b"FILE    TXT", ATTR_ARCHIVE, 60, 4),
+        make_entry(b"DIR        ", ATTR_DIRECTORY, 70, 0),
+    ];
+    let entries = [(60, 0xfff), (70, 0xfff)];
+    let clusters: Vec<(u32, &[u8])> = vec![(60, &content), (70, &dir_bytes)];
+    let (view, _volume, reads) = file_fixture(Kind::Fat12, &slots, &entries, &clusters);
+    let mut mount = ReadOnlyFatMount::new(view).expect("mount");
+    let live = mount.open_path("/FILE.TXT").expect("open live file");
+    reads.borrow_mut().clear();
+
+    assert_eq!(
+        mount.open_path("/"),
+        Err(MountError::Path(PathError::IsDirectory))
+    );
+    assert_eq!(
+        mount.open_path("/DIR"),
+        Err(MountError::Path(PathError::IsDirectory))
+    );
+    assert_eq!(
+        mount.open_path("/DIR/"),
+        Err(MountError::Path(PathError::IsDirectory))
+    );
+    assert_eq!(
+        mount.open_path("/MISSING.TXT"),
+        Err(MountError::Path(PathError::NotFound { component: 0 }))
+    );
+    assert_eq!(
+        mount.open_path("FILE.TXT"),
+        Err(MountError::Path(PathError::InvalidPath {
+            kind: PathSyntaxError::RelativePath
+        }))
+    );
+    let bad_utf16 = [u16::from(b'/'), 0xd800];
+    assert_eq!(
+        mount.open_path_utf16(&bad_utf16),
+        Err(MountError::Path(PathError::InvalidPath {
+            kind: PathSyntaxError::InvalidUtf16 { index: 1 }
+        }))
+    );
+
+    assert_eq!(mount.open_file_count(), 1);
+    assert_eq!(mount.file_offset(live).expect("offset"), 0);
+    assert!(data_read_lbas(&reads, Kind::Fat12).is_empty());
+    assert_eq!(mount.read(live, &mut [0u8; 4]).expect("live read"), 4);
+    mount.close(live).expect("close live");
+}
+
+#[test]
+fn mount_handle_table_full_and_failed_open_keep_slots_unchanged() {
+    let content = pattern(6, 4);
+    let slots = [make_entry(b"FILE    TXT", ATTR_ARCHIVE, 60, 4)];
+    let entries = [(60, 0xfff)];
+    let clusters: Vec<(u32, &[u8])> = vec![(60, &content)];
+    let (view, _volume, _reads) = file_fixture(Kind::Fat12, &slots, &entries, &clusters);
+    let mut mount = ReadOnlyFatMount::new(view).expect("mount");
+
+    let mut handles = Vec::new();
+
+    for _ in 0..MAX_OPEN_FILES {
+        handles.push(mount.open_path("/FILE.TXT").expect("open file"));
+    }
+
+    assert_eq!(mount.open_file_count(), MAX_OPEN_FILES);
+    assert_eq!(
+        mount.open_path("/FILE.TXT"),
+        Err(MountError::HandleTableFull)
+    );
+    assert_eq!(
+        mount.open_path("/MISSING.TXT"),
+        Err(MountError::HandleTableFull)
+    );
+    assert_eq!(mount.open_file_count(), MAX_OPEN_FILES);
+
+    let closed = handles.pop().expect("one handle");
+    mount.close(closed).expect("close one");
+    assert_eq!(mount.open_file_count(), MAX_OPEN_FILES - 1);
+    assert_eq!(
+        mount.open_path("/MISSING.TXT"),
+        Err(MountError::Path(PathError::NotFound { component: 0 }))
+    );
+    assert_eq!(
+        mount.open_path("/"),
+        Err(MountError::Path(PathError::IsDirectory))
+    );
+    assert_eq!(mount.open_file_count(), MAX_OPEN_FILES - 1);
+
+    let replacement = mount.open_path("/FILE.TXT").expect("reopen free slot");
+    assert_eq!(mount.open_file_count(), MAX_OPEN_FILES);
+    assert_eq!(mount.close(closed), Err(MountError::StaleHandle));
+    assert_eq!(
+        mount.open_path("/FILE.TXT"),
+        Err(MountError::HandleTableFull)
+    );
+
+    for handle in handles {
+        mount.close(handle).expect("close handle");
+    }
+    mount.close(replacement).expect("close replacement");
+    assert_eq!(mount.open_file_count(), 0);
+}
+
+#[test]
+fn mount_rejects_invalid_and_stale_handles() {
+    let content = pattern(7, 4);
+    let slots = [make_entry(b"FILE    TXT", ATTR_ARCHIVE, 60, 4)];
+    let entries = [(60, 0xfff)];
+    let clusters: Vec<(u32, &[u8])> = vec![(60, &content)];
+    let (view, _volume, _reads) = file_fixture(Kind::Fat12, &slots, &entries, &clusters);
+    let mut mount = ReadOnlyFatMount::new(view).expect("mount");
+    let first = mount.open_path("/FILE.TXT").expect("open file");
+
+    let invalid = FileHandle::from_parts(MAX_OPEN_FILES as u8, 1);
+    assert_eq!(
+        mount.read(invalid, &mut [0u8; 4]),
+        Err(MountError::InvalidHandle)
+    );
+    assert_eq!(mount.close(invalid), Err(MountError::InvalidHandle));
+    assert_eq!(mount.file_offset(invalid), Err(MountError::InvalidHandle));
+    assert_eq!(mount.file_size(invalid), Err(MountError::InvalidHandle));
+    assert_eq!(
+        mount.close(FileHandle::from_parts(255, 1)),
+        Err(MountError::InvalidHandle)
+    );
+    assert_eq!(
+        mount.read(FileHandle::from_parts(0, 0), &mut [0u8; 4]),
+        Err(MountError::StaleHandle)
+    );
+
+    mount.close(first).expect("close first");
+    assert_eq!(
+        mount.read(first, &mut [0u8; 4]),
+        Err(MountError::StaleHandle)
+    );
+    assert_eq!(mount.close(first), Err(MountError::StaleHandle));
+    assert_eq!(mount.file_offset(first), Err(MountError::StaleHandle));
+
+    let second = mount.open_path("/FILE.TXT").expect("reopen");
+    assert_ne!(first, second);
+    assert_eq!(
+        mount.read(first, &mut [0u8; 4]),
+        Err(MountError::StaleHandle)
+    );
+    let third = mount.open_path("/FILE.TXT").expect("third");
+    let fourth = mount.open_path("/FILE.TXT").expect("fourth");
+    assert_eq!(mount.open_file_count(), 3);
+    assert_eq!(mount.read(second, &mut [0u8; 4]).expect("read second"), 4);
+    mount.close(second).expect("close second");
+    mount.close(third).expect("close third");
+    mount.close(fourth).expect("close fourth");
+    assert_eq!(mount.open_file_count(), 0);
+}
+
+#[test]
+fn mount_failed_lookup_reads_no_file_content() {
+    let (view, _volume, reads) = nested_path_fixture(Kind::Fat12);
+    let mut mount = ReadOnlyFatMount::new(view).expect("mount");
+    reads.borrow_mut().clear();
+
+    assert_eq!(
+        mount.open_path("/SUBDIR/MISSING.TXT"),
+        Err(MountError::Path(PathError::NotFound { component: 1 }))
+    );
+    assert!(reads_cluster(&reads, Kind::Fat12, 60));
+    for cluster in [61u32, 62, 63, 64, 65, 66, 67] {
+        assert!(!reads_cluster(&reads, Kind::Fat12, cluster));
+    }
+    assert_eq!(mount.open_file_count(), 0);
+
+    reads.borrow_mut().clear();
+    for path in ["/", "/SUBDIR", "/SUBDIR/NEST"] {
+        assert_eq!(
+            mount.open_path(path),
+            Err(MountError::Path(PathError::IsDirectory)),
+            "{}",
+            path
+        );
+        for cluster in [61u32, 62, 63, 64, 65, 66, 67] {
+            assert!(!reads_cluster(&reads, Kind::Fat12, cluster));
+        }
+    }
+    assert_eq!(mount.open_file_count(), 0);
+}
+
+#[test]
+fn mount_open_rejects_bad_chains_before_data_reads_or_handles() {
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let bad_value = match kind {
+            Kind::Fat12 => 0xff7u32,
+            Kind::Fat16 => 0xfff7u32,
+            Kind::Fat32 => 0x0fff_fff7u32,
+        };
+        let slots = [make_entry(b"BADCHAINBIN", ATTR_ARCHIVE, 18, 600)];
+        let (view, _volume, reads) = file_fixture(kind, &slots, &[], &[]);
+        let mut mount = ReadOnlyFatMount::new(view).expect("mount");
+        reads.borrow_mut().clear();
+
+        assert_eq!(
+            mount.open_path("/BADCHAIN.BIN"),
+            Err(MountError::File(FileError::Chain(ChainError::BadCluster {
+                cluster: 19,
+                value: bad_value,
+            })))
+        );
+        assert_eq!(mount.open_file_count(), 0);
+        assert!(!reads_cluster(&reads, kind, 18));
+        assert!(!reads_cluster(&reads, kind, 19));
+    }
+}
+
+#[test]
+fn mount_read_failure_preserves_context_and_offset() {
+    let content = pattern(12, 1100);
+    let entries = [(60, 75), (75, 61), (61, 0xfff)];
+    let mut tail = vec![0xdd; SECTOR];
+    tail[..1100 - 1024].copy_from_slice(&content[1024..]);
+    let slots = [make_entry(b"FRAG    BIN", ATTR_ARCHIVE, 60, 1100)];
+    let clusters: Vec<(u32, &[u8])> = vec![
+        (60, &content[..512]),
+        (75, &content[512..1024]),
+        (61, &tail),
+    ];
+    let fail_lba = cluster_read_lba(Kind::Fat12, 75);
+    let data = file_image(Kind::Fat12, &slots, &entries, &clusters);
+    let (view, _volume, _reads) = fixture_from(Kind::Fat12, data, Some(fail_lba));
+    let mut mount = ReadOnlyFatMount::new(view).expect("mount");
+    let handle = mount.open_path("/FRAG.BIN").expect("open file");
+
+    let mut first = [0u8; 512];
+    assert_eq!(mount.read(handle, &mut first).expect("first sector"), 512);
+    assert_eq!(&first[..], &content[..512]);
+    assert_eq!(mount.file_offset(handle).expect("offset"), 512);
+
+    let mut failed = [0xaau8; 512];
+    let error = mount
+        .read(handle, &mut failed)
+        .expect_err("second sector fails");
+
+    match error {
+        MountError::File(FileError::Read { sector, error }) => {
+            assert_eq!(sector, cluster_sector(Kind::Fat12, 75));
+            match error {
+                ReadError::Device { lba, error } => {
+                    assert_eq!(lba, sector);
+                    match error {
+                        PartitionReadError::Device {
+                            lba: inner_lba,
+                            absolute_lba,
+                            error: TestError::Transport,
+                        } => {
+                            assert_eq!(inner_lba, sector);
+                            assert_eq!(absolute_lba, PARTITION_FIRST + sector);
+                        }
+                        other => panic!("unexpected partition error: {:?}", other),
+                    }
+                }
+                other => panic!("unexpected read error: {:?}", other),
+            }
+        }
+        other => panic!("unexpected mount error: {:?}", other),
+    }
+
+    assert!(failed.iter().all(|byte| *byte == 0xaa));
+    assert_eq!(mount.file_offset(handle).expect("offset"), 512);
+    assert!(mount.read(handle, &mut failed).is_err());
+    assert_eq!(mount.file_offset(handle).expect("offset"), 512);
+    mount.close(handle).expect("close");
+}
+
+struct MutableDisk {
+    data: Rc<RefCell<Vec<u8>>>,
+    geometry: Geometry,
+}
+
+impl BlockDevice for MutableDisk {
+    type Error = TestError;
+
+    fn geometry(&self) -> Geometry {
+        self.geometry
+    }
+
+    fn read_block(&mut self, lba: u64, buffer: &mut [u8]) -> Result<(), Self::Error> {
+        if buffer.len() != SECTOR || lba >= self.geometry.block_count() {
+            return Err(TestError::Transport);
+        }
+
+        let data = self.data.borrow();
+        let start = lba as usize * SECTOR;
+        buffer.copy_from_slice(&data[start..start + SECTOR]);
+        Ok(())
+    }
+}
+
+fn mutable_mount_fixture(
+    kind: Kind,
+    data: Arc<Vec<u8>>,
+) -> (ReadOnlyFatMount<MutableDisk>, Rc<RefCell<Vec<u8>>>) {
+    let spec = spec(kind);
+    let total_blocks = PARTITION_FIRST + u64::from(spec.total_sectors) + 34;
+    let geometry = Geometry::new(SECTOR, total_blocks, 512, 1).expect("test geometry");
+    let shared = Rc::new(RefCell::new((*data).clone()));
+    let disk = MutableDisk {
+        data: Rc::clone(&shared),
+        geometry,
+    };
+    let mut reader = BlockReader::new(disk);
+    let mut partitions = PartitionList::new();
+    let info = gpt::parse(&mut reader, &mut partitions).expect("test GPT");
+    assert_eq!(info.partition_count, 1);
+    let entry = *partitions.get(0).expect("partition");
+    let disk = reader.into_inner();
+    let view = PartitionView::new(disk, &entry).expect("partition view");
+    let mount = ReadOnlyFatMount::new(view).expect("mount");
+    (mount, shared)
+}
+
+fn overwrite_fat12_entry(data: &mut [u8], index: u32, value: u32) {
+    let spec = spec(Kind::Fat12);
+    let table_start = PARTITION_FIRST as usize * SECTOR + spec.fat_start as usize * SECTOR;
+    let table_end = table_start + spec.fat_sectors as usize * SECTOR;
+    set_fat12(&mut data[table_start..table_end], index, value);
+}
+
+#[test]
+fn mount_read_revalidates_the_chain_on_every_call() {
+    let content = pattern(17, 1024);
+    let slots = [make_entry(b"TWO     BIN", ATTR_ARCHIVE, 60, 1024)];
+    let entries = [(60, 61), (61, 0xfff)];
+    let clusters: Vec<(u32, &[u8])> = vec![(60, &content[..512]), (61, &content[512..])];
+    let data = file_image(Kind::Fat12, &slots, &entries, &clusters);
+    let (mut mount, shared) = mutable_mount_fixture(Kind::Fat12, data);
+    let handle = mount.open_path("/TWO.BIN").expect("open file");
+
+    let mut first = [0u8; 100];
+    assert_eq!(mount.read(handle, &mut first).expect("first read"), 100);
+    assert_eq!(&first[..], &content[..100]);
+    assert_eq!(mount.file_offset(handle).expect("offset"), 100);
+
+    overwrite_fat12_entry(&mut shared.borrow_mut(), 60, 0xfff);
+
+    let mut out = [0xaau8; 512];
+    let error = mount.read(handle, &mut out).expect_err("corrupted chain");
+    assert_eq!(
+        error,
+        MountError::File(FileError::ChainTooShort {
+            required_clusters: 2,
+            available_clusters: 1,
+        })
+    );
+    assert!(out.iter().all(|byte| *byte == 0xaa));
+    assert_eq!(mount.file_offset(handle).expect("offset"), 100);
+    assert_eq!(mount.file_size(handle).expect("size"), 1024);
+    mount.close(handle).expect("close");
+}
+
+#[test]
+fn file_skip_advances_position_and_stops_at_eof() {
+    let content = pattern(13, 1024);
+    let slots = [make_entry(b"TWO     BIN", ATTR_ARCHIVE, 60, 1024)];
+    let entries = [(60, 61), (61, 0xfff)];
+    let clusters: Vec<(u32, &[u8])> = vec![(60, &content[..512]), (61, &content[512..])];
+    let (mut view, volume, reads) = file_fixture(Kind::Fat12, &slots, &entries, &clusters);
+    let mut table = table_for(&mut view, volume);
+    reads.borrow_mut().clear();
+    let mut reader = table.open_file_path("/TWO.BIN").expect("open file");
+
+    assert_eq!(reader.skip(0).expect("zero skip"), 0);
+    assert_eq!(reader.position(), 0);
+    assert_eq!(reader.skip(600).expect("skip across cluster"), 600);
+    assert_eq!(reader.position(), 600);
+    assert_eq!(reader.remaining(), 424);
+
+    let mut out = vec![0u8; 424];
+    assert_eq!(reader.read(&mut out).expect("read rest"), 424);
+    assert_eq!(out, content[600..]);
+    assert_eq!(reader.position(), 1024);
+    assert_eq!(reader.remaining(), 0);
+    assert_eq!(reader.skip(10).expect("skip at eof"), 0);
+    assert_eq!(reader.skip(u64::MAX).expect("bounded skip"), 0);
+}
+
+#[test]
+fn mount_reports_descriptions_and_bounds() {
+    let slots = [make_entry(b"FILE    TXT", ATTR_ARCHIVE, 60, 4)];
+    let entries = [(60, 0xfff)];
+    let content = pattern(8, 4);
+    let clusters: Vec<(u32, &[u8])> = vec![(60, &content)];
+    let (view, _volume, _reads) = file_fixture(Kind::Fat12, &slots, &entries, &clusters);
+    let mount = ReadOnlyFatMount::new(view).expect("mount");
+
+    assert_eq!(MAX_OPEN_FILES, 8);
+    assert_eq!(mount.open_file_count(), 0);
+    assert_eq!(
+        mount.volume().variant(),
+        nova_storage::fat::FatVariant::Fat12
+    );
+    assert_eq!(
+        MountError::<TestError>::Table(FatTableError::ArithmeticOverflow).description(),
+        "the validated volume could not be opened as a FAT table"
+    );
+    assert_eq!(
+        MountError::<TestError>::Path(PathError::IsDirectory).description(),
+        "the path could not be resolved or opened"
+    );
+    assert_eq!(
+        MountError::<TestError>::File(FileError::IsDirectory).description(),
+        "the file operation failed"
+    );
+    assert_eq!(
+        MountError::<TestError>::HandleTableFull.description(),
+        "the mount handle table is full"
+    );
+    assert_eq!(
+        MountError::<TestError>::InvalidHandle.description(),
+        "the file handle is not valid"
+    );
+    assert_eq!(
+        MountError::<TestError>::StaleHandle.description(),
+        "the file handle is closed or was replaced"
+    );
+    assert_eq!(
+        MountError::<TestError>::ArithmeticOverflow.description(),
+        "a file offset or length calculation overflowed"
+    );
+}

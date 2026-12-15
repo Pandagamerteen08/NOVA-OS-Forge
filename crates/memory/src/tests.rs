@@ -453,3 +453,193 @@ fn region_rejects_invalid_pages_and_wrapping_ranges() {
     ));
     assert!(!region_contains_page(0, 0x2000, 0xffff_ffff_ffff_f000));
 }
+
+// ============================================================
+// HEAP SAFETY AND BOUNDARY TESTS
+// ============================================================
+
+mod heap_safety {
+    use crate::heap::{BLOCK_BYTES, BlockHeap, HeapError, MAX_HEAP_BYTES};
+
+    const START: u64 = 0xffff_9020_0000_0000;
+
+    #[test]
+    fn rejects_a_window_that_overflows_the_address_space() {
+        let high = u64::MAX - (BLOCK_BYTES - 1);
+
+        assert_eq!(
+            BlockHeap::new(high, 2 * BLOCK_BYTES),
+            Err(HeapError::RangeOverflow)
+        );
+        assert_eq!(
+            BlockHeap::new(high, BLOCK_BYTES),
+            Err(HeapError::RangeOverflow)
+        );
+    }
+
+    #[test]
+    fn returns_block_aligned_addresses_for_every_supported_alignment() {
+        let mut heap = BlockHeap::new(START, 4096).expect("valid heap");
+
+        for align in [1, 2, 4, 8, 16, 32, 64] {
+            let address = heap.allocate(65, align).expect("aligned allocation");
+            assert!(address.is_multiple_of(BLOCK_BYTES));
+            assert_eq!(address % align, 0);
+            heap.deallocate(address, 128).expect("release");
+        }
+
+        for align in [0, 3, 5, 128] {
+            assert_eq!(heap.allocate(64, align), Err(HeapError::InvalidAlignment));
+        }
+    }
+
+    #[test]
+    fn handles_exhaustion_and_full_recovery() {
+        let mut heap = BlockHeap::new(START, 4096).expect("valid heap");
+        let whole = heap.allocate(4096, 8).expect("whole heap");
+
+        assert_eq!(heap.allocate(64, 8), Err(HeapError::OutOfMemory));
+        assert_eq!(heap.used_bytes(), 4096);
+        assert_eq!(heap.free_bytes(), 0);
+
+        heap.deallocate(whole, 4096).expect("release");
+
+        assert_eq!(heap.used_bytes(), 0);
+        assert_eq!(heap.free_bytes(), 4096);
+    }
+
+    #[test]
+    fn rejects_zero_foreign_and_boundary_deallocations() {
+        let mut heap = BlockHeap::new(START, 4096).expect("valid heap");
+        let address = heap.allocate(128, 8).expect("allocation");
+
+        assert_eq!(heap.deallocate(address, 0), Err(HeapError::InvalidSize));
+        assert_eq!(heap.deallocate(0x1000, 64), Err(HeapError::OutOfRange));
+        assert_eq!(
+            heap.deallocate(START - BLOCK_BYTES, 64),
+            Err(HeapError::OutOfRange)
+        );
+        assert_eq!(
+            heap.deallocate(START + 4096, 64),
+            Err(HeapError::OutOfRange)
+        );
+        assert_eq!(
+            heap.deallocate(u64::MAX - (BLOCK_BYTES - 1), 64),
+            Err(HeapError::OutOfRange)
+        );
+        assert_eq!(
+            heap.deallocate(address + 1, 64),
+            Err(HeapError::UnalignedAddress)
+        );
+
+        heap.deallocate(address, 128).expect("release");
+    }
+
+    #[test]
+    fn rejects_a_rounded_size_that_does_not_match_one_allocation() {
+        let mut heap = BlockHeap::new(START, 4096).expect("valid heap");
+        let first = heap.allocate(128, 8).expect("first");
+        let second = heap.allocate(128, 8).expect("second");
+        let third = heap.allocate(128, 8).expect("third");
+
+        assert_eq!(first + 128, second);
+        assert_eq!(second + 128, third);
+        assert_eq!(heap.deallocate(first, 64), Err(HeapError::SizeMismatch));
+        assert_eq!(heap.deallocate(first, 256), Err(HeapError::SizeMismatch));
+        assert_eq!(heap.deallocate(second, 256), Err(HeapError::SizeMismatch));
+        assert_eq!(heap.used_bytes(), 384);
+
+        heap.deallocate(first, 128).expect("release first");
+        heap.deallocate(second, 128).expect("release second");
+        heap.deallocate(third, 128).expect("release third");
+        assert_eq!(heap.free_bytes(), 4096);
+    }
+
+    #[test]
+    fn rejects_double_free_and_interior_pointer() {
+        let mut heap = BlockHeap::new(START, 4096).expect("valid heap");
+        let address = heap.allocate(128, 8).expect("allocation");
+
+        assert_eq!(
+            heap.deallocate(address + 64, 64),
+            Err(HeapError::SizeMismatch)
+        );
+        heap.deallocate(address, 128).expect("release");
+        assert_eq!(heap.deallocate(address, 128), Err(HeapError::NotAllocated));
+    }
+
+    #[test]
+    fn handles_near_maximum_and_rejects_huge_sizes() {
+        let mut heap = BlockHeap::new(START, MAX_HEAP_BYTES).expect("valid heap");
+
+        assert_eq!(heap.allocate(u64::MAX, 8), Err(HeapError::OutOfMemory));
+        assert_eq!(heap.deallocate(START, u64::MAX), Err(HeapError::OutOfRange));
+
+        let whole = heap.allocate(MAX_HEAP_BYTES, 64).expect("whole heap");
+
+        assert_eq!(whole, START);
+        assert_eq!(heap.free_bytes(), 0);
+        heap.deallocate(whole, MAX_HEAP_BYTES).expect("release");
+        assert_eq!(heap.free_bytes(), MAX_HEAP_BYTES);
+    }
+
+    #[test]
+    fn handles_repeated_allocate_and_release_cycles() {
+        let mut heap = BlockHeap::new(START, 8192).expect("valid heap");
+        let sizes = [64u64, 1, 100, 255, 512, 64];
+        let mut addresses = [0u64; 6];
+
+        for _ in 0..200 {
+            let mut used = 0u64;
+
+            for (slot, size) in sizes.iter().enumerate() {
+                let address = heap.allocate(*size, 8).expect("allocation in cycle");
+                assert!(address.is_multiple_of(BLOCK_BYTES));
+                assert!((START..START + 8192).contains(&address));
+                addresses[slot] = address;
+                let rounded = size.div_ceil(BLOCK_BYTES) * BLOCK_BYTES;
+                used += rounded;
+
+                if slot > 0 {
+                    assert!(address >= addresses[slot - 1] + BLOCK_BYTES);
+                }
+            }
+
+            assert_eq!(heap.used_bytes(), used);
+
+            for (slot, size) in sizes.iter().enumerate().rev() {
+                let rounded = size.div_ceil(BLOCK_BYTES) * BLOCK_BYTES;
+                heap.deallocate(addresses[slot], rounded)
+                    .expect("release in cycle");
+            }
+
+            assert_eq!(heap.used_bytes(), 0);
+            assert_eq!(heap.free_bytes(), 8192);
+        }
+    }
+
+    #[test]
+    fn handles_last_block_and_window_boundaries() {
+        let mut heap = BlockHeap::new(START, 4 * BLOCK_BYTES).expect("valid heap");
+        let whole = heap.allocate(4 * BLOCK_BYTES, 8).expect("whole window");
+
+        assert_eq!(
+            heap.deallocate(START, 2 * BLOCK_BYTES),
+            Err(HeapError::SizeMismatch)
+        );
+        assert_eq!(
+            heap.deallocate(whole, 5 * BLOCK_BYTES),
+            Err(HeapError::OutOfRange)
+        );
+
+        heap.deallocate(whole, 4 * BLOCK_BYTES).expect("release");
+
+        let last = heap
+            .allocate(4 * BLOCK_BYTES, 8)
+            .expect("whole window again");
+        assert_eq!(last, START);
+        heap.deallocate(START, 4 * BLOCK_BYTES)
+            .expect("release last");
+        assert_eq!(heap.free_bytes(), 4 * BLOCK_BYTES);
+    }
+}

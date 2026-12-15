@@ -45,6 +45,9 @@ pub const SPURIOUS_VECTOR: u8 = 0xff;
 /// Vector reserved for a bounded device-driver test.
 pub const DRIVER_VECTOR: u8 = 0x60;
 
+/// Vector used by the PS/2 keyboard IRQ route.
+pub const KEYBOARD_VECTOR: u8 = 0x61;
+
 /// PIT frequency used by the controlled route.
 const PIT_HZ: u32 = 100;
 
@@ -112,11 +115,30 @@ static TSC_HZ: AtomicU64 = AtomicU64::new(0);
 /// General device-vector registry. The kernel owns the gates and the EOI.
 static IRQ_REGISTRY: Registry = Registry::new();
 
+/// I/O APIC state saved during initialization for later IRQ routes.
+static IO_APIC_BASE: AtomicU64 = AtomicU64::new(0);
+static IO_APIC_ENTRIES: AtomicU32 = AtomicU32::new(0);
+static IO_APIC_GSI_BASE: AtomicU32 = AtomicU32::new(0);
+static KEYBOARD_GSI: AtomicU32 = AtomicU32::new(0);
+static LOCAL_APIC_ID: AtomicU32 = AtomicU32::new(0);
+
+/// Frame pointer of the interrupt being dispatched, or zero.
+static CURRENT_INTERRUPT_FRAME: AtomicU64 = AtomicU64::new(0);
+
+/// Returns the frame pointer of the current interrupt, or zero.
+///
+/// The interrupt stub stores the 22-word frame on the TSS ring-0 stack and
+/// passes its address to [`super::idt::nova_interrupt_handler`]. The timer
+/// handler reads it to save or restore a user task frame.
+pub fn current_interrupt_frame() -> u64 {
+    CURRENT_INTERRUPT_FRAME.load(Ordering::SeqCst)
+}
+
 /// Counts one local APIC timer interrupt and advances the scheduler.
 ///
-/// The handler acknowledges the local APIC before [`crate::sched::preempt`]
-/// can switch to another task. The dispatch path skips its own end-of-interrupt
-/// for this vector.
+/// The handler acknowledges the local APIC before the scheduler can switch to
+/// another task. The dispatch path skips its own end-of-interrupt for this
+/// vector.
 fn timer_handler() {
     TIMER_TICKS.fetch_add(1, Ordering::SeqCst);
 
@@ -124,7 +146,7 @@ fn timer_handler() {
 
     end_of_interrupt();
 
-    crate::sched::preempt(selected);
+    crate::sched::preempt_interrupt(selected);
 }
 
 /// Counts one I/O APIC PIT interrupt.
@@ -197,6 +219,11 @@ pub fn initialize(topology: &Madt) -> Result<(), &'static str> {
     let local_base = local_window();
     let local_id = decode_local_id(read_mmio(local_base, local::ID));
 
+    IO_APIC_BASE.store(io_base, Ordering::SeqCst);
+    IO_APIC_ENTRIES.store(u32::from(entries), Ordering::SeqCst);
+    IO_APIC_GSI_BASE.store(io_apic.gsi_base, Ordering::SeqCst);
+    LOCAL_APIC_ID.store(u32::from(local_id), Ordering::SeqCst);
+
     // Mask every local APIC source before enabling the spurious vector.
     for offset in [
         local::LVT_TIMER,
@@ -222,6 +249,8 @@ pub fn initialize(topology: &Madt) -> Result<(), &'static str> {
     }
 
     let gsi = irq0_gsi(topology);
+    let keyboard_gsi = irq_keyboard_gsi(topology);
+    KEYBOARD_GSI.store(keyboard_gsi, Ordering::SeqCst);
     let index = gsi
         .checked_sub(io_apic.gsi_base)
         .ok_or("the IRQ0 GSI is below the I/O APIC GSI base")?;
@@ -434,12 +463,98 @@ pub fn release_driver_vector() -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Dispatches one interrupt from the assembly entry.
+/// Claims the PS/2 keyboard vector and routes ISA IRQ1 to it.
+///
+/// Interrupts must be disabled by the caller. The I/O APIC entry is programmed
+/// masked first and unmasked only after the IDT gate and registry entry are
+/// live. A caller must run [`release_keyboard_vector`] when the test ends.
+pub fn claim_keyboard_vector(handler: nova_irq::Handler) -> Result<u8, &'static str> {
+    let io_base = IO_APIC_BASE.load(Ordering::SeqCst);
+    let entries = IO_APIC_ENTRIES.load(Ordering::SeqCst);
+    let gsi_base = IO_APIC_GSI_BASE.load(Ordering::SeqCst);
+    let gsi = KEYBOARD_GSI.load(Ordering::SeqCst);
+    let local_id = LOCAL_APIC_ID.load(Ordering::SeqCst) as u8;
+
+    if io_base == 0 || entries == 0 {
+        return Err("the I/O APIC route table is unavailable");
+    }
+
+    let index = gsi
+        .checked_sub(gsi_base)
+        .ok_or("the keyboard GSI is below the I/O APIC GSI base")?;
+
+    if index >= entries {
+        return Err("the keyboard GSI is outside the I/O APIC table");
+    }
+
+    unsafe {
+        idt::install_interrupt_gate(KEYBOARD_VECTOR, idt::keyboard_stub_address(), 0)?;
+    }
+
+    if let Err(error) = IRQ_REGISTRY.register(KEYBOARD_VECTOR, handler) {
+        unsafe {
+            let _ = idt::clear_interrupt_gate(KEYBOARD_VECTOR as usize);
+        }
+
+        return Err(error.description());
+    }
+
+    let gate = idt::gate(KEYBOARD_VECTOR as usize);
+
+    if !gate.is_present() || gate.handler() != idt::keyboard_stub_address() {
+        let _ = IRQ_REGISTRY.unregister(KEYBOARD_VECTOR);
+        unsafe {
+            let _ = idt::clear_interrupt_gate(KEYBOARD_VECTOR as usize);
+        }
+
+        return Err("the keyboard interrupt gate did not install");
+    }
+
+    let (masked_low, high) = encode_redirection(KEYBOARD_VECTOR, local_id, true)
+        .ok_or("the keyboard I/O APIC vector is invalid")?;
+    write_io_redirection(io_base, index, masked_low, high);
+
+    let (low, _) = encode_redirection(KEYBOARD_VECTOR, local_id, false)
+        .ok_or("the keyboard I/O APIC vector is invalid")?;
+    write_io_redirection(io_base, index, low, high);
+
+    Ok(KEYBOARD_VECTOR)
+}
+
+/// Masks the keyboard I/O APIC entry and releases the keyboard vector.
+pub fn release_keyboard_vector() -> Result<(), &'static str> {
+    let io_base = IO_APIC_BASE.load(Ordering::SeqCst);
+    let entries = IO_APIC_ENTRIES.load(Ordering::SeqCst);
+    let gsi_base = IO_APIC_GSI_BASE.load(Ordering::SeqCst);
+    let gsi = KEYBOARD_GSI.load(Ordering::SeqCst);
+
+    if io_base != 0
+        && let Some(index) = gsi.checked_sub(gsi_base)
+        && index < entries
+    {
+        write_io_redirection(io_base, index, 1 << 16, 0);
+    }
+
+    IRQ_REGISTRY
+        .unregister(KEYBOARD_VECTOR)
+        .map_err(|error| error.description())?;
+
+    unsafe {
+        idt::clear_interrupt_gate(KEYBOARD_VECTOR as usize)?;
+    }
+
+    Ok(())
+}
+
+/// Dispatches one interrupt with the address of its saved frame.
 ///
 /// The gate clears `IF` before this call. The registry runs the handler for a
 /// device vector. The kernel then sends a local APIC end-of-interrupt for a
 /// handled or unhandled device vector. A spurious vector does not use EOI.
-pub fn dispatch(vector: u64) {
+/// A zero frame pointer is valid for a caller without an assembly frame.
+pub fn dispatch_with_frame(vector: u64, frame: u64) {
+    CURRENT_INTERRUPT_FRAME.store(frame, Ordering::SeqCst);
+
     match IRQ_REGISTRY.dispatch(vector as u8) {
         // The timer handler acknowledges before a task switch can suspend this
         // interrupt. Every other handled vector acknowledges here.
@@ -463,6 +578,8 @@ pub fn dispatch(vector: u64) {
             end_of_interrupt();
         }
     }
+
+    CURRENT_INTERRUPT_FRAME.store(0, Ordering::SeqCst);
 }
 
 /// Finds the global system interrupt for ISA IRQ0.
@@ -473,6 +590,16 @@ fn irq0_gsi(topology: &Madt) -> u32 {
         .find(|entry| entry.source == 0)
         .map(|entry| entry.gsi)
         .unwrap_or(0)
+}
+
+/// Finds the global system interrupt for ISA IRQ1 (PS/2 keyboard).
+fn irq_keyboard_gsi(topology: &Madt) -> u32 {
+    topology
+        .overrides()
+        .iter()
+        .find(|entry| entry.source == 1)
+        .map(|entry| entry.gsi)
+        .unwrap_or(1)
 }
 
 /// Masks both 8259 PIC interrupt mask registers.

@@ -86,6 +86,53 @@ pub fn copy_program() -> Result<(), &'static str> {
     copy_program_to(USER_CODE_BASE)
 }
 
+/// Verifies the hard-coded ring-3 selectors used by the entry trampoline.
+const _: () = {
+    assert!((USER_CODE_SELECTOR | 3) == 0x3b);
+    assert!((USER_DATA_SELECTOR | 3) == 0x43);
+};
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_enter_user
+    nova_enter_user:
+        // Arguments: rdi = entry, rsi = stack top, rdx = RFLAGS.
+        // CS = USER_CODE_SELECTOR | 3 (0x3b), SS = USER_DATA_SELECTOR | 3 (0x43).
+        push 0x43
+        push rsi
+        push rdx
+        push 0x3b
+        push rdi
+
+        // Clear every general-purpose register after the frame is complete,
+        // so ring 3 cannot read kernel GPR state. SSE state is not cleared
+        // here because the kernel does not enable CR4.OSFXSR; ring-3 SSE
+        // instructions fault until SIMD context support is implemented.
+        xor eax, eax
+        xor ebx, ebx
+        xor ecx, ecx
+        xor edx, edx
+        xor esi, esi
+        xor edi, edi
+        xor ebp, ebp
+        xor r8d, r8d
+        xor r9d, r9d
+        xor r10d, r10d
+        xor r11d, r11d
+        xor r12d, r12d
+        xor r13d, r13d
+        xor r14d, r14d
+        xor r15d, r15d
+        iretq
+"#
+);
+
+unsafe extern "C" {
+    fn nova_enter_user(entry: u64, stack_top: u64, flags: u64) -> !;
+}
+
 /// Enters ring 3 at one entry point with one stack top.
 ///
 /// The function does not return. The user program ends with `SYS_EXIT` or a
@@ -96,25 +143,10 @@ pub fn copy_program() -> Result<(), &'static str> {
 /// The entry and stack must be mapped with user permissions, the user segments
 /// must exist in the active GDT, and the TSS must hold a valid ring-0 stack.
 pub unsafe fn enter_user_at(entry: u64, stack_top: u64) -> ! {
-    // Safety: the caller checked the mappings. `iretq` consumes the five
-    // pushed values and enters ring 3.
-    unsafe {
-        core::arch::asm!(
-            "push {ss}",
-            "mov r11, {rsp}",
-            "push r11",
-            "push 0x2",
-            "push {cs}",
-            "mov r11, {rip}",
-            "push r11",
-            "iretq",
-            ss = const (USER_DATA_SELECTOR | 3) as u64,
-            rsp = in(reg) stack_top,
-            cs = const (USER_CODE_SELECTOR | 3) as u64,
-            rip = in(reg) entry,
-            options(noreturn)
-        );
-    }
+    // Safety: the caller checked the mappings. The assembly trampoline builds
+    // the five-word `iretq` frame, clears every general-purpose register,
+    // and enters ring 3 with maskable interrupts disabled.
+    unsafe { nova_enter_user(entry, stack_top, 0x2) }
 }
 
 /// Enters ring 3 at the K4.10 fixed program and stack.

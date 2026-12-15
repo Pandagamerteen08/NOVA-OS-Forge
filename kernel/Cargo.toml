@@ -37,6 +37,8 @@ nova-elf = { path = "../crates/elf" }
 nova-process = { path = "../crates/process" }
 nova-graphics = { path = "../crates/graphics" }
 nova-irq = { path = "../crates/irq" }
+nova-input = { path = "../crates/input" }
+nova-logging = { path = "../crates/logging" }
 nova-memory = { path = "../crates/memory" }
 nova-filesystem = { path = "../crates/filesystem", optional = true }
 nova-sched = { path = "../crates/sched" }

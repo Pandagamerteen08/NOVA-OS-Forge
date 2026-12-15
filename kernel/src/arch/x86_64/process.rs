@@ -1,9 +1,9 @@
 //! Process address spaces and user-memory access.
 //!
-//! An address space is a private page-table root. It copies the kernel and
-//! HHDM root entries from the active kernel tree and owns every table below
-//! one approved user window. The process loader maps executable segments and
-//! the user stack into that window.
+//! An address space is a private page-table root. It copies the kernel,
+//! HHDM and APIC register-window root entries from the active kernel tree and
+//! owns every table below one approved user window. The process loader maps
+//! executable segments and the user stack into that window.
 //!
 //! The module also validates user pointers and copies bytes from user memory.
 //! A syscall must use these helpers; it must never dereference a user pointer.
@@ -124,6 +124,8 @@ pub enum SpaceError {
     ReleaseFailed,
     /// The shared tree verification failed.
     VerifyFailed,
+    /// Five-level paging is active and process address spaces assume four.
+    FiveLevelPaging,
 }
 
 impl SpaceError {
@@ -149,6 +151,7 @@ impl SpaceError {
             Self::SpaceActive => "the address space is still active",
             Self::ReleaseFailed => "a process frame could not be released",
             Self::VerifyFailed => "the process address space did not verify",
+            Self::FiveLevelPaging => "five-level paging is not supported for process spaces",
         }
     }
 }
@@ -225,6 +228,22 @@ const fn index_at(address: u64, shift: u32) -> usize {
     ((address >> shift) & 0x1ff) as usize
 }
 
+/// Returns true when CR4.LA57 enables five-level paging.
+///
+/// Process address spaces use four-level root indices. A five-level root
+/// would be indexed at the wrong level, so creation fails explicitly instead
+/// of walking or mapping the wrong table.
+fn five_level_paging_enabled() -> bool {
+    let cr4: u64;
+
+    // Safety: reading CR4 changes no state.
+    unsafe {
+        core::arch::asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags));
+    }
+
+    (cr4 & (1 << 12)) != 0
+}
+
 /// Allocates and zeroes one frame.
 pub fn allocate_frame() -> Result<u64, SpaceError> {
     let hhdm = switch::hhdm_offset();
@@ -267,6 +286,10 @@ pub fn release_frame(frame: u64) -> Result<(), SpaceError> {
 
 /// Creates one empty address space with the shared kernel entries.
 pub fn create() -> Result<AddressSpace, SpaceError> {
+    if five_level_paging_enabled() {
+        return Err(SpaceError::FiveLevelPaging);
+    }
+
     let hhdm = switch::hhdm_offset();
 
     if hhdm == 0 {
@@ -281,6 +304,7 @@ pub fn create() -> Result<AddressSpace, SpaceError> {
 
     let kernel_index = index_at(crate::_start as *const () as u64, 39);
     let hhdm_index = index_at(hhdm, 39);
+    let apic_index = index_at(nova_apic::MMIO_VIRTUAL_BASE, 39);
 
     let root = allocate_frame()?;
 
@@ -288,14 +312,18 @@ pub fn create() -> Result<AddressSpace, SpaceError> {
     unsafe {
         let kernel_entry = read_entry(hhdm, active_root, kernel_index);
         let hhdm_entry = read_entry(hhdm, active_root, hhdm_index);
+        let apic_entry = read_entry(hhdm, active_root, apic_index);
 
-        if kernel_entry == 0 || hhdm_entry == 0 {
+        // The APIC window is supervisor-only and every interrupt handler needs
+        // it to send end-of-interrupt, including when ring 3 is interrupted.
+        if kernel_entry == 0 || hhdm_entry == 0 || apic_entry == 0 {
             let _ = release_frame(root);
             return Err(SpaceError::MissingSharedMapping);
         }
 
         write_entry(hhdm, root, kernel_index, kernel_entry);
         write_entry(hhdm, root, hhdm_index, hhdm_entry);
+        write_entry(hhdm, root, apic_index, apic_entry);
     }
 
     let mut space = AddressSpace::EMPTY;
@@ -400,6 +428,10 @@ impl AddressSpace {
                         return Err(SpaceError::HugePageInPath);
                     }
 
+                    if entry & USER == 0 || (permissions.writable && entry & WRITABLE == 0) {
+                        return Err(SpaceError::PermissionDenied);
+                    }
+
                     table = entry & ADDRESS_MASK;
                 }
             }
@@ -425,14 +457,31 @@ impl AddressSpace {
         }
     }
 
-    /// Returns the leaf entry for one mapped page.
-    fn leaf(&self, address: u64) -> Result<(u64, usize, u64), SpaceError> {
+    /// Walks one mapped user page and validates every level of the path.
+    ///
+    /// The space must have an initialised root and HHDM. Every intermediate
+    /// entry and the leaf must be present and user accessible. When
+    /// `require_writable` is set, the whole path must also be writable.
+    fn walk_leaf(
+        &self,
+        address: u64,
+        require_writable: bool,
+    ) -> Result<(u64, usize, u64), SpaceError> {
         self.check_range(address, PAGE_BYTES)?;
+
+        if self.root == 0 {
+            return Err(SpaceError::NoKernelRoot);
+        }
+
+        if self.hhdm == 0 {
+            return Err(SpaceError::NoHhdm);
+        }
 
         let hhdm = self.hhdm;
         let mut table = self.root;
 
-        // Safety: the tables are owned and every index is below 512.
+        // Safety: the root and every child table are owned by this space and
+        // every index is below 512.
         unsafe {
             for shift in [39, 30, 21] {
                 let entry = read_entry(hhdm, table, index_at(address, shift));
@@ -445,6 +494,14 @@ impl AddressSpace {
                     return Err(SpaceError::HugePageInPath);
                 }
 
+                if entry & USER == 0 {
+                    return Err(SpaceError::PermissionDenied);
+                }
+
+                if require_writable && entry & WRITABLE == 0 {
+                    return Err(SpaceError::PermissionDenied);
+                }
+
                 table = entry & ADDRESS_MASK;
             }
 
@@ -455,8 +512,21 @@ impl AddressSpace {
                 return Err(SpaceError::NotMapped);
             }
 
+            if entry & USER == 0 {
+                return Err(SpaceError::PermissionDenied);
+            }
+
+            if require_writable && entry & WRITABLE == 0 {
+                return Err(SpaceError::PermissionDenied);
+            }
+
             Ok((entry, index, table))
         }
+    }
+
+    /// Returns the leaf entry for one mapped user page.
+    fn leaf(&self, address: u64) -> Result<(u64, usize, u64), SpaceError> {
+        self.walk_leaf(address, false)
     }
 
     /// Returns the physical frame and permissions of one mapped page.
@@ -492,16 +562,18 @@ impl AddressSpace {
             updated |= NO_EXECUTE;
         }
 
-        if self.is_active() {
-            // Safety: the address is canonical and inside the user window.
-            unsafe {
-                core::arch::asm!("invlpg [{}]", in(reg) address, options(nostack, preserves_flags));
-            }
-        }
-
         // Safety: the table and index came from a present leaf walk.
         unsafe {
             write_entry(self.hhdm, table, index, updated);
+        }
+
+        if self.is_active() {
+            // Safety: the address is canonical and inside the user window.
+            // The invalidation follows the write so a later refill cannot
+            // cache the stale permission.
+            unsafe {
+                core::arch::asm!("invlpg [{}]", in(reg) address, options(nostack, preserves_flags));
+            }
         }
 
         Ok(())
@@ -521,17 +593,18 @@ impl AddressSpace {
             .position(|owned| *owned == frame)
             .ok_or(SpaceError::NotMapped)?;
 
-        if self.is_active() {
-            // Safety: the address is canonical and the invalidation comes
-            // before the mapping is removed.
-            unsafe {
-                core::arch::asm!("invlpg [{}]", in(reg) address, options(nostack, preserves_flags));
-            }
-        }
-
         // Safety: the table and index came from a present leaf walk.
         unsafe {
             write_entry(self.hhdm, table, index, 0);
+        }
+
+        if self.is_active() {
+            // Safety: the address is canonical and inside the user window.
+            // The invalidation follows the write so the stale mapping is
+            // discarded after it is removed from the page table.
+            unsafe {
+                core::arch::asm!("invlpg [{}]", in(reg) address, options(nostack, preserves_flags));
+            }
         }
 
         self.user_frames[position] = self.user_frames[self.user_count - 1];
@@ -573,6 +646,10 @@ impl AddressSpace {
 
     /// Returns true when this root is the current CR3 root.
     pub fn is_active(&self) -> bool {
+        if self.root == 0 {
+            return false;
+        }
+
         let cr3: u64;
 
         // Safety: reading CR3 changes no state.
@@ -611,7 +688,7 @@ impl AddressSpace {
         let mut page = first;
 
         loop {
-            let (entry, _, _) = self.leaf(page)?;
+            let (entry, _, _) = self.walk_leaf(page, write)?;
 
             if entry & USER == 0 {
                 return Err(SpaceError::PermissionDenied);
@@ -669,6 +746,10 @@ impl AddressSpace {
 
     /// Verifies the shared root entries.
     pub fn verify(&self) -> Result<(), SpaceError> {
+        if five_level_paging_enabled() {
+            return Err(SpaceError::FiveLevelPaging);
+        }
+
         if self.root == 0 || self.root == switch::active_root_physical() {
             return Err(SpaceError::VerifyFailed);
         }
@@ -682,11 +763,13 @@ impl AddressSpace {
 
         let kernel_index = index_at(crate::_start as *const () as u64, 39);
         let hhdm_index = index_at(hhdm, 39);
+        let apic_index = index_at(nova_apic::MMIO_VIRTUAL_BASE, 39);
 
         // Safety: both roots are table frames and the indices are below 512.
         unsafe {
             if read_entry(hhdm, self.root, kernel_index) != read_entry(hhdm, active, kernel_index)
                 || read_entry(hhdm, self.root, hhdm_index) != read_entry(hhdm, active, hhdm_index)
+                || read_entry(hhdm, self.root, apic_index) != read_entry(hhdm, active, apic_index)
             {
                 return Err(SpaceError::VerifyFailed);
             }
@@ -705,19 +788,31 @@ impl AddressSpace {
             return Err(SpaceError::SpaceActive);
         }
 
-        for frame in self.user_frames.iter().take(self.user_count) {
-            release_frame(*frame)?;
+        // Try every owned frame even after one release fails, so a single
+        // double-free report cannot leak the remaining frames. The first
+        // error is returned after the cleanup loop.
+        let mut first_error = None;
+
+        for &frame in self.user_frames.iter().take(self.user_count) {
+            if let Err(error) = release_frame(frame) {
+                first_error = first_error.or(Some(error));
+            }
         }
 
-        for frame in self.table_frames.iter().take(self.table_count) {
-            release_frame(*frame)?;
+        for &frame in self.table_frames.iter().take(self.table_count) {
+            if let Err(error) = release_frame(frame) {
+                first_error = first_error.or(Some(error));
+            }
         }
 
         self.root = 0;
         self.table_count = 0;
         self.user_count = 0;
 
-        Ok(())
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 }
 
@@ -797,6 +892,10 @@ pub fn kernel_root_active() -> bool {
 /// read-only before ring 3 starts. The general loader writes through the HHDM
 /// before it maps a page and does not need this helper.
 pub fn protect_active(address: u64) -> Result<(), SpaceError> {
+    if five_level_paging_enabled() {
+        return Err(SpaceError::FiveLevelPaging);
+    }
+
     let hhdm = switch::hhdm_offset();
     let active = switch::active_root_physical();
 

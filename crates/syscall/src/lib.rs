@@ -4,12 +4,15 @@
 //!
 //! The caller puts the number in `rax` and up to three arguments in `rdi`,
 //! `rsi` and `rdx`. The kernel returns the result in `rax` with `int 0x80`.
-//! Callee-saved registers are preserved; caller-saved `rcx` and `r11` are
-//! clobbered by the interrupt path.
+//! Callee-saved registers `rbx`, `rbp` and `r12` through `r15` are preserved.
+//! Every caller-saved register (`rax`, `rcx`, `rdx`, `rsi`, `rdi`, `r8`, `r9`,
+//! `r10`, `r11`) may be clobbered.
 //!
 //! A successful call returns a value that is not an error. An error is one of
-//! the `ERROR_*` values; they are the top five `u64` values, so they cannot
-//! collide with the small results that the current table returns.
+//! the `ERROR_*` values; they are the top five `u64` values. `SYS_ADD` is
+//! checked and converts both arithmetic overflow and a sum that would collide
+//! with the error range into `ERROR_ARGUMENT`, so no successful result equals
+//! an error value.
 //!
 //! Pointer arguments are never dereferenced here. The kernel validates them
 //! against the live process page tables before it copies any byte.
@@ -19,7 +22,11 @@
 /// Returns a fixed marker value.
 pub const SYS_PING: u64 = 0;
 
-/// Adds the first two arguments.
+/// Adds the first two arguments with checked `u64` arithmetic.
+///
+/// Overflow returns `ERROR_ARGUMENT`. A sum inside the reserved error range
+/// also returns `ERROR_ARGUMENT` so a valid result cannot be mistaken for an
+/// error.
 pub const SYS_ADD: u64 = 1;
 
 /// Returns the syscall ABI version.
@@ -68,7 +75,10 @@ pub const MAX_WRITE_BYTES: u64 = 256;
 pub fn dispatch(number: u64, a: u64, b: u64, _c: u64) -> u64 {
     match number {
         SYS_PING => PING_VALUE,
-        SYS_ADD => a.wrapping_add(b),
+        SYS_ADD => match a.checked_add(b) {
+            Some(sum) if !is_error(sum) => sum,
+            _ => ERROR_ARGUMENT,
+        },
         SYS_VERSION => VERSION_VALUE,
         // The kernel intercepts exit and the process calls before dispatch.
         SYS_EXIT => 0,
@@ -97,8 +107,25 @@ mod tests {
     }
 
     #[test]
-    fn add_wraps_at_the_word_limit() {
-        assert_eq!(dispatch(SYS_ADD, u64::MAX, 1, 0), 0);
+    fn add_rejects_overflow() {
+        assert_eq!(dispatch(SYS_ADD, u64::MAX, 1, 0), ERROR_ARGUMENT);
+        assert_eq!(dispatch(SYS_ADD, u64::MAX, u64::MAX, 0), ERROR_ARGUMENT);
+    }
+
+    #[test]
+    fn add_rejects_a_sum_in_the_error_range() {
+        assert_eq!(dispatch(SYS_ADD, ERROR_PERMISSION, 0, 0), ERROR_ARGUMENT);
+        assert_eq!(
+            dispatch(SYS_ADD, ERROR_PERMISSION - 1, 1, 0),
+            ERROR_ARGUMENT
+        );
+    }
+
+    #[test]
+    fn add_accepts_the_largest_non_error_sum() {
+        let largest = ERROR_PERMISSION - 1;
+        assert_eq!(dispatch(SYS_ADD, largest - 1, 1, 0), largest);
+        assert!(!is_error(largest));
     }
 
     #[test]
