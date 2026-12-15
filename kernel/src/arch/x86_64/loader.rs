@@ -4,9 +4,10 @@
 //! allocates and maps the plan into a process address space, copies file bytes,
 //! zeroes the memory beyond them, and creates a non-executable stack.
 //!
-//! The image comes from an explicit in-memory source. NOVA has no filesystem,
-//! so the boot tests build their small ELF images in kernel memory. This
-//! module does not claim filesystem support.
+//! The image comes from an explicit in-memory source. The boot tests build
+//! their small ELF images in kernel memory. NOVA has a read-only FAT mount
+//! boundary in the block-test build, but it has no filesystem-backed ELF
+//! loader and no application file ABI.
 
 use nova_elf::{ElfError, UserRange, parse};
 

@@ -2417,10 +2417,13 @@ def _run_suite(argv):
         p.info("No validation evidence was written. Promotion is blocked.")
         return 1
 
+    source_commit, source_dirty = p.source_revision()
     evidence = {
         "iso": str(iso),
         "sha256": after,
         "size": iso.stat().st_size,
+        "source_commit": source_commit,
+        "source_dirty": source_dirty,
         "tests": results,
         "required_entries": [
             "normal",

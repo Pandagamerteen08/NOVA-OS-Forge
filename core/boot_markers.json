@@ -276,6 +276,10 @@
       "description": "interrupt test cleanup"
     },
     {
+      "text": "[IRQ] Duplicate vector claim regression passed.",
+      "description": "duplicate interrupt vector claim keeps the existing gate"
+    },
+    {
       "text": "[SCHED] Tasks created: 3",
       "description": "scheduler task creation"
     },

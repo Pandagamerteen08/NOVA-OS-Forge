@@ -5,9 +5,11 @@
 //! process, loads an in-memory ELF64 image, keeps the address space beside the
 //! record, and releases every owned frame after the CPU has left the space.
 //!
-//! The boot tests run processes one at a time. They create more than one live
-//! address space, but the scheduler executes them sequentially. NOVA does not
-//! claim concurrent multitasking.
+//! The sequential lifecycle tests create and tear down one address space at a
+//! time. The concurrent preemption test in `user_sched` runs two independent
+//! ring-3 processes in separate address spaces under timer preemption. NOVA
+//! remains a single-processor kernel; SMP and general multitasking APIs are not
+//! implemented.
 
 use core::sync::atomic::{AtomicU64, Ordering};
 

@@ -766,6 +766,15 @@ pub extern "C" fn _start() -> ! {
                 halt();
             }
 
+            if !arch::x86_64::interrupts::run_vector_claim_regression() {
+                unsafe {
+                    serial::write_line("[BOOT] IRQ vector claim regression failed.");
+                    serial::write_line("[BOOT] Kernel initialization halted.");
+                }
+
+                halt();
+            }
+
             // Install the software syscall gate before the scheduler test can
             // call it.
             if let Err(reason) = arch::x86_64::syscall::initialize() {

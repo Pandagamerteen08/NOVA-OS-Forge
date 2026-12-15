@@ -637,11 +637,14 @@ def main(argv=None):
         checksum = digest + "  " + output.iso.name + "\n"
         p.write_text(output.checksum, checksum)
 
+        source_commit, source_dirty = p.source_revision()
         manifest = {
             "kind": "consolidated-test-iso",
             "iso": output.iso.name,
             "sha256": digest,
             "size": output.iso.stat().st_size,
+            "source_commit": source_commit,
+            "source_dirty": source_dirty,
             "entries": [kernels[entry["key"]] for entry in p.BOOT_ENTRIES],
         }
         p.write_text(
@@ -781,6 +784,16 @@ def promote_main(argv=None):
         raise p.ToolError("The candidate manifest size does not match.")
     p.ok("Candidate manifest matches")
 
+    current_commit, current_dirty = p.source_revision()
+    if current_commit is None:
+        raise p.ToolError(
+            "Cannot verify the candidate source commit: Git metadata is unavailable."
+        )
+    if current_dirty:
+        raise p.ToolError(
+            "The working tree has uncommitted changes. Commit and rebuild before promotion."
+        )
+
     evidence = _promotion_read_json(
         p.VALIDATION_REPORT, "Boot-test evidence"
     )
@@ -790,6 +803,20 @@ def promote_main(argv=None):
         raise p.ToolError(
             "The boot-test evidence size belongs to a different ISO."
         )
+
+    for label, data in (
+        ("Candidate manifest", manifest),
+        ("Boot-test evidence", evidence),
+    ):
+        if data.get("source_commit") != current_commit:
+            raise p.ToolError(
+                label + " source commit does not match clean HEAD."
+            )
+        if data.get("source_dirty") is not False:
+            raise p.ToolError(
+                label + " was produced from a dirty or unrecorded working tree."
+            )
+    p.ok("Candidate and evidence source commit match clean HEAD: " + current_commit)
 
     tests = evidence.get("tests")
     if not isinstance(tests, dict):
@@ -894,6 +921,7 @@ def promote_main(argv=None):
         "candidate: " + str(candidate),
         "candidate_sha256: " + candidate_hash,
         "candidate_size: " + str(candidate_size),
+        "source_commit: " + current_commit,
         "previous_known_good: " + str(backup),
         "previous_sha256: " + old_hash,
         "previous_size: " + str(old_size),

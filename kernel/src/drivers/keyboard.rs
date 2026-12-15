@@ -46,7 +46,8 @@ const MAX_BYTES_PER_INTERRUPT: usize = 16;
 /// Bound on controller polling loops.
 const CONTROLLER_POLL_LIMIT: usize = 100_000;
 
-/// Timeout for the injected key sequence once a first event arrives.
+/// Total deadline from self-test start for the injected sequence after the
+/// first event arrives.
 const KEYBOARD_TIMEOUT_SECONDS: u64 = 5;
 
 /// Timeout while waiting for the first injected byte. A manual or physical
@@ -251,35 +252,53 @@ fn initialize_controller() -> Result<u8, &'static str> {
     }
 
     // Read and update the controller configuration byte: enable IRQ1 and keep
-    // the keyboard clock enabled.
+    // the keyboard clock enabled. Before the configuration byte is known, only
+    // a best-effort keyboard-port enable is possible; the auxiliary port stays
+    // disabled because the driver does not use it.
     if !write_command(0x20) {
+        let _ = write_command(0xAE);
         return Err("the i8042 configuration read was rejected");
     }
 
-    let config = read_keyboard_byte().ok_or("the i8042 configuration byte was not returned")?;
+    let Some(config) = read_keyboard_byte() else {
+        let _ = write_command(0xAE);
+        return Err("the i8042 configuration byte was not returned");
+    };
+
     let updated = (config | 0x01) & !0x10;
 
     if !write_command(0x60) || !write_data(updated) {
-        return Err("the i8042 configuration write was rejected");
+        return fail_initialization(config, "the i8042 configuration write was rejected");
     }
 
     // Enable the keyboard port and keyboard scanning, then consume the ACK
     // byte before the interrupt route becomes active.
     if !write_command(0xAE) {
-        return Err("the i8042 keyboard port was not enabled");
+        return fail_initialization(config, "the i8042 keyboard port was not enabled");
     }
 
     if !write_data(0xF4) {
-        return Err("the keyboard enable-scanning command was rejected");
+        return fail_initialization(config, "the keyboard enable-scanning command was rejected");
     }
 
-    let ack = read_keyboard_byte().ok_or("the keyboard did not acknowledge enable scanning")?;
+    let Some(ack) = read_keyboard_byte() else {
+        return fail_initialization(config, "the keyboard did not acknowledge enable scanning");
+    };
 
     if ack != 0xFA {
-        return Err("the keyboard returned an unexpected enable-scanning response");
+        return fail_initialization(
+            config,
+            "the keyboard returned an unexpected enable-scanning response",
+        );
     }
 
     Ok(config)
+}
+
+/// Restores the saved controller configuration after a failed initialization.
+fn fail_initialization(config: u8, reason: &'static str) -> Result<u8, &'static str> {
+    teardown_controller(config);
+    Err(reason)
 }
 
 /// Disables the keyboard port and restores the saved controller configuration.

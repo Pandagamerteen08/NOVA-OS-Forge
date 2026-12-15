@@ -424,6 +424,12 @@ pub fn run_controlled_test() -> bool {
 /// The gate and the registry entry are installed together. A caller must run
 /// [`release_driver_vector`] after it masks the device interrupt source.
 pub fn claim_driver_vector(handler: nova_irq::Handler) -> Result<u8, &'static str> {
+    // Reject a second claim before touching the IDT: the existing gate belongs
+    // to the live registration and must stay intact on the failure path.
+    if IRQ_REGISTRY.is_registered(DRIVER_VECTOR) {
+        return Err(IrqError::AlreadyRegistered.description());
+    }
+
     unsafe {
         idt::install_interrupt_gate(DRIVER_VECTOR, idt::driver_stub_address(), 0)?;
     }
@@ -469,6 +475,11 @@ pub fn release_driver_vector() -> Result<(), &'static str> {
 /// masked first and unmasked only after the IDT gate and registry entry are
 /// live. A caller must run [`release_keyboard_vector`] when the test ends.
 pub fn claim_keyboard_vector(handler: nova_irq::Handler) -> Result<u8, &'static str> {
+    // Reject a second claim before changing either the IDT gate or the route.
+    if IRQ_REGISTRY.is_registered(KEYBOARD_VECTOR) {
+        return Err(IrqError::AlreadyRegistered.description());
+    }
+
     let io_base = IO_APIC_BASE.load(Ordering::SeqCst);
     let entries = IO_APIC_ENTRIES.load(Ordering::SeqCst);
     let gsi_base = IO_APIC_GSI_BASE.load(Ordering::SeqCst);
@@ -544,6 +555,47 @@ pub fn release_keyboard_vector() -> Result<(), &'static str> {
     }
 
     Ok(())
+}
+
+fn vector_claim_test_handler() {}
+
+/// Regression check for a duplicate vector claim.
+///
+/// The first claim must leave a present driver gate and registry entry. A
+/// second claim must fail with `AlreadyRegistered` without clearing or
+/// replacing the live gate. Release must then remove both pieces.
+pub fn run_vector_claim_regression() -> bool {
+    let first_claim = claim_driver_vector(vector_claim_test_handler).is_ok();
+    let gate_before = idt::gate(DRIVER_VECTOR as usize);
+    let handler_before = IRQ_REGISTRY.handler(DRIVER_VECTOR);
+    let duplicate = claim_driver_vector(vector_claim_test_handler);
+    let gate_after = idt::gate(DRIVER_VECTOR as usize);
+
+    let handler_preserved = match (handler_before, IRQ_REGISTRY.handler(DRIVER_VECTOR)) {
+        (Some(before), Some(after)) => core::ptr::fn_addr_eq(before, after),
+        _ => false,
+    };
+    let duplicate_rejected = duplicate == Err(IrqError::AlreadyRegistered.description());
+    let preserved = gate_before.is_present()
+        && gate_before.handler() == idt::driver_stub_address()
+        && gate_after.is_present()
+        && gate_after.handler() == gate_before.handler()
+        && IRQ_REGISTRY.is_registered(DRIVER_VECTOR)
+        && handler_preserved;
+    let released = release_driver_vector().is_ok();
+    let cleared = !IRQ_REGISTRY.is_registered(DRIVER_VECTOR)
+        && !idt::gate(DRIVER_VECTOR as usize).is_present();
+    let passed = first_claim && duplicate_rejected && preserved && released && cleared;
+
+    unsafe {
+        if passed {
+            crate::serial::write_line("[IRQ] Duplicate vector claim regression passed.");
+        } else {
+            crate::serial::write_line("[IRQ] Duplicate vector claim regression FAILED.");
+        }
+    }
+
+    passed
 }
 
 /// Dispatches one interrupt with the address of its saved frame.

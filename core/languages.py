@@ -41,6 +41,7 @@ DOC_NAMES = {"LICENSE", "NOTICE", "COPYING", "AUTHORS", "CHANGELOG"}
 BUILD_SUFFIXES = {
     ".toml",
     ".json",
+    ".jsonc",
     ".yml",
     ".yaml",
     ".cfg",

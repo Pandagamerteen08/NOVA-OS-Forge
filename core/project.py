@@ -274,4 +274,31 @@ def relative_posix(path):
     return Path(path).relative_to(ROOT).as_posix()
 
 
+def source_revision():
+    """Return (commit, dirty) for this checkout, or (None, None) if unknown."""
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        if commit.returncode != 0:
+            return None, None
+        status = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        if status.returncode != 0:
+            return None, None
+        sha = commit.stdout.decode("utf-8", errors="replace").strip()
+        return (sha or None), bool(status.stdout.strip())
+    except OSError:
+        return None, None
+
+
 SYS_MSYS_XORRISO = "C:/msys64/usr/bin/xorriso.exe"
