@@ -1,8 +1,8 @@
 # NOVA OS Roadmap
 
 **Status:** Active development roadmap
-**Last reviewed:** 2026-12-14
-**Repository baseline:** `main` at `8a33bae` (read-only FAT table and cluster-chain implementation) plus this documentation CI record. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`.
+**Last reviewed:** 2026-12-15
+**Repository baseline:** `main` at `7c5ad51` (read-only FAT directory evidence) plus the long-filename change. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is implemented, host-tested and QEMU-verified locally; its CI result is recorded after the push.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -26,7 +26,7 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline                                                    |
 | 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues                           |
 | 3     | ACPI, PCI, device resources and drivers                       | Complete through D3.6; QEMU-verified; no physical hardware           |
-| 4     | Storage, filesystems and core services                        | In progress: directory enumeration complete; file access next        |
+| 4     | Storage, filesystems and core services                        | In progress: long-name directories done; file access next            |
 | 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only                                            |
 | 6     | Desktop environment                                           | Planned                                                              |
 | 7     | Applications, SDK and user-space runtimes                     | Planned                                                              |
@@ -1254,10 +1254,11 @@ Sequence:
    chain by the validated data-cluster count. It does not compare or repair
    copies and has no write path; see
    [documentation/filesystems/FAT-TABLE-AND-CHAINS.md](documentation/filesystems/FAT-TABLE-AND-CHAINS.md).
-7. Read-only directory enumeration on a validated FAT volume. Complete:
-   `nova_filesystem::fat` enumerates fixed FAT12/FAT16 roots, FAT32 root chains
-   and subdirectory chains, parses short 8.3 entries and rejects malformed
-   slots with typed errors; see
+7. Read-only directory enumeration with long filenames on a validated FAT
+   volume. Complete and locally verified: `nova_filesystem::fat` enumerates
+   fixed FAT12/FAT16 roots, FAT32 root chains and subdirectory chains, parses
+   short 8.3 entries, reconstructs validated UTF-16 long filenames and rejects
+   malformed slots with typed errors; see
    [documentation/filesystems/FAT-DIRECTORIES.md](documentation/filesystems/FAT-DIRECTORIES.md).
    Read-only file-content access is next.
 8. Write support only after power-loss and corruption behaviour are tested.
@@ -1286,11 +1287,19 @@ mount or file-content implementation. GitHub Actions run `49395599140` at
 
 The read-only directory submilestone adds fixed FAT12/FAT16 root enumeration,
 FAT32 root-chain enumeration and subdirectory-chain enumeration. It reports
-short 8.3 entries, skips deleted, long-name and volume-label slots, and rejects
-malformed entries with typed errors. The QEMU fixture now contains root and
-subdirectory entries for all three variants. The full local six-entry suite
-passed at `caf0f38`; 31 `nova-filesystem` tests and 803 workspace tests pass.
-GitHub Actions run `49422208704` at `880e0f8` passed all six jobs. See
+short 8.3 entries and rejects malformed entries with typed errors. The earlier
+short-name layer is CI-verified at `880e0f8` / run `49422208704`, and its
+evidence commit `7c5ad51` passed run `49423303395`.
+
+The long-filename step adds bounded reconstruction from FAT LFN slots. It
+validates ordinals, the last-entry flag, descending order, completeness, the
+checksum of the associated short entry, the attribute, type and cluster fields,
+UTF-16 surrogate structure, termination and padding. Names are returned as
+borrowed UTF-16 code units of at most 255 units. The QEMU fixture now contains
+one-entry, two-entry, three-entry, cross-sector and surrogate-pair names in the
+three FAT variants, plus one expected malformed sequence per variant. The full
+local six-entry suite passed; 65 `nova-filesystem` tests and 837 workspace
+tests pass. The CI result is recorded after the push. See
 [documentation/filesystems/FAT-DIRECTORIES.md](documentation/filesystems/FAT-DIRECTORIES.md).
 
 Never use the host's primary Windows disk for early storage experiments.

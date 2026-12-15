@@ -87,12 +87,12 @@ The current mark is temporary; a logo designer will create the final mark.
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   103 | 1,494,274 |                 88.1% |
+| Rust                     |   103 | 1,540,667 |                 88.2% |
 | PowerShell               |    11 |    39,577 |                  2.3% |
-| Python                   |    13 |   155,788 |                  9.2% |
+| Python                   |    13 |   160,282 |                  9.2% |
 | Shell                    |    15 |     4,395 |                  0.3% |
 | Linker Script            |     1 |     2,735 |                  0.2% |
-| **All source languages** |   143 | 1,696,769 |                100.0% |
+| **All source languages** |   143 | 1,747,656 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
@@ -207,8 +207,9 @@ The detailed capability table, evidence and limits are in
   entry.
 - Validates GPT, exposes one bounded partition view, and validates
   FAT12/FAT16/FAT32 metadata, allocation-table entries and bounded cluster
-  chains. It enumerates short root and subdirectory entries with checked bounds.
-  All storage paths are read-only.
+  chains. It enumerates root and subdirectory entries with short 8.3 names and
+  validated long filenames, with checked bounds. All storage paths are
+  read-only.
 - Host tests, the six-entry QEMU suite and the six-job GitHub Actions workflow
   pass. Physical hardware has not been tested.
 
@@ -217,7 +218,8 @@ The detailed capability table, evidence and limits are in
 ## Known limitations
 
 - No mounted filesystem, file opening or file-content access. Directory
-  enumeration returns short 8.3 entries only; long names are not reconstructed.
+  enumeration returns short names and validated UTF-16 long names; it does not
+  decode them to display text.
 - No writable storage, formatting, repair or FAT copy comparison. The ATA path is
   read-only.
 - QEMU and OVMF only; physical hardware has not been validated.

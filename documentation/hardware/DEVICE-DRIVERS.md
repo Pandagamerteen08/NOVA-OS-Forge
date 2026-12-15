@@ -270,11 +270,12 @@ or repair, no write path and no physical hardware. GPT revision 1.0 only.
 - `nova-storage`: 159 host tests for geometry, capacity, bounds, alignment,
   transport errors, GPT structures, CRC32, recovery, partition validation and
   FAT12/FAT16/FAT32 volume validation.
-- `nova-filesystem`: 31 host tests for packed FAT12, FAT16 and FAT32 entry
-  decoding, copy selection, marker classes, exact reads, bounded chains and
-  short root and subdirectory enumeration.
+- `nova-filesystem`: 65 host tests for packed FAT12, FAT16 and FAT32 entry
+  decoding, copy selection, marker classes, exact reads, bounded chains, short
+  and long-name root and subdirectory enumeration, and malformed long-name
+  rejection.
 - `nova-drivers`: 60 host tests across PCI, framework, DMA and ATA.
-- Workspace: 803 tests passed, 0 failed.
+- Workspace: 837 tests passed, 0 failed.
 - `sh scripts/unix/nova.sh boot-test --driver-test`
 - `sh scripts/unix/nova.sh boot-test --dma-test`
 - `sh scripts/unix/nova.sh build`

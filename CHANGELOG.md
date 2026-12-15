@@ -7,6 +7,55 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Read-only FAT long filenames
+
+### Added
+
+- Bounded long-filename reconstruction in `nova_filesystem::fat::directory`
+  for FAT12, FAT16 and FAT32, including sequences that cross a sector
+  boundary.
+- `LongName<'a>`, `DirectorySlot<'a>`, `LongNameError`, `long_name_checksum`
+  and `MAX_LONG_NAME_UNITS` in `nova-filesystem`.
+- `enumerate_root_directory_with_long_names` and
+  `enumerate_cluster_directory_with_long_names`. The existing short-name
+  methods keep their signatures.
+
+### Changed
+
+- Long-name slots are validated and reconstructed instead of skipped. The
+  parser checks ordinals, the last-entry flag, descending order, completeness,
+  the short-entry checksum, the attribute, type and cluster fields, UTF-16
+  surrogate structure, termination and padding. A malformed or orphaned
+  sequence returns `DirectoryError::LongName` with the start slot and the
+  failing slot.
+- Names are capped at 255 UTF-16 code units and returned as borrowed units
+  without decoding, truncation or replacement. The callback copy per entry is
+  avoided.
+- A directory entry other than `.` or `..` must have a first cluster. The root
+  `..` reference with cluster zero remains valid.
+- The QEMU fixture contains one-entry, two-entry, three-entry, cross-sector
+  and surrogate-pair names, plus one expected malformed sequence per FAT
+  variant. The block entry now prints every long-name code unit.
+
+### Validation
+
+- `cargo test -p nova-filesystem`: 65 passed, 0 failed.
+- `cargo test --workspace --exclude nova-kernel`: 837 passed, 0 failed, in 44
+  suites.
+- Host and freestanding Clippy with `-D warnings`: pass.
+- Local `nova boot-test --all`: all six entries passed. The block log reports
+  the expected short names, long-name code units, summaries and malformed
+  rejections, and the disposable image SHA-256 was unchanged.
+- Candidate ISO: 19,709,952 bytes, SHA-256
+  `704ccd688bbace566199c3579a39d31a8dccf4b2b68a1cd5cb2da10750a2fc52`. It was
+  not promoted. The known-good ISO remains at 18,962,432 bytes, SHA-256
+  `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+- ISO staging and final allowlist checks passed: branding, badge and
+  documentation assets remain absent from the ISO.
+- The CI result is recorded in `PROJECT-STATUS.md` after the push. Physical
+  hardware is not verified. File-content access, mounting, FAT copy repair and
+  writes do not exist.
+
 ## Read-only FAT directory enumeration
 
 ### Added

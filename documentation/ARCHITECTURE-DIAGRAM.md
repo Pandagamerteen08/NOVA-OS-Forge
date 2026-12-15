@@ -5,8 +5,8 @@ interactive version is on [GitDiagram](https://gitdiagram.com/pandagamerteen08/n
 
 The diagram is a system map, not a call graph. Solid arrows show the main boot
 and runtime path. Dotted arrows show supporting relationships. The storage path
-is read-only and reaches FAT root and subdirectory enumeration. It does not open
-files or write storage.
+is read-only and reaches FAT root and subdirectory enumeration with short and
+long filenames. It does not open files or write storage.
 
 ## GitDiagram freshness
 
@@ -68,7 +68,7 @@ subgraph group_storage["Read-only Storage"]
   node_partition["Bounded Partition<br/>[partition.rs]"]
   node_fat["FAT Metadata<br/>[fat.rs]"]
   node_fat_table["FAT Table and Chains<br/>[fat.rs]"]
-  node_fat_directories["FAT Directories<br/>[directory.rs]"]
+  node_fat_directories["FAT Directories and Long Names<br/>[directory.rs]"]
   node_block_disk[("Block Device")]
 end
 

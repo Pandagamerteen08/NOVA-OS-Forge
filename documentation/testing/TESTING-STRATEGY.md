@@ -7,18 +7,19 @@ passing result means. A successful build is not proof of runtime correctness.
 
 ## Current automated checks
 
-As of 2026-12-14, after the read-only FAT directory change:
+As of 2026-12-15, after the read-only FAT long-filename change:
 
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
 - Host and freestanding Clippy with `-D warnings`: available, run, and in CI.
-- Unit tests: 803 in total across 44 suites, 0 failed. Relevant suites:
+- Unit tests: 837 in total across 44 suites, 0 failed. Relevant suites:
   `nova-elf` 32, `nova-process` 20, `nova-syscall` 9, `nova-sched` 22,
   `nova-storage` 159 (13 block-device, 43 GPT, 21 partition view, 12 generic
   range and 67 FAT-validation tests, plus 3 compile-fail doctests),
-  `nova-filesystem` 31 (FAT12/FAT16/FAT32 entry decoding, copy selection,
-  chain traversal, malformed chains, recorded reads and short directory
-  enumeration), `nova-drivers` 60 and
+  `nova-filesystem` 65 (FAT12/FAT16/FAT32 entry decoding, copy selection,
+  chain traversal, malformed chains, recorded reads, short directory
+  enumeration, long-name reconstruction and malformed long-name rejection),
+  `nova-drivers` 60 and
   `nova-acpi` 47.
 - Structure verification: available and run.
 - One consolidated ISO with four menu entries: available and run locally.
@@ -42,23 +43,28 @@ As of 2026-12-14, after the read-only FAT directory change:
   representative table entries and validates bounded chains, including a
   traversal-limit failure, through `nova-filesystem`; the harness compares each
   result with independent expectations. It then enumerates root and
-  subdirectory short entries, including fixed roots, FAT32 root chains and
-  multi-cluster subdirectories, and the harness compares every entry and
-  summary with independent expectations. The FAT32 fixture disables mirroring
-  and uses active FAT 1. The normal kernel must emit no `[ATA]`, `[STORAGE]`,
-  `[GPT]`, `[PARTITION]` or `[FAT]` marker.
-- The FAT directory local `nova boot-test --all` passed all six entries at
-  `caf0f38`. The block log reported selected copy 0 for FAT12 and FAT16,
-  selected copy 1 for FAT32, expected entries and chains, a traversal-limit
-  failure, and expected root and subdirectory entries and summaries; the image
-  SHA-256 was unchanged. The table/chain CI run `49395599140` at `8a33bae` and
-  the earlier metadata run `49385055055` at `b4c73bc` each passed all six jobs.
-- The latest inspected CI run is `49422208704` at `880e0f8`: Windows, Ubuntu
+  subdirectory entries, including fixed roots, FAT32 root chains and
+  multi-cluster subdirectories, and reconstructs their long names. The
+  harness compares every short name, attribute, cluster, size, UTF-16 code
+  unit and summary with independent expectations, and requires one malformed
+  long-name sequence per variant to fail with the expected reason. The FAT32
+  fixture disables mirroring and uses active FAT 1. The normal kernel must
+  emit no `[ATA]`, `[STORAGE]`, `[GPT]`, `[PARTITION]` or `[FAT]` marker.
+- The long-filename local `nova boot-test --all` passed all six entries. The
+  block log reported selected copy 0 for FAT12 and FAT16, selected copy 1 for
+  FAT32, expected entries and chains, a traversal-limit failure, expected short
+  entries, long-name code units and summaries, and the expected malformed
+  long-name rejection for each variant; the image SHA-256 was unchanged.
+  The earlier short-name directory run passed at `caf0f38`; the table/chain CI
+  run `49395599140` at `8a33bae` and the earlier metadata run `49385055055` at
+  `b4c73bc` each passed all six jobs.
+- The latest inspected CI run is `49423303395` at `7c5ad51`: Windows, Ubuntu
   and macOS host checks, Windows and Linux QEMU, and the advisory FreeBSD job
-  all passed. The earlier directory implementation run failed on the generated
-  language summary and a transient Windows QEMU package install; the
-  close-out run above passed all six. The previous storage runs
-  `49395599140` at `8a33bae` and `49385055055` at `b4c73bc` also passed all six.
+  all passed. The earlier `49422208704` run at `880e0f8` also passed all six.
+  The earlier directory implementation run failed on the generated language
+  summary and a transient Windows QEMU package install; the close-out run
+  above passed all six. The previous storage runs `49395599140` at `8a33bae`
+  and `49385055055` at `b4c73bc` also passed all six.
   The previous run `49174625686` at `5de02ce` also passed all six. The previous
   run `49138511818` passed QEMU and FreeBSD but failed all three host jobs on
   the stale language summary; regenerating the summary fixed the cause.

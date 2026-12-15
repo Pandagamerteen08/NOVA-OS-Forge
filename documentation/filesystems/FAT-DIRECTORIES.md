@@ -1,10 +1,10 @@
 # Read-Only FAT Directory Enumeration
 
-**Status:** Implemented, host-tested, QEMU-verified and CI-verified at
-`880e0f8` (run `49422208704`). It is a read-only filesystem submilestone below
-the roadmap's desktop phases. No file content is read, no volume is mounted and
-no write path exists.
-**Last reviewed:** 2026-12-14
+**Status:** Long-filename support is implemented, host-tested and QEMU-verified
+locally. CI verification is recorded after the push. This is a read-only
+filesystem submilestone below the roadmap's desktop phases. No file content is
+read, no volume is mounted and no write path exists.
+**Last reviewed:** 2026-12-15
 
 ## 1. Scope and layer boundary
 
@@ -17,14 +17,14 @@ BlockDevice transport
   -> PartitionView for one validated entry
   -> nova_storage::fat::validate -> FatVolume
   -> nova_filesystem::fat::FatTable
-  -> read-only directory enumeration
+  -> read-only directory enumeration with short and long names
 ```
 
 `nova-storage` owns block geometry, GPT, the partition boundary and FAT
-boot-sector metadata. `nova-filesystem` owns FAT entries, cluster chains and
-short directory entries. The directory code cannot use a raw disk or a plain
-`BlockDevice`; it reads through the same borrowed `PartitionView` as the table
-it extends.
+boot-sector metadata. `nova-filesystem` owns FAT entries, cluster chains,
+short directory entries and long-filename reconstruction. The directory code
+cannot use a raw disk or a plain `BlockDevice`; it reads through the same
+borrowed `PartitionView` as the table it extends.
 
 ## 2. Root and subdirectory sources
 
@@ -36,6 +36,10 @@ it extends.
 
 A subdirectory is a cluster chain reached from a validated directory entry.
 The caller passes its start [`Cluster`] to `enumerate_cluster_directory`.
+
+## 3. Public API
+
+The short-name API is unchanged:
 
 ```rust
 pub fn enumerate_root_directory<F>(
@@ -54,43 +58,121 @@ where
     F: FnMut(&DirectoryEntry);
 ```
 
-The callback receives each valid short entry in directory order. Enumeration
-has no allocation, no early-stop signal and no return to the caller until the
-directory terminator, the fixed-root entry limit or the validated chain end is
-reached. A caller that needs only a prefix can ignore later entries.
+Two methods add long names:
 
-## 3. Entry format and policy
+```rust
+pub fn enumerate_root_directory_with_long_names<F>(
+    &mut self,
+    visitor: F,
+) -> Result<DirectorySummary, DirectoryError<D::Error>>
+where
+    F: for<'a> FnMut(DirectorySlot<'a>);
 
-A directory is an array of 32-byte slots. The parser applies these rules:
+pub fn enumerate_cluster_directory_with_long_names<F>(
+    &mut self,
+    start: Cluster,
+    visitor: F,
+) -> Result<DirectorySummary, DirectoryError<D::Error>>
+where
+    F: for<'a> FnMut(DirectorySlot<'a>);
+```
 
-- First byte `0x00` is the end-of-directory marker. Enumeration stops before
-  interpreting that slot.
-- First byte `0xE5` is a deleted slot. It is counted as skipped and is never
-  interpreted.
-- A slot whose attribute low six bits are `0x0F` is a long-filename slot. It is
-  skipped; long names are not reconstructed or validated as a sequence.
-- A slot with the volume-label bit (`0x08`) set is skipped.
-- Attribute bits 6 and 7 are reserved. A slot that sets either bit is rejected
-  with `DirectoryEntryError::InvalidAttributes`.
-- The short name is the eleven on-disk bytes (eight base, three extension),
-  trimmed of trailing spaces for display. The `0x05` first-byte escape is
-  returned as `0xE5`; names remain OEM bytes and are not Unicode-decoded.
-- The first cluster is the high word at offset 20 and the low word at offset 26.
-  A stored zero becomes `None`. A non-zero value below two or above the
-  validated last cluster is rejected.
-- A directory entry must have file size zero. A non-zero size is rejected.
+`DirectorySlot` carries the short `DirectoryEntry` by value and an optional
+`LongName<'a>`. A slot without an LFN sequence has `long_name() == None`.
+
+- `ShortName::raw()` returns the eleven effective name bytes. `base()` and
+  `extension()` return trimmed slices. Names are OEM bytes.
+- `LongName::units()` returns the reconstructed name as a `&[u16]` slice.
+  `len()` and `is_empty()` are provided.
+- The view borrows the enumeration accumulator. It is valid only for the
+  duration of the callback and is never copied per entry.
+- `DirectorySummary::long_names()` counts reported entries that had a valid
+  long name. `skipped` counts deleted, long-name and volume-label slots that
+  were not reported.
+
+## 4. Long-name entry structure
+
+A long-name slot is 32 bytes:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | Ordinal in bits 0 to 4 and the last-entry flag in bit 6 (`0x40`) |
+| 1 | 10 | Five UTF-16 code units (name positions 1 to 5) |
+| 11 | 1 | Attribute; must be `0x0F` |
+| 12 | 1 | Type; must be zero |
+| 13 | 1 | Checksum of the associated short name |
+| 14 | 12 | Six UTF-16 code units (name positions 6 to 11) |
+| 26 | 2 | First cluster; must be zero |
+| 28 | 4 | Two UTF-16 code units (name positions 12 and 13) |
+
+A slot is treated as a long-name slot only when its low six attribute bits are
+`0x0F`. The parser then checks the exact attribute value, the type field, the
+first-cluster field and the ordinal. A value such as `0x4F` is rejected as a
+long-name slot with reserved bits set; it is never reported as a short entry.
+
+## 5. Sequence validation
+
+LFN slots appear in descending ordinal order: the highest ordinal first, with
+the last-entry flag set, then ordinals descending to one, then the short
+entry. The parser enforces:
+
+- Ordinal range 1 to 20. The first slot must set the last-entry flag.
+- Later slots must not set the last-entry flag.
+- The next ordinal must be exactly one less than the previous ordinal.
+- A gap, a repeat, an increase or an extra slot is an error.
+- The sequence must be complete before the short entry arrives.
+- The short entry must follow immediately. Its stored eleven name bytes must
+  match the stored checksum.
+- Deleted slots, volume-label slots, the end marker and the end of the
+  directory data interrupt a pending sequence and are explicit errors.
+- A sequence is never associated with a later, unrelated short entry.
+
+The checksum is the FAT algorithm: for each of the eleven stored short-name
+bytes, rotate the running sum right by one bit and add the byte. The `0x05`
+first-byte escape is checksummed as stored. `long_name_checksum` is public and
+is tested against a fixed vector and an independent shift-based reference.
+
+## 6. UTF-16 reconstruction and limits
+
+The parser copies the thirteen code units of every slot into a fixed
+accumulator at the offset for that ordinal, so on-disk order does not matter.
+After the sequence is complete:
+
+- The name is the units before the first `0x0000` terminator.
+- After the terminator every remaining unit must be `0xFFFF` padding.
+- `0xFFFF` before any terminator is an error.
+- A name with no terminator is valid only when every unit is a name unit.
+  This happens when the length is an exact multiple of thirteen.
+- The name must not be empty and must not exceed 255 UTF-16 code units.
+- UTF-16 structure is validated. A high surrogate must be followed by a low
+  surrogate, and a low surrogate must not appear alone. Valid surrogate pairs
+  are preserved as two code units.
+- No truncation and no character replacement occurs. The units are returned
+  unchanged.
+
+State survives sector boundaries: the accumulator lives across every slot of
+the directory, so a sequence that starts in one sector and ends in the next is
+reconstructed normally.
+
+## 7. Short-entry validation audit
+
+The short-entry parser keeps the existing behavior and adds one rule:
+
+- First byte `0x00` is the end-of-directory marker.
+- First byte `0xE5` is a deleted slot.
+- A slot with the volume-label bit (`0x08`) is skipped.
+- Reserved attribute bits 6 and 7 are rejected.
+- The `0x05` first-byte escape becomes `0xE5` in the reported name.
+- A non-zero first cluster below two or above the validated last cluster is
+  rejected.
+- A directory entry must have file size zero.
 - A file entry with a non-zero size and cluster zero is rejected.
-- Dot names `.` and `..` are ordinary short entries and are reported. The
-  caller decides whether to filter them.
-- A full fixed root or a chain with no `0x00` marker is valid. The summary
-  reports `terminator_found = false` in that case.
+- A directory entry other than `.` and `..` must have a first cluster.
+  `..` in a root directory is allowed to store cluster zero; this keeps the
+  legitimate root parent reference.
+- `.` and `..` are reported as ordinary short entries.
 
-`ShortName::raw()` returns the eleven effective name bytes. `base()` and
-`extension()` return the trimmed slices. `DirectoryEntry` exposes the attribute
-flags, the validated first cluster, the stored cluster number and the file size.
-Timestamps, creation data and long names are not exposed.
-
-## 4. Bounds and chain policy
+## 8. Bounds and chain policy
 
 - FAT12 and FAT16 root reads are bounded by `root_entry_count` and
   `root_dir_sectors`. The region must end inside the validated volume and the
@@ -108,11 +190,7 @@ Timestamps, creation data and long names are not exposed.
 - The selected FAT copy is the same copy selected by `FatTable`; no other copy
   is read, compared or repaired.
 
-`DirectorySummary` reports the number of valid entries, skipped deleted,
-long-filename and volume-label slots, data clusters read and whether a
-terminator was found. `clusters` is zero for a fixed FAT12/FAT16 root.
-
-## 5. Errors
+## 9. Errors
 
 | Error | Meaning |
 | --- | --- |
@@ -122,85 +200,123 @@ terminator was found. `clusters` is zero for a fixed FAT12/FAT16 root.
 | `DirectoryError::Chain` | The directory cluster chain is invalid |
 | `DirectoryError::ChainLengthMismatch` | A defensive length check failed after validation |
 | `DirectoryError::Read` | A directory sector read failed with both LBAs and the transport error |
-| `DirectoryError::Entry` | One slot is malformed; the slot index is included |
+| `DirectoryError::Entry` | One short slot is malformed; the slot index is included |
+| `DirectoryError::LongName` | One long-name sequence is malformed; start slot, found slot and typed error are included |
 | `DirectoryError::ArithmeticOverflow` | A checked sector or offset calculation overflowed |
 
-`DirectoryEntryError` separately names reserved attributes, an invalid first
-cluster, a non-zero directory size and a non-zero file size without a cluster.
-No malformed directory returns a successful `DirectorySummary`.
+`LongNameError` separately names a missing or duplicate last-entry flag, an
+invalid ordinal, an out-of-order ordinal, an extra slot, an invalid attribute,
+a non-zero type or cluster field, a checksum mismatch, an incomplete sequence,
+interruption by a deleted slot or volume label, a missing short entry, an
+empty name, a name above 255 units, an invalid surrogate, missing termination
+and invalid padding.
 
-## 6. Host tests
+`DirectoryEntryError` names reserved attributes, an invalid first cluster, a
+non-zero directory size, a file size without a cluster and a non-dot directory
+without a cluster.
 
-`cargo test -p nova-filesystem` runs 31 tests. The directory additions cover:
+Every long-name failure aborts the enumeration. Earlier valid entries may
+already have been delivered to the callback, so enumeration is not
+transactional. No malformed directory returns a successful
+`DirectorySummary`.
 
-- FAT12 and FAT16 fixed roots, with a volume label, deleted slot, long-filename
-  slot, empty file, multi-cluster file entry, two directories and an escaped
-  first name byte.
-- FAT32 root enumeration across three validated clusters, ending at the chain
-  end without a terminator.
-- A multi-cluster subdirectory on all three variants, including `.` and `..`.
-- A single-cluster directory that stops at its first terminator.
-- Wrong-volume start rejection.
-- A malformed directory chain rejected before any data sector is read.
-- Malformed entries: reserved attributes, cluster 1, non-zero directory size
-  and file size without a cluster.
-- Exact fixed-root sector reads and all new error descriptions.
+## 10. Memory and allocation
+
+The layer is `no_std` and allocates nothing. The long-name accumulator is a
+fixed `[u16; 260]` inside the traversal state, and the name view is a borrowed
+slice of it. Each directory sector uses the existing 4 KiB aligned block
+buffer. Stack use is bounded and independent of directory size. No `unsafe`
+code is present.
+
+## 11. Host tests
+
+`cargo test -p nova-filesystem` runs 65 tests. The directory additions cover:
+
+- The checksum vector and an independent reference implementation.
+- One-entry, two-entry, three-entry and maximum-length names.
+- A name that exactly fills thirteen units and has no terminator.
+- Non-ASCII code units, a valid surrogate pair and a cross-sector sequence.
+- Long names in FAT12, FAT16 and FAT32 roots and subdirectories.
+- Long names through the plain short-name API and through the slot API.
+- A short-name slot with no long name and correct `None` results.
+- Every listed malformed case: missing and duplicate last flags, invalid,
+  missing, repeated and increasing ordinals, an extra slot, checksum changes
+  inside a sequence and against an unrelated short entry, invalid attribute,
+  non-zero type and cluster, lone or malformed surrogates, missing terminator,
+  character after the terminator, empty name, 260-unit name, deleted and
+  volume-label interruptions, a malformed short entry, the end marker, and a
+  sequence at the end of a cluster chain.
+- A directory entry without a cluster, while `..` with cluster zero remains
+  valid.
+- Exact fixed-root sector reads, FAT32 chain reads and recorded LBAs.
 
 The tests use the actual `BlockReader -> gpt::parse -> PartitionView ->
 fat::validate -> FatTable` path and record every absolute LBA the transport
 sees.
 
-## 7. QEMU fixture and evidence
+## 12. QEMU fixture and evidence
 
-The disposable 40 MiB GPT image now gives each FAT partition a deterministic
-root and subdirectory layout:
+The disposable 40 MiB GPT image gives each FAT partition a deterministic root
+and subdirectory layout:
 
-- Root special slots exercise a volume label, a deleted entry and a long-name
-  entry; the reported short entries are `HELLO.TXT`, `DATA.BIN`, `SUBDIR`,
-  `SYSTEM.SYS` and `TAIL.TXT`.
-- FAT12 and FAT16 roots use their fixed regions and read two root sectors.
-  The root has no chain clusters in the summary.
-- The FAT32 root uses the validated chain `2 -> 3 -> 4` and reads the first two
-  data clusters before its terminator.
-- The FAT12 and FAT16 `SUBDIR` is the chain `2 -> 3 -> 4`; its entries span
-  all three clusters and it ends with a terminator.
-- The FAT32 `SUBDIR` is the single cluster 48 and reads one cluster.
+- The root contains a volume label, a deleted slot, one-entry and two-entry
+  long-name sequences, a filler run and a terminator. The reported entries are
+  `HELLO.TXT`, `DATA.BIN`, `SUBDIR`, `SYSTEM.SYS` and `TAIL.TXT`.
+- `HELLO.TXT` has the thirteen-unit name `Café Menu.txt`, which exactly fills
+  one slot and has no terminator.
+- `TAIL.TXT` has the 25-unit name `Cross Sector Long Name.txt`. Its sequence
+  starts in the last slot of the first root sector and ends in the next sector.
+- The subdirectory has `.`, `..` and `INNER.TXT` with the name
+  `Rocket 🚀 Launch.bin`, which contains a surrogate pair.
+- The FAT12 and FAT16 subdirectories also contain `LAST.BIN` with the 35-unit
+  three-entry name `A Rather Long Subdirectory Name.bin`.
+- Cluster 48 (FAT12/FAT16) and cluster 49 (FAT32) hold a deliberately
+  malformed sequence whose checksum does not match its short entry.
 
-The block entry prints every short entry and a summary per variant. Observed
-lines include:
+The block entry prints every short entry, its long-name code units and a
+summary per variant. Observed lines include:
 
 ```text
-[FAT] FAT12 root directory: entries=5 skipped=12 clusters=0 terminator=yes.
-[FAT] FAT12 directory 2: entries=4 skipped=29 clusters=3 terminator=yes.
-[FAT] FAT32 root directory: entries=5 skipped=12 clusters=2 terminator=yes.
-[FAT] FAT32 directory 48: entries=3 skipped=0 clusters=1 terminator=yes.
-[FAT] Read-only FAT directory enumeration complete.
+[FAT] FAT12 root directory: entries=5 skipped=13 clusters=0 long=2 terminator=yes.
+[FAT] FAT12 directory 2: entries=4 skipped=32 clusters=3 long=2 terminator=yes.
+[FAT] FAT32 root directory: entries=5 skipped=13 clusters=2 long=2 terminator=yes.
+[FAT] FAT32 directory 48: entries=3 skipped=2 clusters=1 long=1 terminator=yes.
+[FAT] FAT12 malformed directory 48: failed long-name-checksum.
+[FAT] FAT32 malformed directory 49: failed long-name-checksum.
+[FAT] Read-only FAT long-name reconstruction complete.
 ```
 
-The harness compares every entry name, attribute, cluster and size with an
-independent fixture table, and checks each summary. It also requires the
-existing GPT, partition, payload and image-SHA checks. The full local
+The harness compares every short name, attribute, cluster, size and UTF-16
+unit with an independent fixture table. It checks every summary, requires the
+malformed fixture to fail with the expected reason, and keeps the existing
+GPT, partition, payload and image-SHA checks. The full local
 `nova boot-test --all` suite passed all six entries. Ordinary, exception and
 page-fault kernels emit no `[FAT]` marker.
 
 Local evidence:
 
-- `cargo test -p nova-filesystem`: 31 passed, 0 failed.
-- `cargo test --workspace --exclude nova-kernel`: 803 passed, 0 failed in 44
+- `cargo test -p nova-filesystem`: 65 passed, 0 failed.
+- `cargo test --workspace --exclude nova-kernel`: 837 passed, 0 failed in 44
   suites.
 - Host and freestanding Clippy with `-D warnings`: pass.
-- Candidate ISO: 19,605,504 bytes, SHA-256
-  `3f56b32f091c8bdfea880d7e6552bc2f95f594940eaeb0263d2a105439bc50ad`.
+- Disposable image SHA-256 before and after the block test:
+  `ff952058d7d9d845dd50e7c8f5fea06f0f608a7ccf38747d21a961edf1c4eed0`.
+  It is unchanged.
+- ISO staging and final allowlist: pass. The ISO contains only boot, kernel
+  and boot-catalogue files; branding, badges and documentation are absent.
+- Candidate ISO: 19,709,952 bytes, SHA-256
+  `704ccd688bbace566199c3579a39d31a8dccf4b2b68a1cd5cb2da10750a2fc52`.
   It was not promoted. The known-good ISO remains 18,962,432 bytes, SHA-256
   `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
-- The implementation commit is `caf0f38`; the implementation and close-out
-  are CI-verified at `880e0f8` (run `49422208704`), which passed all six jobs.
+- The previous directory baseline is `7c5ad51` (run `49423303395`, all six
+  jobs). The long-name implementation commit and CI result are recorded in
+  `PROJECT-STATUS.md` after the push.
 
-## 8. Limits
+## 13. Limits
 
 - No file opening, file-content reads or file-size verification.
-- No long-filename reconstruction, Unicode decoding, timestamps or creation
-  metadata.
+- No text decoding, display conversion, Unicode normalization, timestamps or
+  creation metadata. Long names stay as UTF-16 code units.
 - No mount, VFS, cache, permissions model or path resolution.
 - No FAT copy comparison, repair, formatting or recovery.
 - No write path.
@@ -211,8 +327,9 @@ Local evidence:
   reported as a traversal limit and its members are not named.
 - The callback cannot request early termination; the complete bounded
   directory is scanned.
+- Enumeration is not transactional.
 
-## 9. Next step
+## 14. Next step
 
 Read-only file-content access is next. It must consume a validated
 `DirectoryEntry`, validate the file cluster chain through the existing table
