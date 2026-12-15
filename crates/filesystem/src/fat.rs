@@ -1,5 +1,5 @@
-//! Read-only FAT table access, bounded cluster-chain validation and directory
-//! enumeration.
+//! Read-only FAT table access, bounded cluster-chain validation, directory
+//! enumeration and streaming file-content access.
 //!
 //! This layer consumes a [`FatVolume`] that was already validated by
 //! `nova_storage::fat::validate` and a bounded `PartitionView` for the same
@@ -29,11 +29,13 @@
 use core::convert::TryFrom;
 
 pub mod directory;
+pub mod file;
 
 pub use directory::{
     DirectoryEntry, DirectoryEntryError, DirectoryError, DirectorySlot, DirectorySummary, LongName,
     LongNameError, MAX_LONG_NAME_UNITS, ShortName, long_name_checksum,
 };
+pub use file::{FileError, FileReader};
 
 use nova_storage::fat::{FatVariant, FatVolume};
 use nova_storage::partition::{PartitionReadError, PartitionView};

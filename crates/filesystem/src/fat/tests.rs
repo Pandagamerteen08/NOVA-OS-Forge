@@ -2335,3 +2335,583 @@ fn long_names_use_the_stored_escaped_short_name_checksum() {
         Some(&utf16_units("Escaped Name.txt")[..])
     );
 }
+
+fn file_image(
+    kind: Kind,
+    slots: &[[u8; 32]],
+    entries: &[(u32, u32)],
+    clusters: &[(u32, &[u8])],
+) -> Arc<Vec<u8>> {
+    let mut data = (*image(kind)).clone();
+    let volume_start = PARTITION_FIRST as usize * SECTOR;
+    let (first_root, first_data) = layout(kind);
+    let root_first = if kind == Kind::Fat32 {
+        first_data
+    } else {
+        first_root
+    };
+    let root_start = volume_start + root_first as usize * SECTOR;
+    data[root_start..root_start + SECTOR].fill(0xe5);
+
+    for (slot, entry) in slots.iter().enumerate() {
+        assert!(slot < SECTOR / 32);
+        let offset = root_start + slot * 32;
+        data[offset..offset + 32].copy_from_slice(entry);
+    }
+
+    if slots.len() < SECTOR / 32 {
+        let offset = root_start + slots.len() * 32;
+        data[offset..offset + 32].fill(0);
+    }
+
+    let spec = spec(kind);
+    let copy: usize = if kind == Kind::Fat32 { 1 } else { 0 };
+    let table_start =
+        volume_start + (spec.fat_start as usize + copy * spec.fat_sectors as usize) * SECTOR;
+    let table_end = table_start + spec.fat_sectors as usize * SECTOR;
+
+    for &(index, value) in entries {
+        match kind {
+            Kind::Fat12 => {
+                set_fat12(&mut data[table_start..table_end], index, value);
+            }
+            Kind::Fat16 => {
+                set_fat16(
+                    &mut data[table_start..table_end],
+                    index,
+                    u16::try_from(value).expect("FAT16 entry"),
+                );
+            }
+            Kind::Fat32 => {
+                set_fat32(&mut data[table_start..table_end], index, value);
+            }
+        }
+    }
+
+    for &(cluster, bytes) in clusters {
+        assert!(bytes.len() <= SECTOR);
+        let offset = volume_start + cluster_sector(kind, cluster) as usize * SECTOR;
+        data[offset..offset + SECTOR].fill(0);
+        data[offset..offset + bytes.len()].copy_from_slice(bytes);
+    }
+
+    Arc::new(data)
+}
+
+fn file_fixture(
+    kind: Kind,
+    slots: &[[u8; 32]],
+    entries: &[(u32, u32)],
+    clusters: &[(u32, &[u8])],
+) -> (PartitionView<Disk>, FatVolume, Rc<RefCell<Vec<u64>>>) {
+    fixture_from(kind, file_image(kind, slots, entries, clusters), None)
+}
+
+fn find_root_entry(table: &mut FatTable<'_, Disk>, name: &[u8; 11]) -> DirectoryEntry {
+    let mut found = None;
+    table
+        .enumerate_root_directory(|entry| {
+            if entry.name().raw() == name {
+                found = Some(*entry);
+            }
+        })
+        .expect("root enumeration");
+    found.expect("file entry present")
+}
+
+fn read_all(
+    table: &mut FatTable<'_, Disk>,
+    entry: &DirectoryEntry,
+    chunk: usize,
+) -> (Vec<u8>, u64) {
+    let mut reader = table.open_file(entry).expect("open file");
+    let mut buffer = vec![0u8; chunk];
+    let mut data = Vec::new();
+
+    loop {
+        let count = reader.read(&mut buffer).expect("read file");
+
+        if count == 0 {
+            break;
+        }
+
+        assert!(count <= buffer.len());
+        data.extend_from_slice(&buffer[..count]);
+    }
+
+    assert_eq!(data.len() as u64, reader.file_size());
+    assert_eq!(reader.position(), reader.file_size());
+    assert_eq!(reader.remaining(), 0);
+    assert_eq!(reader.read(&mut []).expect("end of file"), 0);
+
+    (data, reader.chain_length())
+}
+
+fn pattern(seed: u8, len: usize) -> Vec<u8> {
+    (0..len)
+        .map(|index| seed.wrapping_add((index as u8).wrapping_mul(7)))
+        .collect()
+}
+
+fn chain_end(kind: Kind) -> u32 {
+    match kind {
+        Kind::Fat12 => 0xfff,
+        Kind::Fat16 => 0xffff,
+        Kind::Fat32 => 0x0fff_ffff,
+    }
+}
+
+fn data_read_lbas(reads: &Rc<RefCell<Vec<u64>>>, kind: Kind) -> Vec<u64> {
+    let (_, first_data) = layout(kind);
+    reads
+        .borrow()
+        .iter()
+        .copied()
+        .filter(|lba| *lba >= PARTITION_FIRST + first_data)
+        .collect()
+}
+
+#[test]
+fn opens_an_empty_file_with_cluster_zero() {
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let slots = [make_entry(b"EMPTY   BIN", ATTR_ARCHIVE, 0, 0)];
+        let (mut view, volume, reads) = file_fixture(kind, &slots, &[], &[]);
+        let mut table = table_for(&mut view, volume);
+        let entry = find_root_entry(&mut table, b"EMPTY   BIN");
+        reads.borrow_mut().clear();
+        {
+            let mut reader = table.open_file(&entry).expect("empty file");
+
+            assert_eq!(reader.file_size(), 0);
+            assert_eq!(reader.position(), 0);
+            assert_eq!(reader.remaining(), 0);
+            assert_eq!(reader.chain(), None);
+            assert_eq!(reader.chain_length(), 0);
+            assert_eq!(reader.read(&mut [0u8; 8]).expect("read"), 0);
+        }
+        assert!(reads.borrow().is_empty());
+    }
+}
+
+#[test]
+fn validates_but_does_not_read_an_empty_file_with_an_allocated_cluster() {
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let slots = [make_entry(b"ZERO    BIN", ATTR_ARCHIVE, 60, 0)];
+        let entries = [(60, chain_end(kind))];
+        let (mut view, volume, reads) = file_fixture(kind, &slots, &entries, &[]);
+        let mut table = table_for(&mut view, volume);
+        let entry = find_root_entry(&mut table, b"ZERO    BIN");
+        reads.borrow_mut().clear();
+        {
+            let mut reader = table.open_file(&entry).expect("allocated empty file");
+
+            assert_eq!(reader.file_size(), 0);
+            assert_eq!(reader.chain_length(), 1);
+            assert_eq!(reader.read(&mut [0u8; 8]).expect("read"), 0);
+        }
+        assert!(data_read_lbas(&reads, kind).is_empty());
+    }
+}
+
+#[test]
+fn rejects_an_empty_file_with_an_invalid_allocated_chain() {
+    let slots = [make_entry(b"ZERO    BIN", ATTR_ARCHIVE, 5, 0)];
+    let (mut view, volume, reads) = file_fixture(Kind::Fat12, &slots, &[], &[]);
+    let mut table = table_for(&mut view, volume);
+    let entry = find_root_entry(&mut table, b"ZERO    BIN");
+    reads.borrow_mut().clear();
+
+    assert_eq!(
+        table.open_file(&entry).err(),
+        Some(FileError::Chain(ChainError::FreeCluster { cluster: 5 }))
+    );
+    assert!(data_read_lbas(&reads, Kind::Fat12).is_empty());
+}
+
+#[test]
+fn reads_small_and_partial_final_sector_files_exactly() {
+    let content = pattern(3, 13);
+    let mut cluster = vec![0xaa; SECTOR];
+    cluster[..13].copy_from_slice(&content);
+    let slots = [make_entry(b"SMALL   BIN", ATTR_ARCHIVE, 60, 13)];
+    let entries = [(60, 0xfff)];
+
+    for chunk in [1usize, 5, 13, 64] {
+        let (mut view, volume, reads) =
+            file_fixture(Kind::Fat12, &slots, &entries, &[(60, &cluster)]);
+        let mut table = table_for(&mut view, volume);
+        let entry = find_root_entry(&mut table, b"SMALL   BIN");
+        reads.borrow_mut().clear();
+        {
+            let mut reader = table.open_file(&entry).expect("small file");
+            assert_eq!(reader.read(&mut []).expect("empty output"), 0);
+        }
+        assert!(data_read_lbas(&reads, Kind::Fat12).is_empty());
+
+        let (actual, chain) = read_all(&mut table, &entry, chunk);
+        assert_eq!(actual, content);
+        assert_eq!(chain, 1);
+        assert!(actual.len() < SECTOR);
+        assert_eq!(
+            data_read_lbas(&reads, Kind::Fat12),
+            vec![PARTITION_FIRST + cluster_sector(Kind::Fat12, 60)]
+        );
+    }
+}
+
+#[test]
+fn reads_files_ending_exactly_on_a_sector_and_cluster_boundary() {
+    let one = pattern(5, 512);
+    let slots = [make_entry(b"BOUND1  BIN", ATTR_ARCHIVE, 60, 512)];
+    let entries = [(60, 0xfff)];
+    let (mut view, volume, reads) = file_fixture(Kind::Fat12, &slots, &entries, &[(60, &one)]);
+    let mut table = table_for(&mut view, volume);
+    let entry = find_root_entry(&mut table, b"BOUND1  BIN");
+    reads.borrow_mut().clear();
+    let (actual, chain) = read_all(&mut table, &entry, 300);
+    assert_eq!(actual, one);
+    assert_eq!(chain, 1);
+    assert_eq!(
+        data_read_lbas(&reads, Kind::Fat12),
+        vec![PARTITION_FIRST + cluster_sector(Kind::Fat12, 60)]
+    );
+
+    let two = pattern(9, 1024);
+    let slots = [make_entry(b"BOUND2  BIN", ATTR_ARCHIVE, 60, 1024)];
+    let entries = [(60, 61), (61, 0xfff)];
+    let (mut view, volume, reads) = file_fixture(
+        Kind::Fat12,
+        &slots,
+        &entries,
+        &[(60, &two[..512]), (61, &two[512..])],
+    );
+    let mut table = table_for(&mut view, volume);
+    let entry = find_root_entry(&mut table, b"BOUND2  BIN");
+    reads.borrow_mut().clear();
+    let (actual, chain) = read_all(&mut table, &entry, 300);
+    assert_eq!(actual, two);
+    assert_eq!(chain, 2);
+    assert_eq!(
+        data_read_lbas(&reads, Kind::Fat12),
+        vec![
+            PARTITION_FIRST + cluster_sector(Kind::Fat12, 60),
+            PARTITION_FIRST + cluster_sector(Kind::Fat12, 61)
+        ]
+    );
+}
+
+#[test]
+fn reads_fragmented_multi_cluster_files_and_ignores_extra_clusters() {
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let content = pattern(11, 1100);
+        let mut tail = vec![0xdd; SECTOR];
+        tail[..1100 - 1024].copy_from_slice(&content[1024..]);
+        let extra = vec![0xcc; SECTOR];
+        let clusters: Vec<(u32, &[u8])> = vec![
+            (60, &content[..512]),
+            (75, &content[512..1024]),
+            (61, &tail),
+            (90, &extra),
+        ];
+        let entries = [(60, 75), (75, 61), (61, 90), (90, chain_end(kind))];
+        let slots = [make_entry(b"FRAG    BIN", ATTR_ARCHIVE, 60, 1100)];
+        let (mut view, volume, reads) = file_fixture(kind, &slots, &entries, &clusters);
+        let mut table = table_for(&mut view, volume);
+        let entry = find_root_entry(&mut table, b"FRAG    BIN");
+        reads.borrow_mut().clear();
+        let (actual, chain) = read_all(&mut table, &entry, 300);
+
+        assert_eq!(actual, content);
+        assert_eq!(chain, 4);
+        let relative: Vec<u64> = data_read_lbas(&reads, kind)
+            .into_iter()
+            .map(|lba| lba - PARTITION_FIRST)
+            .collect();
+        let expected: Vec<u64> = [60u32, 75, 61]
+            .iter()
+            .map(|cluster| cluster_sector(kind, *cluster))
+            .collect();
+        assert_eq!(relative, expected);
+        assert!(!relative.contains(&cluster_sector(kind, 90)));
+    }
+}
+
+#[test]
+fn rejects_a_chain_shorter_than_the_declared_size_before_data_reads() {
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let slots = [make_entry(b"SHORT   BIN", ATTR_ARCHIVE, 60, 513)];
+        let entries = [(60, chain_end(kind))];
+        let (mut view, volume, reads) = file_fixture(kind, &slots, &entries, &[]);
+        let mut table = table_for(&mut view, volume);
+        let entry = find_root_entry(&mut table, b"SHORT   BIN");
+        reads.borrow_mut().clear();
+
+        assert_eq!(
+            table.open_file(&entry).err(),
+            Some(FileError::ChainTooShort {
+                required_clusters: 2,
+                available_clusters: 1,
+            })
+        );
+        assert!(data_read_lbas(&reads, kind).is_empty());
+    }
+}
+
+#[test]
+fn rejects_invalid_file_chains_before_data_reads() {
+    let cases: [(u32, ChainError<TestError>); 9] = [
+        (5, ChainError::FreeCluster { cluster: 5 }),
+        (
+            6,
+            ChainError::ReservedCluster {
+                cluster: 6,
+                value: 0xff0,
+            },
+        ),
+        (
+            7,
+            ChainError::BadCluster {
+                cluster: 7,
+                value: 0xff7,
+            },
+        ),
+        (8, ChainError::TraversalLimit { max_clusters: 493 }),
+        (9, ChainError::TraversalLimit { max_clusters: 493 }),
+        (
+            12,
+            ChainError::InvalidNextCluster {
+                cluster: 12,
+                value: 500,
+            },
+        ),
+        (14, ChainError::FreeCluster { cluster: 15 }),
+        (
+            16,
+            ChainError::ReservedCluster {
+                cluster: 17,
+                value: 0xff2,
+            },
+        ),
+        (
+            18,
+            ChainError::BadCluster {
+                cluster: 19,
+                value: 0xff7,
+            },
+        ),
+    ];
+
+    for (start, expected) in cases {
+        let slots = [make_entry(b"CHAIN   BIN", ATTR_ARCHIVE, start, 600)];
+        let (mut view, volume, reads) = root_fixture(&slots);
+        let mut table = table_for(&mut view, volume);
+        let entry = find_root_entry(&mut table, b"CHAIN   BIN");
+        reads.borrow_mut().clear();
+
+        assert_eq!(
+            table.open_file(&entry).err(),
+            Some(FileError::Chain(expected))
+        );
+        assert!(data_read_lbas(&reads, Kind::Fat12).is_empty());
+    }
+}
+
+#[test]
+fn rejects_directory_entries_when_a_regular_file_is_required() {
+    for attributes in [ATTR_DIRECTORY, ATTR_DIRECTORY | ATTR_ARCHIVE] {
+        let slots = [make_entry(b"DIR     BIN", attributes, 30, 0)];
+        let (mut view, volume, reads) = file_fixture(Kind::Fat12, &slots, &[], &[]);
+        let mut table = table_for(&mut view, volume);
+        let entry = find_root_entry(&mut table, b"DIR     BIN");
+        reads.borrow_mut().clear();
+
+        assert_eq!(table.open_file(&entry).err(), Some(FileError::IsDirectory));
+        assert!(reads.borrow().is_empty());
+    }
+}
+
+#[test]
+fn rejects_a_file_cluster_from_another_volume() {
+    let (mut view_a, volume_a, _) = open(Kind::Fat12);
+    let (mut view_b, volume_b, _) = open(Kind::Fat16);
+    let mut table_a = table_for(&mut view_a, volume_a);
+    let entry = find_root_entry(&mut table_a, b"DATA    BIN");
+    let mut table_b = table_for(&mut view_b, volume_b);
+
+    assert_eq!(
+        table_b.open_file(&entry).err(),
+        Some(FileError::WrongVolume {
+            expected_last: 4097,
+            cluster_last: 494,
+        })
+    );
+}
+
+#[test]
+fn rejects_file_entries_with_clusters_beyond_the_volume() {
+    let slots = [make_entry(b"OUT     BIN", ATTR_ARCHIVE, 495, 5)];
+    let (mut view, volume, _) = root_fixture(&slots);
+    let mut table = table_for(&mut view, volume);
+
+    assert_eq!(
+        table
+            .enumerate_root_directory(|_| {})
+            .expect_err("out of range"),
+        DirectoryError::Entry {
+            entry: 0,
+            error: DirectoryEntryError::InvalidFirstCluster {
+                value: 495,
+                last: 494,
+            },
+        }
+    );
+}
+
+#[test]
+fn reports_a_file_data_read_failure_with_sector_context() {
+    let content = pattern(1, 600);
+    let slots = [make_entry(b"READ    BIN", ATTR_ARCHIVE, 60, 600)];
+    let entries = [(60, 61), (61, 0xfff)];
+    let data = file_image(
+        Kind::Fat12,
+        &slots,
+        &entries,
+        &[(60, &content[..512]), (61, &content[512..])],
+    );
+    let fail_lba = PARTITION_FIRST + cluster_sector(Kind::Fat12, 61);
+    let (mut view, volume, _reads) = fixture_from(Kind::Fat12, data, Some(fail_lba));
+    let mut table = table_for(&mut view, volume);
+    let entry = find_root_entry(&mut table, b"READ    BIN");
+    let mut reader = table.open_file(&entry).expect("open file");
+    let mut out = [0u8; 512];
+
+    assert_eq!(reader.read(&mut out).expect("first sector"), 512);
+    assert_eq!(&out[..], &content[..512]);
+
+    match reader.read(&mut out).expect_err("second sector fails") {
+        FileError::Read { sector, error } => {
+            assert_eq!(sector, cluster_sector(Kind::Fat12, 61));
+            assert!(matches!(
+                error,
+                ReadError::Device {
+                    error: PartitionReadError::Device {
+                        error: TestError::Transport,
+                        ..
+                    },
+                    ..
+                }
+            ));
+        }
+        other => panic!("unexpected error: {:?}", other),
+    }
+}
+
+#[test]
+fn reads_a_fat12_file_through_entries_that_cross_a_fat_sector_boundary() {
+    let content = pattern(7, 600);
+    let slots = [make_entry(b"CROSS   BIN", ATTR_ARCHIVE, 341, 600)];
+    let entries = [(341, 342), (342, 0xfff)];
+    let (mut view, volume, reads) = file_fixture(
+        Kind::Fat12,
+        &slots,
+        &entries,
+        &[(341, &content[..512]), (342, &content[512..])],
+    );
+    let mut table = table_for(&mut view, volume);
+    let entry = find_root_entry(&mut table, b"CROSS   BIN");
+    reads.borrow_mut().clear();
+    let (actual, chain) = read_all(&mut table, &entry, 200);
+
+    assert_eq!(actual, content);
+    assert_eq!(chain, 2);
+    let recorded = reads.borrow();
+    assert!(recorded.contains(&(PARTITION_FIRST + 1)));
+    assert!(recorded.contains(&(PARTITION_FIRST + 2)));
+}
+
+#[test]
+fn reads_files_ending_at_the_volume_and_partition_boundary() {
+    let content = pattern(13, 1024);
+    let slots = [make_entry(b"EDGE    BIN", ATTR_ARCHIVE, 493, 1024)];
+    let entries = [(493, 494), (494, 0xfff)];
+    let (mut view, volume, reads) = file_fixture(
+        Kind::Fat12,
+        &slots,
+        &entries,
+        &[(493, &content[..512]), (494, &content[512..])],
+    );
+    let mut table = table_for(&mut view, volume);
+    let entry = find_root_entry(&mut table, b"EDGE    BIN");
+    reads.borrow_mut().clear();
+    let (actual, chain) = read_all(&mut table, &entry, 300);
+
+    assert_eq!(actual, content);
+    assert_eq!(chain, 2);
+    assert_eq!(
+        data_read_lbas(&reads, Kind::Fat12),
+        vec![PARTITION_FIRST + 510, PARTITION_FIRST + 511]
+    );
+}
+
+#[test]
+fn checked_cluster_count_rejects_zero_and_overflow() {
+    assert_eq!(super::file::required_cluster_count(0, 0), None);
+    assert_eq!(super::file::required_cluster_count(1, 0), None);
+    assert_eq!(
+        super::file::required_cluster_count(u64::MAX, u64::MAX),
+        None
+    );
+    assert_eq!(super::file::required_cluster_count(0, 512), Some(0));
+    assert_eq!(super::file::required_cluster_count(1, 512), Some(1));
+    assert_eq!(super::file::required_cluster_count(512, 512), Some(1));
+    assert_eq!(super::file::required_cluster_count(513, 512), Some(2));
+}
+
+#[test]
+fn reports_file_error_descriptions() {
+    assert_eq!(
+        FileError::<TestError>::IsDirectory.description(),
+        "a regular file entry was required"
+    );
+    assert_eq!(
+        FileError::<TestError>::MissingCluster { size: 5 }.description(),
+        "a non-empty file has no first cluster"
+    );
+    assert_eq!(
+        FileError::<TestError>::Chain(ChainError::FreeCluster { cluster: 5 }).description(),
+        "the file cluster chain is invalid"
+    );
+    assert_eq!(
+        FileError::<TestError>::ChainTooShort {
+            required_clusters: 2,
+            available_clusters: 1,
+        }
+        .description(),
+        "the file cluster chain is shorter than the declared size needs"
+    );
+    assert_eq!(
+        FileError::<TestError>::Read {
+            sector: 1,
+            error: ReadError::ZeroLength,
+        }
+        .description(),
+        "a file data sector could not be read"
+    );
+    assert_eq!(
+        FileError::<TestError>::RegionOutsideVolume {
+            first_sector: 1,
+            sectors: 1,
+            total_sectors: 1,
+        }
+        .description(),
+        "a file data region extends beyond the volume"
+    );
+    assert_eq!(
+        FileError::<TestError>::ChainChanged { cluster: 5 }.description(),
+        "the file cluster chain changed after validation"
+    );
+    assert_eq!(
+        FileError::<TestError>::ArithmeticOverflow.description(),
+        "a file offset or sector calculation overflowed"
+    );
+}
