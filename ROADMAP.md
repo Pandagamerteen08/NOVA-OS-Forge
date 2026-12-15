@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-15
-**Repository baseline:** `main` at `7c5ad51` (read-only FAT directory evidence) plus the long-filename change. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`.
+**Repository baseline:** `main` at `3291643` (read-only FAT path QEMU evidence; implementation at `c7b9e1d`) plus the documentation close-out. K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -325,8 +325,9 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 **Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The Phase 3 device-resource foundation is complete; Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete.
 Read-only FAT12, FAT16 and FAT32 metadata validation, table entries, bounded
 cluster chains, short and long directory enumeration with name-metadata
-validation and read-only file-content streaming are complete, host-tested and
-passed the local six-entry QEMU suite. They have no write path or mount.
+validation, read-only file-content streaming and absolute path resolution are
+complete, host-tested and passed the local six-entry QEMU suite. They have no
+write path or mount.
 
 Dependencies:
 
@@ -1223,10 +1224,11 @@ No GPU reset, firmware loading or register programming should be attempted durin
 **Status:** Read-only block-device foundation, read-only GPT validation, a
 bounded read-only partition view, the storage trust-boundary hardening,
 read-only FAT12/FAT16/FAT32 volume metadata validation, read-only FAT table
-entry and bounded cluster-chain validation, and read-only short-entry directory
-enumeration are complete. No partition-mount layer or file-content access
-exists. Phase 4 items 1 to 4 and the FAT submilestones are complete; bounded
-read-only file-content access is next.
+entry and bounded cluster-chain validation, short and long directory
+enumeration with name validation, read-only file-content streaming and
+read-only path resolution are complete and CI-verified. No partition-mount
+layer, VFS or write path exists. Phase 4 items 1 to 4 and these FAT
+submilestones are complete; a read-only mount boundary is next.
 
 Sequence:
 
@@ -1322,6 +1324,22 @@ workspace tests pass. GitHub Actions run `49444770796` at `442c70b`→`c1528f6`
 passed all six jobs. See
 [documentation/filesystems/FAT-FILE-READING.md](documentation/filesystems/FAT-FILE-READING.md).
 
+The read-only path-resolution step adds `resolve_path`, `resolve_path_utf16`,
+`open_file_path`, `open_file_path_utf16`, `ResolvedPath`, `PathError` and
+`PathSyntaxError` in `fat/path.rs` with bounded iterative lookup and early-stop
+directory reading. It resolves absolute `/` paths across FAT12, FAT16 and
+FAT32, matches short names and validated UTF-16 long names with documented
+ASCII-only folding, rejects `.`/`..`, traversal through files and opening
+directories, and opens regular files only through `FatTable::open_file`. The
+QEMU fixture adds nested directories and files, a missing path, traversal
+through a file, a bad directory chain, opening root and a directory, a bad
+file chain and dot-dot in each FAT variant. Local six-entry suite passed; 107
+`nova-filesystem` tests and 879 workspace tests pass. GitHub Actions run
+`49450221718` at `c7b9e1d` passed all six jobs; QEMU fixture commit `3291643`
+passed run `49450948389` (all six jobs).
+See
+[documentation/filesystems/FAT-PATH-RESOLUTION.md](documentation/filesystems/FAT-PATH-RESOLUTION.md).
+
 Never use the host's primary Windows disk for early storage experiments.
 
 ## 9. Input, audio and networking
@@ -1339,8 +1357,9 @@ Prerequisites:
 - Stable memory management. Exists through K4.
 - Scheduler, user/kernel boundary and syscalls. Exists through K4.
 - Storage and filesystem interfaces. The read-only block interface, GPT
-  validator, bounded partition view, FAT metadata and FAT table/chain layers
-  exist; file-content access is missing.
+  validator, bounded partition view, FAT metadata, FAT table/chain, directory
+  enumeration, file-content streaming and path resolution layers exist; a
+  mount boundary, general VFS and writable interface are missing.
 - Input and display abstractions. Missing.
 - Native executable format and ABI decisions. The static ELF64 loader and
   syscall ABI exist; a stable application ABI and dynamic linking do not.
@@ -1351,8 +1370,8 @@ A multi-language application ecosystem is a long-term product goal, not a kernel
 
 **Status:** Complete in QEMU through D3.6; committed at `413e4a3` and present
 on `main` at `46a9b17`. No physical-hardware verification. Phase 4 items 1 to
-4 and the read-only FAT metadata and table/chain milestones are complete;
-read-only file-content access is next.
+4 and the read-only FAT metadata, table/chain, directory, file-content and
+path-resolution milestones are complete; a read-only mount boundary is next.
 
 The phase covers D3.1 validated ACPI tables, D3.2 ECAM reads, D3.3 BAR
 validation and resource claims, D3.4 one matched driver with MSI, D3.5

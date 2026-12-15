@@ -7,20 +7,22 @@ passing result means. A successful build is not proof of runtime correctness.
 
 ## Current automated checks
 
-As of 2026-12-15, after the read-only FAT file-content reading change:
+As of 2026-12-15, after the read-only FAT path resolution change:
 
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
 - Host and freestanding Clippy with `-D warnings`: available, run, and in CI.
-- Unit tests: 865 in total across 44 suites, 0 failed. Relevant suites:
+- Unit tests: 879 in total across 44 suites, 0 failed. Relevant suites:
   `nova-elf` 32, `nova-process` 20, `nova-syscall` 9, `nova-sched` 22,
   `nova-storage` 159 (13 block-device, 43 GPT, 21 partition view, 12 generic
   range and 67 FAT-validation tests, plus 3 compile-fail doctests),
-  `nova-filesystem` 93 (FAT12/FAT16/FAT32 entry decoding, copy selection,
+  `nova-filesystem` 107 (FAT12/FAT16/FAT32 entry decoding, copy selection,
   chain traversal, malformed chains, recorded reads, short directory
   enumeration with name validation, long-name reconstruction, malformed
-  long-name rejection including reserved ordinal bits and streaming file
-  reads with chain, boundary and content checks),
+  long-name rejection including reserved ordinal bits, streaming file reads
+  with chain, boundary and content checks, and absolute path resolution with
+  early-stop directory lookup, UTF-16 comparison, bounds and failed-lookup
+  read discipline),
   `nova-drivers` 60 and
   `nova-acpi` 47.
 - Structure verification: available and run.
@@ -49,9 +51,16 @@ As of 2026-12-15, after the read-only FAT file-content reading change:
   multi-cluster subdirectories, and reconstructs their long names. The
   harness compares every short name, attribute, cluster, size, UTF-16 code
   unit and summary with independent expectations, and requires one malformed
-  long-name sequence per variant to fail with the expected reason. The FAT32
-  fixture disables mirroring and uses active FAT 1. The normal kernel must
-  emit no `[ATA]`, `[STORAGE]`, `[GPT]`, `[PARTITION]` or `[FAT]` marker.
+  long-name sequence per variant to fail with the expected reason. It then
+  resolves six absolute paths and opens regular files through
+  `open_file_path`, printing sizes, chain lengths, read counts, checksums and
+  head bytes, and prints stable reasons for seven failed paths including a
+  missing entry, traversal through a file, a malformed directory chain,
+  opening a directory or root, a malformed file chain and dot-dot rejection.
+  The harness checks every path result against independent expectations. The
+  FAT32 fixture disables mirroring and uses active FAT 1. The normal kernel
+  must emit no `[ATA]`, `[STORAGE]`, `[GPT]`, `[PARTITION]` or `[FAT]`
+  marker.
 - The long-filename local `nova boot-test --all` passed all six entries. The
   block log reported selected copy 0 for FAT12 and FAT16, selected copy 1 for
   FAT32, expected entries and chains, a traversal-limit failure, expected short
@@ -79,8 +88,26 @@ As of 2026-12-15, after the read-only FAT file-content reading change:
   readable file; the harness compares them with independent expected content
   and requires the malformed chain to fail with `bad-cluster`. The disposable
   image SHA-256 was unchanged (`f6a4ac8e...`).
+- Path resolution adds fourteen tests covering root and nested short and
+  long-name lookup, surrogate pairs, non-ASCII names and the ASCII-only
+  comparison policy, empty/relative/`.`/`..`/NUL/UTF-16 syntax rejection,
+  repeated and trailing separators, 1024-unit path and 255-unit component
+  boundaries, 32-component traversal and 33-component rejection,
+  missing/skipped entries, file-as-directory and directory-as-file rejection,
+  directory chain classes, malformed file chains, read failures with both
+  LBAs, and read-recording proof that failed lookups never read file-content
+  clusters and that early-stop lookup skips later directory sectors.
+- The block QEMU fixture adds `BADDIR`, the nested `NESTED` and `LEVEL2`
+  directories, `INNER.TXT`, `DEEP.BIN`, `LEAF.BIN`, a long-name empty root
+  file and the corresponding FAT chains in all three variants. The harness
+  checks six successful and seven failed path results with independent
+  content and requires the unchanged disposable image SHA-256
+  (`eaf2e7aa...`).
 - Directory metadata validation passed run `49443455012` at `442c70b`; file
-  reading passed run `49444770796` at `c1528f6`. Both passed all six jobs. The
+  reading passed run `49444770796` at `c1528f6`; path resolution passed run
+  `49450221718` at `c7b9e1d`. Each passed all six jobs. The QEMU fixture
+  commit `3291643` passed all six jobs in run `49450948389`. The earlier runs
+  below also passed all six. The
   earlier `49432990430` run at `c0f2969` also passed all six. The earlier `49423303395` run at `7c5ad51` and `49422208704` run
   at `880e0f8` also passed all six.
   The earlier directory implementation run failed on the generated language

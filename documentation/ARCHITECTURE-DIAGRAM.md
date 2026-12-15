@@ -6,8 +6,9 @@ interactive version is on [GitDiagram](https://gitdiagram.com/pandagamerteen08/n
 The diagram is a system map, not a call graph. Solid arrows show the main boot
 and runtime path. Dotted arrows show supporting relationships. The storage path
 is read-only and reaches FAT root and subdirectory enumeration with short and
-long filenames, then streams regular file contents. It does not mount a
-filesystem or write storage.
+long filenames, resolves absolute paths with early-stop lookup, and streams
+regular file contents through `FileReader`. It does not mount a filesystem,
+provide a general VFS or write storage.
 
 ## GitDiagram freshness
 
@@ -34,8 +35,8 @@ The regenerated diagram is version 2, names 17 parts and includes "Disk and
 partitions" and "FAT filesystem" (`fat.rs`). It does not show the FAT table and
 chain or the directory code as separate parts. It is a coarse AI overview that
 reads a sample of files, not a substitute for this page. The hosted version
-predates the file-content reading milestone. The editable Mermaid source below
-is the detailed map and is updated with each milestone.
+predates the file-content reading and path-resolution milestones. The editable
+Mermaid source below is the detailed map and is updated with each milestone.
 
 ## Theme behavior
 
@@ -81,6 +82,7 @@ subgraph group_storage["Read-only Storage"]
   node_fat["FAT Metadata<br/>[fat.rs]"]
   node_fat_table["FAT Table and Chains<br/>[fat.rs]"]
   node_fat_directories["FAT Directories and Long Names<br/>[directory.rs]"]
+  node_fat_paths["FAT Path Resolution<br/>[path.rs]"]
   node_fat_files["FAT File Reading<br/>[file.rs]"]
   node_block_disk[("Block Device")]
 end
@@ -110,7 +112,8 @@ node_gpt -->|"bounds"| node_partition
 node_partition -->|"provides view"| node_fat
 node_fat -->|"supplies entries"| node_fat_table
 node_fat_table -->|"enumerates"| node_fat_directories
-node_fat_directories -->|"opens entries"| node_fat_files
+node_fat_directories -->|"resolves"| node_fat_paths
+node_fat_paths -->|"opens entries"| node_fat_files
 
 click node_kernel_entry "https://github.com/pandagamerteen08/nova-os-forge/blob/main/kernel/src/main.rs"
 click node_serial "https://github.com/pandagamerteen08/nova-os-forge/blob/main/kernel/src/serial.rs"
@@ -133,6 +136,7 @@ click node_partition "https://github.com/pandagamerteen08/nova-os-forge/blob/mai
 click node_fat "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/storage/src/fat.rs"
 click node_fat_table "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/filesystem/src/fat.rs"
 click node_fat_directories "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/filesystem/src/fat/directory.rs"
+click node_fat_paths "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/filesystem/src/fat/path.rs"
 click node_fat_files "https://github.com/pandagamerteen08/nova-os-forge/blob/main/crates/filesystem/src/fat/file.rs"
 ```
 

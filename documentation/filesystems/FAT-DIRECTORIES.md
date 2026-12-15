@@ -3,10 +3,11 @@
 **Status:** Long-filename support is implemented, host-tested, QEMU-verified
 and CI-verified at `c0f2969` (run `49432990430`). Directory name metadata
 validation passed CI at `442c70b` (run `49443455012`, all six jobs).
-Read-only file-content reading now builds on this layer; see
-[FAT-FILE-READING.md](FAT-FILE-READING.md). This is a read-only filesystem
-submilestone below the roadmap's desktop phases. No volume is mounted and no
-write path exists.
+Read-only file-content reading and absolute path resolution now build on this
+layer; see [FAT-FILE-READING.md](FAT-FILE-READING.md) and
+[FAT-PATH-RESOLUTION.md](FAT-PATH-RESOLUTION.md). This is a read-only
+filesystem submilestone below the roadmap's desktop phases. No volume is
+mounted and no write path exists.
 **Last reviewed:** 2026-12-15
 
 ## 1. Scope and layer boundary
@@ -359,11 +360,13 @@ Local evidence:
 ## 13. Limits
 
 - File-content streaming is provided separately by `FileReader`; see
-  [FAT-FILE-READING.md](FAT-FILE-READING.md). Directory enumeration itself
-  still has no mount, VFS, cache, permissions model or path resolution.
+  [FAT-FILE-READING.md](FAT-FILE-READING.md). Path resolution and path-based
+  file opening are provided separately; see
+  [FAT-PATH-RESOLUTION.md](FAT-PATH-RESOLUTION.md). Directory enumeration
+  itself still has no mount, VFS, cache or permissions model.
 - No text decoding, display conversion, Unicode normalization, timestamps or
   creation metadata. Long names stay as UTF-16 code units.
-- No mount, VFS, cache, permissions model or path resolution.
+- No mount, VFS, cache, permissions model or file descriptor table.
 - No FAT copy comparison, repair, formatting or recovery.
 - No write path.
 - Only FAT12, FAT16 and FAT32; not exFAT or NTFS.
@@ -371,16 +374,19 @@ Local evidence:
 - Dot entries are reported and are not filtered automatically.
 - A directory chain is validated before its data is read, but a cycle is
   reported as a traversal limit and its members are not named.
-- The callback cannot request early termination; the complete bounded
-  directory is scanned.
+- Existing enumeration callbacks cannot request early termination; the
+  internal path lookup uses an early-stop visitor.
 - Enumeration is not transactional.
 
 ## 14. Next step
 
 Read-only file-content access is implemented in `nova_filesystem::fat::file`;
-see [FAT-FILE-READING.md](FAT-FILE-READING.md). The next layer is a read-only
-path and mount boundary that resolves names across directories and opens the
-final entry through `FileReader`. It must keep the storage and filesystem
-trust boundaries and must not add a write path.
+see [FAT-FILE-READING.md](FAT-FILE-READING.md). Read-only path resolution is
+implemented in `nova_filesystem::fat::path`; see
+[FAT-PATH-RESOLUTION.md](FAT-PATH-RESOLUTION.md). The next layer is a read-only
+mount boundary that binds one validated volume to a small kernel-facing
+service with explicit lifetimes, still without a write path or a general VFS.
+It must keep the storage and filesystem trust boundaries and must not fabricate
+validated objects.
 
 [Back to top](#read-only-fat-directory-enumeration)

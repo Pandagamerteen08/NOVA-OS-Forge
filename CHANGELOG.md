@@ -7,6 +7,59 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## Read-only FAT path resolution
+
+### Added
+
+- `resolve_path`, `resolve_path_utf16`, `open_file_path` and
+  `open_file_path_utf16` in `nova_filesystem::fat::path` for FAT12, FAT16 and
+  FAT32. Paths are absolute with `/` as the only separator; repeated and
+  trailing separators are ignored, empty and relative paths are rejected, and
+  `.`/`..` traversal is rejected. Limits are `MAX_PATH_LENGTH` = 1024 input
+  units, `MAX_COMPONENTS` = 32 and `MAX_COMPONENT_UNITS` = 255 UTF-16 units,
+  checked before any directory read.
+- `ResolvedPath` and typed `PathError`/`PathSyntaxError` values distinguish
+  invalid paths, overlong paths and components, missing entries, traversal
+  through regular files, opening directories or root, directory chain and
+  read errors, and file chain errors.
+- A crate-private early-stop directory visitor lets lookup stop at the first
+  matching entry without reading later directory sectors. It reuses the
+  existing parser, validation, chain checks and partition view.
+- `open_file_path*` calls `FatTable::open_file` only after a regular file
+  resolves, preserving whole-chain validation before data reads, exact
+  declared size, extra-cluster policy and partition bounds. Failed lookups
+  never read file-content sectors.
+
+### Changed
+
+- Long names compare as validated UTF-16 code units with ASCII-only `A` to `Z`
+  folding; surrogate pairs compare exactly. Short names use ASCII-only folding
+  of the validated 8.3 base and extension, and high OEM bytes are not mapped to
+  Unicode. No Unicode normalization, full case folding or locale rules are
+  claimed. Entries match by long or short name; the first match in directory
+  order wins.
+- The block-test kernel resolves six successful paths and seven failed paths
+  per FAT variant through the new API, opens successful files through
+  `open_file_path`, and prints resolved short names, sizes, chain lengths,
+  read counts, checksums and head bytes or stable failure reasons.
+- The Python harness adds nested directories and files, a bad root directory
+  and long-name fixtures to all three disposable FAT variants, checks every
+  path result against independently defined content and leaves all existing
+  checks and the unchanged image hash check intact.
+
+### Validation
+
+- 14 new path tests; 107 `nova-filesystem` tests and 879 workspace tests pass.
+  Local `boot-test --all` passed all six entries with a temporary external
+  QEMU memory adjustment; the committed harness is unchanged. The disposable
+  image SHA-256 was unchanged (`eaf2e7aa...`). GitHub Actions run
+  `49450221718` at `c7b9e1d` and `49450948389` at `3291643` (QEMU fixture commit)
+  each passed all six jobs. Candidate ISO: 20,078,592 bytes, SHA-256
+  `138c19196dc6b5ef0d382b87a7a937933df6c070458b0b6fb5a137c0aa0fb87e`. It was
+  not promoted; the known-good ISO is unchanged. No mount, VFS, file
+  descriptor table, permissions model, application interface or write path
+  exists.
+
 ## Read-only FAT file reading
 
 ### Added

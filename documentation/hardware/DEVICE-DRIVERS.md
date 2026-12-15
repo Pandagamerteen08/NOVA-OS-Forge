@@ -255,36 +255,44 @@ reports the selected FAT copy, representative decoded entries, bounded chain
 results, short root and subdirectory entries and long names. It then opens
 five root files per variant through `FatTable::open_file`, streams their
 contents, prints size, chain length, bytes read, checksum and head bytes and
-rejects one deliberately malformed chain. The harness checks each result
-against independent expected values. The FAT32 fixture disables mirroring and
-selects active FAT 1, while copy 0 differs, so the serial line proves
-deterministic selection. Full designs and limits are in
-[FAT-VALIDATION.md](../storage/FAT-VALIDATION.md),
+rejects one deliberately malformed chain. It then resolves six absolute paths
+per variant through the read-only path resolver and opens successful files
+through `open_file_path`, printing short names, sizes, chain lengths, read
+counts, checksums and head bytes, and prints stable reasons for seven failed
+paths: missing entry, traversal through a regular file, malformed directory
+chain, opening a directory or root, malformed file chain and dot-dot
+rejection. The harness checks each result against independent expected values.
+The FAT32 fixture disables mirroring and selects active FAT 1, while copy 0
+differs, so the serial line proves deterministic selection. Full designs and
+limits are in [FAT-VALIDATION.md](../storage/FAT-VALIDATION.md),
 [FAT-TABLE-AND-CHAINS.md](../filesystems/FAT-TABLE-AND-CHAINS.md),
-[FAT-DIRECTORIES.md](../filesystems/FAT-DIRECTORIES.md) and
-[FAT-FILE-READING.md](../filesystems/FAT-FILE-READING.md).
+[FAT-DIRECTORIES.md](../filesystems/FAT-DIRECTORIES.md),
+[FAT-FILE-READING.md](../filesystems/FAT-FILE-READING.md) and
+[FAT-PATH-RESOLUTION.md](../filesystems/FAT-PATH-RESOLUTION.md).
 
 Limits: one controller, one master, LBA28, one sector per command, polling,
 no hotplug, no error recovery, one bounded partition view at a time per
-transport, no partition mount, no path resolution, no FAT copy comparison or
-repair, no write path and no physical hardware. GPT revision 1.0 only.
+transport, no partition mount, no VFS, no file descriptor table, no FAT copy
+comparison or repair, no write path and no physical hardware. GPT revision 1.0
+only.
 
 ## Tests and commands
 
 - `nova-storage`: 159 host tests for geometry, capacity, bounds, alignment,
   transport errors, GPT structures, CRC32, recovery, partition validation and
   FAT12/FAT16/FAT32 volume validation.
-- `nova-filesystem`: 65 host tests for packed FAT12, FAT16 and FAT32 entry
+- `nova-filesystem`: 107 host tests for packed FAT12, FAT16 and FAT32 entry
   decoding, copy selection, marker classes, exact reads, bounded chains, short
-  and long-name root and subdirectory enumeration, and malformed long-name
-  rejection.
+  and long-name root and subdirectory enumeration, malformed long-name
+  rejection, file-content streaming and absolute path resolution with
+  early-stop lookup.
 - `nova-drivers`: 60 host tests across PCI, framework, DMA and ATA.
-- Workspace: 837 tests passed, 0 failed.
+- Workspace: 879 tests passed, 0 failed.
 - `sh scripts/unix/nova.sh boot-test --driver-test`
 - `sh scripts/unix/nova.sh boot-test --dma-test`
 - `sh scripts/unix/nova.sh build`
 - `sh scripts/unix/nova.sh boot-test --block-test`
-- All four consolidated boot entries pass from the same ISO.
+- All six consolidated boot entries pass from the same ISO.
 - Ordinary boot reports: `[PASS] No ATA access on ordinary boot.`
 
 ## What is not claimed
@@ -293,8 +301,9 @@ repair, no write path and no physical hardware. GPT revision 1.0 only.
 - DMA isolation without an IOMMU.
 - Bus-master safety for arbitrary devices.
 - Storage support from one read-only ATA path or one GPT validator.
-- Partition mounting or file-content access from FAT metadata, table/chain
-  validation or short directory enumeration.
+- Partition mounting, a general VFS, file descriptors or an application-facing
+  filesystem interface; path resolution and file reading are filesystem-layer
+  capabilities only.
 - FAT copy comparison, repair or recovery.
 - Physical-hardware validation.
 
