@@ -7,6 +7,25 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
+## FAT directory metadata validation
+
+### Fixed
+
+- Reserved long-name ordinal bits 5 and 7 are rejected with
+  `LongNameError::ReservedOrdinalBits` before the ordinal is masked. The check
+  applies to the first and every later long-name slot.
+- Short 8.3 names are validated. Empty base names, leading, embedded or
+  non-trailing padding spaces, forbidden characters, misplaced dots and dot
+  names without the directory attribute now return typed
+  `DirectoryEntryError` values. ASCII letters, digits, the allowed symbol set,
+  OEM bytes and the `0x05` first-byte escape remain valid.
+
+### Validation
+
+- 77 `nova-filesystem` tests and 849 workspace tests pass. Local
+  `boot-test --all` passed all six entries. CI results are recorded in
+  `PROJECT-STATUS.md` after the push.
+
 ## Read-only FAT long filenames
 
 ### Added

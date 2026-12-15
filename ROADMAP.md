@@ -324,9 +324,9 @@ Milestone complete. Next: K4 interrupts, timers and scheduling.
 
 **Status:** K4.1 ACPI MADT discovery, K4.2 APIC base groundwork, K4.3 PAT/UC mapping and register access, K4.4 local APIC timer and controlled I/O APIC routing, K4.5 general IRQ registration and dispatch, K4.6 calibrated scheduler tick and single-core scheduling, K4.7 kernel context switching, K4.8 interrupt-driven preemption, K4.9 syscall entry, K4.10 user mode, K4.11 user process model, K4.12 ELF64 loader, K4.13 syscall ABI and pointer checks, K4.14 process lifecycle and reclamation, and K4.15 isolation are complete and QEMU-verified. K4 is complete. The Phase 3 device-resource foundation is complete; Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete.
 Read-only FAT12, FAT16 and FAT32 metadata validation, table entries, bounded
-cluster chains and short directory enumeration are complete, host-tested and
-passed the local six-entry QEMU suite. They read no file content and have no
-write path.
+cluster chains and short and long directory enumeration with name-metadata
+validation are complete, host-tested and passed the local six-entry QEMU
+suite. They read no file content and have no write path.
 
 Dependencies:
 
@@ -1258,7 +1258,8 @@ Sequence:
    volume. Complete and locally verified: `nova_filesystem::fat` enumerates
    fixed FAT12/FAT16 roots, FAT32 root chains and subdirectory chains, parses
    short 8.3 entries, reconstructs validated UTF-16 long filenames and rejects
-   malformed slots with typed errors; see
+   malformed slots with typed errors, including reserved long-name ordinal
+   bits and malformed short 8.3 names; see
    [documentation/filesystems/FAT-DIRECTORIES.md](documentation/filesystems/FAT-DIRECTORIES.md).
    Read-only file-content access is next.
 8. Write support only after power-loss and corruption behaviour are tested.
@@ -1300,7 +1301,10 @@ one-entry, two-entry, three-entry, cross-sector and surrogate-pair names in the
 three FAT variants, plus one expected malformed sequence per variant. The full
 local six-entry suite passed; 65 `nova-filesystem` tests and 837 workspace
 tests pass. GitHub Actions run `49432990430` at `c0f2969` passed all six jobs.
-See
+The directory metadata validation step rejects reserved LFN ordinal bits and
+malformed short 8.3 names with typed errors while preserving OEM bytes; 77
+`nova-filesystem` tests and 849 workspace tests pass. CI results are recorded
+after the push. See
 [documentation/filesystems/FAT-DIRECTORIES.md](documentation/filesystems/FAT-DIRECTORIES.md).
 
 Never use the host's primary Windows disk for early storage experiments.

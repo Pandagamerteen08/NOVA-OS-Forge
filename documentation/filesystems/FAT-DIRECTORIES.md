@@ -156,13 +156,32 @@ reconstructed normally.
 
 ## 7. Short-entry validation audit
 
-The short-entry parser keeps the existing behavior and adds one rule:
+The short-entry parser validates both the entry fields and the stored 8.3
+name:
 
 - First byte `0x00` is the end-of-directory marker.
-- First byte `0xE5` is a deleted slot.
+- First byte `0xE5` is a deleted slot. It is skipped before name validation.
 - A slot with the volume-label bit (`0x08`) is skipped.
 - Reserved attribute bits 6 and 7 are rejected.
-- The `0x05` first-byte escape becomes `0xE5` in the reported name.
+- The base name must contain at least one non-space byte. An all-space base is
+  `DirectoryEntryError::EmptyShortName`.
+- Spaces are valid only as trailing padding in the base and extension. A space
+  followed by a non-space byte is rejected with
+  `DirectoryEntryError::InvalidShortNamePadding { offset }`; this covers
+  leading spaces, embedded spaces and a space in the extension before a
+  character. An empty extension (three spaces) is valid.
+- Base and extension bytes must be FAT-valid: ASCII letters, digits, the
+  allowed symbols `$ % ' - _ @ ~ \` ! ( ) { } ^ # &`, and any OEM byte from
+  `0x80` to `0xFF`. Lowercase letters are kept unchanged. Control bytes below
+  `0x20` (except the first-byte escape), `0x7F` and the forbidden characters
+  `" * + , / : ; < = > ? [ \ ] |` are rejected with
+  `DirectoryEntryError::InvalidShortNameCharacter { offset, byte }`.
+- The `0x05` first-byte escape is allowed only in the first base-name byte and
+  becomes `0xE5` in the reported name. The stored `0x05` byte is still used for
+  the long-name checksum. A literal first byte `0xE5` is always a deleted slot.
+- A dot is allowed only in the exact `.` and `..` names. Any other dot is
+  rejected as a forbidden character. `.` and `..` must carry the directory
+  attribute; otherwise the entry is `DirectoryEntryError::DotNameWithoutDirectory`.
 - A non-zero first cluster below two or above the validated last cluster is
   rejected.
 - A directory entry must have file size zero.
@@ -171,6 +190,20 @@ The short-entry parser keeps the existing behavior and adds one rule:
   `..` in a root directory is allowed to store cluster zero; this keeps the
   legitimate root parent reference.
 - `.` and `..` are reported as ordinary short entries.
+
+The validator never restricts names to ASCII. OEM names remain raw bytes in
+`ShortName`, so valid on-disk names that need another code page are accepted
+and preserved. They are reported as bytes because the API does not decode
+text; this is a display limitation, not malformed metadata.
+
+### 7.1 Long-name ordinal reserved bits
+
+The long-name sequence-number byte has three parts: bits 0 to 4 hold the
+ordinal, bit 6 is the last-entry flag and bits 5 and 7 are reserved. The parser
+rejects any slot whose byte has bit 5 or bit 7 set with
+`LongNameError::ReservedOrdinalBits { raw }`. The check runs before the
+ordinal is masked, in the first slot and in every later slot of a sequence.
+Valid ordinals 1 to 20 and the last-entry flag are unchanged.
 
 ## 8. Bounds and chain policy
 
@@ -204,16 +237,17 @@ The short-entry parser keeps the existing behavior and adds one rule:
 | `DirectoryError::LongName` | One long-name sequence is malformed; start slot, found slot and typed error are included |
 | `DirectoryError::ArithmeticOverflow` | A checked sector or offset calculation overflowed |
 
-`LongNameError` separately names a missing or duplicate last-entry flag, an
-invalid ordinal, an out-of-order ordinal, an extra slot, an invalid attribute,
-a non-zero type or cluster field, a checksum mismatch, an incomplete sequence,
-interruption by a deleted slot or volume label, a missing short entry, an
-empty name, a name above 255 units, an invalid surrogate, missing termination
-and invalid padding.
+`LongNameError` separately names a missing or duplicate last-entry flag,
+reserved ordinal bits, an invalid ordinal, an out-of-order ordinal, an extra
+slot, an invalid attribute, a non-zero type or cluster field, a checksum
+mismatch, an incomplete sequence, interruption by a deleted slot or volume
+label, a missing short entry, an empty name, a name above 255 units, an
+invalid surrogate, missing termination and invalid padding.
 
 `DirectoryEntryError` names reserved attributes, an invalid first cluster, a
-non-zero directory size, a file size without a cluster and a non-dot directory
-without a cluster.
+non-zero directory size, a file size without a cluster, a non-dot directory
+without a cluster, an empty short-name base, a forbidden short-name character,
+invalid short-name padding and a dot name without the directory attribute.
 
 Every long-name failure aborts the enumeration. Earlier valid entries may
 already have been delivered to the callback, so enumeration is not
@@ -230,7 +264,7 @@ code is present.
 
 ## 11. Host tests
 
-`cargo test -p nova-filesystem` runs 65 tests. The directory additions cover:
+`cargo test -p nova-filesystem` runs 77 tests. The directory additions cover:
 
 - The checksum vector and an independent reference implementation.
 - One-entry, two-entry, three-entry and maximum-length names.
@@ -248,6 +282,13 @@ code is present.
   sequence at the end of a cluster chain.
 - A directory entry without a cluster, while `..` with cluster zero remains
   valid.
+- Reserved ordinal bits 5 and 7 in the first and later slots, plus valid
+  ordinals and the last-entry flag.
+- Valid short-name padding, allowed symbols, lowercase, OEM bytes and the
+  `0x05` escape with a long name.
+- Empty base names, invalid padding, forbidden characters, misplaced dots and
+  dot names without the directory attribute, plus deleted and volume-label
+  slots skipped before validation.
 - Exact fixed-root sector reads, FAT32 chain reads and recorded LBAs.
 
 The tests use the actual `BlockReader -> gpt::parse -> PartitionView ->
@@ -295,8 +336,8 @@ page-fault kernels emit no `[FAT]` marker.
 
 Local evidence:
 
-- `cargo test -p nova-filesystem`: 65 passed, 0 failed.
-- `cargo test --workspace --exclude nova-kernel`: 837 passed, 0 failed in 44
+- `cargo test -p nova-filesystem`: 77 passed, 0 failed.
+- `cargo test --workspace --exclude nova-kernel`: 849 passed, 0 failed in 44
   suites.
 - Host and freestanding Clippy with `-D warnings`: pass.
 - Disposable image SHA-256 before and after the block test:

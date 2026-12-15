@@ -7,18 +7,19 @@ passing result means. A successful build is not proof of runtime correctness.
 
 ## Current automated checks
 
-As of 2026-12-15, after the read-only FAT long-filename change:
+As of 2026-12-15, after the FAT directory metadata validation change:
 
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
 - Host and freestanding Clippy with `-D warnings`: available, run, and in CI.
-- Unit tests: 837 in total across 44 suites, 0 failed. Relevant suites:
+- Unit tests: 849 in total across 44 suites, 0 failed. Relevant suites:
   `nova-elf` 32, `nova-process` 20, `nova-syscall` 9, `nova-sched` 22,
   `nova-storage` 159 (13 block-device, 43 GPT, 21 partition view, 12 generic
   range and 67 FAT-validation tests, plus 3 compile-fail doctests),
-  `nova-filesystem` 65 (FAT12/FAT16/FAT32 entry decoding, copy selection,
+  `nova-filesystem` 77 (FAT12/FAT16/FAT32 entry decoding, copy selection,
   chain traversal, malformed chains, recorded reads, short directory
-  enumeration, long-name reconstruction and malformed long-name rejection),
+  enumeration with name validation, long-name reconstruction and malformed
+  long-name rejection including reserved ordinal bits),
   `nova-drivers` 60 and
   `nova-acpi` 47.
 - Structure verification: available and run.
@@ -58,6 +59,12 @@ As of 2026-12-15, after the read-only FAT long-filename change:
   The earlier short-name directory run passed at `caf0f38`; the table/chain CI
   run `49395599140` at `8a33bae` and the earlier metadata run `49385055055` at
   `b4c73bc` each passed all six jobs.
+- Directory name metadata validation adds twelve tests: reserved LFN ordinal
+  bits in the first and later slots, valid ordinals and last-entry flag, valid
+  short-name padding, symbols, OEM bytes and the `0x05` escape, and typed
+  rejections for empty bases, padding errors, forbidden characters, misplaced
+  dots and dot names without the directory attribute. Deleted and volume-label
+  slots are still skipped before validation.
 - The latest inspected CI run is `49432990430` at `c0f2969`: Windows, Ubuntu
   and macOS host checks, Windows and Linux QEMU, and the advisory FreeBSD job
   all passed. The earlier `49423303395` run at `7c5ad51` and `49422208704` run
