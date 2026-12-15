@@ -606,6 +606,48 @@ pub const fn long_name_checksum(stored_name: &[u8; 11]) -> u8 {
 enum SlotOutcome {
     Continue,
     Stop,
+    VisitorStop,
+}
+
+/// Receives validated directory slots until the visitor asks to stop.
+trait SlotVisitor {
+    /// Returns false to stop enumeration after this slot.
+    fn visit<'slot>(&mut self, slot: DirectorySlot<'slot>) -> bool;
+}
+
+/// Adapts a plain enumeration callback that never stops early.
+struct KeepGoing<'v, F> {
+    visitor: &'v mut F,
+}
+
+impl<F> SlotVisitor for KeepGoing<'_, F>
+where
+    F: for<'slot> FnMut(DirectorySlot<'slot>),
+{
+    fn visit<'slot>(&mut self, slot: DirectorySlot<'slot>) -> bool {
+        (self.visitor)(slot);
+        true
+    }
+}
+
+/// Captures the first entry accepted by a lookup predicate.
+struct Lookup<'v, F> {
+    predicate: &'v mut F,
+    found: Option<DirectoryEntry>,
+}
+
+impl<F> SlotVisitor for Lookup<'_, F>
+where
+    F: for<'slot> FnMut(DirectorySlot<'slot>) -> bool,
+{
+    fn visit<'slot>(&mut self, slot: DirectorySlot<'slot>) -> bool {
+        if (self.predicate)(slot) {
+            self.found = Some(*slot.entry());
+            false
+        } else {
+            true
+        }
+    }
 }
 
 /// One directory traversal with its summary and long-name state.
@@ -622,15 +664,15 @@ impl DirectoryParser {
         }
     }
 
-    fn process<E, F>(
+    fn process<E, V>(
         &mut self,
         bytes: &[u8],
         last_cluster: u32,
         entry_index: u64,
-        visitor: &mut F,
+        visitor: &mut V,
     ) -> Result<SlotOutcome, DirectoryError<E>>
     where
-        F: for<'a> FnMut(DirectorySlot<'a>),
+        V: SlotVisitor,
     {
         let first_byte = bytes[0];
 
@@ -791,9 +833,11 @@ impl DirectoryParser {
             self.summary.long_names += 1;
         }
 
-        visitor(DirectorySlot { entry, long_name });
-
-        Ok(SlotOutcome::Continue)
+        if visitor.visit(DirectorySlot { entry, long_name }) {
+            Ok(SlotOutcome::Continue)
+        } else {
+            Ok(SlotOutcome::VisitorStop)
+        }
     }
 }
 
@@ -979,7 +1023,10 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
                 let root = self.root_cluster().ok_or(DirectoryError::RootUnavailable {
                     variant: FatVariant::Fat32,
                 })?;
-                self.enumerate_chain(root, &mut visitor)
+                let mut keep = KeepGoing {
+                    visitor: &mut visitor,
+                };
+                self.walk_chain(root, &mut keep)
             }
             variant => {
                 let first_sector = self
@@ -993,7 +1040,10 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
                     return Err(DirectoryError::RootUnavailable { variant });
                 }
 
-                self.enumerate_fixed(first_sector, sectors, entries, &mut visitor)
+                let mut keep = KeepGoing {
+                    visitor: &mut visitor,
+                };
+                self.walk_fixed(first_sector, sectors, entries, &mut keep)
             }
         }
     }
@@ -1038,18 +1088,21 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
             });
         }
 
-        self.enumerate_chain(start, &mut visitor)
+        let mut keep = KeepGoing {
+            visitor: &mut visitor,
+        };
+        self.walk_chain(start, &mut keep)
     }
 
-    fn enumerate_fixed<F>(
+    fn walk_fixed<V>(
         &mut self,
         first_sector: u64,
         sectors: u64,
         entries: u64,
-        visitor: &mut F,
+        visitor: &mut V,
     ) -> Result<DirectorySummary, DirectoryError<D::Error>>
     where
-        F: for<'slot> FnMut(DirectorySlot<'slot>),
+        V: SlotVisitor,
     {
         let block_size = self.volume.bytes_per_sector() as usize;
         let end_sector = first_sector
@@ -1084,7 +1137,7 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
                 let start = slot * DIRECTORY_ENTRY_BYTES;
                 let bytes = &buffer.0[start..start + DIRECTORY_ENTRY_BYTES];
 
-                match parser.process::<D::Error, F>(
+                match parser.process::<D::Error, V>(
                     bytes,
                     self.last_cluster,
                     entry_index,
@@ -1095,6 +1148,7 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
                         parser.summary.terminator_found = true;
                         return Ok(parser.summary);
                     }
+                    SlotOutcome::VisitorStop => return finish_fixed(parser, entry_index),
                 }
             }
         }
@@ -1102,13 +1156,13 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
         finish_fixed(parser, entry_index)
     }
 
-    fn enumerate_chain<F>(
+    fn walk_chain<V>(
         &mut self,
         start: Cluster,
-        visitor: &mut F,
+        visitor: &mut V,
     ) -> Result<DirectorySummary, DirectoryError<D::Error>>
     where
-        F: for<'slot> FnMut(DirectorySlot<'slot>),
+        V: SlotVisitor,
     {
         let chain = self.validate_chain(start).map_err(DirectoryError::Chain)?;
         let expected_clusters = chain.length();
@@ -1163,7 +1217,7 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
                     let start = slot * DIRECTORY_ENTRY_BYTES;
                     let bytes = &buffer.0[start..start + DIRECTORY_ENTRY_BYTES];
 
-                    match parser.process::<D::Error, F>(
+                    match parser.process::<D::Error, V>(
                         bytes,
                         self.last_cluster,
                         entry_index,
@@ -1174,6 +1228,7 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
                             parser.summary.terminator_found = true;
                             return Ok(parser.summary);
                         }
+                        SlotOutcome::VisitorStop => return finish_fixed(parser, entry_index),
                     }
                 }
             }
@@ -1200,6 +1255,77 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
                 }
             };
         }
+    }
+
+    /// Finds the first root entry accepted by `predicate`.
+    ///
+    /// The walk stops at the matching entry, so directory sectors after it
+    /// are not read. Validation of all directory data before the match is
+    /// unchanged from normal enumeration.
+    pub(super) fn lookup_root_entry<F>(
+        &mut self,
+        mut predicate: F,
+    ) -> Result<Option<DirectoryEntry>, DirectoryError<D::Error>>
+    where
+        F: for<'slot> FnMut(DirectorySlot<'slot>) -> bool,
+    {
+        let mut lookup = Lookup {
+            predicate: &mut predicate,
+            found: None,
+        };
+
+        match self.volume.variant() {
+            FatVariant::Fat32 => {
+                let root = self.root_cluster().ok_or(DirectoryError::RootUnavailable {
+                    variant: FatVariant::Fat32,
+                })?;
+                self.walk_chain(root, &mut lookup)?;
+            }
+            variant => {
+                let first_sector = self
+                    .volume
+                    .first_root_dir_sector()
+                    .ok_or(DirectoryError::RootUnavailable { variant })?;
+                let sectors = self.volume.root_dir_sectors();
+                let entries = u64::from(self.volume.root_entry_count());
+
+                if sectors == 0 || entries == 0 {
+                    return Err(DirectoryError::RootUnavailable { variant });
+                }
+
+                self.walk_fixed(first_sector, sectors, entries, &mut lookup)?;
+            }
+        }
+
+        Ok(lookup.found)
+    }
+
+    /// Finds the first entry accepted by `predicate` in a cluster directory.
+    ///
+    /// The complete directory chain is validated before data is read. The
+    /// walk stops at the matching entry, so later directory sectors are not
+    /// read.
+    pub(super) fn lookup_cluster_entry<F>(
+        &mut self,
+        start: Cluster,
+        mut predicate: F,
+    ) -> Result<Option<DirectoryEntry>, DirectoryError<D::Error>>
+    where
+        F: for<'slot> FnMut(DirectorySlot<'slot>) -> bool,
+    {
+        if start.last != self.last_cluster {
+            return Err(DirectoryError::WrongVolume {
+                expected_last: self.last_cluster,
+                cluster_last: start.last,
+            });
+        }
+
+        let mut lookup = Lookup {
+            predicate: &mut predicate,
+            found: None,
+        };
+        self.walk_chain(start, &mut lookup)?;
+        Ok(lookup.found)
     }
 
     fn read_directory_sector(

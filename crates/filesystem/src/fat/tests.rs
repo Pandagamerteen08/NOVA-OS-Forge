@@ -4,7 +4,9 @@ use super::*;
 use nova_storage::gpt::{self, PartitionList};
 use nova_storage::{BlockReader, Geometry};
 use std::cell::RefCell;
+use std::format;
 use std::rc::Rc;
+use std::string::String;
 use std::sync::{Arc, OnceLock};
 use std::vec;
 use std::vec::Vec;
@@ -2913,5 +2915,1102 @@ fn reports_file_error_descriptions() {
     assert_eq!(
         FileError::<TestError>::ArithmeticOverflow.description(),
         "a file offset or sector calculation overflowed"
+    );
+}
+
+fn slots_bytes(slots: &[[u8; 32]]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(slots.len() * 32);
+
+    for slot in slots {
+        bytes.extend_from_slice(slot);
+    }
+
+    bytes
+}
+
+fn cluster_read_lba(kind: Kind, cluster: u32) -> u64 {
+    PARTITION_FIRST + cluster_sector(kind, cluster)
+}
+
+fn reads_cluster(reads: &Rc<RefCell<Vec<u64>>>, kind: Kind, cluster: u32) -> bool {
+    reads.borrow().contains(&cluster_read_lba(kind, cluster))
+}
+
+fn read_reader(reader: &mut FileReader<'_, '_, Disk>, chunk: usize) -> (Vec<u8>, u64) {
+    let mut buffer = vec![0u8; chunk];
+    let mut data = Vec::new();
+
+    loop {
+        let count = reader.read(&mut buffer).expect("read file");
+
+        if count == 0 {
+            break;
+        }
+
+        assert!(count <= buffer.len());
+        data.extend_from_slice(&buffer[..count]);
+    }
+
+    assert_eq!(data.len() as u64, reader.file_size());
+    assert_eq!(reader.position(), reader.file_size());
+    assert_eq!(reader.remaining(), 0);
+    assert_eq!(reader.read(&mut []).expect("end of file"), 0);
+
+    (data, reader.chain_length())
+}
+
+fn deleted_entry() -> [u8; 32] {
+    let mut entry = make_entry(b"GONE    TXT", ATTR_ARCHIVE, 0, 0);
+    entry[0] = 0xe5;
+    entry
+}
+
+fn nested_path_image(kind: Kind) -> Arc<Vec<u8>> {
+    let root_content = pattern(1, 13);
+    let inner_content = pattern(3, 5);
+    let deep_content = pattern(9, 600);
+    let end_content = pattern(13, 3);
+    let root = [
+        make_entry(b"NOVA       ", ATTR_VOLUME_ID, 0, 0),
+        deleted_entry(),
+        make_entry(b"ROOT    BIN", ATTR_ARCHIVE, 63, 13),
+        make_entry(b"SUBDIR     ", ATTR_DIRECTORY, 60, 0),
+    ];
+    let mut subdir = vec![
+        make_entry(b".          ", ATTR_DIRECTORY, 60, 0),
+        make_entry(b"..         ", ATTR_DIRECTORY, 0, 0),
+    ];
+    subdir.extend(lfn_slots(b"INNER   TXT", "Rocket 🚀 Launch.bin"));
+    subdir.push(make_entry(b"INNER   TXT", ATTR_ARCHIVE, 61, 5));
+    subdir.push(make_entry(b"NEST       ", ATTR_DIRECTORY, 62, 0));
+    let subdir_bytes = slots_bytes(&subdir);
+    let nest = [
+        make_entry(b".          ", ATTR_DIRECTORY, 62, 0),
+        make_entry(b"..         ", ATTR_DIRECTORY, 60, 0),
+        make_entry(b"DEEP    TXT", ATTR_ARCHIVE, 64, 600),
+        make_entry(b"LEAF       ", ATTR_DIRECTORY, 66, 0),
+    ];
+    let nest_bytes = slots_bytes(&nest);
+    let leaf = [
+        make_entry(b".          ", ATTR_DIRECTORY, 66, 0),
+        make_entry(b"..         ", ATTR_DIRECTORY, 62, 0),
+        make_entry(b"END     BIN", ATTR_ARCHIVE, 67, 3),
+    ];
+    let leaf_bytes = slots_bytes(&leaf);
+    let entries = [
+        (60, chain_end(kind)),
+        (61, chain_end(kind)),
+        (62, chain_end(kind)),
+        (63, chain_end(kind)),
+        (64, 65),
+        (65, chain_end(kind)),
+        (66, chain_end(kind)),
+        (67, chain_end(kind)),
+    ];
+    let clusters: Vec<(u32, &[u8])> = vec![
+        (60, &subdir_bytes),
+        (61, &inner_content),
+        (62, &nest_bytes),
+        (63, &root_content),
+        (64, &deep_content[..512]),
+        (65, &deep_content[512..]),
+        (66, &leaf_bytes),
+        (67, &end_content),
+    ];
+
+    file_image(kind, &root, &entries, &clusters)
+}
+
+fn nested_path_fixture(kind: Kind) -> (PartitionView<Disk>, FatVolume, Rc<RefCell<Vec<u64>>>) {
+    fixture_from(kind, nested_path_image(kind), None)
+}
+
+fn dir_name(index: u32) -> [u8; 11] {
+    let mut name = [b' '; 11];
+    name[0] = b'D';
+    name[1] = b'0' + ((index / 10) as u8);
+    name[2] = b'0' + ((index % 10) as u8);
+    name
+}
+
+fn deep_path_fixture() -> (PartitionView<Disk>, FatVolume, Rc<RefCell<Vec<u64>>>) {
+    let root = [make_entry(&dir_name(0), ATTR_DIRECTORY, 100, 0)];
+    let mut entries = Vec::new();
+    let mut clusters_owned: Vec<(u32, Vec<u8>)> = Vec::new();
+
+    for index in 0..31u32 {
+        let cluster = 100 + index;
+        entries.push((cluster, 0xfff));
+        let mut slots = vec![
+            make_entry(b".          ", ATTR_DIRECTORY, cluster, 0),
+            make_entry(
+                b"..         ",
+                ATTR_DIRECTORY,
+                if index == 0 { 0 } else { cluster - 1 },
+                0,
+            ),
+        ];
+
+        if index < 30 {
+            slots.push(make_entry(
+                &dir_name(index + 1),
+                ATTR_DIRECTORY,
+                cluster + 1,
+                0,
+            ));
+        } else {
+            slots.push(make_entry(b"FILE    TXT", ATTR_ARCHIVE, 131, 4));
+        }
+
+        clusters_owned.push((cluster, slots_bytes(&slots)));
+    }
+
+    entries.push((131, 0xfff));
+    clusters_owned.push((131, b"deep".to_vec()));
+    let clusters: Vec<(u32, &[u8])> = clusters_owned
+        .iter()
+        .map(|(cluster, bytes)| (*cluster, bytes.as_slice()))
+        .collect();
+    let data = file_image(Kind::Fat12, &root, &entries, &clusters);
+
+    fixture_from(Kind::Fat12, data, None)
+}
+
+#[test]
+fn resolves_root_and_root_level_entries_and_root_paths() {
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let slots = [
+            make_entry(b"NOVA       ", ATTR_VOLUME_ID, 0, 0),
+            make_entry(b"FILE    TXT", ATTR_ARCHIVE, 60, 4),
+            make_entry(b"DIR        ", ATTR_DIRECTORY, 70, 0),
+        ];
+        let content = pattern(2, 4);
+        let dir_bytes = slots_bytes(&[
+            make_entry(b".          ", ATTR_DIRECTORY, 70, 0),
+            make_entry(b"..         ", ATTR_DIRECTORY, 0, 0),
+        ]);
+        let entries = [(60, chain_end(kind)), (70, chain_end(kind))];
+        let clusters: Vec<(u32, &[u8])> = vec![(60, &content), (70, &dir_bytes)];
+        let (mut view, volume, reads) = file_fixture(kind, &slots, &entries, &clusters);
+        let mut table = table_for(&mut view, volume);
+        reads.borrow_mut().clear();
+
+        assert_eq!(table.resolve_path("/").expect("root"), ResolvedPath::Root);
+        assert_eq!(
+            table.resolve_path("///").expect("repeated root"),
+            ResolvedPath::Root
+        );
+        assert_eq!(
+            table
+                .resolve_path_utf16(&utf16_units("/"))
+                .expect("utf16 root"),
+            ResolvedPath::Root
+        );
+        assert_eq!(
+            table
+                .resolve_path_utf16(&utf16_units("///"))
+                .expect("utf16 repeated root"),
+            ResolvedPath::Root
+        );
+        assert!(reads.borrow().is_empty());
+
+        assert_eq!(
+            table.resolve_path("").expect_err("empty"),
+            PathError::InvalidPath {
+                kind: PathSyntaxError::Empty
+            }
+        );
+        assert_eq!(
+            table.resolve_path("FILE.TXT").expect_err("relative"),
+            PathError::InvalidPath {
+                kind: PathSyntaxError::RelativePath
+            }
+        );
+        assert_eq!(
+            table.resolve_path_utf16(&[]).expect_err("empty utf16"),
+            PathError::InvalidPath {
+                kind: PathSyntaxError::Empty
+            }
+        );
+        assert_eq!(
+            table
+                .resolve_path_utf16(&utf16_units("FILE.TXT"))
+                .expect_err("relative utf16"),
+            PathError::InvalidPath {
+                kind: PathSyntaxError::RelativePath
+            }
+        );
+        assert!(reads.borrow().is_empty());
+
+        let file = table.resolve_path("/FILE.TXT").expect("root file");
+        assert!(!file.is_root());
+        assert!(file.is_file());
+        assert!(!file.is_directory());
+        let entry = file.entry().expect("file entry");
+        assert_eq!(entry.name().raw(), b"FILE    TXT");
+        assert_eq!(entry.first_cluster_number(), 60);
+        assert_eq!(entry.file_size(), 4);
+        let trailing = table
+            .resolve_path("//FILE.TXT///")
+            .expect("trailing separators");
+        assert_eq!(trailing, file);
+
+        let directory = table.resolve_path("/DIR").expect("root directory");
+        assert!(directory.is_directory());
+        assert!(!directory.is_file());
+        assert_eq!(
+            directory.entry().expect("directory entry").name().raw(),
+            b"DIR        "
+        );
+        assert_eq!(
+            table
+                .resolve_path("/DIR/")
+                .expect("directory trailing separator"),
+            directory
+        );
+    }
+}
+
+#[test]
+fn resolves_nested_short_and_long_names_across_fat_variants() {
+    let inner_content = pattern(3, 5);
+    let deep_content = pattern(9, 600);
+
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let (mut view, volume, reads) = nested_path_fixture(kind);
+        let mut table = table_for(&mut view, volume);
+        let cases: [(&str, &[u8; 11]); 7] = [
+            ("/SUBDIR/INNER.TXT", b"INNER   TXT"),
+            ("/SUBDIR/Rocket 🚀 Launch.bin", b"INNER   TXT"),
+            ("/SUBDIR/rocket 🚀 launch.BIN", b"INNER   TXT"),
+            ("/SUBDIR/NEST/DEEP.TXT", b"DEEP    TXT"),
+            ("/SUBDIR/NEST/LEAF/END.BIN", b"END     BIN"),
+            ("//SUBDIR///NEST//DEEP.TXT", b"DEEP    TXT"),
+            ("/SUBDIR/NEST/DEEP.TXT/", b"DEEP    TXT"),
+        ];
+
+        for (path, name) in cases {
+            let resolved = table
+                .resolve_path(path)
+                .unwrap_or_else(|error| panic!("{}: {:?}", path, error));
+            let entry = resolved.entry().expect("resolved entry");
+            assert!(!entry.is_directory());
+            assert_eq!(entry.name().raw(), name, "{}", path);
+        }
+
+        let nested_directory = table
+            .resolve_path("/SUBDIR/NEST")
+            .expect("nested directory");
+        assert!(nested_directory.is_directory());
+        let nested_entry = nested_directory.entry().expect("nested directory entry");
+        assert_eq!(nested_entry.name().raw(), b"NEST       ");
+        assert_eq!(nested_entry.first_cluster_number(), 62);
+
+        {
+            let mut reader = table
+                .open_file_path("/SUBDIR/Rocket 🚀 Launch.bin")
+                .expect("open long-name path");
+            let (data, chain) = read_reader(&mut reader, 3);
+            assert_eq!(data, inner_content);
+            assert_eq!(chain, 1);
+        }
+
+        reads.borrow_mut().clear();
+        {
+            let mut reader = table
+                .open_file_path("/SUBDIR/NEST/DEEP.TXT")
+                .expect("open nested path");
+            let (data, chain) = read_reader(&mut reader, 256);
+            assert_eq!(data, deep_content);
+            assert_eq!(chain, 2);
+        }
+        assert!(reads_cluster(&reads, kind, 64));
+        assert!(reads_cluster(&reads, kind, 65));
+        for cluster in [61u32, 63, 66, 67] {
+            assert!(!reads_cluster(&reads, kind, cluster));
+        }
+
+        reads.borrow_mut().clear();
+        {
+            let path = utf16_units("/SUBDIR/NEST/DEEP.TXT");
+            let mut reader = table.open_file_path_utf16(&path).expect("open utf16 path");
+            let (data, chain) = read_reader(&mut reader, 128);
+            assert_eq!(data, deep_content);
+            assert_eq!(chain, 2);
+        }
+        assert!(reads_cluster(&reads, kind, 64));
+        assert!(reads_cluster(&reads, kind, 65));
+    }
+}
+
+#[test]
+fn rejects_dot_components_empty_relative_nul_and_utf16_surrogates() {
+    let (mut view, volume, reads) = nested_path_fixture(Kind::Fat12);
+    let mut table = table_for(&mut view, volume);
+    reads.borrow_mut().clear();
+
+    let cases: [(&str, PathSyntaxError); 5] = [
+        ("/.", PathSyntaxError::DotComponent),
+        ("/..", PathSyntaxError::DotDotComponent),
+        ("/SUBDIR/.", PathSyntaxError::DotComponent),
+        ("/SUBDIR/../ROOT.BIN", PathSyntaxError::DotDotComponent),
+        ("/ROOT\0.BIN", PathSyntaxError::Nul),
+    ];
+
+    for (path, kind) in cases {
+        assert_eq!(
+            table.resolve_path(path).expect_err("invalid syntax"),
+            PathError::InvalidPath { kind },
+            "{}",
+            path
+        );
+    }
+
+    assert!(reads.borrow().is_empty());
+    let mut nul_path = utf16_units("/ROOT.BIN");
+    nul_path[4] = 0;
+    assert_eq!(
+        table.resolve_path_utf16(&nul_path).expect_err("utf16 nul"),
+        PathError::InvalidPath {
+            kind: PathSyntaxError::Nul
+        }
+    );
+    assert_eq!(
+        table
+            .resolve_path_utf16(&[b'/' as u16, b'A' as u16, 0xd800])
+            .expect_err("lone high surrogate at end"),
+        PathError::InvalidPath {
+            kind: PathSyntaxError::InvalidUtf16 { index: 2 }
+        }
+    );
+    assert_eq!(
+        table
+            .resolve_path_utf16(&[b'/' as u16, 0xdc00])
+            .expect_err("lone low surrogate"),
+        PathError::InvalidPath {
+            kind: PathSyntaxError::InvalidUtf16 { index: 1 }
+        }
+    );
+    assert_eq!(
+        table
+            .resolve_path_utf16(&[b'/' as u16, 0xd800, b'/' as u16, b'A' as u16])
+            .expect_err("high surrogate before separator"),
+        PathError::InvalidPath {
+            kind: PathSyntaxError::InvalidUtf16 { index: 1 }
+        }
+    );
+    assert_eq!(
+        table
+            .resolve_path_utf16(&[b'/' as u16, b'A' as u16, 0xdc00, b'B' as u16])
+            .expect_err("high surrogate followed by low surrogate is valid, lone low is not"),
+        PathError::InvalidPath {
+            kind: PathSyntaxError::InvalidUtf16 { index: 2 }
+        }
+    );
+    assert!(reads.borrow().is_empty());
+
+    assert_eq!(
+        table
+            .resolve_path("/...")
+            .expect_err("three dots is a name"),
+        PathError::NotFound { component: 0 }
+    );
+}
+
+#[test]
+fn compares_names_with_documented_ascii_only_policy() {
+    let oem_short = [
+        0x82, b'O', b'E', b'M', b' ', b' ', b' ', b' ', b'T', b'X', b'T',
+    ];
+    let oem_only = [
+        0x83, b'O', b'E', b'M', b' ', b' ', b' ', b' ', b'T', b'X', b'T',
+    ];
+    let mut slots = Vec::new();
+    slots.extend(lfn_slots(b"CAFE    TXT", "Café Menu.txt"));
+    slots.push(make_entry(b"CAFE    TXT", ATTR_ARCHIVE, 60, 0));
+    slots.extend(lfn_slots(b"STRS    TXT", "Straße.txt"));
+    slots.push(make_entry(b"STRS    TXT", ATTR_ARCHIVE, 61, 0));
+    slots.extend(lfn_slots(b"ROCKET  BIN", "Rocket 🚀 Launch.bin"));
+    slots.push(make_entry(b"ROCKET  BIN", ATTR_ARCHIVE, 62, 0));
+    slots.extend(lfn_slots(&oem_short, "OEM Long.txt"));
+    slots.push(make_entry(&oem_short, ATTR_ARCHIVE, 63, 0));
+    slots.push(make_entry(&oem_only, ATTR_ARCHIVE, 64, 0));
+
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let (mut view, volume, _reads) = file_fixture(kind, &slots, &[], &[]);
+        let mut table = table_for(&mut view, volume);
+        let matched: [(&str, &[u8; 11]); 9] = [
+            ("/Café Menu.txt", b"CAFE    TXT"),
+            ("/café menu.TXT", b"CAFE    TXT"),
+            ("/Straße.txt", b"STRS    TXT"),
+            ("/straße.TXT", b"STRS    TXT"),
+            ("/Rocket 🚀 Launch.bin", b"ROCKET  BIN"),
+            ("/ROCKET.BIN", b"ROCKET  BIN"),
+            ("/cafe.txt", b"CAFE    TXT"),
+            ("/OEM Long.txt", &oem_short),
+            ("/CAFE.TXT", b"CAFE    TXT"),
+        ];
+
+        for (path, name) in matched {
+            let resolved = table
+                .resolve_path(path)
+                .unwrap_or_else(|error| panic!("{}: {:?}", path, error));
+            assert_eq!(
+                resolved.entry().expect("entry").name().raw(),
+                name,
+                "{}",
+                path
+            );
+        }
+
+        let rocket = utf16_units("/Rocket 🚀 Launch.bin");
+        let resolved = table
+            .resolve_path_utf16(&rocket)
+            .expect("utf16 surrogate pair path");
+        assert_eq!(
+            resolved.entry().expect("entry").name().raw(),
+            b"ROCKET  BIN"
+        );
+
+        let missing: [&str; 6] = [
+            "/CAFÉ MENU.TXT",
+            "/Cafe Menu.txt",
+            "/Cafe\u{301} Menu.txt",
+            "/STRASSE.TXT",
+            "/Rocket 🚁 Launch.bin",
+            "/\u{82}OEM.TXT",
+        ];
+
+        for path in missing {
+            assert_eq!(
+                table
+                    .resolve_path(path)
+                    .expect_err("no Unicode folding or OEM mapping"),
+                PathError::NotFound { component: 0 },
+                "{}",
+                path
+            );
+        }
+
+        assert_eq!(
+            table
+                .resolve_path("/\u{83}OEM.TXT")
+                .expect_err("high OEM short byte is not mapped"),
+            PathError::NotFound { component: 0 }
+        );
+    }
+}
+
+#[test]
+fn resolves_deep_paths_iteratively_and_enforces_component_limit() {
+    let (mut view, volume, reads) = deep_path_fixture();
+    let mut table = table_for(&mut view, volume);
+    let mut path = String::new();
+
+    for index in 0..31u32 {
+        path.push('/');
+        path.push('D');
+        path.push((b'0' + (index / 10) as u8) as char);
+        path.push((b'0' + (index % 10) as u8) as char);
+    }
+
+    path.push_str("/FILE.TXT");
+    reads.borrow_mut().clear();
+    let resolved = table.resolve_path(&path).expect("32-component path");
+    assert_eq!(
+        resolved.entry().expect("entry").name().raw(),
+        b"FILE    TXT"
+    );
+    {
+        let mut reader = table.open_file_path(&path).expect("open deep path");
+        let (data, chain) = read_reader(&mut reader, 4);
+        assert_eq!(data, b"deep");
+        assert_eq!(chain, 1);
+    }
+    assert!(reads_cluster(&reads, Kind::Fat12, 131));
+
+    let too_many = format!("{}/EXTRA", path);
+    reads.borrow_mut().clear();
+    assert_eq!(
+        table.resolve_path(&too_many).expect_err("33 components"),
+        PathError::TooManyComponents {
+            max: MAX_COMPONENTS
+        }
+    );
+    assert!(reads.borrow().is_empty());
+    assert_eq!(
+        table.resolve_path_utf16(&utf16_units(&too_many)).err(),
+        Some(PathError::TooManyComponents {
+            max: MAX_COMPONENTS
+        })
+    );
+}
+
+#[test]
+fn enforces_path_and_component_length_limits() {
+    let empty_file = [make_entry(b"FILE    TXT", ATTR_ARCHIVE, 0, 0)];
+    let (mut view, volume, reads) = file_fixture(Kind::Fat12, &empty_file, &[], &[]);
+    let mut table = table_for(&mut view, volume);
+    reads.borrow_mut().clear();
+    let max_slashes = "/".repeat(MAX_PATH_LENGTH);
+    assert_eq!(
+        table
+            .resolve_path(&max_slashes)
+            .expect("maximum path length"),
+        ResolvedPath::Root
+    );
+    let max_units: Vec<u16> = vec![b'/' as u16; MAX_PATH_LENGTH];
+    assert_eq!(
+        table
+            .resolve_path_utf16(&max_units)
+            .expect("maximum utf16 path length"),
+        ResolvedPath::Root
+    );
+    assert!(reads.borrow().is_empty());
+
+    let too_long = "/".repeat(MAX_PATH_LENGTH + 1);
+    assert_eq!(
+        table.resolve_path(&too_long).expect_err("overlong path"),
+        PathError::PathTooLong {
+            length: MAX_PATH_LENGTH + 1,
+            max: MAX_PATH_LENGTH
+        }
+    );
+    let too_long_units: Vec<u16> = vec![b'/' as u16; MAX_PATH_LENGTH + 1];
+    assert_eq!(
+        table
+            .resolve_path_utf16(&too_long_units)
+            .expect_err("overlong utf16 path"),
+        PathError::PathTooLong {
+            length: MAX_PATH_LENGTH + 1,
+            max: MAX_PATH_LENGTH
+        }
+    );
+
+    let long_component = "A".repeat(256);
+    let path = format!("/{}", long_component);
+    assert_eq!(
+        table.resolve_path(&path).expect_err("overlong component"),
+        PathError::ComponentTooLong {
+            component: 0,
+            units: 256,
+            max: MAX_COMPONENT_UNITS
+        }
+    );
+    let nested_component = format!("/{}/{}", "B".repeat(200), long_component);
+    assert_eq!(
+        table
+            .resolve_path(&nested_component)
+            .expect_err("overlong later component"),
+        PathError::ComponentTooLong {
+            component: 1,
+            units: 256,
+            max: MAX_COMPONENT_UNITS
+        }
+    );
+    assert_eq!(
+        table
+            .resolve_path_utf16(&utf16_units(&path))
+            .expect_err("overlong utf16 component"),
+        PathError::ComponentTooLong {
+            component: 0,
+            units: 256,
+            max: MAX_COMPONENT_UNITS
+        }
+    );
+    assert!(reads.borrow().is_empty());
+
+    let long_name = "A".repeat(MAX_COMPONENT_UNITS);
+    let lfn = lfn_slots(b"LONG    TXT", &long_name);
+    assert_eq!(lfn.len(), 20);
+    let first = slots_bytes(&lfn[..16]);
+    let mut second_slots = lfn[16..].to_vec();
+    second_slots.push(make_entry(b"LONG    TXT", ATTR_ARCHIVE, 60, 0));
+    let second = slots_bytes(&second_slots);
+    let root = [make_entry(b"DIR        ", ATTR_DIRECTORY, 70, 0)];
+    let entries = [(70, 71), (71, 0xfff), (60, 0xfff)];
+    let clusters: Vec<(u32, &[u8])> = vec![(70, &first), (71, &second), (60, &[])];
+    let (mut view, volume, reads) = file_fixture(Kind::Fat12, &root, &entries, &clusters);
+    let mut table = table_for(&mut view, volume);
+    let max_name_path = format!("/DIR/{}", "a".repeat(MAX_COMPONENT_UNITS));
+    let resolved = table
+        .resolve_path(&max_name_path)
+        .expect("255-unit long name across directory clusters");
+    assert_eq!(
+        resolved.entry().expect("entry").name().raw(),
+        b"LONG    TXT"
+    );
+    let resolved_utf16 = table
+        .resolve_path_utf16(&utf16_units(&max_name_path))
+        .expect("255-unit utf16 long name");
+    assert_eq!(resolved_utf16, resolved);
+
+    reads.borrow_mut().clear();
+    {
+        let mut reader = table
+            .open_file_path(&max_name_path)
+            .expect("open maximum-length name");
+        assert_eq!(reader.file_size(), 0);
+        let (data, chain) = read_reader(&mut reader, 8);
+        assert!(data.is_empty());
+        assert_eq!(chain, 1);
+    }
+    assert!(!reads_cluster(&reads, Kind::Fat12, 60));
+
+    let too_long_component = format!("/DIR/{}", "a".repeat(MAX_COMPONENT_UNITS + 1));
+    reads.borrow_mut().clear();
+    assert_eq!(
+        table
+            .resolve_path(&too_long_component)
+            .expect_err("256-unit component"),
+        PathError::ComponentTooLong {
+            component: 1,
+            units: 256,
+            max: MAX_COMPONENT_UNITS
+        }
+    );
+    assert!(reads.borrow().is_empty());
+}
+
+#[test]
+fn rejects_invalid_directory_chains_during_resolution() {
+    let slots = [
+        make_entry(b"FREE    DIR", ATTR_DIRECTORY, 5, 0),
+        make_entry(b"RES     DIR", ATTR_DIRECTORY, 6, 0),
+        make_entry(b"BAD     DIR", ATTR_DIRECTORY, 7, 0),
+        make_entry(b"CYCLE   DIR", ATTR_DIRECTORY, 8, 0),
+        make_entry(b"INV     DIR", ATTR_DIRECTORY, 12, 0),
+    ];
+
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let (mut view, volume, reads) = file_fixture(kind, &slots, &[(8, 8)], &[]);
+        let mut table = table_for(&mut view, volume);
+        let (reserved_value, bad_value, invalid_value) = match kind {
+            Kind::Fat12 => (0xff0u32, 0xff7u32, 500u32),
+            Kind::Fat16 => (0xfff0, 0xfff7, 5000),
+            Kind::Fat32 => (0x0fff_fff0, 0x0fff_fff7, 70_000),
+        };
+        let max_clusters = match kind {
+            Kind::Fat12 => 493,
+            Kind::Fat16 => 4096,
+            Kind::Fat32 => 65_525,
+        };
+        let cases: [(&str, u32, ChainError<TestError>); 5] = [
+            (
+                "/FREE.DIR/CHILD.TXT",
+                5,
+                ChainError::FreeCluster { cluster: 5 },
+            ),
+            (
+                "/RES.DIR/CHILD.TXT",
+                6,
+                ChainError::ReservedCluster {
+                    cluster: 6,
+                    value: reserved_value,
+                },
+            ),
+            (
+                "/BAD.DIR/CHILD.TXT",
+                7,
+                ChainError::BadCluster {
+                    cluster: 7,
+                    value: bad_value,
+                },
+            ),
+            (
+                "/CYCLE.DIR/CHILD.TXT",
+                8,
+                ChainError::TraversalLimit { max_clusters },
+            ),
+            (
+                "/INV.DIR/CHILD.TXT",
+                12,
+                ChainError::InvalidNextCluster {
+                    cluster: 12,
+                    value: invalid_value,
+                },
+            ),
+        ];
+
+        for (path, start, chain) in cases {
+            reads.borrow_mut().clear();
+            assert_eq!(
+                table.open_file_path(path).err(),
+                Some(PathError::Directory {
+                    component: 1,
+                    error: DirectoryError::Chain(chain),
+                })
+            );
+            assert!(!reads_cluster(&reads, kind, start));
+        }
+    }
+}
+
+#[test]
+fn path_open_preserves_file_chain_errors_and_validates_before_data_reads() {
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let bad_value = match kind {
+            Kind::Fat12 => 0xff7u32,
+            Kind::Fat16 => 0xfff7u32,
+            Kind::Fat32 => 0x0fff_fff7u32,
+        };
+        let slots = [make_entry(b"BADCHAINBIN", ATTR_ARCHIVE, 18, 600)];
+        let (mut view, volume, reads) = file_fixture(kind, &slots, &[], &[]);
+        let mut table = table_for(&mut view, volume);
+        reads.borrow_mut().clear();
+        assert_eq!(
+            table.open_file_path("/BADCHAIN.BIN").err(),
+            Some(PathError::File(FileError::Chain(ChainError::BadCluster {
+                cluster: 19,
+                value: bad_value,
+            })))
+        );
+        assert!(!reads_cluster(&reads, kind, 18));
+        assert!(!reads_cluster(&reads, kind, 19));
+        if kind != Kind::Fat32 {
+            assert!(data_read_lbas(&reads, kind).is_empty());
+        }
+
+        let slots = [make_entry(b"SHORT   BIN", ATTR_ARCHIVE, 60, 513)];
+        let entries = [(60, chain_end(kind))];
+        let (mut view, volume, reads) = file_fixture(kind, &slots, &entries, &[]);
+        let mut table = table_for(&mut view, volume);
+        reads.borrow_mut().clear();
+        assert_eq!(
+            table.open_file_path("/SHORT.BIN").err(),
+            Some(PathError::File(FileError::ChainTooShort {
+                required_clusters: 2,
+                available_clusters: 1,
+            }))
+        );
+        assert!(!reads_cluster(&reads, kind, 60));
+    }
+}
+
+#[test]
+fn reports_directory_and_file_read_failures_with_lba_context() {
+    let fail_lba = cluster_read_lba(Kind::Fat12, 62);
+    let (mut view, volume, reads) =
+        fixture_from(Kind::Fat12, nested_path_image(Kind::Fat12), Some(fail_lba));
+    let mut table = table_for(&mut view, volume);
+    let error = table
+        .open_file_path("/SUBDIR/NEST/DEEP.TXT")
+        .err()
+        .expect("directory read fails");
+
+    match error {
+        PathError::Directory {
+            component: 2,
+            error:
+                DirectoryError::Read {
+                    sector,
+                    error: ReadError::Device { lba, error },
+                },
+        } => {
+            assert_eq!(sector, cluster_sector(Kind::Fat12, 62));
+            assert_eq!(lba, sector);
+            match error {
+                PartitionReadError::Device {
+                    lba: inner_lba,
+                    absolute_lba,
+                    error: TestError::Transport,
+                } => {
+                    assert_eq!(inner_lba, sector);
+                    assert_eq!(absolute_lba, PARTITION_FIRST + sector);
+                }
+                other => panic!("unexpected partition error: {:?}", other),
+            }
+        }
+        other => panic!("unexpected path error: {:?}", other),
+    }
+    assert!(!reads_cluster(&reads, Kind::Fat12, 64));
+
+    let fail_lba = cluster_read_lba(Kind::Fat12, 65);
+    let (mut view, volume, _reads) =
+        fixture_from(Kind::Fat12, nested_path_image(Kind::Fat12), Some(fail_lba));
+    let mut table = table_for(&mut view, volume);
+    let mut reader = table
+        .open_file_path("/SUBDIR/NEST/DEEP.TXT")
+        .expect("open path file");
+    let deep_content = pattern(9, 600);
+    let mut out = [0u8; 512];
+    assert_eq!(reader.read(&mut out).expect("first sector"), 512);
+    assert_eq!(&out[..], &deep_content[..512]);
+    match reader.read(&mut out).expect_err("second sector fails") {
+        FileError::Read { sector, error } => {
+            assert_eq!(sector, cluster_sector(Kind::Fat12, 65));
+            match error {
+                ReadError::Device { lba, error } => {
+                    assert_eq!(lba, sector);
+                    match error {
+                        PartitionReadError::Device {
+                            lba: inner_lba,
+                            absolute_lba,
+                            error: TestError::Transport,
+                        } => {
+                            assert_eq!(inner_lba, sector);
+                            assert_eq!(absolute_lba, PARTITION_FIRST + sector);
+                        }
+                        other => panic!("unexpected partition error: {:?}", other),
+                    }
+                }
+                other => panic!("unexpected read error: {:?}", other),
+            }
+        }
+        other => panic!("unexpected file error: {:?}", other),
+    }
+}
+
+#[test]
+fn failed_lookups_never_read_file_content_or_unrelated_directories() {
+    let (mut view, volume, reads) = nested_path_fixture(Kind::Fat12);
+    let mut table = table_for(&mut view, volume);
+    let content_clusters = [61u32, 63, 64, 65, 67];
+    let unrelated_dirs = [62u32, 66];
+
+    reads.borrow_mut().clear();
+    assert_eq!(
+        table
+            .resolve_path("/SUBDIR/MISSING.TXT")
+            .expect_err("missing nested file"),
+        PathError::NotFound { component: 1 }
+    );
+    assert!(reads_cluster(&reads, Kind::Fat12, 60));
+    for cluster in content_clusters.into_iter().chain(unrelated_dirs) {
+        assert!(!reads_cluster(&reads, Kind::Fat12, cluster));
+    }
+
+    reads.borrow_mut().clear();
+    assert_eq!(
+        table
+            .resolve_path("/ROOT.BIN/CHILD.TXT")
+            .expect_err("file as directory"),
+        PathError::NotDirectory { component: 0 }
+    );
+    assert!(data_read_lbas(&reads, Kind::Fat12).is_empty());
+
+    reads.borrow_mut().clear();
+    assert_eq!(
+        table
+            .resolve_path("/SUBDIR/INNER.TXT/CHILD.TXT")
+            .expect_err("nested file as directory"),
+        PathError::NotDirectory { component: 1 }
+    );
+    assert!(reads_cluster(&reads, Kind::Fat12, 60));
+    assert!(!reads_cluster(&reads, Kind::Fat12, 61));
+
+    for path in ["/SUBDIR", "/SUBDIR/NEST", "/"] {
+        reads.borrow_mut().clear();
+        assert_eq!(
+            table.open_file_path(path).err(),
+            Some(PathError::IsDirectory),
+            "{}",
+            path
+        );
+        for cluster in content_clusters {
+            assert!(!reads_cluster(&reads, Kind::Fat12, cluster));
+        }
+    }
+    assert!(reads.borrow().is_empty());
+
+    for name in ["/NOVA", "/GONE.TXT", "/MISSING.TXT"] {
+        reads.borrow_mut().clear();
+        assert_eq!(
+            table
+                .resolve_path(name)
+                .expect_err("missing or skipped entry"),
+            PathError::NotFound { component: 0 },
+            "{}",
+            name
+        );
+        assert!(data_read_lbas(&reads, Kind::Fat12).is_empty());
+    }
+}
+
+#[test]
+fn lookup_stops_at_first_match_without_reading_later_directory_sectors() {
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let mut root_slots = vec![make_entry(b"SUBDIR     ", ATTR_DIRECTORY, 60, 0)];
+        root_slots.extend((1..16).map(|_| deleted_slot()));
+        let entries = [(60, chain_end(kind))];
+        let (mut view, volume, reads) = file_fixture(kind, &root_slots, &entries, &[]);
+        let mut table = table_for(&mut view, volume);
+        reads.borrow_mut().clear();
+        let resolved = table.resolve_path("/SUBDIR").expect("first root entry");
+        assert_eq!(
+            resolved.entry().expect("entry").name().raw(),
+            b"SUBDIR     "
+        );
+        if kind == Kind::Fat32 {
+            assert!(reads_cluster(&reads, kind, 2));
+            assert!(!reads_cluster(&reads, kind, 3));
+            assert!(!reads_cluster(&reads, kind, 4));
+            assert!(!reads_cluster(&reads, kind, 60));
+        } else {
+            let (first_root, _) = layout(kind);
+            assert_eq!(reads.borrow().as_slice(), &[PARTITION_FIRST + first_root]);
+        }
+
+        let mut first_slots = vec![make_entry(b"FILE    TXT", ATTR_ARCHIVE, 62, 4)];
+        first_slots.extend((1..16).map(|_| deleted_slot()));
+        let first_bytes = slots_bytes(&first_slots);
+        let second_bytes = slots_bytes(&[make_entry(b"BADATTR TXT", 0xc0, 0, 0)]);
+        let content = b"data";
+        let root = [make_entry(b"DIR        ", ATTR_DIRECTORY, 60, 0)];
+        let entries = [(60, 61), (61, chain_end(kind)), (62, chain_end(kind))];
+        let clusters: Vec<(u32, &[u8])> =
+            vec![(60, &first_bytes), (61, &second_bytes), (62, content)];
+        let (mut view, volume, reads) = file_fixture(kind, &root, &entries, &clusters);
+        let mut table = table_for(&mut view, volume);
+        reads.borrow_mut().clear();
+        let resolved = table
+            .resolve_path("/DIR/FILE.TXT")
+            .expect("match in first directory cluster");
+        assert_eq!(
+            resolved.entry().expect("entry").name().raw(),
+            b"FILE    TXT"
+        );
+        assert!(reads_cluster(&reads, kind, 60));
+        assert!(!reads_cluster(&reads, kind, 61));
+        assert!(!reads_cluster(&reads, kind, 62));
+    }
+}
+
+#[test]
+fn resolves_entries_in_a_multi_cluster_fat32_root_and_stops_early() {
+    let full_first = vec![deleted_slot(); 16];
+    let image = file_image(Kind::Fat32, &full_first, &[], &[]);
+    let mut data = (*image).clone();
+    write_entry(
+        &mut data,
+        PARTITION_FIRST as usize * SECTOR,
+        cluster_sector(Kind::Fat32, 3),
+        0,
+        &make_entry(b"FILE    TXT", ATTR_ARCHIVE, 60, 4),
+    );
+    let (mut view, volume, reads) = fixture_from(Kind::Fat32, Arc::new(data), None);
+    let mut table = table_for(&mut view, volume);
+    reads.borrow_mut().clear();
+    let resolved = table
+        .resolve_path("/FILE.TXT")
+        .expect("second root cluster");
+    assert_eq!(
+        resolved.entry().expect("entry").name().raw(),
+        b"FILE    TXT"
+    );
+    assert!(reads_cluster(&reads, Kind::Fat32, 2));
+    assert!(reads_cluster(&reads, Kind::Fat32, 3));
+    assert!(!reads_cluster(&reads, Kind::Fat32, 4));
+    assert!(!reads_cluster(&reads, Kind::Fat32, 60));
+}
+
+#[test]
+fn reads_fragmented_files_with_extra_clusters_through_resolved_paths() {
+    let content = pattern(11, 1100);
+    let mut tail = vec![0xdd; SECTOR];
+    tail[..1100 - 1024].copy_from_slice(&content[1024..]);
+    let extra = vec![0xcc; SECTOR];
+
+    for kind in [Kind::Fat12, Kind::Fat16, Kind::Fat32] {
+        let slots = [make_entry(b"FRAG    BIN", ATTR_ARCHIVE, 60, 1100)];
+        let clusters: Vec<(u32, &[u8])> = vec![
+            (60, &content[..512]),
+            (75, &content[512..1024]),
+            (61, &tail),
+            (90, &extra),
+        ];
+        let entries = [(60, 75), (75, 61), (61, 90), (90, chain_end(kind))];
+        let (mut view, volume, reads) = file_fixture(kind, &slots, &entries, &clusters);
+        let mut table = table_for(&mut view, volume);
+        reads.borrow_mut().clear();
+        {
+            let mut reader = table
+                .open_file_path("/FRAG.BIN")
+                .expect("open fragmented file");
+            let (data, chain) = read_reader(&mut reader, 300);
+            assert_eq!(data, content);
+            assert_eq!(chain, 4);
+        }
+        for cluster in [60u32, 75, 61] {
+            assert!(reads_cluster(&reads, kind, cluster));
+        }
+        assert!(!reads_cluster(&reads, kind, 90));
+    }
+}
+
+#[test]
+fn reports_path_error_descriptions() {
+    assert_eq!(PathSyntaxError::Empty.description(), "the path is empty");
+    assert_eq!(
+        PathSyntaxError::RelativePath.description(),
+        "the path must start with a separator"
+    );
+    assert_eq!(
+        PathSyntaxError::DotComponent.description(),
+        "the path contains a dot component"
+    );
+    assert_eq!(
+        PathSyntaxError::DotDotComponent.description(),
+        "the path contains a dot-dot component"
+    );
+    assert_eq!(
+        PathSyntaxError::Nul.description(),
+        "the path contains a NUL character"
+    );
+    assert_eq!(
+        PathSyntaxError::InvalidUtf16 { index: 1 }.description(),
+        "the UTF-16 path contains an unpaired surrogate"
+    );
+    assert_eq!(
+        PathError::<TestError>::InvalidPath {
+            kind: PathSyntaxError::Empty
+        }
+        .description(),
+        "the path is invalid"
+    );
+    assert_eq!(
+        PathError::<TestError>::PathTooLong { length: 2, max: 1 }.description(),
+        "the path is longer than the supported limit"
+    );
+    assert_eq!(
+        PathError::<TestError>::ComponentTooLong {
+            component: 0,
+            units: 2,
+            max: 1
+        }
+        .description(),
+        "a path component is longer than the FAT long-name limit"
+    );
+    assert_eq!(
+        PathError::<TestError>::TooManyComponents { max: 1 }.description(),
+        "the path has more components than supported"
+    );
+    assert_eq!(
+        PathError::<TestError>::NotFound { component: 0 }.description(),
+        "a path component was not found"
+    );
+    assert_eq!(
+        PathError::<TestError>::NotDirectory { component: 0 }.description(),
+        "a path component that must be a directory is not a directory"
+    );
+    assert_eq!(
+        PathError::<TestError>::IsDirectory.description(),
+        "a regular file was requested but the path names a directory"
+    );
+    assert_eq!(
+        PathError::<TestError>::DirectoryWithoutCluster { component: 0 }.description(),
+        "a resolved directory has no data cluster"
+    );
+    assert_eq!(
+        PathError::<TestError>::Directory {
+            component: 0,
+            error: DirectoryError::ArithmeticOverflow,
+        }
+        .description(),
+        "a directory could not be read while resolving the path"
+    );
+    assert_eq!(
+        PathError::<TestError>::File(FileError::IsDirectory).description(),
+        "the resolved file could not be opened"
     );
 }
