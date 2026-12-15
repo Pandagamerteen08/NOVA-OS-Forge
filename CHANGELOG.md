@@ -34,7 +34,7 @@ date is not used as a cumulative release history.
   Clippy; formatting; `nova verify`; Markdown lint (87 files); relative-link
   check (87 files, 0 broken); language summary.
 - **QEMU-tested:** clean six-entry suite for candidate ISO (exact hash in the manifest) built
-  from `74d425a`; 80 to 84 timer preemptions per entry (normal 82), two DF=1
+  from `74d425a`; at least six timer preemptions per entry (exact counts vary per run; see boot evidence), two DF=1
   `SYS_WRITE` outputs, keyboard and logging evidence, duplicate-vector-claim
   regression and FAT mount checks.
 - **CI-verified:** GitHub Actions run `49598813360` (run 179) at `c123799`

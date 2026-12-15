@@ -50,7 +50,7 @@ logging core wired at boot; QEMU harness checks and CI. Deliberately outside
 Kernel v1: networking, audio, pointer input, GPU acceleration, desktop, SMP,
 IOMMU, writable filesystems, general VFS and disk-backed ELF loading. On
 2026-12-15 the clean six-entry QEMU suite passed for the final candidate ISO
-(unpromoted; exact hash in the manifest): 80 to 84 timer preemptions per entry (normal 82),
+(unpromoted; exact hash in the manifest): at least six timer preemptions per entry (exact counts vary per run; see boot evidence),
 two DF=1 `SYS_WRITE` regression outputs, keyboard IRQ decoding, logging
 records and the duplicate-vector-claim regression in all six entries, and FAT
 mount checks in the block entry. Physical hardware validation remains
@@ -353,8 +353,8 @@ validation, read-only file-content streaming, absolute path resolution and a
 read-only mount boundary with bounded file handles are implemented,
 host-tested, QEMU-tested and CI-verified. Kernel v1 adds concurrent ring-3
 timer preemption, a PS/2 keyboard driver and a boot logging sink. On
-2026-12-15 the clean six-entry QEMU suite passed for ISO (exact hash in the manifest): 80 to
-84 timer preemptions per entry (normal 82), two DF=1 `SYS_WRITE` regression
+2026-12-15 the clean six-entry QEMU suite passed for ISO (exact hash in the manifest): at least
+six timer preemptions per entry (exact counts vary per run), two DF=1 `SYS_WRITE` regression
 outputs, keyboard IRQ decoding, logging records and the duplicate-vector-claim
 regression in all six entries, and FAT mount checks in the block entry. CI
 passed all six jobs at `c123799` (run `49598813360`); baseline `2d5f922` passed
