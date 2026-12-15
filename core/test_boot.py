@@ -215,6 +215,13 @@ FAT_DIRECTORY_SUMMARY = re.compile(
 FAT_MALFORMED = re.compile(
     r"\[FAT\] (FAT12|FAT16|FAT32) malformed directory (\d+): failed ([a-z-]+)\."
 )
+FAT_FILE = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) file ([A-Z0-9.]+): size=(\d+) chain=(\d+) "
+    r"read=(\d+) checksum=0x([0-9a-f]+) head=([0-9a-f]+|none)\."
+)
+FAT_FILE_FAIL = re.compile(
+    r"\[FAT\] (FAT12|FAT16|FAT32) malformed file ([A-Z0-9.]+): failed ([a-z-]+)\."
+)
 
 FAT_TABLE_EXPECTED = {
     "FAT12": (0, 1),
@@ -266,8 +273,13 @@ FAT_DIRECTORY_EXPECTED = {
             ("SUBDIR", 0x10, 2, 0, None),
             ("SYSTEM.SYS", 0x27, 0, 0, None),
             ("TAIL.TXT", 0x20, 0, 0, "Cross Sector Long Name.txt"),
+            ("SMALL.BIN", 0x20, 21, 13, None),
+            ("MULTI.BIN", 0x20, 22, 1024, None),
+            ("FRAG.BIN", 0x20, 24, 1100, None),
+            ("EMPTY.BIN", 0x20, 0, 0, None),
+            ("BADCHAIN.BIN", 0x20, 18, 600, None),
         ],
-        "root_summary": (5, 13, 0, 2, "yes"),
+        "root_summary": (10, 13, 0, 2, "yes"),
         "directory_start": 2,
         "directory": [
             (".", 0x10, 2, 0, None),
@@ -286,8 +298,13 @@ FAT_DIRECTORY_EXPECTED = {
             ("SUBDIR", 0x10, 2, 0, None),
             ("SYSTEM.SYS", 0x27, 0, 0, None),
             ("TAIL.TXT", 0x20, 0, 0, "Cross Sector Long Name.txt"),
+            ("SMALL.BIN", 0x20, 21, 13, None),
+            ("MULTI.BIN", 0x20, 22, 1024, None),
+            ("FRAG.BIN", 0x20, 24, 1100, None),
+            ("EMPTY.BIN", 0x20, 0, 0, None),
+            ("BADCHAIN.BIN", 0x20, 18, 600, None),
         ],
-        "root_summary": (5, 13, 0, 2, "yes"),
+        "root_summary": (10, 13, 0, 2, "yes"),
         "directory_start": 2,
         "directory": [
             (".", 0x10, 2, 0, None),
@@ -306,8 +323,13 @@ FAT_DIRECTORY_EXPECTED = {
             ("SUBDIR", 0x10, 48, 0, None),
             ("SYSTEM.SYS", 0x27, 0, 0, None),
             ("TAIL.TXT", 0x20, 0, 0, "Cross Sector Long Name.txt"),
+            ("SMALL.BIN", 0x20, 21, 13, None),
+            ("MULTI.BIN", 0x20, 22, 1024, None),
+            ("FRAG.BIN", 0x20, 24, 1100, None),
+            ("EMPTY.BIN", 0x20, 0, 0, None),
+            ("BADCHAIN.BIN", 0x20, 18, 600, None),
         ],
-        "root_summary": (5, 13, 2, 2, "yes"),
+        "root_summary": (10, 13, 2, 2, "yes"),
         "directory_start": 48,
         "directory": [
             (".", 0x10, 48, 0, None),
@@ -760,6 +782,26 @@ def _set_fat32_entry(table, index, value):
     struct.pack_into("<I", table, index * 4, value)
 
 
+def _file_pattern(seed, length):
+    """Return deterministic expected content for one file fixture."""
+    return bytes((seed + index * 7) & 0xFF for index in range(length))
+
+
+FAT_FILE_CONTENT = {
+    "SMALL.BIN": b"NOVA-OS-FILE!",
+    "MULTI.BIN": _file_pattern(5, 1024),
+    "FRAG.BIN": _file_pattern(11, 1100),
+    "EMPTY.BIN": b"",
+}
+
+FAT_FILE_CHAINS = {
+    "SMALL.BIN": 1,
+    "MULTI.BIN": 2,
+    "FRAG.BIN": 4,
+    "EMPTY.BIN": 0,
+}
+
+
 def _fat12_tables():
     """Return the two FAT12 copies used by the chain fixture."""
     valid = bytearray(512)
@@ -769,6 +811,7 @@ def _fat12_tables():
         (2, 3), (3, 4), (4, 0xFFF), (5, 0), (6, 0xFF0), (7, 0xFF7),
         (8, 8), (9, 10), (10, 9), (12, 50),             (14, 15), (15, 0), (16, 17), (17, 0xFF2),
             (18, 19), (19, 0xFF7), (20, 0xFFF), (48, 0xFFF), (49, 0xFFF),
+            (21, 0xFFF), (22, 23), (23, 0xFFF), (24, 27), (25, 26), (26, 0xFFF), (27, 25),
 
     ):
         _set_fat12_entry(valid, index, value)
@@ -790,6 +833,7 @@ def _fat16_tables():
         (7, 0xFFF7), (8, 8), (12, 5000), (14, 15), (15, 0),
         (16, 17), (17, 0xFFF2), (18, 19), (19, 0xFFF7),
         (20, 0xFFFF), (48, 0xFFFF), (49, 0xFFFF), (4097, 0xFFFF),
+        (21, 0xFFFF), (22, 23), (23, 0xFFFF), (24, 27), (25, 26), (26, 0xFFFF), (27, 25),
     ):
         _set_fat16_entry(valid, index, value)
 
@@ -814,6 +858,7 @@ def _fat32_tables():
         (14, 15), (15, 0), (16, 17), (17, 0x0FFFFFF2),
         (18, 19), (19, 0x0FFFFFF7), (20, 0x0FFFFFFF),
         (48, 0x0FFFFFFF), (49, 0x0FFFFFFF), (65526, 0x0FFFFFFF),
+        (21, 0x0FFFFFFF), (22, 23), (23, 0x0FFFFFFF), (24, 27), (25, 26), (26, 0x0FFFFFFF), (27, 25),
     ):
         _set_fat32_entry(active, index, value)
 
@@ -909,6 +954,11 @@ def _root_slots(subdir_cluster):
     slots.extend(_deleted_entry(b"GONE    TXT") for _ in range(8))
     slots.extend(_lfn_slots(b"TAIL    TXT", "Cross Sector Long Name.txt"))
     slots.append(_directory_entry(b"TAIL    TXT", 0x20))
+    slots.append(_directory_entry(b"SMALL   BIN", 0x20, 21, 13))
+    slots.append(_directory_entry(b"MULTI   BIN", 0x20, 22, 1024))
+    slots.append(_directory_entry(b"FRAG    BIN", 0x20, 24, 1100))
+    slots.append(_directory_entry(b"EMPTY   BIN", 0x20, 0, 0))
+    slots.append(_directory_entry(b"BADCHAINBIN", 0x20, 18, 600))
     slots.append(bytes(32))
     return slots
 
@@ -973,6 +1023,33 @@ def _write_fat_directories(data):
         _write_directory_sector(
             data, first_lba, first_data + malformed_cluster - 2, _malformed_slots()
         )
+
+
+def _write_fat_file_clusters(data):
+    """Write deterministic file contents and guard bytes into the FAT fixtures."""
+    small = FAT_FILE_CONTENT["SMALL.BIN"]
+    multi = FAT_FILE_CONTENT["MULTI.BIN"]
+    frag = FAT_FILE_CONTENT["FRAG.BIN"]
+
+    for variant, first_lba in (
+        ("FAT12", FAT12_FIRST_LBA),
+        ("FAT16", FAT16_FIRST_LBA),
+        ("FAT32", FAT32_FIRST_LBA),
+    ):
+        first_data = FAT_EXPECTED[variant]["first_data_sector"]
+
+        def write_cluster(cluster, content, guard):
+            offset = (first_lba + first_data + cluster - 2) * 512
+            data[offset:offset + 512] = bytes([guard]) * 512
+            data[offset:offset + len(content)] = content
+
+        write_cluster(21, small, 0xAA)
+        write_cluster(22, multi[:512], 0x00)
+        write_cluster(23, multi[512:], 0x00)
+        write_cluster(24, frag[:512], 0x00)
+        write_cluster(27, frag[512:1024], 0x00)
+        write_cluster(25, frag[1024:], 0xDD)
+        write_cluster(26, b"", 0xCC)
 
 
 def _create_block_disk():
@@ -1092,6 +1169,7 @@ def _create_block_disk():
     data[fat32_start + len(fat32_inactive):fat32_start + len(fat32_inactive) + len(fat32_active)] = fat32_active
 
     _write_fat_directories(data)
+    _write_fat_file_clusters(data)
 
     image.write_bytes(data)
 
@@ -1423,6 +1501,75 @@ def _check_fat_directories(text, missing):
             )
 
 
+def _check_fat_files(text, missing):
+    """Compare streamed file contents with independent expected bytes."""
+    for variant in ("FAT12", "FAT16", "FAT32"):
+        observed = {}
+        duplicate = False
+
+        for match in FAT_FILE.finditer(text):
+            if match.group(1) != variant:
+                continue
+
+            name = match.group(2)
+            if name in observed:
+                duplicate = True
+
+            observed[name] = (
+                int(match.group(3)),
+                int(match.group(4)),
+                int(match.group(5)),
+                int(match.group(6), 16),
+                match.group(7),
+            )
+
+        expected = {}
+
+        for name, content in FAT_FILE_CONTENT.items():
+            head = content[:16]
+            expected[name] = (
+                len(content),
+                FAT_FILE_CHAINS[name],
+                len(content),
+                _fnv1a(content),
+                head.hex() if head else "none",
+            )
+
+        if duplicate or observed != expected:
+            p.failed(
+                "The " + variant + " file-content results do not match the fixture."
+            )
+            missing.append(variant + " file contents")
+        else:
+            p.ok(
+                variant
+                + " file contents matched: "
+                + ", ".join(
+                    name + " (" + str(len(content)) + " bytes)"
+                    for name, content in FAT_FILE_CONTENT.items()
+                )
+            )
+
+        malformed = [
+            (match.group(2), match.group(3))
+            for match in FAT_FILE_FAIL.finditer(text)
+            if match.group(1) == variant
+        ]
+
+        if malformed != [("BADCHAIN.BIN", "bad-cluster")]:
+            p.failed(
+                "The "
+                + variant
+                + " malformed file chain was not rejected before data reads."
+            )
+            missing.append(variant + " malformed file chain rejection")
+        else:
+            p.ok(
+                variant
+                + " malformed file chain BADCHAIN.BIN rejected: bad-cluster"
+            )
+
+
 def _check_block(text, missing, expected, image, before_hash):
     capacity = BLOCK_CAPACITY.search(text)
 
@@ -1493,6 +1640,7 @@ def _check_block(text, missing, expected, image, before_hash):
     _check_fat(text, missing)
     _check_fat_tables(text, missing)
     _check_fat_directories(text, missing)
+    _check_fat_files(text, missing)
 
     after_hash = hashlib.sha256(image.read_bytes()).hexdigest()
 

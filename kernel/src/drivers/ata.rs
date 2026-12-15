@@ -11,7 +11,7 @@ use nova_drivers::ata::{
 };
 use nova_filesystem::fat::{
     ChainError, DirectoryEntry, DirectoryError, DirectorySlot, DirectorySummary, FatEntry,
-    FatEntryKind, FatTable, LongNameError,
+    FatEntryKind, FatTable, FileError, LongNameError,
 };
 use nova_storage::fat::{self, BackupBootSectorStatus, FatVariant, FatVolume, FsInfoStatus};
 use nova_storage::gpt::{self, CopyStatus, Guid, PartitionEntry, PartitionList};
@@ -238,6 +238,7 @@ pub fn report() {
         crate::serial::write_line("[FAT] Read-only FAT table and chain validation complete.");
         crate::serial::write_line("[FAT] Read-only FAT directory enumeration complete.");
         crate::serial::write_line("[FAT] Read-only FAT long-name reconstruction complete.");
+        crate::serial::write_line("[FAT] Read-only FAT file content reading complete.");
         crate::serial::write_line("[ATA] Read-only test complete; no write command issued.");
     }
 }
@@ -695,7 +696,7 @@ fn report_fat_directories(table: &mut FatTable<'_, BorrowedDisk<'_>>, variant: F
     }) {
         Ok(summary) => {
             write_fat_directory_summary(variant, Some(start), &summary);
-            report_fat_malformed_directory(table, variant)
+            report_fat_malformed_directory(table, variant) && report_fat_files(table, variant)
         }
         Err(error) => {
             unsafe {
@@ -783,6 +784,237 @@ fn report_fat_malformed_directory(
             }
 
             true
+        }
+    }
+}
+
+/// Names of the four readable file fixtures in the root directory.
+const FAT_FILE_NAMES: [&[u8; 11]; 4] = [
+    b"SMALL   BIN",
+    b"MULTI   BIN",
+    b"FRAG    BIN",
+    b"EMPTY   BIN",
+];
+
+/// Name of the deliberately malformed file-chain fixture.
+const FAT_BAD_FILE_NAME: &[u8; 11] = b"BADCHAINBIN";
+
+/// Streams each readable file fixture and rejects the malformed chain.
+///
+/// Each file is opened from its validated directory entry, read in bounded
+/// chunks and checked against its declared size. The FNV-1a checksum and the
+/// first sixteen bytes are printed so the harness can compare them with
+/// independent expected content. The malformed file must fail at open time,
+/// before any data sector is read.
+fn report_fat_files(table: &mut FatTable<'_, BorrowedDisk<'_>>, variant: FatVariant) -> bool {
+    for name in FAT_FILE_NAMES {
+        let Some(entry) = fat_root_entry(table, name) else {
+            unsafe {
+                crate::serial::write_line("[FAT] A file fixture is missing from the root.");
+            }
+
+            return false;
+        };
+
+        let mut reader = match table.open_file(&entry) {
+            Ok(reader) => reader,
+            Err(error) => {
+                report_fat_file_failure(variant, name, "open", file_reason(&error));
+                return false;
+            }
+        };
+
+        let declared = reader.file_size();
+        let chain = reader.chain_length();
+        let mut buffer = [0u8; 300];
+        let mut read = 0u64;
+        let mut checksum = 0x811c_9dc5u32;
+        let mut head = [0u8; 16];
+        let mut head_length = 0usize;
+
+        loop {
+            let count = match reader.read(&mut buffer) {
+                Ok(count) => count,
+                Err(error) => {
+                    report_fat_file_failure(variant, name, "read", file_reason(&error));
+                    return false;
+                }
+            };
+
+            if count == 0 {
+                break;
+            }
+
+            if count > buffer.len() {
+                return false;
+            }
+
+            checksum = fnv1a_update(checksum, &buffer[..count]);
+
+            if head_length < head.len() {
+                let room = head.len() - head_length;
+                let take = if count < room { count } else { room };
+                head[head_length..head_length + take].copy_from_slice(&buffer[..take]);
+                head_length += take;
+            }
+
+            read += count as u64;
+        }
+
+        if read != declared || reader.remaining() != 0 {
+            report_fat_file_failure(variant, name, "length", "read-count");
+            return false;
+        }
+
+        unsafe {
+            crate::serial::write_string("[FAT] ");
+            crate::serial::write_string(variant.name());
+            crate::serial::write_string(" file ");
+            write_fat_raw_name(name);
+            crate::serial::write_string(": size=");
+            crate::write_number(declared);
+            crate::serial::write_string(" chain=");
+            crate::write_number(chain);
+            crate::serial::write_string(" read=");
+            crate::write_number(read);
+            crate::serial::write_string(" checksum=");
+            crate::write_hex_u64(u64::from(checksum));
+            crate::serial::write_string(" head=");
+            write_fat_head(&head[..head_length]);
+            crate::serial::write_line(".");
+        }
+    }
+
+    let name = FAT_BAD_FILE_NAME;
+    let Some(entry) = fat_root_entry(table, name) else {
+        unsafe {
+            crate::serial::write_line("[FAT] The malformed file fixture is missing from the root.");
+        }
+
+        return false;
+    };
+
+    match table.open_file(&entry) {
+        Ok(_) => {
+            unsafe {
+                crate::serial::write_string("[FAT] ");
+                crate::serial::write_string(variant.name());
+                crate::serial::write_string(" malformed file ");
+                write_fat_raw_name(name);
+                crate::serial::write_line(": accepted.");
+            }
+
+            false
+        }
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[FAT] ");
+                crate::serial::write_string(variant.name());
+                crate::serial::write_string(" malformed file ");
+                write_fat_raw_name(name);
+                crate::serial::write_string(": failed ");
+                crate::serial::write_string(file_reason(&error));
+                crate::serial::write_line(".");
+            }
+
+            true
+        }
+    }
+}
+
+fn fat_root_entry(
+    table: &mut FatTable<'_, BorrowedDisk<'_>>,
+    name: &[u8; 11],
+) -> Option<DirectoryEntry> {
+    let mut found = None;
+
+    match table.enumerate_root_directory(|entry| {
+        if entry.name().raw() == name {
+            found = Some(*entry);
+        }
+    }) {
+        Ok(_) => found,
+        Err(_) => None,
+    }
+}
+
+fn report_fat_file_failure(
+    variant: FatVariant,
+    name: &[u8; 11],
+    stage: &'static str,
+    reason: &'static str,
+) {
+    unsafe {
+        crate::serial::write_string("[FAT] ");
+        crate::serial::write_string(variant.name());
+        crate::serial::write_string(" file ");
+        write_fat_raw_name(name);
+        crate::serial::write_string(" failed at ");
+        crate::serial::write_string(stage);
+        crate::serial::write_string(": ");
+        crate::serial::write_string(reason);
+        crate::serial::write_line(".");
+    }
+}
+
+fn file_reason(error: &FileError<&'static str>) -> &'static str {
+    match error {
+        FileError::Chain(chain) => chain_reason(chain),
+        FileError::IsDirectory => "is-directory",
+        FileError::MissingCluster { .. } => "missing-cluster",
+        FileError::WrongVolume { .. } => "wrong-volume",
+        FileError::ChainTooShort { .. } => "chain-too-short",
+        FileError::Entry(_) => "entry-read-error",
+        FileError::Read { .. } => "read-error",
+        FileError::RegionOutsideVolume { .. } => "region-outside-volume",
+        FileError::ChainChanged { .. } => "chain-changed",
+        FileError::ArithmeticOverflow => "overflow",
+    }
+}
+
+fn write_fat_raw_name(name: &[u8; 11]) {
+    unsafe {
+        let mut base_end = 8;
+
+        while base_end > 0 && name[base_end - 1] == b' ' {
+            base_end -= 1;
+        }
+
+        for byte in &name[..base_end] {
+            crate::serial::write_byte(*byte);
+        }
+
+        let mut extension_end = 11;
+
+        while extension_end > 8 && name[extension_end - 1] == b' ' {
+            extension_end -= 1;
+        }
+
+        if extension_end > 8 {
+            crate::serial::write_byte(b'.');
+
+            for byte in &name[8..extension_end] {
+                crate::serial::write_byte(*byte);
+            }
+        }
+    }
+}
+
+fn write_fat_head(head: &[u8]) {
+    if head.is_empty() {
+        unsafe {
+            crate::serial::write_string("none");
+        }
+
+        return;
+    }
+
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+    unsafe {
+        for byte in head {
+            crate::serial::write_byte(DIGITS[(byte >> 4) as usize]);
+            crate::serial::write_byte(DIGITS[(byte & 0x0f) as usize]);
         }
     }
 }
