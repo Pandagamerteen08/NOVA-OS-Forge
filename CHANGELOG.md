@@ -63,7 +63,7 @@ verification is outstanding.
 | Line-count report | **PASS** — `python core/cli.py line-counts --check`. |
 | Shared tooling tests | **PASS** — `python -m unittest discover -s core`. |
 | QEMU six-entry suite | **PASS** — normal, exception, page-fault, block, driver and DMA entries. |
-| CI | **PASS** — GitHub Actions run `49605510010` (run 182) at `fa12b84`; all six jobs succeeded. |
+| CI | **PASS** — workflow `.github/workflows/rust-check.yml`; recorded run `49605510010` (run 182) at `fa12b84` passed all six jobs. The same six jobs run on the current commit. |
 | Physical hardware | **NOT RUN** — no physical-hardware validation. |
 
 The QEMU suite reports at least six timer preemptions per entry, PIDs 14/15,
@@ -74,10 +74,11 @@ preemption counts vary per run; the boot evidence records them.
 ## Artifacts
 
 - Candidate ISO: `build/candidate/nova-os-uefi-candidate.iso`
-  - Size: 21,137,408 bytes.
-  - SHA-256: `e579ee8a49656c909c547ba6f7f9f9140164e0b3d7285a0f27b4ac6bc07c38d8`.
-  - Source commit: `fa12b84`; `source_dirty: false`.
-  - State: boot-tested, **not promoted**.
+  - Current size, SHA-256, `source_commit` and `source_dirty` are recorded
+    in `build/candidate/nova-os-uefi-candidate.json` and the matching
+    `.sha256` file.
+  - State: built from the clean final closeout commit, six-entry QEMU-tested,
+    **not promoted**.
 - Known-good ISO: `build/known-good/nova-os-uefi-working.iso`
   - Size: 18,962,432 bytes.
   - SHA-256: `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.

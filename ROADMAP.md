@@ -41,7 +41,9 @@ Kernel v1 is committed on `main` at `2d5f922` (source `3e29367`) on top of
 Closeout commits `93488a5`, `74d425a`, `c123799` and `fa12b84` harden duplicate
 IRQ vector claims and keyboard initialization, add ISO source provenance, the
 agent workflow and evidence reconciliation, and pass all six jobs in run
-`49605510010`; baseline `2d5f922` passed run `49580153245`. Scope:
+`49605510010`; `a834c4e` and the final evidence commit add the line-count
+report and ISO documentation, and are checked by the same workflow. Baseline
+`2d5f922` passed run `49580153245`. Scope:
 execution and syscall hardening; bounded locked kernel heap; isolated user
 address spaces; real timer-preempted concurrent ring-3 processes; checked ELF64
 loading and syscall ABI; read-only ATA/GPT/partition/FAT stack with a mount and
@@ -49,8 +51,9 @@ bounded file handles; PS/2 keyboard driver with a bounded queue; bounded
 logging core wired at boot; QEMU harness checks and CI. Deliberately outside
 Kernel v1: networking, audio, pointer input, GPU acceleration, desktop, SMP,
 IOMMU, writable filesystems, general VFS and disk-backed ELF loading. On
-2026-12-15 the clean six-entry QEMU suite passed for candidate ISO `e579ee8a...`
-(unpromoted): at least six timer preemptions per entry (exact counts vary per run; see boot evidence),
+2026-12-15 the clean six-entry QEMU suite passed for the final candidate ISO
+(exact size, SHA-256 and source commit in the candidate manifest; unpromoted):
+at least six timer preemptions per entry (exact counts vary per run; see boot evidence),
 two DF=1 `SYS_WRITE` regression outputs, keyboard IRQ decoding, logging
 records and the duplicate-vector-claim regression in all six entries, and FAT
 mount checks in the block entry. Physical hardware validation remains
@@ -353,12 +356,14 @@ validation, read-only file-content streaming, absolute path resolution and a
 read-only mount boundary with bounded file handles are implemented,
 host-tested, QEMU-tested and CI-verified. Kernel v1 adds concurrent ring-3
 timer preemption, a PS/2 keyboard driver and a boot logging sink. On
-2026-12-15 the clean six-entry QEMU suite passed for ISO `e579ee8a...`: at least
-six timer preemptions per entry (exact counts vary per run), two DF=1 `SYS_WRITE` regression
+2026-12-15 the clean six-entry QEMU suite passed for the final candidate ISO
+(exact SHA-256 in the manifest): at least six timer preemptions per entry
+(exact counts vary per run), two DF=1 `SYS_WRITE` regression
 outputs, keyboard IRQ decoding, logging records and the duplicate-vector-claim
 regression in all six entries, and FAT mount checks in the block entry. CI
-passed all six jobs at `fa12b84` (run `49605510010`); baseline `2d5f922` passed
-run `49580153245`. There is no general VFS, file syscall or write path.
+passed all six jobs at `fa12b84` (run `49605510010`); the final closeout commit
+is checked by the same workflow. Baseline `2d5f922` passed run `49580153245`.
+There is no general VFS, file syscall or write path.
 
 Dependencies:
 
@@ -1314,8 +1319,8 @@ Sequence:
    (`ReadOnlyFatMount`) with eight generation-checked file handles, validated
    opens, bounded reads and stale-handle rejection. The block QEMU entry mounts
    FAT12, FAT16 and FAT32 and verifies two-call, empty long-name, interleaved,
-   failure, table-full and stale-handle behavior; CI-verified at `fa12b84`
-   (run `49605510010`). A general VFS and file syscalls are next.
+   failure, table-full and stale-handle behavior; recorded CI-verified at
+   `fa12b84` (run `49605510010`). A general VFS and file syscalls are next.
 8. Write support only after power-loss and corruption behaviour are tested.
    Not started.
 9. NOVA-native filesystem only after requirements are established. Not

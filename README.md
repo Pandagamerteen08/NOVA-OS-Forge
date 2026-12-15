@@ -92,10 +92,10 @@ The current mark is temporary; a logo designer will create the final mark.
 | ------------------------ | ----: | --------: | --------------------: |
 | Rust                     |   109 | 1,861,593 |                 87.9% |
 | PowerShell               |    11 |    39,577 |                  1.9% |
-| Python                   |    15 |   210,158 |                  9.9% |
+| Python                   |    15 |   210,155 |                  9.9% |
 | Shell                    |    15 |     4,395 |                  0.2% |
 | Linker Script            |     1 |     2,735 |                  0.1% |
-| **All source languages** |   151 | 2,118,458 |                100.0% |
+| **All source languages** |   151 | 2,118,455 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
@@ -221,7 +221,7 @@ The detailed capability table, evidence and limits are in
 - The six-entry QEMU suite (normal, exception, page-fault, block, driver and
   DMA) and the six-job GitHub Actions workflow define the required validation.
   On 2026-12-15 the clean six-entry suite passed on the final candidate ISO
-  (21,137,408 bytes, built from `fa12b84`; SHA-256 `e579ee8a...`): at least six timer
+  (size, SHA-256 and source commit are recorded in the candidate manifest): at least six timer
   preemptions per entry (exact counts vary per run), two DF=1 `SYS_WRITE` regression outputs,
   keyboard IRQ decoding, logging records and the duplicate-vector-claim
   regression in all six entries, and FAT12/FAT16/FAT32 mount checks. All six CI

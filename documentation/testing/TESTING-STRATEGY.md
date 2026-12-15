@@ -10,14 +10,14 @@ passing result means. A successful build is not proof of runtime correctness.
 | Category | Status on 2026-12-15 |
 | --- | --- |
 | Implemented and host-tested | 957 workspace tests, formatting, host/freestanding checks, Clippy (including block-test feature), `nova verify`, Markdown lint and relative-link checks passed. |
-| Implemented and QEMU-tested | Six-entry suite passed locally for clean candidate ISO `e579ee8a...` built from `fa12b84`: normal, exception, page-fault, block, driver and DMA entries. |
-| CI-verified | GitHub Actions run `49605510010` at `fa12b84` passed all six jobs: host checks on Windows, Linux and macOS; QEMU validation on Windows and Linux; advisory FreeBSD tooling. |
+| Implemented and QEMU-tested | Six-entry suite passed locally for the clean final candidate ISO (size, SHA-256 and source commit in the candidate manifest): normal, exception, page-fault, block, driver and DMA entries. |
+| CI-verified | GitHub Actions run `49605510010` at `fa12b84` passed all six jobs: host checks on Windows, Linux and macOS; QEMU validation on Windows and Linux; advisory FreeBSD tooling. The final closeout commit is checked by the same workflow. |
 | Physically hardware-tested | None. All checklist items remain open. |
 | Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration, desktop, SMP, IOMMU, KPTI, demand paging, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, process creation syscall, signals and threads. |
 
 ## Current automated checks
 
-As of 2026-12-15, at closeout commit `fa12b84` (Kernel v1 baseline `2d5f922`, source `3e29367`), CI-verified in run `49605510010` on top of the earlier `4823a5d` baseline:
+As of 2026-12-15, recorded at closeout commit `fa12b84` (Kernel v1 baseline `2d5f922`, source `3e29367`), CI-verified in run `49605510010` on top of the earlier `4823a5d` baseline; later closeout reporting is in `a834c4e` and the final evidence commit:
 
 - Formatting check: available and run.
 - Host and freestanding `cargo check`: available and run.
@@ -34,8 +34,8 @@ As of 2026-12-15, at closeout commit `fa12b84` (Kernel v1 baseline `2d5f922`, so
   `nova-process` (20, including the PID cap). The full host workspace run (957
   tests), formatting, host/freestanding Clippy, block-test-feature Clippy,
   `nova verify`, Markdown lint, relative-link checks and the language check
-  passed locally and in CI for `fa12b84`; other baseline suite counts were
-  recorded at their earlier milestones.
+  passed locally and in the recorded CI run for `fa12b84`; other baseline
+  suite counts were recorded at their earlier milestones.
 - Structure verification: available and run.
 - One consolidated ISO with four menu entries and a six-entry QEMU suite:
   normal, exception, page-fault, block, driver and DMA. The normal entry
@@ -43,11 +43,12 @@ As of 2026-12-15, at closeout commit `fa12b84` (Kernel v1 baseline `2d5f922`, so
   concurrent user preemption with the DF=1 `SYS_WRITE` regression, PS/2
   keyboard injection and logging records. CI builds the ISO and runs all six
   entries on Windows and Linux. On 2026-12-15 the final local six-entry suite
-  passed for clean candidate ISO: at least six timer preemptions per entry
+  passed for the clean candidate ISO: at least six timer preemptions per entry
   (exact counts vary per run), two `[USER] DF=1 test` outputs, keyboard IRQ decoding, logging
   records and the duplicate-vector-claim regression in all six entries, and FAT
-  mount checks in the block entry. CI passed all six jobs for commit `fa12b84`
-  in run `49605510010`. No physical-hardware run has
+  mount checks in the block entry. The recorded CI run for `fa12b84` passed all
+  six jobs in run `49605510010`; the final closeout commit uses the same
+  workflow. No physical-hardware run has
   been made; the [hardware validation checklist](../hardware/HARDWARE-VALIDATION-CHECKLIST.md)
   lists the open tests.
 - The required serial markers live in `core/boot_markers.json`. The
@@ -212,9 +213,11 @@ a display still points at it, and a flaky test blocks a merge.
 ## Continuous integration
 
 The workflow `.github/workflows/rust-check.yml` runs on every push to `main`.
-The current CI-verified commit is the final closeout commit (run `49605510010`, run 182, all
-six jobs passed: Host checks on Windows, Linux and macOS; Consolidated QEMU
-boot validation on Windows and Linux; advisory FreeBSD tooling). The Kernel v1
+The last recorded complete closeout run is `49605510010` (run 182) at
+`fa12b84`: all six jobs passed (Host checks on Windows, Linux and macOS;
+Consolidated QEMU boot validation on Windows and Linux; advisory FreeBSD
+tooling). The final closeout commit is checked by the same six-job workflow.
+The Kernel v1
 baseline `2d5f922` passed run `49580153245`; the prior baseline `4823a5d`
 passed run `49451615983`. On 2026-12-11 the workflow also
 passed at commit `84197ed` (run 71), establishing the host, Clippy, ISO, QEMU
@@ -314,8 +317,8 @@ is not saved or switched.
   file-content streaming, absolute-path resolution and the read-only mount
   boundary with its 14 mount tests, for 121 `nova-filesystem` tests total. The
   mount was exercised locally in the block QEMU entry on 2026-12-15; the full
-  six-entry suite passed for clean candidate ISO and CI passed all six jobs
-  for commit `fa12b84` (run `49605510010`).
+  six-entry suite passed for the clean final candidate ISO and the recorded CI
+  run passed all six jobs for commit `fa12b84` (run `49605510010`).
 - Large disks above 2 TB.
 - Hybrid-MBR rejection and non-512-byte logical-block fixtures are covered;
   MBR-only layouts remain unsupported.

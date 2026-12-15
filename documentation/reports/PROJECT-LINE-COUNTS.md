@@ -10,7 +10,7 @@ python core/cli.py line-counts
 Use `python core/cli.py line-counts --check` to fail when the committed
 report is stale.
 
-- **Source commit:** `fa12b844bcdda553900285c9b61815af9165beda`
+- **Source commit:** `a834c4e3bd234ab1b0f5df6bf92e62e00322fab3`
 - **Source commit date:** 2026-12-15
 - **Generation date:** 2026-12-15 (source commit date, UTC)
 - **Working tree dirty:** yes
@@ -25,10 +25,10 @@ informational; `--check` verifies the measured content.
 | Metric                                      |  Value |
 | ------------------------------------------- | -----: |
 | Total tracked text files (included)         |    746 |
-| Total physical lines                        | 93,641 |
+| Total physical lines                        | 93,663 |
 | Total source-code lines                     | 67,746 |
 | Total configuration and build-tooling lines |  1,294 |
-| Total documentation lines                   | 18,923 |
+| Total documentation lines                   | 18,945 |
 | Total third-party text lines                |  5,678 |
 | Total other tracked text lines              |      0 |
 | Tracked binary files excluded               |     13 |
@@ -43,9 +43,9 @@ informational; `--check` verifies the measured content.
 | Host-side development and build tools            |    42 |  8,781 |
 | Build configuration and repository configuration |    25 |  1,294 |
 | Third-party and vendored material                |    11 |  5,678 |
-| Documentation                                    |    90 | 18,923 |
+| Documentation                                    |    90 | 18,945 |
 | Other tracked text files                         |   445 |      0 |
-| **All included text files**                      |   746 | 93,641 |
+| **All included text files**                      |   746 | 93,663 |
 
 ## Per-extension totals
 
@@ -59,7 +59,7 @@ informational; `--check` verifies the measured content.
 | `.jsonc`       |     1 |      8 |
 | `.ld`          |     1 |    110 |
 | `.lock`        |     1 |    123 |
-| `.md`          |    92 | 20,259 |
+| `.md`          |    92 | 20,281 |
 | `.ps1`         |    11 |  1,208 |
 | `.py`          |    15 |  6,612 |
 | `.rs`          |   109 | 58,554 |
@@ -337,16 +337,16 @@ repository, not GitHub's language bar.
 | Third-party and vendored material                | `tools/limine/limine-tool-windows-x86/COPYING.MinGW-w64-runtime.txt`  |   265 | `.txt`         |
 | Third-party and vendored material                | `tools/limine/limine.c`                                               | 2,096 | `.c`           |
 | Documentation                                    | `AGENTS.md`                                                           |   231 | `.md`          |
-| Documentation                                    | `CHANGELOG.md`                                                        |   102 | `.md`          |
+| Documentation                                    | `CHANGELOG.md`                                                        |   103 | `.md`          |
 | Documentation                                    | `CITATION.cff`                                                        |    16 | `.cff`         |
 | Documentation                                    | `CODE_OF_CONDUCT.md`                                                  |    74 | `.md`          |
 | Documentation                                    | `CONTRIBUTING.md`                                                     |   195 | `.md`          |
 | Documentation                                    | `LICENSE`                                                             |   233 | `no extension` |
 | Documentation                                    | `LICENSES.md`                                                         |    28 | `.md`          |
 | Documentation                                    | `NOTICE`                                                              |    31 | `no extension` |
-| Documentation                                    | `PROJECT-STATUS.md`                                                   | 1,840 | `.md`          |
+| Documentation                                    | `PROJECT-STATUS.md`                                                   | 1,842 | `.md`          |
 | Documentation                                    | `README.md`                                                           |   388 | `.md`          |
-| Documentation                                    | `ROADMAP.md`                                                          | 1,476 | `.md`          |
+| Documentation                                    | `ROADMAP.md`                                                          | 1,481 | `.md`          |
 | Documentation                                    | `SECURITY.md`                                                         |    58 | `.md`          |
 | Documentation                                    | `assets/badges/README.md`                                             |    82 | `.md`          |
 | Documentation                                    | `assets/badges/nova-documentation.svg`                                |    11 | `.svg`         |
@@ -374,8 +374,8 @@ repository, not GitHub's language bar.
 | Documentation                                    | `documentation/development/DEV-CONTAINER-EVALUATION.md`               |   186 | `.md`          |
 | Documentation                                    | `documentation/development/DEVELOPMENT-WORKFLOW.md`                   |   103 | `.md`          |
 | Documentation                                    | `documentation/development/EVIDENCE-LABELS.md`                        |    47 | `.md`          |
-| Documentation                                    | `documentation/development/ISO-ARTIFACT-MANAGEMENT.md`                |   281 | `.md`          |
-| Documentation                                    | `documentation/development/ISO-CONTENTS.md`                           |   110 | `.md`          |
+| Documentation                                    | `documentation/development/ISO-ARTIFACT-MANAGEMENT.md`                |   287 | `.md`          |
+| Documentation                                    | `documentation/development/ISO-CONTENTS.md`                           |   112 | `.md`          |
 | Documentation                                    | `documentation/development/ISO-KERNEL-IMAGE-ANALYSIS.md`              |   149 | `.md`          |
 | Documentation                                    | `documentation/development/ISO-REPRODUCIBILITY.md`                    |   166 | `.md`          |
 | Documentation                                    | `documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`            |   297 | `.md`          |
@@ -406,7 +406,7 @@ repository, not GitHub's language bar.
 | Documentation                                    | `documentation/reports/ASSET-MEDIA-ORGANIZATION-REPORT.md`            |   312 | `.md`          |
 | Documentation                                    | `documentation/reports/CI-REPAIR-REPORT.md`                           |   183 | `.md`          |
 | Documentation                                    | `documentation/reports/K4-COMPLETION-REPORT.md`                       |   351 | `.md`          |
-| Documentation                                    | `documentation/reports/KERNEL-V1-READINESS.md`                        |   293 | `.md`          |
+| Documentation                                    | `documentation/reports/KERNEL-V1-READINESS.md`                        |   296 | `.md`          |
 | Documentation                                    | `documentation/reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT.md` |   474 | `.md`          |
 | Documentation                                    | `documentation/reports/PHASE-3-CLOSEOUT.md`                           |   117 | `.md`          |
 | Documentation                                    | `documentation/reports/PROJECT-LINE-COUNTS.md`                        |   875 | `.md`          |
@@ -421,7 +421,7 @@ repository, not GitHub's language bar.
 | Documentation                                    | `documentation/storage/PARTITION-VIEW.md`                             |   319 | `.md`          |
 | Documentation                                    | `documentation/storage/STORAGE-ARCHITECTURE.md`                       |   271 | `.md`          |
 | Documentation                                    | `documentation/syscalls/SYSCALL-ENTRY.md`                             |   185 | `.md`          |
-| Documentation                                    | `documentation/testing/TESTING-STRATEGY.md`                           |   340 | `.md`          |
+| Documentation                                    | `documentation/testing/TESTING-STRATEGY.md`                           |   343 | `.md`          |
 | Documentation                                    | `documentation/usermode/USER-MODE.md`                                 |   131 | `.md`          |
 | Documentation                                    | `scripts/README.md`                                                   |    30 | `.md`          |
 | Documentation                                    | `scripts/unix/README.md`                                              |    44 | `.md`          |

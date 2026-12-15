@@ -10,16 +10,18 @@ promotion and rollback are in
 [ISO-ARTIFACT-MANAGEMENT.md](ISO-ARTIFACT-MANAGEMENT.md). The ISO does not
 contain documentation, branding, badges, licences or userland files.
 
-## Current candidate inspected
+## Current ISO tree inspected
 
-The local candidate was built from clean commit
-`fa12b844bcdda553900285c9b61815af9165beda` and is not promoted.
+The eight-path tree was inspected on the `fa12b84` candidate and rechecked on
+the `a834c4e` candidate; both had the same paths and kernel hashes listed below.
+The final candidate is not promoted.
 
 | Field | Value |
 | --- | --- |
 | ISO path | `build/candidate/nova-os-uefi-candidate.iso` |
-| Size | 21,137,408 bytes |
-| SHA-256 | `e579ee8a49656c909c547ba6f7f9f9140164e0b3d7285a0f27b4ac6bc07c38d8` |
+| Tree size | 21,137,408 bytes |
+| SHA-256 | Current value in `build/candidate/nova-os-uefi-candidate.iso.sha256` and the manifest |
+| Source commit | `source_commit` in `build/candidate/nova-os-uefi-candidate.json` |
 | Manifest | `build/candidate/nova-os-uefi-candidate.json` |
 | Volume ID | `NOVA_OS` |
 | Boot record | El Torito, UEFI |
