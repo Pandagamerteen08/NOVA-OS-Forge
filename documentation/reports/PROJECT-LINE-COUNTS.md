@@ -23,13 +23,13 @@ measured content, independent of the current commit or tree status.
 
 | Metric                                      |   Value |
 | ------------------------------------------- | ------: |
-| Total tracked text files (included)         |     765 |
-| Total physical lines                        | 147,420 |
+| Total tracked text files (included)         |     766 |
+| Total physical lines                        | 148,083 |
 | Total source-code lines                     |  89,499 |
-| Total configuration and build-tooling lines |   1,429 |
-| Total documentation lines                   |  47,110 |
+| Total configuration and build-tooling lines |   1,431 |
+| Total documentation lines                   |  47,112 |
 | Total third-party text lines                |   5,678 |
-| Total other tracked text lines              |   2,249 |
+| Total other tracked text lines              |   2,908 |
 | Tracked binary files excluded               |      23 |
 | Placeholder files included (0 lines)        |     372 |
 
@@ -41,11 +41,11 @@ measured content, independent of the current commit or tree status.
 | Shared Rust crates                               |   102 |  49,233 |
 | User-space code                                  |     3 |   1,455 |
 | Host-side development and build tools            |    49 |  14,332 |
-| Build configuration and repository configuration |    26 |   1,429 |
+| Build configuration and repository configuration |    26 |   1,431 |
 | Third-party and vendored material                |    11 |   5,678 |
-| Documentation                                    |   143 |  47,110 |
-| Other tracked text files                         |   383 |   2,249 |
-| **All included text files**                      |   765 | 147,420 |
+| Documentation                                    |   143 |  47,112 |
+| Other tracked text files                         |   384 |   2,908 |
+| **All included text files**                      |   766 | 148,083 |
 
 ## Per-extension totals
 
@@ -60,7 +60,8 @@ measured content, independent of the current commit or tree status.
 | `.jsonc`       |     1 |      8 |
 | `.ld`          |     2 |    172 |
 | `.lock`        |     1 |    127 |
-| `.md`          |   119 | 24,757 |
+| `.log`         |     1 |    659 |
+| `.md`          |   119 | 24,759 |
 | `.ps1`         |    11 |  1,207 |
 | `.py`          |    23 | 11,972 |
 | `.rs`          |   127 | 76,137 |
@@ -69,7 +70,7 @@ measured content, independent of the current commit or tree status.
 | `.toml`        |    28 |    369 |
 | `.txt`         |     5 |  1,966 |
 | `.yml`         |     3 |    332 |
-| `no extension` |   382 |    655 |
+| `no extension` |   382 |    657 |
 
 ## Binary files excluded
 
@@ -355,7 +356,7 @@ repository, not GitHub's language bar.
 | Build configuration and repository configuration | `.github/pull_request_template.md`                                    |     33 | `.md`          |
 | Build configuration and repository configuration | `.github/workflows/badges.yml`                                        |     72 | `.yml`         |
 | Build configuration and repository configuration | `.github/workflows/rust-check.yml`                                    |    249 | `.yml`         |
-| Build configuration and repository configuration | `.gitignore`                                                          |     53 | `no extension` |
+| Build configuration and repository configuration | `.gitignore`                                                          |     55 | `no extension` |
 | Build configuration and repository configuration | `.markdownlint-cli2.jsonc`                                            |      8 | `.jsonc`       |
 | Build configuration and repository configuration | `.vscode/extensions.json`                                             |     21 | `.json`        |
 | Build configuration and repository configuration | `.vscode/settings.json`                                               |     15 | `.json`        |
@@ -500,7 +501,7 @@ repository, not GitHub's language bar.
 | Documentation                                    | `documentation/reports/KERNEL-V1-READINESS.md`                        |    317 | `.md`          |
 | Documentation                                    | `documentation/reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT.md` |    474 | `.md`          |
 | Documentation                                    | `documentation/reports/PHASE-3-CLOSEOUT.md`                           |    117 | `.md`          |
-| Documentation                                    | `documentation/reports/PROJECT-LINE-COUNTS.md`                        |    906 | `.md`          |
+| Documentation                                    | `documentation/reports/PROJECT-LINE-COUNTS.md`                        |    908 | `.md`          |
 | Documentation                                    | `documentation/scheduling/CONCURRENT-USER-PREEMPTION.md`              |    233 | `.md`          |
 | Documentation                                    | `documentation/scheduling/CONTEXT-SWITCH.md`                          |    120 | `.md`          |
 | Documentation                                    | `documentation/scheduling/PREEMPTION.md`                              |    119 | `.md`          |
@@ -770,6 +771,7 @@ repository, not GitHub's language bar.
 | Other tracked text files                         | `media/diagrams/networking/.gitkeep`                                  |      0 | `no extension` |
 | Other tracked text files                         | `media/diagrams/processes/process-lifecycle.svg`                      |     91 | `.svg`         |
 | Other tracked text files                         | `media/diagrams/storage/.gitkeep`                                     |      0 | `no extension` |
+| Other tracked text files                         | `media/evidence/logs/qemu-normal-serial-1af5432.log`                  |    659 | `.log`         |
 | Other tracked text files                         | `media/evidence/test-results/python-tooling-tests-20261216.txt`       |     17 | `.txt`         |
 | Other tracked text files                         | `media/evidence/test-results/workspace-host-tests-1af5432.txt`        |  1,477 | `.txt`         |
 | Other tracked text files                         | `media/evidence/validation/candidate-manifest-1af5432.json`           |     71 | `.json`        |

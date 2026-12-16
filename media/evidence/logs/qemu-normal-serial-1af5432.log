@@ -1,0 +1,659 @@
+[2J[001;001H[=3h[2J[001;001H[2J[001;001H[8;042;160t[2J[001;001H[2J[001;001H[8;056;240t[2J[001;001HBdsDxe: loading Boot0002 "UEFI QEMU DVD-ROM QM00005 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x2,0xFFFF,0x0)
+BdsDxe: starting Boot0002 "UEFI QEMU DVD-ROM QM00005 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x2,0xFFFF,0x0)
+[001;001H[001;001H[001;001H[2J[001;001H[001;001H[001;001H[001;001H[002;001H[002;026H[0m[36m[40mL[002;027Hi[002;028Hm[002;029Hi[002;030Hn[002;031He[002;032H [002;033H1[002;034H2[002;035H.[002;036H1[002;037H1[002;038H.[002;039H3[002;040H [002;041H([002;042Hx[002;043H8[002;044H6[002;045H-[002;046H6[002;047H4[002;048H,[002;049H [002;050HU[002;051HE[002;052HF[002;053HI[002;054H)[002;055H[0m[37m[40m[002;001H[003;001H[003;001H[004;001H[004;001H[005;001H[005;001H[006;001H[011;001H [011;002H [011;003H [011;004H [011;005H [011;006H [011;007H [011;008H [011;009H [011;010H [011;011H [011;012H [011;013H [011;014H [011;015H [011;016H [011;017H [011;018H [011;019H [011;020H [011;021H [011;022H [011;023H [011;024H [011;025H [011;026H[0m[30m[47m [011;027HN[011;028HO[011;029HV[011;030HA[011;031H [011;032HO[011;033HS[011;034H [011;035H-[011;036H [011;037HN[011;038Ho[011;039Hr[011;040Hm[011;041Ha[011;042Hl[011;043H [011;044HC[011;045Ha[011;046Hn[011;047Hd[011;048Hi[011;049Hd[011;050Ha[011;051Ht[011;052He[011;053H [011;054H[0m[37m[40m[011;001H[012;001H [012;002H [012;003H [012;004H [012;005H [012;006H [012;007H [012;008H [012;009H [012;010H [012;011H [012;012H [012;013H [012;014H [012;015H [012;016H [012;017H [012;018H [012;019H [012;020H [012;021H [012;022H [012;023H [012;024H [012;025H [012;026H [012;027HN[012;028HO[012;029HV[012;030HA[012;031H [012;032HO[012;033HS[012;034H [012;035H-[012;036H [012;037HC[012;038HP[012;039HU[012;040H [012;041HE[012;042Hx[012;043Hc[012;044He[012;045Hp[012;046Ht[012;047Hi[012;048Ho[012;049Hn[012;050H [012;051HT[012;052He[012;053Hs[012;054Ht[012;055H [012;056H[012;001H[013;001H [013;002H [013;003H [013;004H [013;005H [013;006H [013;007H [013;008H [013;009H [013;010H [013;011H [013;012H [013;013H [013;014H [013;015H [013;016H [013;017H [013;018H [013;019H [013;020H [013;021H [013;022H [013;023H [013;024H [013;025H [013;026H [013;027HN[013;028HO[013;029HV[013;030HA[013;031H [013;032HO[013;033HS[013;034H [013;035H-[013;036H [013;037HP[013;038Ha[013;039Hg[013;040He[013;041H-[013;042HF[013;043Ha[013;044Hu[013;045Hl[013;046Ht[013;047H [013;048HT[013;049He[013;050Hs[013;051Ht[013;052H [013;053H[013;001H[014;001H [014;002H [014;003H [014;004H [014;005H [014;006H [014;007H [014;008H [014;009H [014;010H [014;011H [014;012H [014;013H [014;014H [014;015H [014;016H [014;017H [014;018H [014;019H [014;020H [014;021H [014;022H [014;023H [014;024H [014;025H [014;026H [014;027HN[014;028HO[014;029HV[014;030HA[014;031H [014;032HO[014;033HS[014;034H [014;035H-[014;036H [014;037HB[014;038Hl[014;039Ho[014;040Hc[014;041Hk[014;042H [014;043HD[014;044He[014;045Hv[014;046Hi[014;047Hc[014;048He[014;049H [014;050HT[014;051He[014;052Hs[014;053Ht[014;054H [014;055H[014;001H[015;001H[004;022H[0m[32m[40mA[004;023HR[004;024HR[004;025HO[004;026HW[004;027HS[004;028H[0m[37m[40m [004;029HS[004;030He[004;031Hl[004;032He[004;033Hc[004;034Ht[004;035H [004;036H [004;037H [004;038H [004;039H[0m[32m[40mE[004;040HN[004;041HT[004;042HE[004;043HR[004;044H[0m[37m[40m [004;045HB[004;046Ho[004;047Ho[004;048Ht[004;049H [004;050H [004;051H [004;052H [004;053H[0m[32m[40mE[004;054H[0m[37m[40m [004;055HE[004;056Hd[004;057Hi[004;058Ht[004;059H[006;024H[0m[32m[40mS[006;025H[0m[37m[40m [006;026HF[006;027Hi[006;028Hr[006;029Hm[006;030Hw[006;031Ha[006;032Hr[006;033He[006;034H [006;035HS[006;036He[006;037Ht[006;038Hu[006;039Hp[006;040H [006;041H [006;042H [006;043H [006;044H[0m[32m[40mB[006;045H[0m[37m[40m [006;046HB[006;047Hl[006;048Ha[006;049Hn[006;050Hk[006;051H [006;052HE[006;053Hn[006;054Ht[006;055Hr[006;056Hy[006;057H[015;001H[015;001H[016;001H[016;001H[017;001H[022;013H[0m[36m[40mN[022;014Ho[022;015Hr[022;016Hm[022;017Ha[022;018Hl[022;019H [022;020Hc[022;021Ha[022;022Hn[022;023Hd[022;024Hi[022;025Hd[022;026Ha[022;027Ht[022;028He[022;029H;[022;030H [022;031Hn[022;032Ho[022;033H [022;034Hc[022;035Ho[022;036Hn[022;037Ht[022;038Hr[022;039Ho[022;040Hl[022;041Hl[022;042He[022;043Hd[022;044H [022;045Ht[022;046He[022;047Hs[022;048Ht[022;049H [022;050Hf[022;051He[022;052Ha[022;053Ht[022;054Hu[022;055Hr[022;056He[022;057H [022;058Hi[022;059Hs[022;060H [022;061He[022;062Hn[022;063Ha[022;064Hb[022;065Hl[022;066He[022;067Hd[022;068H[0m[37m[40m[023;026H[023;001H [023;002H [023;003H [023;004H [023;005H [023;006H [023;007H [023;008H [023;009H [023;010H [023;011H [023;012H [023;013H [023;014H [023;015H [023;016H [023;017H [023;018H [023;019H [023;020H [023;021H [023;022H [023;023H [023;024H [023;025H [023;026H [023;027H [023;028H [023;029H [023;030H [023;031H [023;032H [023;033H [023;034H [023;035H [023;036H [023;037H [023;038H [023;039H [023;040H [023;041H [023;042H [023;043H [023;044H [023;045H [023;046H [023;047H [023;048H [023;049H [023;050H [023;051H [023;052H [023;053H [023;054H [023;055H [023;056H [023;057H [023;058H [023;059H [023;060H [023;061H [023;062H [023;063H [023;064H [023;065H [023;066H [023;067H [023;068H [023;069H [023;070H [023;071H [023;072H [023;073H [023;074H [023;075H [023;076H [023;077H [023;078H [023;079H [023;080H [024;001H[023;026H[0m[32m[40mB[023;027Ho[023;028Ho[023;029Ht[023;030Hi[023;031Hn[023;032Hg[023;033H [023;034Ha[023;035Hu[023;036Ht[023;037Ho[023;038Hm[023;039Ha[023;040Ht[023;041Hi[023;042Hc[023;043Ha[023;044Hl[023;045Hl[023;046Hy[023;047H [023;048Hi[023;049Hn[023;050H [023;051H[1m[32m[40m1[023;052H5[023;053H[0m[32m[40m.[023;054H.[023;055H.[023;056H[0m[37m[40m[023;001H [023;002H [023;003H [023;004H [023;005H [023;006H [023;007H [023;008H [023;009H [023;010H [023;011H [023;012H [023;013H [023;014H [023;015H [023;016H [023;017H [023;018H [023;019H [023;020H [023;021H [023;022H [023;023H [023;024H [023;025H [023;026H [023;027H [023;028H [023;029H [023;030H [023;031H [023;032H [023;033H [023;034H [023;035H [023;036H [023;037H [023;038H [023;039H [023;040H [023;041H [023;042H [023;043H [023;044H [023;045H [023;046H [023;047H [023;048H [023;049H [023;050H [023;051H [023;052H [023;053H [023;054H [023;055H [023;056H [023;057H [023;058H [023;059H [023;060H [023;061H [023;062H [023;063H [023;064H [023;065H [023;066H [023;067H [023;068H [023;069H [023;070H [023;071H [023;072H [023;073H [023;074H [023;075H [023;076H [023;077H [023;078H [023;079H [023;080H [024;001H[023;056H[001;001Hl[001;002Hi[001;003Hm[001;004Hi[001;005Hn[001;006He[001;007H:[001;008H [001;009HL[001;010Ho[001;011Ha[001;012Hd[001;013Hi[001;014Hn[001;015Hg[001;016H [001;017He[001;018Hx[001;019He[001;020Hc[001;021Hu[001;022Ht[001;023Ha[001;024Hb[001;025Hl[001;026He[001;027H [001;028H`[001;029Hb[001;030Ho[001;031Ho[001;032Ht[001;033H([001;034H)[001;035H:[001;036H/[001;037Hb[001;038Ho[001;039Ho[001;040Ht[001;041H/[001;042Hl[001;043Hi[001;044Hm[001;045Hi[001;046Hn[001;047He[001;048H/[001;049Hn[001;050Ho[001;051Hv[001;052Ha[001;053H-[001;054Hk[001;055He[001;056Hr[001;057Hn[001;058He[001;059Hl[001;060H-[001;061Hn[001;062Ho[001;063Hr[001;064Hm[001;065Ha[001;066Hl[001;067H`[001;068H.[001;069H.[001;070H.[001;071H[001;001H[002;001Hl[002;002Hi[002;003Hm[002;004Hi[002;005Hn[002;006He[002;007H:[002;008H [002;009HP[002;010Hh[002;011Hy[002;012Hs[002;013Hi[002;014Hc[002;015Ha[002;016Hl[002;017H [002;018Hb[002;019Ha[002;020Hs[002;021He[002;022H:[002;023H [002;024H [002;025H [002;026H0[002;027Hx[002;028H1[002;029H9[002;030H7[002;031H4[002;032H6[002;033H0[002;034H0[002;035H0[002;036H[002;001H[003;001Hl[003;002Hi[003;003Hm[003;004Hi[003;005Hn[003;006He[003;007H:[003;008H [003;009HV[003;010Hi[003;011Hr[003;012Ht[003;013Hu[003;014Ha[003;015Hl[003;016H [003;017Hb[003;018Ha[003;019Hs[003;020He[003;021H:[003;022H [003;023H [003;024H [003;025H [003;026H0[003;027Hx[003;028Hf[003;029Hf[003;030Hf[003;031Hf[003;032Hf[003;033Hf[003;034Hf[003;035Hf[003;036H8[003;037H0[003;038H0[003;039H0[003;040H0[003;041H0[003;042H0[003;043H0[003;044H[003;001H[004;001Hl[004;002Hi[004;003Hm[004;004Hi[004;005Hn[004;006He[004;007H:[004;008H [004;009HS[004;010Hl[004;011Hi[004;012Hd[004;013He[004;014H:[004;015H [004;016H [004;017H [004;018H [004;019H [004;020H [004;021H [004;022H [004;023H [004;024H [004;025H [004;026H0[004;027Hx[004;028H0[004;029H[004;001H[005;001Hl[005;002Hi[005;003Hm[005;004Hi[005;005Hn[005;006He[005;007H:[005;008H [005;009HE[005;010HL[005;011HF[005;012H [005;013He[005;014Hn[005;015Ht[005;016Hr[005;017Hy[005;018H [005;019Hp[005;020Ho[005;021Hi[005;022Hn[005;023Ht[005;024H:[005;025H [005;026H0[005;027Hx[005;028Hf[005;029Hf[005;030Hf[005;031Hf[005;032Hf[005;033Hf[005;034Hf[005;035Hf[005;036H8[005;037H0[005;038H0[005;039H2[005;040H0[005;041H0[005;042He[005;043H0[005;044H[005;001H[006;001Hl[006;002Hi[006;003Hm[006;004Hi[006;005Hn[006;006He[006;007H:[006;008H [006;009HB[006;010Ha[006;011Hs[006;012He[006;013H [006;014Hr[006;015He[006;016Hv[006;017Hi[006;018Hs[006;019Hi[006;020Ho[006;021Hn[006;022H:[006;023H [006;024H [006;025H [006;026H6[006;027H[006;001H[007;001Hl[007;002Hi[007;003Hm[007;004Hi[007;005Hn[007;006He[007;007H:[007;008H [007;009HR[007;010He[007;011Hq[007;012Hu[007;013He[007;014Hs[007;015Ht[007;016Hs[007;017H [007;018Hc[007;019Ho[007;020Hu[007;021Hn[007;022Ht[007;023H:[007;024H [007;025H [007;026H5[007;027H[007;001H[008;001Hl[008;002Hi[008;003Hm[008;004Hi[008;005Hn[008;006He[008;007H:[008;008H [008;009HT[008;010Ho[008;011Hp[008;012H [008;013Ho[008;014Hf[008;015H [008;016HH[008;017HH[008;018HD[008;019HM[008;020H:[008;021H [008;022H [008;023H [008;024H [008;025H [008;026H0[008;027Hx[008;028H4[008;029H0[008;030H0[008;031H0[008;032H0[008;033H0[008;034H0[008;035H0[008;036H[008;001H[009;001Ha[009;002Hc[009;003Hp[009;004Hi[009;005H:[009;006H [009;007HF[009;008Ho[009;009Hu[009;010Hn[009;011Hd[009;012H [009;013HR[009;014HS[009;015HD[009;016HP[009;017H [009;018Ha[009;019Ht[009;020H [009;021H0[009;022Hx[009;023H1[009;024Hf[009;025H7[009;026H7[009;027He[009;028H0[009;029H0[009;030H0[009;031H[009;001H[010;001Ha[010;002Hc[010;003Hp[010;004Hi[010;005H:[010;006H [010;007HF[010;008Ho[010;009Hu[010;010Hn[010;011Hd[010;012H [010;013HX[010;014HS[010;015HD[010;016HP[010;017H [010;018Ha[010;019Ht[010;020H [010;021H0[010;022Hx[010;023H1[010;024Hf[010;025H7[010;026H7[010;027He[010;028H0[010;029H1[010;030H4[010;031H[010;001H[011;001H
+========================================
+             NOVA OS
+========================================
+[BOOT] Kernel entry point reached.
+[BOOT] Architecture: x86_64
+[BOOT] Bootloader: Limine
+[BOOT] Serial interface: COM1
+[BOOT] Kernel initialization started.
+[INFO] [BOOT] Kernel diagnostics channel active.
+[LOG] Kernel logging core active: emitted=1 filtered=1.
+[CPU] Vendor: AuthenticAMD
+[CPU] Family: 15 Model: 107 Stepping: 1
+[CPU] Maximum basic leaf: 0xd
+[CPU] Maximum extended leaf: 0x8000000a
+[CPU] Features: TSC APIC MSR PAE PAT PGE SSE SSE2 SSE3 NX Long mode
+[CPU] Features detected: 11 of 18
+[CPU] Long mode: supported.
+[MEMORY] Paging capability detection complete.
+[MEMORY] Physical address width: 40 bits
+[MEMORY] 2 MiB pages: supported.
+[MEMORY] 1 GiB pages: not supported.
+[MEMORY] No-execute: supported.
+[MEMORY] PCID: not supported.
+[MEMORY] Five-level paging: not supported.
+[MEMORY] Active paging: enabled.
+[MEMORY] Active paging levels: 4
+[MEMORY] CR3: 0x1fe03000
+[MEMORY] PAE: active.
+[MEMORY] Long mode: active.
+[MEMORY] NXE: enabled.
+[MEMORY] PCIDE: disabled.
+[MEMORY] LA57: inactive.
+[MEMORY] Active paging validation passed.
+[CPU] GDT structures initialized.
+[CPU] TSS initialized.
+[CPU] Kernel privilege-transition stack configured.
+[CPU] Permanent IDT structures initialized.
+[CPU] 32 exception gates configured.
+[CPU] Temporary transition IDT loaded.
+[CPU] NOVA GDT loaded.
+[CPU] Kernel segment registers reloaded.
+[CPU] Task State Segment activated.
+[CPU] Permanent NOVA IDT loaded.
+[CPU] 32 CPU exception gates active.
+[CPU] Descriptor table activation successful.
+[CPU] GDTR base: 0xffffffff8035f2b8 limit: 0x47
+[CPU] CS: 0x8 DS: 0x10 ES: 0x10 SS: 0x10
+[CPU] Task register: 0x18
+[CPU] TSS descriptor base: 0xffffffff800e7bc8 limit: 0x67 type: 0xb
+[CPU] RSP0: 0xffffffff8039e640
+[CPU] IST 1 (NMI): 0xffffffff803b6640
+[CPU] IST 2 (double fault): 0xffffffff803a6640
+[CPU] IST 3 (machine check): 0xffffffff803ae640
+[CPU] IDTR base: 0xffffffff803b764a limit: 0xfff
+[CPU] Exception gates: 32 present with the kernel code selector.
+[CPU] Unused IDT entries: 224 absent.
+[CPU] Machine-check delivery: enabled (CR4.MCE=1); delivery is not tested by IST probes.
+[CPU] Runtime descriptor validation passed.
+[CPU] Exception policy: eligible ring-3 faults contained; kernel faults, NMI, double fault, machine check and system vectors are fatal.
+[CPU] External interrupts remain disabled.
+[GRAPHICS] Requesting framebuffer.
+[MEMORY] Limine memory map discovered.
+[MEMORY] Memory map entries: 36
+[MEMORY] Usable memory: 478351360 bytes (456 MiB)
+[MEMORY] Usable regions: 11
+[MEMORY] HHDM base: 0xffff800000000000
+[MEMORY] Memory map validation successful.
+[MEMORY] Live page-table walking started.
+[MEMORY] CR3 register: 0x1fe03000
+[MEMORY] HHDM offset: 0xffff800000000000
+[MEMORY] CR3 root physical address: 0x1fe03000
+[MEMORY] HHDM CR3 root virtual address: 0xffff80001fe03000
+[MEMORY] Kernel entry virtual address: 0xffffffff800200e0
+[MEMORY] Kernel entry physical address: 0x197660e0
+[MEMORY] Kernel entry mapping: 4 KiB page at leaf level PTE, levels walked: 4
+[MEMORY] Kernel entry permissions: writable no, user no, executable yes
+[MEMORY] HHDM CR3 root physical address: 0x1fe03000
+[MEMORY] HHDM CR3 root mapping: 2 MiB page at leaf level PDE, levels walked: 3
+[MEMORY] HHDM CR3 root permissions: writable yes, user no, executable yes
+[MEMORY] HHDM self-translation verified.
+[MEMORY] Framebuffer physical address: 0x80000000
+[MEMORY] Framebuffer mapping: 2 MiB page at leaf level PDE, levels walked: 3
+[MEMORY] Framebuffer permissions: writable yes, user no, executable yes
+[MEMORY] Live page-table walking complete.
+[ACPI] Discovery started.
+[ACPI] RSDP validated: revision 2.
+[ACPI] Root table: XSDT.
+[ACPI] Tables listed: 6.
+[ACPI] FADT found: 244 bytes, revision 3.
+[ACPI] FADT DSDT address: 0x1f77a000.
+[ACPI] FADT SCI interrupt: 9.
+[ACPI] FADT hardware-reduced mode: no.
+[ACPI] DSDT found: 8428 bytes, 8392 AML bytes.
+[ACPI] AML evaluation is not implemented; the namespace is not parsed.
+[ACPI] MCFG found: 60 bytes, 1 ECAM region.
+[ACPI] ECAM 0: segment 0 buses 0..255 base 0xe0000000.
+[ACPI] MADT found: 120 bytes.
+[ACPI] Local APIC base: 0xfee00000.
+[ACPI] Local APIC entries: 1.
+[ACPI] Enabled local APICs: 1.
+[ACPI] I/O APIC entries: 1.
+[ACPI] Interrupt source overrides: 5.
+[ACPI] Legacy 8259 pair: yes.
+[ACPI] I/O APIC 0: id=0 address=0xfec00000 gsi_base=0.
+[ACPI] Tables parsed: 6.
+[ACPI] Interrupt topology validated.
+[ACPI] Interrupt controllers are not initialized.
+[PAT] IA32_PAT before: 0x10500070406
+[PAT] IA32_PAT after:  0x10000070406
+[PAT] Entry 4 changed from write-protected (WP)
+[PAT] Uncacheable device mapping support ready.
+[MEMORY] Physical frame allocator initialized.
+[MEMORY] Managed regions: 11
+[MEMORY] Total managed frames: 116785
+[MEMORY] Available frames: 116784
+[MEMORY] Managed physical memory: 478351360 bytes (456 MiB)
+[MEMORY] Test frame allocated at: 0x1000
+[MEMORY] Test frame released successfully.
+[MEMORY] Frame allocation verification passed.
+[MEMORY] Page-table store self-test started.
+[MEMORY] Owned page-table frames: 4
+[MEMORY] Page-table mapping levels: 4
+[MEMORY] Page-table store self-test passed.
+[MEMORY] Mapping clone started.
+[MEMORY] Kernel root entry cloned: 4 tables, 953 leaves.
+[MEMORY] HHDM root entry cloned: 6 tables, 1311 leaves.
+[MEMORY] Owned clone frames: 11
+[MEMORY] Cloned translations verified: 3
+[MEMORY] Mapping clone complete.
+[MEMORY] CR3 switch started.
+[MEMORY] User window mapped: 2 pages at 0x6000000000.
+[MEMORY] Kernel layout validated: 6 regions.
+[MEMORY] Kernel text protected: 153 pages.
+[MEMORY] Kernel rodata protected: 77 pages.
+[MEMORY] Kernel boot data protected: 1 pages.
+[MEMORY] Kernel data protected: 722 pages.
+[MEMORY] Heap mapped: 256 pages at 0xffff900000000000.
+[MEMORY] Heap guard pages are unmapped.
+[MEMORY] Kernel root entry cloned: 4 tables, 953 leaves.
+[MEMORY] HHDM root entry cloned: 6 tables, 1311 leaves.
+[MEMORY] Owned switch frames: 20
+[MEMORY] Addresses verified before the switch: 11
+[MEMORY] Loading CR3: 0x164000
+[MEMORY] Active CR3 after switch: 0x164000
+[MEMORY] Serial output on the owned tree works.
+[MEMORY] Stack probe expected: 0x38e38e3909b7f09c
+[MEMORY] Framebuffer read on the owned tree: 0x0
+[MEMORY] Addresses verified before the switch: 11
+[MEMORY] Addresses verified after the switch: 11
+[MEMORY] NOVA-owned page tables are active.
+[MEMORY] CR3 switch complete.
+[MEMORY] TLB self-test started.
+[MEMORY] Invalidated the stack page.
+[MEMORY] Invalidated the kernel entry page.
+[MEMORY] Full address-space invalidation complete: CR3 reload.
+[MEMORY] Active CR3 after TLB flush: 0x164000
+[MEMORY] TLB self-test passed.
+[MEMORY] Heap initialized: 1048576 bytes.
+[MEMORY] Heap self-test passed: 1048576 bytes free.
+[ECAM] PCI Express configuration probe started.
+[ECAM] ECAM regions: 1.
+[ECAM] Region 0: segment 0 buses 0..255 base 0xe0000000.
+[ECAM] Bus window mapped at 0xffffb00000000000, 1 MiB, uncacheable.
+[ECAM] Window unmapped.
+[ECAM] Buses scanned: 256.
+[ECAM] Configuration reads: 8209.
+[ECAM] Devices discovered: 5.
+[ECAM] 0:0:0.0 vendor=0x8086 device=0x29c0 class=0x6 subclass=0x0 prog_if=0x0.
+[ECAM] 0:0:1.0 vendor=0x1234 device=0x1111 class=0x3 subclass=0x0 prog_if=0x0.
+[ECAM] 0:0:31.0 vendor=0x8086 device=0x2918 class=0x6 subclass=0x1 prog_if=0x0.
+[ECAM] 0:0:31.2 vendor=0x8086 device=0x2922 class=0x1 subclass=0x6 prog_if=0x1.
+[ECAM] 0:0:31.3 vendor=0x8086 device=0x2930 class=0xc subclass=0x5 prog_if=0x0.
+[ECAM] Enumeration complete.
+[ECAM] Legacy PCI access remains available.
+[APIC] Register access started.
+[APIC] CPUID APIC support: yes.
+[APIC] CPUID x2APIC support: no.
+[APIC] IA32_APIC_BASE: 0xfee00900, BSP=yes, enabled=yes
+[APIC] Local APIC physical window: 0xfee00000, 4096 bytes.
+[APIC] Local APIC virtual window: 0xffffa00000000000
+[APIC] Local APIC ID: 0
+[APIC] Local APIC version: 0x14, max LVT entries: 5, EOI suppression: no.
+[APIC] Spurious vector: 0xff, software enabled: yes.
+[APIC] Task priority class: 0, subclass: 0
+[APIC] MADT local APIC entries: 1
+[APIC] I/O APIC 0 physical: 0xfec00000, virtual: 0xffffa00000001000, ID: 0, version: 0x20, redirection entries: 24, GSI base: 0
+[APIC] I/O APIC registers read: 1
+[APIC] Register access complete.
+[APIC] Interrupts remain disabled.
+[IRQ] Controller initialization started.
+[TIME] TSC frequency: 3096529920 Hz
+[TIME] Local APIC timer frequency: 62915000 Hz
+[TIME] Local APIC timer calibrated: 629150 counts per tick at 100 Hz.
+[IRQ] Legacy PIC masked. Local APIC ID: 0
+[IRQ] I/O APIC entries: 24, IRQ0 GSI: 2, redirection index: 2
+[IRQ] PIT frequency: 100 Hz
+[IRQ] Local APIC timer vector: 0x50, initial count: 629150
+[IRQ] Registered interrupt vectors: 2
+[IRQ] Registration checks passed.
+[IRQ] Controller initialization complete.
+[IRQ] Interrupts remain disabled until the controlled test.
+[IRQ] Controlled interrupt test started.
+[IRQ] Local APIC timer ticks: 3
+[IRQ] I/O APIC interrupts: 6
+[IRQ] Spurious interrupts: 0
+[IRQ] Unhandled interrupts: 0
+[IRQ] Registry dispatch counts: timer 3, I/O APIC 6
+[IRQ] Dispatch checks passed.
+[IRQ] Controlled interrupt test passed.
+[IRQ] Test sources masked; interrupts disabled.
+[IRQ] Duplicate vector claim regression passed.
+[FPU] x87/SSE state enabled.
+[SCHED] Scheduler initialization started.
+[SCHED] Tasks created: 3
+[SCHED] Current task: A
+[SCHED] Round-robin selections: B C A B C
+[SCHED] Policy slices: A 1, B 2, C 2
+[SCHED] Finished-task selections: B C
+[SCHED] Round-robin policy passed.
+[SYSCALL] Unknown syscall number: 99
+[SYSCALL] Syscall entry test started.
+[SYSCALL] Ping: 0x41564f4e
+[SYSCALL] Add: 42
+[SYSCALL] Version: 0x410
+[SYSCALL] Errors: 1
+[SYSCALL] Syscall entry test passed.
+[USER] Ring-3 test started.
+[USER] Exit code: 7
+[USER] Ring-3 test passed.
+[PROCESS] Address-space map, protect and unmap passed.
+[LOADER] Frames before processes: 279
+[PROCESS] Created PID 1: entry 0x6000000000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Created PID 2: entry 0x6001000000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Created PID 3: entry 0x6002000000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Created PID 4: entry 0x6003000000, stack 0x6004000000, segments 1, pages 5
+[LOADER] ELF64 images validated and mapped: 4.
+[ISOLATION] Private code frames differ and cross-process bases are unmapped.
+[ISOLATION] Code pages are read-only and executable; stacks are non-executable.
+[PROCESS] PID 1 entered ring 3 at 0x6000000000
+NOVA-ELF-A
+[PROCESS] PID 1 status 7, state Exited
+[PROCESS] Kernel root active: yes
+[PROCESS] PID 2 entered ring 3 at 0x6001000000
+NOVA-ELF-B
+
+[ISOLATION] Controlled user fault.
+[ISOLATION] Vector: 0xe, error: 0x4, address: 0x6000000000, RIP: 0x600100002e
+[PROCESS] PID 2 status 9223372036854775822, state Faulted
+[PROCESS] Kernel root active: yes
+[ISOLATION] PID 2 could not read PID 1's memory.
+[PROCESS] PID 3 entered ring 3 at 0x6002000000
+
+[ISOLATION] Controlled user fault.
+[ISOLATION] Vector: 0xe, error: 0x5, address: 0xffffffff80000000, RIP: 0x6002000007
+[PROCESS] PID 3 status 9223372036854775822, state Faulted
+[PROCESS] Kernel root active: yes
+[ISOLATION] User code cannot read the supervisor-only kernel image.
+[PROCESS] PID 4 entered ring 3 at 0x6003000000
+
+[ISOLATION] Controlled user fault.
+[ISOLATION] Vector: 0xe, error: 0x7, address: 0x6003000000, RIP: 0x600300000a
+[PROCESS] PID 4 status 9223372036854775822, state Faulted
+[PROCESS] Kernel root active: yes
+[ISOLATION] A write to the read-only code page was rejected.
+[PROCESS] Destroyed PID 3, released 10 frames.
+[PROCESS] Destroyed PID 4, released 10 frames.
+[PROCESS] Created PID 5: entry 0x6003903000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] PID 5 entered ring 3 at 0x6003903000
+
+[ISOLATION] Controlled user fault.
+[ISOLATION] Vector: 0xe, error: 0x6, address: 0x6000000000, RIP: 0x600390300a
+[PROCESS] PID 5 status 9223372036854775822, state Faulted
+[PROCESS] Kernel root active: yes
+[PROCESS] Destroyed PID 5, released 10 frames.
+[PROCESS] Created PID 6: entry 0x6003904000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] PID 6 entered ring 3 at 0x6003904000
+
+[ISOLATION] Controlled user fault.
+[ISOLATION] Vector: 0xe, error: 0x6, address: 0x6001000000, RIP: 0x600390400a
+[PROCESS] PID 6 status 9223372036854775822, state Faulted
+[PROCESS] Kernel root active: yes
+[PROCESS] Destroyed PID 6, released 10 frames.
+[PROCESS] Destroyed PID 1, released 10 frames.
+[PROCESS] Destroyed PID 2, released 10 frames.
+[ISOLATION] Cross-process writes were rejected.
+[PROCESS] Created PID 7: entry 0x6003901000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] PID 7 entered ring 3 at 0x6003901000
+
+[ISOLATION] Controlled user fault.
+[ISOLATION] Vector: 0x6, error: 0x0, address: 0x0, RIP: 0x6003901000
+[PROCESS] PID 7 status 9223372036854775814, state Faulted
+[PROCESS] Kernel root active: yes
+[PROCESS] Destroyed PID 7, released 10 frames.
+[ISOLATION] Invalid user instruction terminated the process.
+[PROCESS] Created PID 8: entry 0x6003902000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] PID 8 entered ring 3 at 0x6003902000
+
+[ISOLATION] Controlled user fault.
+[ISOLATION] Vector: 0xe, error: 0x15, address: 0x6003fffff0, RIP: 0x6003fffff0
+[PROCESS] PID 8 status 9223372036854775822, state Faulted
+[PROCESS] Kernel root active: yes
+[PROCESS] Destroyed PID 8, released 10 frames.
+[ISOLATION] Execution from the non-executable stack was rejected.
+[PROCESS] Destroyed PID 9, released 1 frames.
+[LOADER] Malformed ELF64 image rejected; no frames remain.
+[PROCESS] Destroyed PID 10, released 132 frames.
+[PROCESS] Frames after processes: 279
+[PROCESS] All process frames were reclaimed.
+[PROCESS] Created PID 11: entry 0x6003900000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] PID 11 entered ring 3 at 0x6003900000
+NOVA-ELF-F
+[PROCESS] PID 11 status 7, state Exited
+[PROCESS] Kernel root active: yes
+[PROCESS] Destroyed PID 11, released 10 frames.
+[PROCESS] Repeated lifecycle cycle 1 reclaimed all frames.
+[PROCESS] Created PID 12: entry 0x6003900000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] PID 12 entered ring 3 at 0x6003900000
+NOVA-ELF-F
+[PROCESS] PID 12 status 7, state Exited
+[PROCESS] Kernel root active: yes
+[PROCESS] Destroyed PID 12, released 10 frames.
+[PROCESS] Repeated lifecycle cycle 2 reclaimed all frames.
+[PROCESS] Created PID 13: entry 0x6003900000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] PID 13 entered ring 3 at 0x6003900000
+NOVA-ELF-F
+[PROCESS] PID 13 status 7, state Exited
+[PROCESS] Kernel root active: yes
+[PROCESS] Destroyed PID 13, released 10 frames.
+[PROCESS] Repeated lifecycle cycle 3 reclaimed all frames.
+[PROCESS] Repeated lifecycle cycles passed.
+[LOADER] Loader, syscall, lifecycle and isolation tests passed.
+[SCHED] Context switch test started.
+[SCHED] Switch order: A B A B
+[SCHED] Context switches: 4
+[SCHED] Context switch test passed.
+[SCHED] Interrupt-driven preemption test started.
+[SCHED] Preemption limit reached; returning to boot.
+[SCHED] Preemption order: B A B A B A B A
+[SCHED] Preemptions: 8
+[SCHED] Task loops: A 263717, B 224715
+[SYSCALL] Syscalls under preemption: 1907
+[SCHED] Interrupt-driven preemption test passed.
+[SCHED] Scheduler tick observed: 5
+[SCHED] Observed scheduler rate: 97 Hz
+[PROCESS] Created PID 14: entry 0x6003a00000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Created PID 15: entry 0x6003b00000, stack 0x6004000000, segments 1, pages 5
+[SCHED] Concurrent user process test started.
+[USER] DF=1 test
+[USER] DF=1 test
+[SCHED] Concurrent user processes: 2
+[SCHED] User preemptions: 174
+[SCHED] User process exit codes: 24, 25
+[SCHED] Kernel root active: yes
+[PROCESS] Destroyed PID 14, released 10 frames.
+[PROCESS] Destroyed PID 15, released 10 frames.
+[SCHED] Concurrent process frames reclaimed: yes
+[SCHED] User FPU/SSE isolation: passed.
+[SCHED] Concurrent user process test passed.
+[PROCESS] Spawn test started.
+[PROCESS] Created PID 16: entry 0x6003d00000, stack 0x6004000000, segments 1, pages 7
+[PROCESS] Created PID 17: entry 0x6003c00000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Spawned PID 17 from PID 16
+[USER] ppid exact
+[USER] spawn child
+[PROCESS] Destroyed PID 17, released 10 frames.
+[PROCESS] Created PID 18: entry 0x6003c00000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Spawned PID 18 from PID 16
+[USER] ppid exact
+[USER] spawn child
+[PROCESS] Destroyed PID 18, released 10 frames.
+[PROCESS] Created PID 19: entry 0x6003c00000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Spawned PID 19 from PID 16
+[USER] ppid exact
+[USER] spawn child
+[PROCESS] Destroyed PID 19, released 10 frames.
+[PROCESS] Created PID 20: entry 0x6003c00000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Spawned PID 20 from PID 16
+[USER] ppid exact
+[USER] spawn child
+[PROCESS] Destroyed PID 20, released 10 frames.
+[PROCESS] Created PID 21: entry 0x6003c00000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Spawned PID 21 from PID 16
+[USER] ppid exact
+[USER] spawn child
+[PROCESS] Destroyed PID 21, released 10 frames.
+[PROCESS] Created PID 22: entry 0x6003c00000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Spawned PID 22 from PID 16
+[USER] ppid exact
+[USER] spawn child
+[PROCESS] Destroyed PID 22, released 10 frames.
+[PROCESS] Created PID 23: entry 0x6003c00000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Spawned PID 23 from PID 16
+[USER] ppid exact
+[USER] spawn child
+[PROCESS] Destroyed PID 23, released 10 frames.
+[PROCESS] Destroyed PID 16, released 12 frames.
+[PROCESS] Spawn test counters: spawned=7, waited=7, yielded=1
+[PROCESS] Spawn test frames reclaimed: yes
+[PROCESS] Spawn test passed.
+[PROCESS] Orphan lifecycle test started.
+[PROCESS] Created PID 24: entry 0x6003e00000, stack 0x6004000000, segments 1, pages 7
+[PROCESS] Created PID 25: entry 0x6003c00000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Spawned PID 25 from PID 24
+[PROCESS] Destroyed PID 25, released 10 frames.
+[PROCESS] Orphan cleanup: reaped=1, failed=0, parent PID 24
+[PROCESS] Destroyed PID 24, released 11 frames.
+[PROCESS] Created PID 26: entry 0x6003f00000, stack 0x6004000000, segments 1, pages 7
+[PROCESS] Created PID 27: entry 0x6003c00000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Spawned PID 27 from PID 26
+[USER] ppid exact
+[USER] spawn child
+[PROCESS] Destroyed PID 27, released 10 frames.
+[PROCESS] Orphan cleanup: reaped=1, failed=0, parent PID 26
+[PROCESS] Destroyed PID 26, released 11 frames.
+[PROCESS] Created PID 28: entry 0x6003e00000, stack 0x6004000000, segments 1, pages 7
+[PROCESS] Created PID 29: entry 0x6003c00000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Spawned PID 29 from PID 28
+[PROCESS] Destroyed PID 29, released 10 frames.
+[PROCESS] Orphan cleanup: reaped=1, failed=0, parent PID 28
+[PROCESS] Destroyed PID 28, released 11 frames.
+[PROCESS] Created PID 30: entry 0x6003f00000, stack 0x6004000000, segments 1, pages 7
+[PROCESS] Created PID 31: entry 0x6003c00000, stack 0x6004000000, segments 1, pages 5
+[PROCESS] Spawned PID 31 from PID 30
+[USER] ppid exact
+[USER] spawn child
+[PROCESS] Destroyed PID 31, released 10 frames.
+[PROCESS] Orphan cleanup: reaped=1, failed=0, parent PID 30
+[PROCESS] Destroyed PID 30, released 11 frames.
+[PROCESS] Orphan lifecycle test counters: cycles=4, reaped=4, failed=0
+[PROCESS] Orphan lifecycle test frames reclaimed: yes
+[PROCESS] Orphan lifecycle test passed.
+[PROCESS] Invalid user frame test started.
+[PROCESS] Created PID 32: entry 0x6003d80000, stack 0x6004000000, segments 1, pages 5
+[SCHED] Concurrent user fault: vector 0xd, error 0x0, address 0x0, RIP 0x6003d8000c
+[PROCESS] Destroyed PID 32, released 10 frames.
+[PROCESS] Invalid user frame test frames reclaimed: yes
+[PROCESS] Invalid user frame test passed.
+[PROCESS] Invalid saved slot frame test started.
+[PROCESS] Created PID 33: entry 0x6003d90000, stack 0x6004000000, segments 1, pages 5
+[SCHED] Saved slot frame rejected before resume.
+[SCHED] Concurrent user fault: vector 0xd, error 0x0, address 0x0, RIP 0x800000000000
+[PROCESS] Destroyed PID 33, released 10 frames.
+[PROCESS] Invalid saved slot frame test frames reclaimed: yes
+[PROCESS] Invalid saved slot frame test passed.
+[SCHED] Scheduler self-test passed.
+[SCHED] Tick stopped; interrupts disabled.
+[PCI] PCI configuration access initialized.
+[PCI] Devices discovered: 5
+[PCI] Devices stored: 5
+[PCI] 0:0.0 vendor=0x8086 device=0x29c0 revision=0x0 class=0x6 subclass=0x0 prog_if=0x0 segment=0x0
+[PCI] 0:1.0 vendor=0x1234 device=0x1111 revision=0x2 class=0x3 subclass=0x0 prog_if=0x0 segment=0x0
+[PCI] 0:31.0 vendor=0x8086 device=0x2918 revision=0x2 class=0x6 subclass=0x1 prog_if=0x0 segment=0x0
+[PCI] 0:31.2 vendor=0x8086 device=0x2922 revision=0x2 class=0x1 subclass=0x6 prog_if=0x1 segment=0x0
+[PCI] 0:31.3 vendor=0x8086 device=0x2930 revision=0x2 class=0xc subclass=0x5 prog_if=0x0 segment=0x0
+[PCI] Enumeration complete.
+[RES] BAR probe started.
+[RES] Skip 0:0:1.0 display; framebuffer is active.
+[RES] 0:0:31.2 BAR4 io base=0x6040 size=32 prefetch=no.
+[RES] 0:0:31.2 BAR5 mem32 base=0x81010000 size=4096 prefetch=no.
+[RES] 0:0:31.3 BAR4 io base=0x6000 size=64 prefetch=no.
+[RES] Devices probed: 2.
+[RES] Resources claimed: 3, rejected: 0.
+[RES] Devices remain uninitialized; no BAR is mapped.
+[ECAM] Legacy comparison: 5 matched, 0 mismatched, 0 only in legacy, 0 only in ECAM.
+[ECAM] Devices found by both paths: 5 of 5 legacy devices.
+[ECAM] Legacy comparison passed.
+[DRIVER] edu device not present; test skipped.
+[GRAPHICS] Framebuffer initialized.
+[GRAPHICS] Resolution: 1024x768
+[GRAPHICS] Pitch: 4096 bytes, 32 bits per pixel.
+[GRAPHICS] NOVA screen rendered.
+[INPUT] PS/2 keyboard ready.
+[INPUT] Key event: A pressed=yes shift=no.
+[INPUT] Key event: A pressed=no shift=no.
+[INPUT] Key event: B pressed=yes shift=no.
+[INPUT] Key event: B pressed=no shift=no.
+[INPUT] Key event: ShiftLeft pressed=yes shift=yes.
+[INPUT] Key event: X pressed=yes shift=yes.
+[INPUT] Key event: X pressed=no shift=yes.
+[INPUT] Key event: ShiftLeft pressed=no shift=no.
+[INPUT] Keyboard IRQ count: 8
+[INPUT] Scancode bytes: 8
+[INPUT] Key events: 8
+[INPUT] Unsupported bytes: 0
+[INPUT] Queue overflows: 0
+[INPUT] Modifier state: shift=no ctrl=no alt=no.
+[INPUT] PS/2 keyboard test passed.
+[BOOT] NOVA kernel is alive.
+[INPUT] Persistent keyboard service started.
+[PROCESS] Created PID 34: entry 0x6000000f90, stack 0x6004000000, segments 3, pages 24
+[SEC] Launching ring-3 security probe, PID 34.
+[SEC] Unauthorized surface present denied: ERROR_PERMISSION.
+[SEC] Unauthorized keyboard read denied: ERROR_PERMISSION.
+[SEC] Security probe passed: 43 checks, 0 failed.
+[PROCESS] Destroyed PID 34, released 29 frames.
+[SEC] ring-3 security probe: exit code 0, contained faults 0
+[SEC] Security probe cleanup verified: kernel state intact, frames reclaimed, ownership released.
+[PROCESS] Created PID 35: entry 0x60000003a0, stack 0x6004000000, segments 3, pages 10
+[DISPLAY] Surface owner granted to PID 35.
+[INPUT] Keyboard input owner set to PID 35.
+[SEC] Cross-process ownership check passed: PID 35 owns display and keyboard; different PID denied.
+[TERMINAL-TEST] Launching Terminal exit test, PID 35.
+[TERMINAL-TEST] Owned surface info accessible.
+[PROCESS] Created PID 36: entry 0x6000000f90, stack 0x6004000000, segments 3, pages 24
+[PROCESS] Spawned PID 36 from PID 35
+[SEC] Unauthorized surface present denied: ERROR_PERMISSION.
+[SEC] Unauthorized keyboard read denied: ERROR_PERMISSION.
+[SEC] Security probe passed: 43 checks, 0 failed.
+[PROCESS] Destroyed PID 36, released 29 frames.
+[TERMINAL-TEST] Live-owner child probe passed: different PID denied surface and keyboard.
+[TERMINAL-TEST] Intentional exit requested.
+[DISPLAY] Surface ownership released for PID 35.
+[INPUT] Keyboard input ownership released for PID 35.
+[PROCESS] Destroyed PID 35, released 15 frames.
+[TERMINAL-TEST] Terminal exit test: exit code 23, contained faults 0
+[TERMINAL-TEST] Exit test cleanup verified: kernel state intact, frames reclaimed, ownership released.
+[PROCESS] Created PID 37: entry 0x6000000000, stack 0x6004000000, segments 2, pages 6
+[SEC] Launching survivor after exit test, PID 37.
+[SEC] Survivor process ran after failed Terminal.
+[PROCESS] Destroyed PID 37, released 11 frames.
+[SEC] survivor after exit test: exit code 0, contained faults 0
+[SEC] Survivor after exit cleanup verified: kernel state intact and frames reclaimed.
+[PROCESS] Created PID 38: entry 0x6000000140, stack 0x6004000000, segments 3, pages 7
+[DISPLAY] Surface owner granted to PID 38.
+[INPUT] Keyboard input owner set to PID 38.
+[TERMINAL-TEST] Launching Terminal fault test, PID 38.
+[TERMINAL-TEST] Owned surface info accessible.
+[TERMINAL-TEST] Triggering contained user fault.
+[SCHED] Concurrent user fault: vector 0xe, error 0x6, address 0x6002000000, RIP 0x60000000fe
+[DISPLAY] Surface ownership released for PID 38.
+[INPUT] Keyboard input ownership released for PID 38.
+[PROCESS] Destroyed PID 38, released 12 frames.
+[TERMINAL-TEST] Terminal fault test: exit code 9223372036854775822, contained faults 1
+[TERMINAL-TEST] Fault test cleanup verified: contained fault count 1, kernel state intact, frames reclaimed, ownership released.
+[PROCESS] Created PID 39: entry 0x6000000000, stack 0x6004000000, segments 2, pages 6
+[SEC] Launching survivor after fault test, PID 39.
+[SEC] Survivor process ran after failed Terminal.
+[PROCESS] Destroyed PID 39, released 11 frames.
+[SEC] survivor after fault test: exit code 0, contained faults 0
+[SEC] Survivor after fault cleanup verified: kernel state intact and frames reclaimed.
+[SEC] Security self-tests passed.
+[PROCESS] Created PID 40: entry 0x6000006af0, stack 0x6004000000, segments 3, pages 60
+[DISPLAY] Surface owner granted to PID 40.
+[INPUT] Keyboard input owner set to PID 40.
+[TERMINAL] Launching native user-space Terminal, PID 40.
+[TERMINAL] User-space Terminal entry.
+[TERMINAL] User-space Terminal ready, PID 40, ABI 0x0000000000000410
+[TERMINAL] Prompt ready.
+[TERMINAL] Command: help
+[TERMINAL] Screen: NOVA Terminal commands:
+[TERMINAL] Screen:   about     - Show information about NOVA OS.
+[TERMINAL] Screen:     usage: about
+[TERMINAL] Screen:   clear     - Clear the terminal screen.
+[TERMINAL] Screen:     usage: clear
+[TERMINAL] Screen:   echo      - Print the supplied arguments.
+[TERMINAL] Screen:     usage: echo [text ...]
+[TERMINAL] Screen:   help      - List available NOVA commands.
+[TERMINAL] Screen:     usage: help
+[TERMINAL] Screen:   history   - Show commands entered in this session.
+[TERMINAL] Screen:     usage: history
+[TERMINAL] Screen:   memory    - Show memory statistics reported by the kernel.
+[TERMINAL] Screen:     usage: memory
+[TERMINAL] Screen:   processes - List live process records reported by the kernel.
+[TERMINAL] Screen:     usage: processes
+[TERMINAL] Screen:   system    - Show system identity and platform information.
+[TERMINAL] Screen:     usage: system
+[TERMINAL] Screen:   uptime    - Show elapsed system uptime.
+[TERMINAL] Screen:     usage: uptime
+[TERMINAL] Screen:   version   - Show the Terminal and NOVA OS version.
+[TERMINAL] Screen:     usage: version
+[TERMINAL] Screen: nova>
+[TERMINAL] Help registry: about clear echo help history memory processes system uptime version
+[TERMINAL] Command: echo "Hello, NOVA!"
+[TERMINAL] Screen: Hello, NOVA!
+[TERMINAL] Screen: nova>
+[TERMINAL] Echo displayed.
+[TERMINAL] Command: echo 'quoted [42]'
+[TERMINAL] Screen: quoted [42]
+[TERMINAL] Screen: nova>
+[TERMINAL] Echo displayed.
+[TERMINAL] Command: version
+[TERMINAL] Screen: NOVA Terminal 0.1 (NOVA OS 0.1, ABI 0x0410)
+[TERMINAL] Screen: nova>
+[TERMINAL] Version displayed.
+[TERMINAL] Command: about
+[TERMINAL] Screen: NOVA OS is an experimental, independently built operating system.
+[TERMINAL] Screen: This Terminal is a native NOVA user-space application.
+[TERMINAL] Screen: It uses a NOVA command language and is not Bash, PowerShell, or a Linux shell.
+[TERMINAL] Screen: nova>
+[TERMINAL] About displayed.
+[TERMINAL] Command: history
+[TERMINAL] Screen:   1  help
+[TERMINAL] Screen:   2  echo "Hello, NOVA!"
+[TERMINAL] Screen:   3  echo 'quoted [42]'
+[TERMINAL] Screen:   4  version
+[TERMINAL] Screen:   5  about
+[TERMINAL] Screen:   6  history
+[TERMINAL] Screen: nova>
+[TERMINAL] History displayed.
+[TERMINAL] Command: nosuch
+[TERMINAL] Screen: nova: unknown command: nosuch
+[TERMINAL] Screen: nova>
+[TERMINAL] Unknown command handled safely.
+[TERMINAL] Command: echo "unterminated
+[TERMINAL] Screen: nova: unterminated double quote
+[TERMINAL] Screen: nova>
+[TERMINAL] Invalid input rejected safely.
+[TERMINAL] Command: clear
+[TERMINAL] Screen: nova>
+[TERMINAL] Screen cleared.
+[INPUT] Shortcut Ctrl+Alt+T: Terminal focus requested (single instance).
+[TERMINAL] Ctrl+Alt+T received; Terminal already focused, single instance retained.
+[TERMINAL] Command: echo "After clear [OK]"
+[TERMINAL] Screen: After clear [OK]
+[TERMINAL] Screen: nova>
+[TERMINAL] Echo displayed.
+[TERMINAL] Command: system
+[TERMINAL] Screen: NOVA OS 0.1 (kernel 0.0.1)
+[TERMINAL] Screen: Architecture: x86-64; stage: Early Development
+[TERMINAL] Screen: Boot: UEFI + Limine; ABI: 0x0410
+[TERMINAL] Screen: nova>
+[TERMINAL] System displayed.
+[TERMINAL] Command: memory
+[TERMINAL] Screen: Physical frames: 116785 total, 344 allocated, 116441 available
+[TERMINAL] Screen: Physical bytes: 478351360 total, 1409024 allocated, 476942336 available
+[TERMINAL] Screen: Page size: 4096 bytes; regions: 11
+[TERMINAL] Screen: Kernel heap: 1048576 total, 0 used, 1048576 free bytes
+[TERMINAL] Screen: nova>
+[TERMINAL] Memory displayed.
+[TERMINAL] Command: processes
+[TERMINAL] Screen: Processes (1 records):
+[TERMINAL] Screen:   PID 40 PPID 0 STATE running TASK 1
+[TERMINAL] Screen: nova>
+[TERMINAL] Processes displayed.
+[TERMINAL] Command: uptime
+[TERMINAL] Screen: Uptime: 22.164 seconds (TSC 3096529920 Hz)
+[TERMINAL] Screen: nova>
+[TERMINAL] Uptime displayed.
+[TERMINAL] Command: history
+[TERMINAL] Screen:   1  help
+[TERMINAL] Screen:   2  echo "Hello, NOVA!"
+[TERMINAL] Screen:   3  echo 'quoted [42]'
+[TERMINAL] Screen:   4  version
+[TERMINAL] Screen:   5  about
+[TERMINAL] Screen:   6  history
+[TERMINAL] Screen:   7  nosuch
+[TERMINAL] Screen:   8  echo "unterminated
+[TERMINAL] Screen:   9  clear
+[TERMINAL] Screen:   10  echo "After clear [OK]"
+[TERMINAL] Screen:   11  system
+[TERMINAL] Screen:   12  memory
+[TERMINAL] Screen:   13  processes
+[TERMINAL] Screen:   14  uptime
+[TERMINAL] Screen:   15  history
+[TERMINAL] Screen: nova>
+[TERMINAL] History displayed.

@@ -48,6 +48,8 @@ ehthumbs.db
 
 # Ignore log files and crash dumps
 *.log
+# Tracked evidence logs are source provenance, not disposable build logs.
+!media/evidence/logs/*.log
 *.dmp
 *.dump
 *.stackdump
