@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 860" width="1200" height="860" role="img" aria-labelledby="tsb-title tsb-desc" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+  <title id="tsb-title">NOVA OS Terminal syscall boundary, ABI 0x0410 (conceptual diagram)</title>
+  <desc id="tsb-desc">Conceptual diagram of the NOVA Terminal syscall boundary: int 0x80 ABI 0x0410 with existing calls 0-12 and new read-only calls 13-16 for system, memory, process and uptime information. The kernel validates exact record length, active ring-3 Running caller, live address space and writable user range, then collects a bounded snapshot and copies it to user space. Not a screenshot or runtime capture.</desc>
+  <defs>
+    <marker id="tsb-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#F2B84B"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="860" fill="#101C3D"/>
+
+  <text x="48" y="58" font-size="30" font-weight="700" fill="#FFFFFF">Terminal syscall boundary</text>
+  <text x="48" y="84" font-size="15" fill="#A9B8E8">int 0x80 · ABI 0x0410 · 17 calls (0–16) · validated ring-3 → kernel boundary</text>
+
+  <rect x="48" y="100" width="1104" height="34" rx="8" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4"/>
+  <text x="64" y="122" font-size="14" font-weight="700" fill="#F2B84B" letter-spacing="1">CONCEPTUAL DIAGRAM — not a screenshot; implementation boundary shown</text>
+
+  <!-- Ring-3 caller -->
+  <rect x="70" y="160" width="1060" height="100" rx="12" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="2"/>
+  <text x="94" y="188" font-size="19" font-weight="700" fill="#FFFFFF">Ring-3 Terminal process</text>
+  <text x="94" y="212" font-size="14" fill="#FFFFFF">Native NOVA application · userland/terminal/src/main.rs + nova_terminal core (no_std, allocation-free)</text>
+  <text x="94" y="232" font-size="14" fill="#FFFFFF">Core has no OS or syscall access; userland builds read-only information snapshots before submitting a command.</text>
+  <text x="94" y="250" font-size="13" fill="#A9B8E8">Entry: rax = number · rdi, rsi, rdx = up to three arguments · result in rax · callee-saved registers preserved</text>
+
+  <line x1="320" y1="260" x2="320" y2="286" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#tsb-arrow)"/>
+  <line x1="865" y1="260" x2="865" y2="286" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#tsb-arrow)"/>
+
+  <!-- Existing calls -->
+  <rect x="70" y="290" width="500" height="265" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="88" y="320" font-size="17" font-weight="700" fill="#FFFFFF">Existing calls 0–12</text>
+  <g font-family="ui-monospace, Consolas, 'Courier New', monospace" font-size="13" fill="#FFFFFF">
+    <text x="88" y="354">0  SYS_PING</text>
+    <text x="88" y="378">1  SYS_ADD</text>
+    <text x="88" y="402">2  SYS_VERSION → 0x0410</text>
+    <text x="88" y="426">3  SYS_EXIT</text>
+    <text x="88" y="450">4  SYS_GETPID</text>
+    <text x="88" y="474">5  SYS_WRITE ≤256 B</text>
+    <text x="88" y="498">6  SYS_YIELD</text>
+    <text x="315" y="354">7  SYS_SPAWN ≤16 KiB</text>
+    <text x="315" y="378">8  SYS_WAIT</text>
+    <text x="315" y="402">9  SYS_GETPPID</text>
+    <text x="315" y="426">10 SYS_SURFACE_INFO (32 B)</text>
+    <text x="315" y="450">11 SYS_SURFACE_PRESENT (32 B)</text>
+    <text x="315" y="474">12 SYS_KEY_READ (8 B, blocks)</text>
+  </g>
+  <text x="88" y="530" font-size="12.5" fill="#A9B8E8">Surface and keyboard calls enforce single-owner PID checks.</text>
+
+  <!-- New info calls -->
+  <rect x="600" y="290" width="530" height="265" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#2F5BFF" stroke-width="1.5"/>
+  <text x="618" y="320" font-size="17" font-weight="700" fill="#F2B84B">New read-only calls 13–16</text>
+  <g font-size="13">
+    <text x="618" y="354" font-family="ui-monospace, Consolas, 'Courier New', monospace" fill="#FFFFFF">13  SYS_SYSTEM_INFO · 160 B</text>
+    <text x="618" y="374" fill="#A9B8E8">identity · OS/kernel versions · arch · stage · boot · ABI</text>
+    <text x="618" y="406" font-family="ui-monospace, Consolas, 'Courier New', monospace" fill="#FFFFFF">14  SYS_MEMORY_INFO · 104 B</text>
+    <text x="618" y="426" fill="#A9B8E8">frames · bytes · regions · heap + availability flags</text>
+    <text x="618" y="458" font-family="ui-monospace, Consolas, 'Courier New', monospace" fill="#FFFFFF">15  SYS_PROCESS_INFO · 176 B</text>
+    <text x="618" y="478" fill="#A9B8E8">count + ≤4 records (PID, PPID, state, task, exit/fault)</text>
+    <text x="618" y="510" font-family="ui-monospace, Consolas, 'Courier New', monospace" fill="#FFFFFF">16  SYS_UPTIME_INFO · 40 B</text>
+    <text x="618" y="530" fill="#A9B8E8">seconds · ms · tsc_hz + available flag (0 = unavailable)</text>
+  </g>
+  <text x="618" y="548" font-size="12.5" fill="#2EA043">Any active ring-3 caller; no ownership check for 13–16.</text>
+
+  <line x1="600" y1="555" x2="600" y2="581" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#tsb-arrow)"/>
+
+  <!-- Validation -->
+  <rect x="70" y="585" width="1060" height="225" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="90" y="615" font-size="17" font-weight="700" fill="#FFFFFF">Kernel validation and copy-out for information calls 13–16</text>
+
+  <rect x="90" y="640" width="235" height="92" rx="8" fill="#101C3D" stroke="#2F5BFF"/>
+  <text x="106" y="666" font-size="14" font-weight="700" fill="#F2B84B">1 · Length</text>
+  <text x="106" y="690" font-size="12.5" fill="#FFFFFF">rsi == record size</text>
+  <text x="106" y="710" font-size="12.5" fill="#FFFFFF">→ else ERROR_ARGUMENT</text>
+
+  <rect x="350" y="640" width="235" height="92" rx="8" fill="#101C3D" stroke="#2F5BFF"/>
+  <text x="366" y="666" font-size="14" font-weight="700" fill="#F2B84B">2 · Caller</text>
+  <text x="366" y="690" font-size="12.5" fill="#FFFFFF">active ring-3 + Running</text>
+  <text x="366" y="710" font-size="12.5" fill="#FFFFFF">→ else ERROR_STATE</text>
+
+  <rect x="610" y="640" width="235" height="92" rx="8" fill="#101C3D" stroke="#2F5BFF"/>
+  <text x="626" y="666" font-size="14" font-weight="700" fill="#F2B84B">3 · User range</text>
+  <text x="626" y="690" font-size="12.5" fill="#FFFFFF">live space; writable pages</text>
+  <text x="626" y="710" font-size="12.5" fill="#FFFFFF">→ else ERROR_FAULT</text>
+
+  <rect x="870" y="640" width="235" height="92" rx="8" fill="#101C3D" stroke="#2F5BFF"/>
+  <text x="886" y="666" font-size="14" font-weight="700" fill="#F2B84B">4 · Copy-out</text>
+  <text x="886" y="690" font-size="12.5" fill="#FFFFFF">collect snapshot; copy_to_user</text>
+  <text x="886" y="710" font-size="12.5" fill="#FFFFFF">→ return 0</text>
+
+  <text x="90" y="762" font-size="13" fill="#A9B8E8">Kernel-mode int 0x80 calls for process/info services return ERROR_STATE; unknown numbers return ERROR_INVALID; error values are the top five u64 values.</text>
+  <text x="90" y="786" font-size="13" fill="#A9B8E8">Surface and keyboard calls add owner checks (ERROR_PERMISSION); info calls 13–16 are read-only for any active ring-3 caller after validation.</text>
+
+  <text x="600" y="838" text-anchor="middle" font-size="12" fill="#A9B8E8">NOVA OS conceptual diagram · implementation boundary shown · not a screenshot or runtime capture · CC BY 4.0</text>
+</svg>

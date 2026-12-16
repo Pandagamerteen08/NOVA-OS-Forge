@@ -10,7 +10,6 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import languages
 import links
 
 
@@ -278,7 +277,7 @@ class TrackedFileTests(unittest.TestCase):
             (root / "docs").mkdir()
             (root / "docs" / "guide.md").write_text("# Guide\n", encoding="utf-8")
             with mock.patch.object(links.p, "ROOT", root), mock.patch.object(
-                languages, "_tracked_files", side_effect=FileNotFoundError("git")
+                links.p, "tracked_files", side_effect=FileNotFoundError("git")
             ):
                 files = links.tracked_markdown_files(root)
             self.assertEqual(files, ["README.md", "docs/guide.md"])

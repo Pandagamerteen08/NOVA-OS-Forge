@@ -1,0 +1,72 @@
+name: NOVA Custom Badges
+
+# Refreshes the custom NOVA SVG badges from the GitHub API. It uses only the
+# built-in GITHUB_TOKEN and never creates or edits source files outside
+# assets/badges/. The workflow has no push trigger, so a badge commit cannot
+# trigger another badge refresh. The commit message also includes [skip ci]
+# so the validation workflow does not run for a badge-only commit.
+
+on:
+  schedule:
+    # Refresh repository metrics once per day.
+    - cron: "17 4 * * *"
+  workflow_run:
+    # Update the validation badges when the validation workflow is queued,
+    # running or completed. The job below keeps only push runs on main.
+    workflows: ["NOVA OS Validation"]
+    types: [requested, in_progress, completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nova-custom-badges
+  cancel-in-progress: true
+
+jobs:
+  refresh-badges:
+    name: Refresh custom NOVA badge SVGs
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    permissions:
+      contents: write
+      actions: read
+      issues: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Refresh badge snapshot and SVGs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 core/badges.py --update
+
+      - name: Validate badge snapshot, SVG safety and inventory
+        run: |
+          python3 core/badges.py --check
+          python3 -m unittest discover -s core -p 'test_badges.py'
+
+      - name: Commit changed badges
+        run: |
+          if git diff --quiet -- assets/badges; then
+            echo "Custom badges are already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/badges
+          if git diff --cached --quiet; then
+            echo "No badge file changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(badges): refresh custom badge data [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main

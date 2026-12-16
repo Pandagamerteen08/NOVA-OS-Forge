@@ -10,6 +10,24 @@ Fixed user task slots also support bounded process cleanup:
 process destroy, and failed process cleanup is queued and retried. The K4.6
 limits below describe that milestone, not the current kernel.
 
+**Input-wait note (2026-12-16):** The current single-Task Terminal keyboard
+wait in `kernel/src/user_sched.rs` keeps the task `Running` and suppresses
+scheduler mutation through `KEY_WAIT_ACTIVE` and tick suppression while the
+kernel waits in `sti; hlt`. Keyboard and timer interrupts wake the loop, but
+other ready user tasks cannot run during that wait. This limitation is
+intentionally retained for the single-Terminal MVP; the read-only
+system-information syscalls (13-16 in ABI `0x0410`) are synchronous and do not
+require a scheduler change. A future multi-task design proposal (not
+implemented) adds a true `Blocked` task state, saves the frame and FPU/SSE
+state, schedules another ready task or idle, lets the keyboard IRQ wake the
+owner without copying user memory in interrupt context, and resumes the syscall
+to copy the event. Tests for that proposal are listed in
+[PS2-KEYBOARD](../input/PS2-KEYBOARD.md#41-input-wait-architecture-and-limitation).
+
+![Conceptual process lifecycle and cleanup diagram](../../media/diagrams/processes/process-lifecycle.svg)
+
+*Conceptual diagram of the implemented process lifecycle, parent/child rules and cleanup path. It is a conceptual illustration of the current bounded process table and scheduler integration, not a screenshot or runtime capture.*
+
 K4.6 turns the K4.4 test timer into a calibrated 100 Hz tick. It adds a
 round-robin scheduler with kernel task records, reserved stacks, policy checks
 and a timed tick window.
@@ -111,9 +129,17 @@ cleanup markers.
   [CONTEXT-SWITCH](CONTEXT-SWITCH.md).
 - No preemption and no idle task loop.
 - The tick stops after the test, so nothing runs between timer interrupts.
-- The local APIC timer is calibrated per boot. No wall-clock date or uptime
-  service uses it.
+- The K4.6 timer test did not expose an uptime service. Current ABI `0x0410`
+  adds read-only `SYS_UPTIME_INFO` (16), which derives elapsed seconds and
+  milliseconds from an early boot TSC snapshot and calibrated `TSC_HZ`. It does
+  not use `TIMER_TICKS` or scheduler `TICK_COUNT` (tests reset those counters)
+  and reports `available = 0` instead of zero uptime when calibration failed.
+  No wall-clock date service exists.
 - Only the bootstrap processor is tested. No SMP startup exists.
+- Keyboard input wait currently suppresses scheduler mutation while the task
+  stays `Running` (see the input-wait note above); other ready tasks cannot run
+  during a Terminal keyboard wait. The true `Blocked` task design is a future
+  proposal, not implemented behavior.
 - Physical hardware was not tested. The PIT and TSC calibration paths use
   standard PC hardware but are only proven in QEMU.
 

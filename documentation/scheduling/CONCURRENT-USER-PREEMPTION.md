@@ -4,10 +4,11 @@
 concurrently on one processor in separate address spaces and are switched by
 the timer interrupt. This is a bounded kernel self-test path, not a general
 multitasking process service. Local evidence was recorded on 2026-12-15/16;
-the clean candidate ISO built from `6bc1900` (22,550,528 bytes, SHA-256
-`b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`) passed the
-six-entry QEMU suite, and CI run `49692611748` passed all six jobs for
-`6bc1900`.
+the historical candidate `6bc1900` passed the six-entry QEMU suite and CI run
+`49692611748`. The verified Terminal-hardening baseline `226c515` passed CI run
+`49840335323` (all six jobs). The serial excerpts in section 4 are labeled
+historical evidence from the pre-final worktree, not current-candidate proof
+or physical-hardware evidence.
 
 ## 1. Purpose and ownership
 
@@ -23,6 +24,10 @@ loader, isolation and fault tests. The normal kernel scheduler delegates:
 
 Each task slot holds the PID, the process CR3 root, lifecycle flags and the
 saved 22-word interrupt frame.
+
+![Conceptual process lifecycle and cleanup diagram](../../media/diagrams/processes/process-lifecycle.svg)
+
+*Conceptual diagram of the process lifecycle from `Created` through `Ready` and `Running` to `Exited`/`Faulted`, reaping and resource reclamation, plus parent/child and cleanup rules. It is a conceptual illustration, not a screenshot or runtime capture.*
 
 ## 2. Timer preemption mechanism
 
@@ -108,6 +113,14 @@ memory fixes (the preemption count varies per run):
 [SCHED] Concurrent user process test passed.
 ```
 
+![Historical QEMU serial excerpt of concurrent ring-3 process creation, timer preemption and cleanup](../../media/evidence/logs/process-scheduling-log.png)
+
+*Historical QEMU/OVMF serial-log excerpt from the pre-final 2026-12-15/16 normal entry, not the current candidate and not physical-hardware evidence. It shows two concurrent PIDs, DF=1 syscall regression output, user preemptions, exit codes 24/25, frame reclamation and FPU/SSE isolation.*
+
+![Historical QEMU serial excerpt of process lifecycle, orphan cleanup and contained fault tests](../../media/evidence/logs/process-lifecycle-log.png)
+
+*Historical QEMU/OVMF serial-log excerpt from the same pre-final normal-entry run. It shows bounded spawn/wait counters, four orphan lifecycle cycles with four reaped descendants, and invalid timer-frame and corrupted saved-slot tests with frame reclamation.*
+
 Existing sequential ring-3, ELF loader, isolation, context-switch, kernel
 preemption, syscall and tick tests still run before this test.
 
@@ -184,6 +197,17 @@ preemption, syscall and tick tests still run before this test.
 - Round-robin with fixed task slots and `Blocked`/wake support used by
   `SYS_WAIT`; bounded `SYS_YIELD`, `SYS_SPAWN`, `SYS_WAIT` and `SYS_GETPPID`
   exist. No priorities, idle service, signals or thread API.
+- The current Terminal keyboard wait (`kernel/src/user_sched.rs`
+  `input_wait`) keeps the task `Running` and suppresses scheduler mutation via
+  `KEY_WAIT_ACTIVE`/`tick()` while looping in `sti; hlt`, so other ready user
+  tasks cannot run during that wait. This limitation is retained for the
+  single-Terminal milestone. The true `Blocked` input-wait design in
+  [PS2-KEYBOARD](../input/PS2-KEYBOARD.md#41-input-wait-architecture-and-limitation)
+  is a future proposal, not implemented.
+- ABI `0x0410` adds read-only `SYS_SYSTEM_INFO`, `SYS_MEMORY_INFO`,
+  `SYS_PROCESS_INFO` and `SYS_UPTIME_INFO` (13-16). They validate length, active
+  ring-3 process and writable user range before copying fixed records; they do
+  not change scheduling policy or expose kernel pointers.
 - The test loads fixed in-memory images, not files from storage; there is no
   filesystem-backed ELF loader or application process service.
 - No KPTI: the supervisor-only kernel and APIC mappings stay present in every

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="340" height="56" viewBox="0 0 340 56" role="img" aria-labelledby="kernel-rust-title kernel-rust-desc">
+  <title id="kernel-rust-title">Kernel language: Rust no_std</title>
+  <desc id="kernel-rust-desc">Custom NOVA SVG badge. Kernel language: Rust no_std. Category: platform. Data source: Language and toolchain plan.</desc>
+  <rect x="0.5" y="0.5" width="339" height="55" rx="10" fill="#101C3D" stroke="#2A3B6B"/>
+  <rect x="8" y="8" width="40" height="40" rx="8" fill="#2F5BFF" fill-opacity="0.20" stroke="#2F5BFF" stroke-width="2"/>
+  <g transform="translate(16 16)" fill="none" stroke="#2F5BFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M18.7 5.3l-2.8 2.8M8.1 15.9l-2.8 2.8"/></g>
+  <text x="60" y="22" fill="#A9B8E8" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">KERNEL</text>
+  <text x="60" y="41" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700">Rust no_std</text>
+</svg>

@@ -25,13 +25,15 @@ core/
   clean.py          safe removal of disposable staging
   environment.py    host, payload and source checks
   format.py         formatting check or fix
-  languages.py      language-summary generator and check
+  badges.py         custom NOVA badge generator, checker and GitHub refresh
   line_counts.py    line-count report generator and check
   links.py          internal Markdown link and heading-anchor checker
   report_toolchains.py
   test.py           host-side workspace tests
   test_boot.py      QEMU boot test and serial marker checks
   test_build.py     shared build tooling tests
+  test_badges.py    custom badge generator, state mapping and SVG safety tests
+  test_language_classification.py  .gitattributes language classification tests
   test_line_counts.py line-count tooling tests
   test_links.py     link-checker tests
   boot_markers.json the required serial markers, shared by both harnesses
@@ -51,7 +53,8 @@ silently.
 - The standard library covers paths, hashing, subprocess argument lists and
   temporary files. No third-party package is used.
 - The project already lists Python as a host-side automation language and as
-  not being a kernel dependency. See the language policy in the README.
+  not being a kernel dependency. See the [language index](../languages/README.md)
+  and the [language and toolchain plan](LANGUAGE-AND-TOOLCHAIN-PLAN.md).
 - A Rust host tool would need a separate build before it could build the
   kernel, which adds a bootstrap step and another failure mode.
 
@@ -74,7 +77,7 @@ Windows Store `python3` alias cannot mask a working `python` installation.
 | Graphical VM | `sh scripts/unix/nova.sh vm` | `.\scripts\windows\nova.ps1 vm` |
 | Structure verification | `sh scripts/unix/nova.sh verify` | `.\scripts\windows\nova.ps1 verify` |
 | Link and anchor check | `sh scripts/unix/nova.sh links` | `.\scripts\windows\nova.ps1 links` |
-| Language summary | `sh scripts/unix/nova.sh languages --check` | `.\scripts\windows\nova.ps1 languages --check` |
+| Custom badge check | `sh scripts/unix/nova.sh badges --check` | `.\scripts\windows\nova.ps1 badges --check` |
 | Line-count report | `sh scripts/unix/nova.sh line-counts --check` | `.\scripts\windows\nova.ps1 line-counts --check` |
 | Toolchain report | `sh scripts/unix/nova.sh report` | `.\scripts\windows\nova.ps1 report` |
 | Safe clean | `sh scripts/unix/nova.sh clean` | `.\scripts\windows\nova.ps1 clean` |
@@ -140,7 +143,7 @@ those before this document claims support.
 
 1. **Host checks on Windows, Ubuntu and macOS** (three jobs): tooling syntax
    and help, formatting, host and freestanding checks, workspace tests,
-   `nova verify`, `nova links`, `nova languages --check` and shared-tooling
+   `nova verify`, `nova links`, `nova badges --check` and shared-tooling
    tests. Ubuntu also runs `nova line-counts --check` and Markdown lint.
    Clippy runs on the host workspace, the freestanding workspace and the
    `block-test`, `exception-test` and `page-fault-test` kernel features.
@@ -155,12 +158,19 @@ those before this document claims support.
 The x86-64 freestanding kernel is always checked with `x86_64-unknown-none`.
 Host compilation is not a substitute for that check.
 
+A separate `NOVA Custom Badges` workflow refreshes the custom NOVA SVG badges
+from the GitHub API, checks them and commits only changed badge files to
+`main` with `[skip ci]`. It uses only the built-in token and has no push
+trigger, so it cannot loop. The custom badge guide is
+[assets/badges/README.md](../../assets/badges/README.md).
+
 ## 8. Known limits
 
 - The FreeBSD path is not confirmed on native hardware.
 - CI evidence applies only to the commit that the run tested. Check the six
   job results for the exact commit under test; no earlier run proves a later
-  change. Code commit `6bc1900` passed run `49692611748`.
+  change. The verified baseline is commit `226c515` (run `49840335323`); final
+  evidence is tracked in [EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md).
 - macOS is validated for host checks only. A macOS QEMU boot job was not
   added, because nested virtualisation on macOS runners is less reliable.
 - The PowerShell scripts and the shared tooling are two implementations on

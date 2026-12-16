@@ -496,3 +496,126 @@ pub fn allocated_frames() -> usize {
 
     allocator.allocated_frames()
 }
+
+/// Aggregate physical-frame statistics for read-only system information.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrameStats {
+    /// Total managed physical frames.
+    pub total_frames: u64,
+    /// Currently allocated frames.
+    pub allocated_frames: u64,
+    /// Currently available frames.
+    pub available_frames: u64,
+    /// Number of usable physical memory regions.
+    pub region_count: u64,
+}
+
+/// Returns physical-frame statistics, or `None` before allocator initialization.
+///
+/// Only aggregate counts are exposed. Frame addresses, bitmap contents and
+/// region metadata remain kernel-private.
+pub fn frame_stats() -> Option<FrameStats> {
+    if !crate::FRAME_ALLOCATOR_READY.load(Ordering::Acquire) {
+        return None;
+    }
+
+    // Safety: initialization completed before the ready flag was published,
+    // and the single-core boot path only mutates the allocator under its lock.
+    let allocator = unsafe { (&*core::ptr::addr_of!(crate::FRAME_ALLOCATOR)).assume_init_ref() };
+
+    Some(FrameStats {
+        total_frames: allocator.total_frames() as u64,
+        allocated_frames: allocator.allocated_frames() as u64,
+        available_frames: allocator.available_frames() as u64,
+        region_count: allocator.region_count() as u64,
+    })
+}
+
+/// One safe process record for the read-only process snapshot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProcessInfoRecord {
+    /// Process identifier.
+    pub pid: u64,
+    /// Parent process identifier, or zero for a root process.
+    pub parent_pid: u64,
+    /// Exit status or fault-encoded status.
+    pub exit_code: u64,
+    /// Fault vector for a faulted process, otherwise zero.
+    pub fault_vector: u64,
+    /// Stable state code: 0 Empty, 1 Created, 2 Ready, 3 Running, 4 Exited, 5 Faulted.
+    pub state: u32,
+    /// Scheduler task identifier, or zero when none is assigned.
+    pub task_id: u32,
+}
+
+impl ProcessInfoRecord {
+    /// Zero record used for unused snapshot slots.
+    pub const EMPTY: Self = Self {
+        pid: 0,
+        parent_pid: 0,
+        exit_code: 0,
+        fault_vector: 0,
+        state: 0,
+        task_id: 0,
+    };
+}
+
+/// Bounded snapshot of live process records.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProcessSnapshotData {
+    /// Number of populated records.
+    pub count: u32,
+    /// Fixed snapshot capacity (`MAX_PROCESSES`).
+    pub capacity: u32,
+    /// Records in table-slot order; unused entries are zero.
+    pub records: [ProcessInfoRecord; MAX_PROCESSES],
+}
+
+/// Maps a process lifecycle state to its stable ABI code.
+const fn process_state_code(state: ProcessState) -> u32 {
+    match state {
+        ProcessState::Empty => 0,
+        ProcessState::Created => 1,
+        ProcessState::Ready => 2,
+        ProcessState::Running => 3,
+        ProcessState::Exited => 4,
+        ProcessState::Faulted => 5,
+    }
+}
+
+/// Returns a bounded snapshot of live process records.
+///
+/// The syscall entry runs with interrupts disabled on the single processor, so
+/// the table cannot change while this snapshot is copied out. No kernel
+/// pointers or address-space details are included.
+pub fn process_snapshot() -> ProcessSnapshotData {
+    let mut records = [ProcessInfoRecord::EMPTY; MAX_PROCESSES];
+    let mut count = 0usize;
+    let table = unsafe { &*table() };
+
+    for slot in 0..MAX_PROCESSES {
+        let Some(entry) = table.get_slot(slot) else {
+            continue;
+        };
+
+        if count >= MAX_PROCESSES {
+            break;
+        }
+
+        records[count] = ProcessInfoRecord {
+            pid: entry.pid,
+            parent_pid: entry.parent_pid,
+            exit_code: entry.exit_code,
+            fault_vector: entry.fault_vector,
+            state: process_state_code(entry.state),
+            task_id: u32::from(entry.task_id),
+        };
+        count += 1;
+    }
+
+    ProcessSnapshotData {
+        count: count as u32,
+        capacity: MAX_PROCESSES as u32,
+        records,
+    }
+}

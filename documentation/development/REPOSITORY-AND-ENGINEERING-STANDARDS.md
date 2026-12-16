@@ -18,8 +18,8 @@ diverge.
 | --- | --- | --- |
 | `kernel/` | Kernel library and executable, linker script | Real |
 | `crates/` | Reusable Rust subsystems | 23 workspace members; several with working code, the rest scaffolds |
-| `assets/` | Distributable runtime assets | Scaffold: branding, cursors, fonts, icons, sounds, themes, wallpapers |
-| `media/` | Project screenshots, videos, diagrams and evidence | Organized evidence tree with one QEMU boot capture and labeled log/test excerpts |
+| `assets/` | Branding, custom badges and distributable runtime assets | Branding plus custom badge SVGs (`static/` and `generated/`); runtime categories are scaffolds |
+| `media/` | Project screenshots, videos, diagrams and evidence | Screenshots, conceptual diagrams and labeled historical/validation evidence under the documented categories |
 | `boot/limine/` | Bootloader configuration | Real |
 | `tools/` | Limine and OVMF payloads, tool notes | Protected |
 | `core/` | Shared Python host tooling used by both platform folders | Real |
@@ -59,7 +59,13 @@ directories are not tracked. Create the directory when it has content.
 - `assets/` holds NOVA-owned runtime or distributable assets: branding,
   cursors, fonts, icons, sounds, themes and wallpapers.
 - `media/` holds project evidence and visual material: screenshots, videos,
-  diagrams and rendered log/test excerpts. It is not a home for branding.
+  diagrams and rendered log/test excerpts. It is not a home for branding or
+  badge artwork.
+- `assets/badges/` is the canonical home for custom NOVA badge SVGs, their
+  machine-readable snapshot and the badge guide. Every badge must be a custom
+  NOVA design; do not use Shields.io, GitHub badge endpoints or other generic
+  badge services. Generated badges are refreshed by the badge workflow and
+  checked offline by the shared tooling.
 - `assets/branding/` is the only canonical home for logos and wordmarks.
   `media/branding/` does not exist and must not be recreated.
 - Screenshots go under `media/screenshots/<area>/` with the areas `boot`,
@@ -279,8 +285,9 @@ request and manual dispatch. It has these jobs:
 
 - Host checks on Windows, Ubuntu and macOS: Python tooling compile and help,
   host workspace check, freestanding x86-64 check, formatting, workspace tests
-  excluding the kernel, structure verification, language-summary freshness,
-  host Clippy and freestanding Clippy with `-D warnings`.
+  excluding the kernel, structure verification, link checks, shared-tooling
+  tests, host Clippy and freestanding Clippy with `-D warnings`. Ubuntu also
+  runs the offline custom badge check, line-count check and Markdown lint.
 - Consolidated QEMU boot validation on Windows and Linux: build the four-entry
   ISO and run all six boot tests through `boot-test --all`.
 - An advisory FreeBSD tooling check inside a VM. It is not a Rust build or a
@@ -289,6 +296,11 @@ request and manual dispatch. It has these jobs:
 The Windows job pins QEMU 11.1.0. The harness uses `-monitor stdio`, waits for
 the target Limine label and verifies the loaded kernel path. A default-boot
 fallback is not accepted as menu selection.
+
+A separate `NOVA Custom Badges` workflow refreshes the custom NOVA SVG badges
+from the GitHub API on a schedule and on validation runs, commits only changed
+files to `main` with `[skip ci]`, and uses the built-in token without extra
+secrets. Its commit pattern avoids validation loops.
 
 ### Known gaps
 

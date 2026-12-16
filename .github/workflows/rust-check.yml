@@ -83,10 +83,11 @@ jobs:
       - name: Validate documentation links and anchors
         run: ${{ matrix.python }} core/cli.py links
 
-      # The page and the README block are generated from the tracked
-      # files. A stale page is a documentation defect, so it fails here.
-      - name: Check the language summary is current
-        run: ${{ matrix.python }} core/cli.py languages --check
+      # The custom badge SVGs are rendered from the tracked snapshot. Check
+      # them offline on Ubuntu so a stale or unsafe badge fails the host job.
+      - name: Check custom NOVA badges are current and safe
+        if: matrix.os == 'ubuntu-latest'
+        run: ${{ matrix.python }} core/cli.py badges --check
 
       # The line-count report is generated from the tracked files. Check it
       # on Ubuntu so a stale inventory fails the required host job.

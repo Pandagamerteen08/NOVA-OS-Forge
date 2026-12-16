@@ -12,6 +12,10 @@
 - Serial diagnostics: COM1.
 - Initial display: Limine-provided framebuffer.
 
+![Genuine QEMU/OVMF boot screenshot showing the NOVA OS early boot screen with Limine, UEFI, x86-64, version 0.0.1 and NOVA KERNEL IS ALIVE](../../media/screenshots/boot/boot-normal.png)
+
+*Genuine QEMU/OVMF framebuffer capture from the normal Limine entry, showing firmware/bootloader identity and the boot-screen liveness line. QEMU/OVMF evidence only, not physical-hardware validation; capture provenance is in [EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md).*
+
 The tracked Limine and OVMF payloads are project inputs. Consult `../../tools/README.md` for versions, inventory and upstream notices. Do not remove, replace or modify protected third-party payloads without approval.
 
 ## 2. Current verified boot path
@@ -30,6 +34,16 @@ The repository baseline:
 10. Initializes the framebuffer display through `nova-graphics`.
 11. Renders the NOVA boot screen and halts.
 
+The numbered list above describes the early K4 baseline boot path. The current
+normal entry continues after the boot screen with ACPI/PCI discovery,
+interrupt-controller and calibrated-timer setup, paging and locked-heap
+initialization, scheduler and concurrent ring-3 self-tests, keyboard service
+startup and the native ring-3 Terminal. The exception, page-fault, block,
+driver and DMA entries isolate their specific tests. Current ABI `0x0410`
+exposes 17 syscalls (0-16), including read-only system, memory, process and
+uptime information used by the Terminal; QEMU/OVMF remains the only tested
+platform.
+
 The baseline QEMU/OVMF workflow has been recorded as passing. Re-run the current scripts when validating later local changes.
 
 ```mermaid
@@ -46,10 +60,12 @@ flowchart TD
     J --> K[Boot screen and halt]
 ```
 
-This diagram shows the verified baseline only. Steps that are planned, such as
-ACPI discovery, interrupt controllers, timers, page-table translation,
-mapping and a scheduler, are not in it. The paging report is read-only: it does
-not change Limine's page tables or any mapping.
+This diagram records the early verified baseline only. Later work added ACPI
+and PCI discovery, interrupt controllers, the calibrated timer, page-table
+translation and mapping, the kernel heap, scheduler and ring-3 processes, the
+keyboard service and the Terminal. It is not the full current boot flow. The
+paging report described in that baseline was read-only: it did not change
+Limine's page tables or any mapping.
 
 ## 3. CPU-state ownership work
 
@@ -120,7 +136,7 @@ NMI is not blocked by `CLI`. The GDT transition and NMI path must be considered 
 | B6 | Prepare NOVA GDT, TSS, IDT and exception entry (K2) | Implemented; activation and read-back validation QEMU-verified |
 | B7 | Validate controlled exceptions | Verified in QEMU: real #UD (vector 6) and IST stack probes |
 | B8 | Add CPU feature detection | Implemented and QEMU-verified: basic CPUID report, plus K3.1 paging capabilities |
-| B9 | Add ACPI, interrupt-controller and timer foundations | Planned |
+| B9 | Add ACPI, interrupt-controller and timer foundations | Implemented and QEMU-verified: ACPI tables, local/IO APIC routing, calibrated 100 Hz timer, scheduler and interrupt tests |
 | B10 | Add paging foundations (K3.1) | Complete; read-only capability and active-state report verified in QEMU |
 | B11 | Add read-only page-table walking and translation (K3.2) | Complete; live walk QEMU-verified for the kernel, HHDM root and framebuffer |
 

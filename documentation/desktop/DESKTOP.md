@@ -17,22 +17,29 @@ final branding, themes or application names.
 - Verified drawing primitives and a 5x7 text font.
 - One 1024x768 display reported by the firmware.
 - Kernel process/user-mode foundations: per-process address spaces, validated
-  ELF64 loading, ring-3 execution, thirteen syscalls (`0x040f`), containment of
-  user faults and a bounded two-process timer-preemptive test. ABI `0x040f`
-  adds a bounded kernel-owned surface/present interface and ordered keyboard
-  event delivery.
+  ELF64 loading, ring-3 execution, seventeen syscalls (`0x0410`), containment of
+  user faults and a bounded two-process timer-preemptive test. ABI `0x0410`
+  provides the bounded kernel-owned surface/present interface, ordered keyboard
+  event delivery and four read-only aggregate queries for system identity,
+  memory, process records and uptime (calls 13-16).
 - A persistent PS/2 keyboard service that keeps i8042/IRQ1 active after the
   boot self-test, delivers ordered modifier-aware events through a bounded
   queue and wakes a blocked ring-3 reader. Ctrl+Alt+T focuses the single
   Terminal instance.
 - One native full-screen ring-3 Terminal process with its own NOVA command
-  language and six MVP commands. There is still no desktop input router,
-  pointer driver, compositor or window manager.
+  language and ten built-in commands (`about`, `clear`, `echo`, `help`,
+  `history`, `memory`, `processes`, `system`, `uptime`, `version`). There is
+  still no desktop input router, pointer driver, compositor or window manager.
 - A read-only FAT mount/file-handle layer verified in the block-test build;
   there is no VFS or application file syscall.
 
 There is no window manager, compositor, session, display abstraction, shell or
-application runtime. Everything below is planned.
+application runtime. Everything below is planned except the single full-screen
+Terminal and its kernel mechanisms.
+
+![Conceptual Terminal architecture diagram](../../media/diagrams/architecture/terminal-architecture.svg)
+
+*Conceptual diagram of the current Terminal application and kernel mechanisms. It is not a screenshot.*
 
 ## 2. Layering
 
@@ -91,7 +98,7 @@ settled, and no mandatory "NOVA" prefix is required.
 | File manager | Tabs, panes, search, metadata, preview, safe copy and conflict handling |
 | System monitor | Process tree, CPU, memory, disk, network, permissions, performance history |
 | Settings | Display, input, appearance, applications, storage and privacy |
-| Terminal | Native NOVA terminal application with its own command language; implemented as a full-screen ring-3 MVP process with six built-in commands and Ctrl+Alt+T focus; see [TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md). Desktop-launchable and tabbed versions are future work |
+| Terminal | Native NOVA terminal application with its own command language; implemented as a full-screen ring-3 process with ten built-in commands (including read-only `system`, `memory`, `processes` and `uptime`) and Ctrl+Alt+T focus; see [TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md). Desktop-launchable and tabbed versions are future work |
 
 Shared metric services must feed the monitor, taskbar and settings. Each
 component must not poll the same hardware on its own.

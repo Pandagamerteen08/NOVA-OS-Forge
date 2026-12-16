@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 730" width="1200" height="730" role="img" aria-labelledby="do-title do-desc" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+  <title id="do-title">NOVA OS display surface ownership (conceptual diagram)</title>
+  <desc id="do-desc">Conceptual diagram of the kernel display service: it owns a validated 1024x768 XRGB8888 full-screen surface and a single owner PID granted only by the controlled kernel launch path. The Terminal owner presents bounded rectangles through SYS_SURFACE_PRESENT; another PID is denied with ERROR_PERMISSION and pixels are not copied or presented. Not a screenshot or runtime capture.</desc>
+  <defs>
+    <marker id="do-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#F2B84B"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="730" fill="#101C3D"/>
+
+  <text x="48" y="58" font-size="30" font-weight="700" fill="#FFFFFF">Display surface ownership</text>
+  <text x="48" y="84" font-size="15" fill="#A9B8E8">Kernel-owned 1024×768 full-screen surface · single-owner capability for the Terminal MVP</text>
+
+  <rect x="48" y="100" width="1104" height="34" rx="8" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4"/>
+  <text x="64" y="122" font-size="14" font-weight="700" fill="#F2B84B" letter-spacing="1">CONCEPTUAL DIAGRAM — not a screenshot; implementation boundary shown</text>
+
+  <!-- Callers -->
+  <rect x="70" y="160" width="480" height="130" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#2EA043" stroke-width="1.5"/>
+  <text x="88" y="190" font-size="18" font-weight="700" fill="#FFFFFF">Ring-3 Terminal PID · owner</text>
+  <text x="88" y="216" font-size="13.5" fill="#FFFFFF">SYS_SURFACE_INFO (10) → 32-byte geometry + format only</text>
+  <text x="88" y="238" font-size="13.5" fill="#FFFFFF">SYS_SURFACE_PRESENT (11) → descriptor + pixel buffer</text>
+  <text x="88" y="260" font-size="13.5" fill="#FFFFFF">Renders dirty rows as 1024×16 px bands (16,384 px)</text>
+
+  <rect x="650" y="160" width="480" height="130" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#F05A47" stroke-width="1.5"/>
+  <text x="668" y="190" font-size="18" font-weight="700" fill="#FFFFFF">Any other ring-3 PID · non-owner</text>
+  <text x="668" y="216" font-size="13.5" fill="#FFFFFF">Same syscall numbers; different active PID</text>
+  <text x="668" y="238" font-size="13.5" fill="#FFFFFF">Descriptor, rectangle and user range validated first</text>
+  <text x="668" y="260" font-size="13.5" fill="#FFFFFF">Not owner_pid → ERROR_PERMISSION; pixels not copied</text>
+
+  <!-- Caller arrows to ownership check -->
+  <path d="M 310 290 L 310 310 L 480 310 L 480 326" fill="none" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#do-arrow)"/>
+  <path d="M 890 290 L 890 310 L 720 310 L 720 326" fill="none" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#do-arrow)"/>
+
+  <!-- Kernel surface state and check -->
+  <rect x="70" y="330" width="280" height="130" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="86" y="358" font-size="16" font-weight="700" fill="#FFFFFF">SurfaceState (kernel)</text>
+  <text x="86" y="382" font-size="13" fill="#FFFFFF">Validated Display + SurfaceInfo</text>
+  <text x="86" y="402" font-size="13" fill="#FFFFFF">owner_pid = 0 initially (unowned)</text>
+  <text x="86" y="422" font-size="13" fill="#FFFFFF">Granted only by controlled kernel</text>
+  <text x="86" y="442" font-size="13" fill="#FFFFFF">launch path; released on cleanup</text>
+
+  <rect x="400" y="330" width="400" height="130" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#2F5BFF" stroke-width="2"/>
+  <text x="420" y="358" font-size="16" font-weight="700" fill="#F2B84B">display_service::require_owner(pid)</text>
+  <text x="420" y="382" font-size="13.5" fill="#FFFFFF">pid == owner_pid → authorized</text>
+  <text x="420" y="402" font-size="13.5" fill="#FFFFFF">otherwise → ERROR_PERMISSION</text>
+  <text x="420" y="422" font-size="13.5" fill="#FFFFFF">No syscall can set or transfer owner_pid</text>
+  <text x="420" y="442" font-size="13.5" fill="#FFFFFF">Owner checked again inside present()</text>
+
+  <rect x="850" y="330" width="280" height="130" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="866" y="358" font-size="16" font-weight="700" fill="#FFFFFF">Kernel-private data</text>
+  <text x="866" y="382" font-size="13" fill="#FFFFFF">Framebuffer address &amp; pitch</text>
+  <text x="866" y="402" font-size="13" fill="#FFFFFF">Native channel masks</text>
+  <text x="866" y="422" font-size="13" fill="#FFFFFF">Device registers</text>
+  <text x="866" y="442" font-size="13" fill="#FFFFFF">Never exposed to ring 3</text>
+
+  <!-- Result arrows -->
+  <path d="M 600 460 L 600 480 L 320 480 L 320 501" fill="none" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#do-arrow)"/>
+  <path d="M 600 460 L 600 480 L 880 480 L 880 501" fill="none" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#do-arrow)"/>
+  <text x="340" y="496" font-size="12.5" font-weight="700" fill="#2EA043">owner match</text>
+  <text x="860" y="496" text-anchor="end" font-size="12.5" font-weight="700" fill="#F05A47">owner mismatch</text>
+
+  <!-- Outcomes -->
+  <rect x="70" y="505" width="500" height="115" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#2EA043" stroke-width="1.5"/>
+  <text x="88" y="533" font-size="16" font-weight="700" fill="#2EA043">Owner path · accepted</text>
+  <text x="88" y="558" font-size="13.5" fill="#FFFFFF">Copy pixels into bounded 64 KiB static kernel buffer</text>
+  <text x="88" y="580" font-size="13.5" fill="#FFFFFF">Display::present_xrgb8888 → framebuffer</text>
+  <text x="88" y="602" font-size="13.5" fill="#FFFFFF">Returns 0; only validated rectangles are drawn</text>
+
+  <rect x="630" y="505" width="500" height="115" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#F05A47" stroke-width="1.5"/>
+  <text x="648" y="533" font-size="16" font-weight="700" fill="#F05A47">Non-owner path · denied</text>
+  <text x="648" y="558" font-size="13.5" fill="#FFFFFF">require_owner(pid) → ERROR_PERMISSION</text>
+  <text x="648" y="580" font-size="13.5" fill="#FFFFFF">No pixel buffer is copied or presented</text>
+  <text x="648" y="602" font-size="13.5" fill="#FFFFFF">Malformed input still returns ERROR_ARGUMENT / FAULT</text>
+
+  <text x="70" y="662" font-size="13.5" fill="#A9B8E8">Single-owner capability for the Terminal MVP; no compositor or multi-surface table exists yet. Framebuffer memory is never mapped into ring 3.</text>
+  <text x="600" y="706" text-anchor="middle" font-size="12" fill="#A9B8E8">NOVA OS conceptual diagram · implementation boundary shown · not a screenshot or runtime capture · CC BY 4.0</text>
+</svg>

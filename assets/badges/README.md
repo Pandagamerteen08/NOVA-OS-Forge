@@ -1,82 +1,295 @@
-# NOVA OS documentation badges
+# NOVA OS custom badges
 
-This folder holds the temporary SVG badges used by the root README and
-documentation. They are documentation artwork, not the final NOVA OS logo.
+This folder is the complete custom NOVA badge system. Every badge used by the
+root README and subsystem documentation is a NOVA-authored SVG rendered by
+[`core/badges.py`](../../core/badges.py). No GitHub badge endpoint, Shields.io
+URL, external image, external font or third-party icon set is used. The badges
+are a permanent part of the NOVA visual identity, not temporary placeholders.
 
-## Contents
+Dynamic badges show live repository metrics and real GitHub Actions results.
+The data comes from the GitHub API and is rendered into tracked SVG files by
+the workflow in [`.github/workflows/badges.yml`](../../.github/workflows/badges.yml).
+The presentation, palette, geometry, typography and accessibility metadata are
+all NOVA designs.
 
-| File | Text | Used for |
-| --- | --- | --- |
-| `nova-x86-64.svg` | NOVA OS · x86-64 | Current CPU target |
-| `nova-uefi-limine.svg` | UEFI + Limine | Current boot method |
-| `nova-rust-no-std.svg` | Rust no_std | Kernel language and runtime policy |
-| `nova-read-only-storage.svg` | Read-only storage | Current storage boundary |
-| `nova-fat-directories.svg` | FAT12 · FAT16 · FAT32 | Current FAT family |
-| `nova-qemu-tested.svg` | Tested in QEMU | Current validation platform |
-| `nova-documentation.svg` | Documentation | Documentation index |
+## Layout
 
-Dynamic facts such as CI status, stars, forks, issues and the last commit use
-shields.io badges in the root README. They are not copied into this folder.
+```text
+assets/badges/
+├── README.md          this design, inventory and maintenance guide
+├── data.json          machine-readable repository and validation snapshot
+├── static/            static project facts rendered by core/badges.py
+└── generated/         GitHub-backed repository and validation badges
+```
 
-## Design
+Both `static/` and `generated/` are rendered from the manifest in
+`core/badges.py`. Do not edit the SVGs by hand. Edit the manifest or
+`data.json`, then render and check. `data.json` is also rewritten by the
+refresh workflow from the GitHub API.
 
-The badges use the temporary mark palette:
+## Design system
 
-- dark navy background: `#101C3D`;
-- blue accent: `#2F5BFF`;
-- coral accent: `#F05A47`;
-- gold accent: `#F2B84B`;
-- white text: `#FFFFFF`.
+- **Standard badge:** 340 x 56, `viewBox="0 0 340 56"`, 10 px rounded corners.
+- **Background and border:** navy `#101C3D` with a 1 px `#2A3B6B` border.
+- **Icon tile:** 40 x 40 at `x=8 y=8`, category accent at 20% fill and a 2 px
+  accent stroke. The 24 x 24 icon is centred with a 2 px round stroke.
+- **Text block:** starts at `x=60`. The label is uppercase, 10 px bold,
+  letter-spacing 1.2, muted `#A9B8E8`. The value is 16 px bold white
+  `#FFFFFF`. The font stack is a system sans-serif fallback
+  (`Verdana, Geneva, DejaVu Sans, Arial, sans-serif`); no web font is loaded.
+- **Palette:** blue `#2F5BFF` (platform, terminal, running), gold `#F2B84B`
+  (boot, storage, queued), coral `#F05A47` (security, attention), green
+  `#2EA043` (passing, contributing), purple `#6E4CFF` (documentation), teal
+  `#0F766E` (community, forks), red `#E05D44` (failing), grey `#6B7280`
+  (cancelled, skipped, unknown, unavailable).
+- **Icons:** original simple geometric shapes (star, fork, issue, licence,
+  commit, tag, check, monitor, chip, power, gear, disk, folder, terminal,
+  shield, book, certificate, map, heart, lock, flag and alert). No Windows,
+  Linux, macOS, GitHub or other third-party logos are used.
+- **Status never relies on colour alone.** Every validation badge includes a
+  state word (`passing`, `failing`, `running`, `queued`, `cancelled`,
+  `unavailable`, and so on). Green is used only for a completed successful
+  run, or an aggregate whose jobs are all successful.
+- **Accessibility:** every SVG has one unique `<title>` id, one unique
+  `<desc>` id, `role="img"` and `aria-labelledby` that references both. Text is
+  XML-escaped. SVGs contain no scripts, event handlers, `foreignObject`,
+  external `href`, embedded images or CSS URLs.
 
-Each badge has its own 250 x 40 rounded background, so it stays readable on
-light and dark GitHub themes. Icons are simple geometric shapes: chip, power
-symbol, gear, disk, folder, monitor and open book. No external images, fonts or
-third-party icon sets are used. The text uses a system sans-serif fallback.
+## Badge inventory
 
-The badges do not duplicate the NOVA mark. The single mark file remains
-[`assets/branding/nova-mark.svg`](../branding/nova-mark.svg).
+All paths below are repository-relative. The same path is the image source to
+use in Markdown, for example in the root README.
 
-## GitHub-native and Shields.io comparison
+### Repository metrics (generated)
 
-The badge options were compared before keeping these assets:
+| Badge file | Label / value | Category | Data source | Link target |
+| --- | --- | --- | --- | --- |
+| `assets/badges/generated/repo-stars.svg` | STARS / repository star count | Repository | GitHub repository API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge` |
+| `assets/badges/generated/repo-forks.svg` | FORKS / repository fork count | Repository | GitHub repository API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/forks` |
+| `assets/badges/generated/repo-open-issues.svg` | OPEN ISSUES / open issues excluding pull requests | Repository | GitHub issues API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/issues` |
+| `assets/badges/generated/repo-license.svg` | LICENSE / SPDX licence identifier or `none` | Repository | GitHub repository API | `LICENSE` |
+| `assets/badges/generated/repo-last-commit.svg` | LAST COMMIT / short SHA and date of the latest non-badge commit | Repository | GitHub commits API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/commits/main` |
+| `assets/badges/generated/repo-release.svg` | RELEASE / latest release tag or `unreleased` | Repository | GitHub releases API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/releases` |
 
-- **GitHub Actions status badges** are dynamic and maintainable, but their
-  label, layout and colours are fixed by GitHub. They cannot reproduce the
-  custom 250 x 40 artwork or the project-specific wording.
-- **GitHub repository features** provide social previews and repository
-  metadata, not arbitrary README badges. They are not a replacement for this
-  folder.
-- **Shields.io** provides dynamic CI, stars, forks, issues and last-commit
-  badges, and static text/colour/logo badges. It cannot reproduce the custom
-  vector shapes, palette and 250 x 40 composition used here.
-- **Custom SVGs** are the only option that preserves the current appearance.
-  They are tracked, small and render on GitHub without a build step.
+### Validation (generated)
 
-Conclusion: retain all seven SVG badges and this folder. Dynamic repository
-facts remain Shields.io badges in the root README; no asset was deleted.
+| Badge file | Label / value | Category | Data source | Link target |
+| --- | --- | --- | --- | --- |
+| `assets/badges/generated/validation-overall.svg` | VALIDATION / overall `NOVA OS Validation` state word | Validation | GitHub Actions runs API on `main` | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
+| `assets/badges/generated/validation-host-overall.svg` | HOST CHECKS / combined Windows, Linux and macOS state word | Validation | GitHub Actions jobs API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
+| `assets/badges/generated/validation-host-windows.svg` | HOST · WINDOWS / Windows host-check state word | Validation | GitHub Actions jobs API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
+| `assets/badges/generated/validation-host-linux.svg` | HOST · LINUX / Linux host-check state word | Validation | GitHub Actions jobs API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
+| `assets/badges/generated/validation-host-macos.svg` | HOST · MACOS / macOS host-check state word | Validation | GitHub Actions jobs API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
+| `assets/badges/generated/validation-qemu-overall.svg` | QEMU/OVMF VALIDATION / combined Windows and Linux QEMU state word | Validation | GitHub Actions jobs API | `documentation/testing/TESTING-STRATEGY.md` |
+| `assets/badges/generated/validation-qemu-windows.svg` | QEMU/OVMF · WINDOWS / Windows QEMU state word | Validation | GitHub Actions jobs API | `documentation/testing/TESTING-STRATEGY.md` |
+| `assets/badges/generated/validation-qemu-linux.svg` | QEMU/OVMF · LINUX / Linux QEMU state word | Validation | GitHub Actions jobs API | `documentation/testing/TESTING-STRATEGY.md` |
+| `assets/badges/generated/validation-freebsd-advisory.svg` | FREEBSD · ADVISORY / advisory FreeBSD tooling state word | Validation | GitHub Actions jobs API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
 
-## Status and provenance
+The FreeBSD job is advisory in the validation workflow. Its badge reports the
+real job result accurately; it does not imply that FreeBSD is a required or
+native QEMU validation platform.
 
-These badges are temporary. They may be replaced when the final NOVA OS logo and
-visual identity are approved. They were drawn for this repository from simple
-vector shapes; no third-party artwork was copied or traced.
+### Static project facts (static)
 
-Copyright (C) 2026 Pandagamerteen08.
+| Badge file | Label / value | Category | Source | Link target |
+| --- | --- | --- | --- | --- |
+| `assets/badges/static/status-experimental.svg` | PROJECT STATUS / pre-1.0 / experimental | Status | `PROJECT-STATUS.md` | `PROJECT-STATUS.md` |
+| `assets/badges/static/platform-architecture.svg` | ARCHITECTURE / x86-64 | Platform | README current target | `#current-target` |
+| `assets/badges/static/boot-uefi-limine.svg` | BOOT / UEFI + Limine | Platform | README current boot method | `#current-boot-method` |
+| `assets/badges/static/kernel-rust.svg` | KERNEL / Rust no_std | Platform | Language and toolchain plan | `documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md` |
+| `assets/badges/static/storage-read-only.svg` | STORAGE / Read-only ATA + FAT | Capability | Storage architecture | `documentation/storage/STORAGE-ARCHITECTURE.md` |
+| `assets/badges/static/filesystem-fat.svg` | FILESYSTEM / FAT12 / FAT16 / FAT32 | Capability | FAT directories documentation | `documentation/filesystems/FAT-DIRECTORIES.md` |
+| `assets/badges/static/terminal-native.svg` | TERMINAL / 10 native commands | Capability | Terminal implementation documentation | `documentation/terminal/TERMINAL-IMPLEMENTATION.md` |
+| `assets/badges/static/security-boundary.svg` | SECURITY / Validated syscall boundary | Capability | Syscall entry documentation | `documentation/syscalls/SYSCALL-ENTRY.md` |
+| `assets/badges/static/docs-index.svg` | DOCS / Documentation index | Documentation | Documentation index | `documentation/README.md` |
+| `assets/badges/static/docs-license.svg` | DOCS LICENSE / CC BY 4.0 | Documentation | Licence summary | `LICENSES.md` |
+| `assets/badges/static/roadmap.svg` | ROADMAP / Milestone plan | Community | Project roadmap | `ROADMAP.md` |
+| `assets/badges/static/contributing.svg` | CONTRIBUTE / Guide available | Community | Contributing guide | `CONTRIBUTING.md` |
+| `assets/badges/static/security-policy.svg` | SECURITY POLICY / Private reporting | Community | Security policy | `SECURITY.md` |
+| `assets/badges/static/milestone-kernel.svg` | MILESTONE / Kernel foundation | Milestone | Kernel completion report | `documentation/reports/KERNEL-COMPLETION-REPORT.md` |
+| `assets/badges/static/milestone-terminal.svg` | MILESTONE / Terminal hardening | Milestone | Terminal implementation documentation | `documentation/terminal/TERMINAL-IMPLEMENTATION.md` |
 
-NOVA-authored badge artwork in this folder is licensed under the Creative
-Commons Attribution 4.0 International licence (CC BY 4.0). The exact licence
-text is in [`licenses/CC-BY-4.0.txt`](../../licenses/CC-BY-4.0.txt). The
-project-level summary is in [`LICENSES.md`](../../LICENSES.md).
+Do not create duplicate badges with slightly different names. If a new static
+fact or dynamic data source is genuinely useful, add one manifest entry in
+`core/badges.py`, render the badge, add it to this inventory and reference it
+from the most relevant documentation only.
 
-## ISO exclusion
+## Snapshot data
 
-These files are tracked so GitHub can render the root README. They are not OS
-assets and must not enter the bootable ISO.
+`data.json` is the machine-readable snapshot used for offline rendering and
+checking. Its schema is version 1:
 
-The ISO build copies only the Limine configuration, the Limine boot files and
-the compiled kernels. It then checks the exact staging allowlist and the final
-ISO file list. Any file outside that allowlist fails the build. No `.gitignore`
-rule is involved. A future OS asset must be added to the build allowlist on
-purpose; documentation badges stay out.
+- `schema`: integer `1`.
+- `repository`: `owner/name` of the GitHub repository.
+- `metrics`: `stars`, `forks`, `open_issues`, `license`, `last_commit`
+  (`sha`, `short`, `date`) and `release`. A `null` value means the API did not
+  provide usable data and renders as the grey `unavailable` word, never as a
+  number or a success.
+- `validation`: `workflow`, `run_id`, `status`, `conclusion`, `head_sha` and
+  `jobs`. `jobs` has exactly the keys `host_windows`, `host_linux`,
+  `host_macos`, `qemu_windows`, `qemu_linux` and `freebsd_advisory`. Each job
+  is either an object with `name`, `status` and `conclusion`, or `null` when
+  that job is absent from the latest run.
 
-[Back to top](#nova-os-documentation-badges)
+The initial tracked snapshot records the verified baseline: 1 star, 0 forks,
+0 open issues, GPL-3.0, last commit `226c515` on 2026-12-16, no release, and
+validation run `49840335323` completed successfully with all six jobs
+successful. The refresh workflow replaces these values with live GitHub data
+after the baseline is pushed.
+
+### API sources and edge cases
+
+- **Stars, forks and licence:** `/repos/{owner}/{repo}`. A missing licence or
+  SPDX `NOASSERTION` is shown as `none`; a failed request renders
+  `unavailable`.
+- **Open issues:** paginated `/repos/{owner}/{repo}/issues?state=open`.
+  Entries with a `pull_request` field are excluded so pull requests are not
+  counted as issues. A failure renders `unavailable`.
+- **Last commit:** `/repos/{owner}/{repo}/commits?sha=main`. Commits with a
+  message starting `chore(badges):` are skipped so refreshing badges never
+  makes the last-commit badge chase its own commit.
+- **Release:** `/releases/latest`. HTTP 404 means `unreleased`; a prerelease
+  tag is annotated `(pre-release)`; an API failure renders `unavailable`.
+- **Validation:** the latest run of `rust-check.yml` on `main`, then all jobs
+  for that run. The job badges use exact job names from the validation
+  workflow. If the jobs request fails, the affected job badges render
+  `unavailable`; the overall badge still reports the run state. If no run
+  exists, badges show `not run`. The workflow always fetches the latest run
+  from the API instead of trusting an older event payload.
+- **Rate limits:** a run uses about eight to ten authenticated API requests
+  against the built-in token's 5,000-request-per-hour limit. A 403 with zero
+  remaining or a 429 is retried once after a bounded `Retry-After` delay; if it
+  still fails, the affected values become `unavailable` and the error is
+  logged. No external service, personal access token or extra secret is
+  required.
+
+### State mapping
+
+| GitHub state | Badge word | Accent | Meaning |
+| --- | --- | --- | --- |
+| `completed` + `success` | `passing` | green | Validation succeeded. |
+| `completed` + `failure` | `failing` | red | Validation failed. |
+| `completed` + `timed_out` | `timed out` | red | Validation timed out. |
+| `completed` + `startup_failure` | `startup failure` | red | Workflow could not start. |
+| `completed` + `action_required` | `action required` | red | Manual action is required. |
+| `completed` + `cancelled` | `cancelled` | grey | Run was cancelled. |
+| `completed` + `skipped`, `neutral` or `stale` | same word | grey | Not a success. |
+| `queued`, `requested`, `waiting` or `pending` | `queued` | gold | Waiting to run. |
+| `in_progress` | `running` | blue | Currently running. |
+| Missing job in a completed run | `not run` | grey | No result exists. |
+| API failure or unknown state | `unavailable` | grey | Data could not be verified. |
+
+An aggregate host-check or QEMU/OVMF badge is green only when every job in
+that group is `passing`. Any failure wins, then running, then queued, then
+unavailable or cancelled; a partial success is never shown as green.
+
+## Refresh workflow
+
+`.github/workflows/badges.yml` refreshes the badges automatically:
+
+- **Triggers:** daily schedule (repository metrics), `workflow_run` for
+  `NOVA OS Validation` with `requested`, `in_progress` and `completed` events
+  (filtered to `push` runs on `main`), and manual `workflow_dispatch`.
+- **Permissions:** no top-level write access. The single refresh job gets
+  `contents: write`, `actions: read` and `issues: read`; no other secrets are
+  used beyond the built-in `GITHUB_TOKEN`.
+- **Concurrency:** one `nova-custom-badges` group with
+  `cancel-in-progress: true`, so overlapping refreshes cannot race.
+- **Steps:** check out `main`, run `--update`, run `--check` and the badge
+  tests, then commit only when `assets/badges` changed. The commit message is
+  `chore(badges): refresh custom badge data [skip ci]` and is pushed to
+  `origin/main` after a rebase pull.
+- **No loop:** this workflow has no `push` trigger, so its own commit cannot
+  trigger it. `[skip ci]` keeps the validation workflow from running for a
+  badge-only commit. Last-commit selection also skips badge commits.
+- **Failure behavior:** API errors are converted to grey `unavailable` states
+  instead of preserving a stale green badge. If the update cannot write files
+  or a validation step fails, the workflow fails and does not commit.
+
+## Generation, checking and maintenance
+
+All commands use only the Python standard library.
+
+```text
+python core/badges.py --check     # offline validation; no files written
+python core/badges.py --render    # render SVGs from existing data.json
+python core/badges.py --update    # GitHub API refresh; needs GITHUB_TOKEN
+python -m unittest discover -s core -p 'test_badges.py'
+```
+
+`--check` verifies:
+
+- the manifest has unique slugs and filenames and every expected badge exists;
+- `data.json` has valid types and all required job keys;
+- every SVG matches the deterministic rendering from the manifest and data;
+- every SVG is valid XML with `role="img"`, `aria-labelledby`, one non-empty
+  `<title>`, one non-empty `<desc>`, no forbidden elements or attributes, no
+  event handlers, no external references/data URLs and no scripts;
+- no unexpected or unused SVG exists under `static/` or `generated/`;
+- no badge asset, `data.json` or this README contains a third-party badge
+  service URL;
+- every badge path in the manifest is listed in this README inventory.
+
+To change a static fact, edit its `StaticBadge` entry in `core/badges.py` and
+run `--render`, then `--check`. To add a dynamic badge, extend the manifest,
+the API collection in `core/badges.py`, `data.json` when needed, this
+inventory and the tests; update the refresh workflow only if the API source
+needs a permission that is not already granted.
+
+## Alt text and documentation use
+
+SVG `<title>` and `<desc>` contain the current label and value, so assistive
+technology always receives the current data. Markdown alt text is static in
+the document, so use a stable, meaningful description for dynamic badges
+instead of repeating a number or status that changes:
+
+```markdown
+[![NOVA OS repository stars](assets/badges/generated/repo-stars.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge)
+[![NOVA OS validation status](assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+[![NOVA OS architecture: x86-64](assets/badges/static/platform-architecture.svg)](#current-target)
+```
+
+The root README shows the complete collection. Subsystem documents should show
+only the small group that is relevant to them, for example Terminal
+documentation shows the Terminal, security boundary and validation badges,
+while storage documentation shows storage, filesystem and validation badges.
+Do not copy asset files. Reference the canonical file path from every document
+that uses it.
+
+## Validation and safety
+
+`core/test_badges.py` covers all state mappings (success, failure, timed out,
+startup failure, action required, cancelled, skipped, neutral, stale, queued,
+requested, in progress, waiting, pending, missing job, missing run and API
+failure), combined host/QEMU states, fixture API payload collection,
+deterministic rendering, inactive-write behavior, XML escaping of hostile
+labels and values, SVG safety rejection, `--check` failure for stale, missing
+or unexpected files, README inventory coverage, and the refresh workflow's
+triggers, permissions, loop guards and commit guard. Tests never use the
+network.
+
+No badge SVG embeds a raster image, external stylesheet, web font, script,
+animation or link. The only URL-looking string in an SVG is the standard XML
+namespace `http://www.w3.org/2000/svg`; all actual link targets live in the
+Markdown wrapper.
+
+## Licence, provenance and ISO exclusion
+
+The badge artwork in this folder is original NOVA vector artwork drawn from
+simple geometric shapes. No third-party artwork, logos or icon sets were
+copied or traced. The SVGs and this documentation are Copyright (C) 2026
+Pandagamerteen08 and licensed under the Creative Commons Attribution 4.0
+International licence (CC BY 4.0). The exact licence text is in
+[`licenses/CC-BY-4.0.txt`](../../licenses/CC-BY-4.0.txt); the project summary
+is in [`LICENSES.md`](../../LICENSES.md). Branding assets remain under
+[`assets/branding/`](../branding/README.md).
+
+These files are tracked so GitHub can render badges in Markdown. They are not
+OS assets and must not enter the bootable ISO. The ISO build copies only the
+Limine configuration, the Limine boot files and the compiled kernels, then
+checks the exact staging allowlist and final ISO file list. Any file outside
+that allowlist fails the build. No `.gitignore` rule is involved; a future OS
+asset must be added to the build allowlist on purpose, and documentation
+badges stay out.
+
+[Back to top](#nova-os-custom-badges)

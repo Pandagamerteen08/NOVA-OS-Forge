@@ -13,12 +13,12 @@
 
 use core::arch::asm;
 use core::panic::PanicInfo;
-use core::ptr::addr_of_mut;
-
 use nova_syscall::{
     ERROR_ARGUMENT, ERROR_FAULT, ERROR_PERMISSION, KEY_EVENT_BYTES, KeyEventRecord,
-    SURFACE_INFO_BYTES, SURFACE_PRESENT_BYTES, SYS_EXIT, SYS_KEY_READ, SYS_SURFACE_INFO,
-    SYS_SURFACE_PRESENT, SYS_WRITE, SurfaceInfo, SurfacePresent, is_error,
+    MEMORY_INFO_BYTES, PROCESS_SNAPSHOT_BYTES, SURFACE_INFO_BYTES, SURFACE_PRESENT_BYTES, SYS_EXIT,
+    SYS_KEY_READ, SYS_MEMORY_INFO, SYS_PROCESS_INFO, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT,
+    SYS_SYSTEM_INFO, SYS_UPTIME_INFO, SYS_WRITE, SYSTEM_INFO_BYTES, SurfaceInfo, SurfacePresent,
+    UPTIME_INFO_BYTES, is_error,
 };
 
 /// Unmapped address inside the 64 MiB user window.
@@ -428,6 +428,21 @@ fn probe_main() -> ! {
     if key_unauthorized == ERROR_PERMISSION {
         log_text("[SEC] Unauthorized keyboard read denied: ERROR_PERMISSION.\n");
     }
+
+    // Each read-only information call requires an exact record length and a
+    // writable user range. Keep the checks compact so the probe stays within
+    // the 16 KiB SYS_SPAWN image budget.
+    for number in [
+        SYS_SYSTEM_INFO,
+        SYS_MEMORY_INFO,
+        SYS_PROCESS_INFO,
+        SYS_UPTIME_INFO,
+    ] {
+        let bad_len = unsafe { syscall(number, info_pointer, 0, 0) };
+        results.check("info_bad_len", bad_len, ERROR_ARGUMENT);
+    }
+    let info_kernel = unsafe { syscall(SYS_SYSTEM_INFO, KERNEL_POINTER, SYSTEM_INFO_BYTES, 0) };
+    results.check("info_kernel", info_kernel, ERROR_FAULT);
 
     log_text("[SEC] Security probe passed: ");
     log_number(results.passed);

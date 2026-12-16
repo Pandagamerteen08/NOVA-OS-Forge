@@ -6,6 +6,7 @@
 
 use crate::editor::LineEditor;
 use crate::history::History;
+use crate::info::TerminalInfo;
 use crate::parser::parse;
 use crate::registry::{
     CommandAction, CommandContext, CompletionSet, OutputSink, completion_candidates, run_command,
@@ -83,6 +84,7 @@ pub struct Session {
     pub history: History,
     editor: LineEditor,
     version_line: &'static str,
+    info: TerminalInfo,
     prompt_origin_row: usize,
     input_active: bool,
     history_index: Option<usize>,
@@ -99,6 +101,7 @@ impl Session {
             history: History::new(),
             editor: LineEditor::new(),
             version_line: TERMINAL_VERSION_LINE,
+            info: TerminalInfo::UNAVAILABLE,
             prompt_origin_row: 0,
             input_active: false,
             history_index: None,
@@ -129,6 +132,12 @@ impl Session {
     /// Returns the version line printed by the welcome banner.
     pub const fn version_line(&self) -> &'static str {
         self.version_line
+    }
+
+    /// Replaces the read-only kernel information snapshot used by the next
+    /// submitted command.
+    pub fn set_info(&mut self, info: TerminalInfo) {
+        self.info = info;
     }
 
     /// Returns the current input line editor.
@@ -371,6 +380,7 @@ impl Session {
             let context = CommandContext {
                 history: &self.history,
                 version_line: self.version_line,
+                info: &self.info,
             };
             let mut sink = ScreenSink {
                 screen: &mut self.screen,
@@ -549,7 +559,7 @@ mod tests {
         session.start();
 
         let text = visible_text(&session);
-        assert!(text.contains("NOVA Terminal 0.1 (NOVA OS 0.1, ABI 0x040f)"));
+        assert!(text.contains("NOVA Terminal 0.1 (NOVA OS 0.1, ABI 0x0410)"));
         assert!(text.contains("Type 'help' for available commands."));
         assert!(text.contains("nova>"));
         assert_eq!(session.screen.cell(3, 0).attr, ATTR_ACCENT);
@@ -582,7 +592,18 @@ mod tests {
         let _ = run_line(&mut session, "help");
         let text = visible_text(&session);
 
-        for name in ["about", "clear", "echo", "help", "history", "version"] {
+        for name in [
+            "about",
+            "clear",
+            "echo",
+            "help",
+            "history",
+            "memory",
+            "processes",
+            "system",
+            "uptime",
+            "version",
+        ] {
             assert!(text.contains(name), "missing {name}");
         }
         assert!(text.contains("NOVA Terminal commands:"));
@@ -812,6 +833,47 @@ mod tests {
         assert_eq!(session.last_submitted().len(), MAX_COMMAND_LEN);
         assert!(visible_text(&session).contains("argument is too long"));
         assert!(session.input_active());
+    }
+
+    #[test]
+    fn tab_completes_new_commands() {
+        for (prefix, completed) in [
+            ("mem", "memory "),
+            ("proc", "processes "),
+            ("sys", "system "),
+            ("up", "uptime "),
+        ] {
+            let mut session = Session::new();
+            session.start();
+            session.type_text(prefix);
+
+            assert_eq!(session.handle_key(EditKey::Tab), KeyOutcome::Edited);
+            assert_eq!(session.editor().text(), completed);
+        }
+    }
+
+    #[test]
+    fn set_info_supplies_snapshot_to_next_command() {
+        let mut session = Session::new();
+        session.start();
+
+        let mut info = crate::info::TerminalInfo::UNAVAILABLE;
+        info.uptime.available = true;
+        info.uptime.seconds = 4;
+        info.uptime.subsecond_millis = 2;
+        info.uptime.tsc_hz = 100;
+        session.set_info(info);
+
+        let _ = run_line(&mut session, "uptime");
+        assert!(visible_text(&session).contains("Uptime: 4.002 seconds (TSC 100 Hz)"));
+    }
+
+    #[test]
+    fn unavailable_info_prints_explicit_message_in_session() {
+        let mut session = Session::new();
+        session.start();
+        let _ = run_line(&mut session, "memory");
+        assert!(visible_text(&session).contains("memory: unavailable (kernel query failed)"));
     }
 
     #[test]

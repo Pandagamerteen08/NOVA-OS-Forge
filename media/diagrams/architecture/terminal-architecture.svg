@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" width="1200" height="760" role="img" aria-labelledby="ta-title ta-desc" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+  <title id="ta-title">NOVA OS Terminal architecture (conceptual diagram)</title>
+  <desc id="ta-desc">Conceptual diagram of the native ring-3 NOVA Terminal: a Spleen 8x16 128x48 text grid rendered into 1024x16 XRGB8888 dirty bands, presented through the 32-byte SurfacePresent descriptor to the kernel display service and Limine framebuffer. No direct framebuffer access is exposed to ring 3. This is not a screenshot or runtime capture.</desc>
+  <defs>
+    <marker id="ta-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#F2B84B"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="760" fill="#101C3D"/>
+
+  <text x="48" y="58" font-size="30" font-weight="700" fill="#FFFFFF">Terminal architecture</text>
+  <text x="48" y="84" font-size="15" fill="#A9B8E8">Native ring-3 NOVA Terminal → bounded kernel display service → framebuffer</text>
+
+  <rect x="48" y="100" width="1104" height="34" rx="8" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4"/>
+  <text x="64" y="122" font-size="14" font-weight="700" fill="#F2B84B" letter-spacing="1">CONCEPTUAL DIAGRAM — not a screenshot; implementation boundary shown</text>
+
+  <!-- Ring-3 Terminal -->
+  <rect x="70" y="160" width="1060" height="150" rx="12" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="2"/>
+  <text x="94" y="190" font-size="20" font-weight="700" fill="#FFFFFF">Ring-3 Terminal process</text>
+  <text x="94" y="216" font-size="14" fill="#FFFFFF">Spleen 8×16 glyphs → 128×48 text grid → 1024×768 px</text>
+  <text x="94" y="238" font-size="14" fill="#FFFFFF">Changed rows → 1024×16 px XRGB8888 bands (16,384 px)</text>
+  <text x="94" y="260" font-size="14" fill="#FFFFFF">Session: editor · history · quoting · completion · scrollback</text>
+  <text x="94" y="282" font-size="14" fill="#FFFFFF">10 native commands; info commands use ABI 0x0410 snapshots</text>
+
+  <rect x="690" y="180" width="410" height="110" rx="9" fill="#101C3D" stroke="#2F5BFF" stroke-width="1.5"/>
+  <text x="710" y="206" font-size="15" font-weight="700" fill="#F2B84B">nova_terminal core crate · no_std</text>
+  <text x="710" y="230" font-size="13" fill="#FFFFFF">Allocation-free screen, editor, parser, registry, session</text>
+  <text x="710" y="250" font-size="13" fill="#FFFFFF">No OS, syscall, or hardware access in the core</text>
+  <text x="710" y="270" font-size="13" fill="#FFFFFF">Read-only info snapshots are injected by userland</text>
+
+  <!-- Syscall boundary arrow -->
+  <line x1="600" y1="310" x2="600" y2="374" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#ta-arrow)"/>
+  <rect x="300" y="322" width="600" height="38" rx="19" fill="#101C3D" stroke="#A9B8E8" stroke-opacity="0.4"/>
+  <text x="600" y="346" text-anchor="middle" font-size="14" font-weight="700" fill="#F2B84B">int 0x80 · NOVA syscall ABI 0x0410 · SYS_SURFACE_PRESENT (11)</text>
+
+  <!-- Kernel cards -->
+  <rect x="70" y="390" width="310" height="150" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#2F5BFF" stroke-width="1.5"/>
+  <text x="86" y="418" font-size="16" font-weight="700" fill="#FFFFFF">Syscall boundary</text>
+  <text x="86" y="442" font-size="13" fill="#F2B84B">SYS_SURFACE_PRESENT (11) · 32 B</text>
+  <text x="86" y="462" font-size="13" fill="#FFFFFF">Validates flags/reserved, rectangle</text>
+  <text x="86" y="482" font-size="13" fill="#FFFFFF">≤ 16,384 px, visible bounds, and</text>
+  <text x="86" y="502" font-size="13" fill="#FFFFFF">readable user pixel range before</text>
+  <text x="86" y="522" font-size="13" fill="#FFFFFF">the surface owner check.</text>
+
+  <line x1="380" y1="465" x2="416" y2="465" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#ta-arrow)"/>
+
+  <rect x="420" y="390" width="340" height="150" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#2F5BFF" stroke-width="1.5"/>
+  <text x="436" y="418" font-size="16" font-weight="700" fill="#FFFFFF">display_service (kernel)</text>
+  <text x="436" y="442" font-size="13" fill="#FFFFFF">SYS_SURFACE_INFO (10): geometry only</text>
+  <text x="436" y="462" font-size="13" fill="#FFFFFF">require_owner(pid) → ERROR_PERMISSION</text>
+  <text x="436" y="482" font-size="13" fill="#FFFFFF">Bounded copy into 64 KiB static buffer</text>
+  <text x="436" y="502" font-size="13" fill="#FFFFFF">Display::present_xrgb8888 converts</text>
+  <text x="436" y="522" font-size="13" fill="#FFFFFF">Framebuffer address/pitch/masks kernel-only</text>
+
+  <line x1="760" y1="465" x2="796" y2="465" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#ta-arrow)"/>
+
+  <rect x="800" y="390" width="330" height="150" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="816" y="418" font-size="16" font-weight="700" fill="#FFFFFF">Limine framebuffer</text>
+  <text x="816" y="442" font-size="13" fill="#FFFFFF">Visible display 1024×768</text>
+  <text x="816" y="462" font-size="13" fill="#FFFFFF">Single full-screen surface; owner</text>
+  <text x="816" y="482" font-size="13" fill="#FFFFFF">released on exit, fault or cleanup</text>
+  <text x="816" y="502" font-size="13" fill="#FFFFFF">No mapping or pointer in ring 3</text>
+  <text x="816" y="522" font-size="13" fill="#FFFFFF">QEMU/OVMF evidence; hardware untested</text>
+
+  <!-- Boundary note -->
+  <rect x="70" y="570" width="1060" height="90" rx="10" fill="#101C3D" stroke="#F05A47" stroke-width="1.5"/>
+  <rect x="70" y="570" width="8" height="90" rx="4" fill="#F05A47"/>
+  <text x="96" y="600" font-size="16" font-weight="700" fill="#F05A47">Boundary: no direct framebuffer access from ring 3</text>
+  <text x="96" y="624" font-size="14" fill="#FFFFFF">The Terminal owns no framebuffer address, pitch, channel mask, or device register. Every pixel crosses SYS_SURFACE_PRESENT and a bounded kernel copy.</text>
+  <text x="96" y="646" font-size="14" fill="#FFFFFF">Display ownership is granted only through the controlled kernel launch path; no syscall can claim or transfer it.</text>
+
+  <text x="600" y="720" text-anchor="middle" font-size="12" fill="#A9B8E8">NOVA OS conceptual diagram · implementation boundary shown · not a screenshot or runtime capture · CC BY 4.0</text>
+</svg>

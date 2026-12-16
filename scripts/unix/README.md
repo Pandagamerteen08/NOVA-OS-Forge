@@ -31,7 +31,6 @@ Each file is a small wrapper around `nova.sh`:
 | `clean.sh` | Remove disposable staging |
 | `env.sh` | Check host tools and files |
 | `format.sh` | Check or apply Rust formatting |
-| `languages.sh` | Write or check the language summary |
 | `promote.sh` | Promote a validated candidate |
 | `report.sh` | Report host toolchains |
 | `run-host-checks.sh` | Run tests, Clippy, Python syntax and whitespace |

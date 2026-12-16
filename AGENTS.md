@@ -110,7 +110,6 @@ cargo clippy -p nova-kernel --features exception-test --target x86_64-unknown-no
 cargo clippy -p nova-kernel --features page-fault-test --target x86_64-unknown-none -- -D warnings
 python core/cli.py verify
 python core/cli.py links
-python core/cli.py languages --check
 python core/cli.py line-counts --check
 python -m unittest discover -s core -p 'test_*.py'
 ```
@@ -146,9 +145,7 @@ For documentation-only changes:
   inline HTML are intentionally disabled). CI runs this check on Ubuntu; if
   Node.js is not available locally, state that it was not run.
 - If tracked source files were added, removed or renamed, stage them and run
-  `python core/cli.py languages` to regenerate `documentation/LANGUAGES.md` and
-  the README language block; then run `python core/cli.py languages --check`.
-  Also run `python core/cli.py line-counts` to regenerate
+  `python core/cli.py line-counts` to regenerate
   `documentation/reports/PROJECT-LINE-COUNTS.md`; then run
   `python core/cli.py line-counts --check`. Do not hand-edit generated counts.
 

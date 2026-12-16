@@ -542,7 +542,7 @@
       "description": "Terminal prompt ready"
     },
     {
-      "text": "[TERMINAL] Help registry: about clear echo help history version",
+      "text": "[TERMINAL] Help registry: about clear echo help history memory processes system uptime version",
       "description": "help listed the complete registered command set"
     },
     {
@@ -560,6 +560,22 @@
     {
       "text": "[TERMINAL] History displayed.",
       "description": "history command output"
+    },
+    {
+      "text": "[TERMINAL] System displayed.",
+      "description": "system command displayed safe system information"
+    },
+    {
+      "text": "[TERMINAL] Memory displayed.",
+      "description": "memory command displayed frame and heap statistics"
+    },
+    {
+      "text": "[TERMINAL] Processes displayed.",
+      "description": "processes command displayed the bounded process snapshot"
+    },
+    {
+      "text": "[TERMINAL] Uptime displayed.",
+      "description": "uptime command displayed elapsed time from the TSC time source"
     },
     {
       "text": "[TERMINAL] Screen cleared.",

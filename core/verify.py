@@ -7,6 +7,7 @@ import json
 import os
 import re
 
+import badges
 import links
 import project as p
 
@@ -42,7 +43,6 @@ REQUIRED_FILES = [
     "scripts/unix/clean.sh",
     "scripts/unix/env.sh",
     "scripts/unix/format.sh",
-    "scripts/unix/languages.sh",
     "scripts/unix/promote.sh",
     "scripts/unix/report.sh",
     "scripts/unix/run-host-checks.sh",
@@ -88,6 +88,9 @@ SKIPPED_DIRECTORIES = {".git", "target", ".freebuff", "build", "__pycache__"}
 # fixed by GitHub, so it is the single allowed exception to the lowercase rule.
 ALLOWED_UPPERCASE_DIRECTORIES = {".github/ISSUE_TEMPLATE"}
 PAYLOAD_IGNORE_RULE = re.compile(r"^!?\*\.(efi|fd|bin)$")
+# GitHub Linguist's canonical language name is "Linker Script". Git attribute
+# values cannot contain spaces, and Linguist's overrides documentation says to
+# replace whitespace in a language name with hyphens in .gitattributes.
 LINKER_ATTRIBUTE = "*.ld text eol=lf linguist-language=Linker-Script linguist-detectable=true"
 SHELL_ATTRIBUTE = "*.sh text eol=lf linguist-language=Shell linguist-detectable=true"
 SCRIPT_REFERENCE = re.compile(r"scripts[\\/]([A-Za-z0-9_\-]+\.ps1)")
@@ -324,7 +327,9 @@ def main(argv=None):
         p.failed("The linker-script language attribute is missing or unquoted.")
         p.failed(
             "Use: " + LINKER_ATTRIBUTE
-            + " (Linguist uses hyphens instead of spaces in language names)."
+            + " (Git attribute values cannot contain spaces; Linguist's"
+            + " canonical name 'Linker Script' uses the hyphenated form"
+            + " 'Linker-Script' in .gitattributes)."
         )
         problems.append("linker script visibility")
     else:
@@ -345,6 +350,15 @@ def main(argv=None):
         problems.append("boot marker manifest")
     else:
         p.ok("The boot marker manifest is valid and both harnesses read it.")
+
+    badge_problems = badges.check_repository()
+    if badge_problems:
+        p.failed("The custom NOVA badge system has problems:")
+        for problem in badge_problems:
+            p.failed(" - " + problem)
+        problems.append("custom badges")
+    else:
+        p.ok("Custom NOVA badges, SVG safety and inventory are current.")
 
     link_count, link_issues = links.check_repository()
     if link_issues:

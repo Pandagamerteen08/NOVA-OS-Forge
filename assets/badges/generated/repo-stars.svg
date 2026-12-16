@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="340" height="56" viewBox="0 0 340 56" role="img" aria-labelledby="repo-stars-title repo-stars-desc">
+  <title id="repo-stars-title">Repository stars: 1</title>
+  <desc id="repo-stars-desc">Custom NOVA SVG badge. Repository stars: 1. Category: repository. Data source: GitHub repository API.</desc>
+  <rect x="0.5" y="0.5" width="339" height="55" rx="10" fill="#101C3D" stroke="#2A3B6B"/>
+  <rect x="8" y="8" width="40" height="40" rx="8" fill="#2F5BFF" fill-opacity="0.20" stroke="#2F5BFF" stroke-width="2"/>
+  <g transform="translate(16 16)" fill="none" stroke="#2F5BFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/></g>
+  <text x="60" y="22" fill="#A9B8E8" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">STARS</text>
+  <text x="60" y="41" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700">1</text>
+</svg>

@@ -16,15 +16,20 @@ use core::ptr::addr_of_mut;
 
 use nova_syscall::key as key_code;
 use nova_syscall::{
-    KEY_EVENT_BYTES, KeyEventRecord, MODIFIER_ALT, MODIFIER_CAPS_LOCK, MODIFIER_CTRL,
-    MODIFIER_SHIFT, SYS_EXIT, SYS_GETPID, SYS_KEY_READ, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT,
-    SYS_VERSION, SYS_WRITE, SURFACE_FORMAT_XRGB8888, SURFACE_INFO_BYTES, SURFACE_PRESENT_BYTES,
-    SurfaceInfo, SurfacePresent, VERSION_VALUE, is_error,
+    KEY_EVENT_BYTES, KeyEventRecord, MAX_PROCESS_SNAPSHOT, MEMORY_FLAG_FRAMES, MEMORY_FLAG_HEAP,
+    MEMORY_INFO_BYTES, MODIFIER_ALT, MODIFIER_CAPS_LOCK, MODIFIER_CTRL, MODIFIER_SHIFT,
+    MemoryInfo, PROCESS_SNAPSHOT_BYTES, ProcessInfo, ProcessSnapshot, SYS_EXIT, SYS_GETPID,
+    SYS_KEY_READ, SYS_MEMORY_INFO, SYS_PROCESS_INFO, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT,
+    SYS_SYSTEM_INFO, SYS_UPTIME_INFO, SYS_VERSION, SYS_WRITE, SURFACE_FORMAT_XRGB8888,
+    SURFACE_INFO_BYTES, SURFACE_PRESENT_BYTES, SYSTEM_INFO_BYTES, SurfaceInfo, SurfacePresent,
+    SystemInfo, UPTIME_INFO_BYTES, UptimeInfo, VERSION_VALUE, is_error,
 };
 use nova_terminal::font::{FONT_HEIGHT, FONT_WIDTH, glyph};
 use nova_terminal::screen::{ATTR_ACCENT, ATTR_DEFAULT, ATTR_DIM, ATTR_ERROR};
 use nova_terminal::{
-    EditKey, KeyOutcome, SCREEN_COLS, SCREEN_ROWS, Session, commands, parse,
+    EditKey, KeyOutcome, MAX_PROCESS_ENTRIES, MemoryData, ProcessData, ProcessListData,
+    SCREEN_COLS, SCREEN_ROWS, Session, SystemData, TerminalInfo, UptimeData, commands, find,
+    parse,
 };
 
 const SCREEN_WIDTH: usize = SCREEN_COLS * FONT_WIDTH;
@@ -155,6 +160,174 @@ fn panic_handler(info: &PanicInfo) -> ! {
 
     write_bytes(b"\n");
     exit_process(70)
+}
+
+const EMPTY_SYSTEM_INFO: SystemInfo = SystemInfo {
+    abi_version: 0,
+    reserved0: 0,
+    kernel_name: [0; 32],
+    os_release: [0; 16],
+    kernel_version: [0; 16],
+    architecture: [0; 16],
+    stage: [0; 32],
+    bootloader: [0; 16],
+    firmware: [0; 16],
+    reserved1: [0; 2],
+};
+
+const EMPTY_MEMORY_INFO: MemoryInfo = MemoryInfo {
+    flags: 0,
+    reserved0: 0,
+    total_frames: 0,
+    allocated_frames: 0,
+    available_frames: 0,
+    region_count: 0,
+    page_size_bytes: 0,
+    total_bytes: 0,
+    allocated_bytes: 0,
+    available_bytes: 0,
+    heap_total_bytes: 0,
+    heap_used_bytes: 0,
+    heap_free_bytes: 0,
+    reserved1: 0,
+};
+
+const EMPTY_PROCESS_INFO: ProcessInfo = ProcessInfo {
+    pid: 0,
+    parent_pid: 0,
+    exit_code: 0,
+    fault_vector: 0,
+    state: 0,
+    task_id: 0,
+};
+
+const EMPTY_PROCESS_SNAPSHOT: ProcessSnapshot = ProcessSnapshot {
+    count: 0,
+    capacity: 0,
+    reserved: 0,
+    processes: [EMPTY_PROCESS_INFO; MAX_PROCESS_SNAPSHOT],
+};
+
+const EMPTY_UPTIME_INFO: UptimeInfo = UptimeInfo {
+    available: 0,
+    reserved0: 0,
+    seconds: 0,
+    subsecond_millis: 0,
+    reserved1: 0,
+    tsc_hz: 0,
+    reserved2: 0,
+};
+
+/// Collects the four bounded read-only kernel snapshots before a command runs.
+///
+/// A failed syscall leaves its section unavailable; it never substitutes zero
+/// for missing data.
+fn query_terminal_info() -> TerminalInfo {
+    let mut info = TerminalInfo::UNAVAILABLE;
+
+    let mut system = EMPTY_SYSTEM_INFO;
+    let system_result = unsafe {
+        syscall(
+            SYS_SYSTEM_INFO,
+            ptr_mut(&raw mut system),
+            SYSTEM_INFO_BYTES,
+            0,
+        )
+    };
+
+    if system_result == 0 {
+        info.system = SystemData {
+            available: true,
+            abi_version: system.abi_version,
+            kernel_name: system.kernel_name,
+            os_release: system.os_release,
+            kernel_version: system.kernel_version,
+            architecture: system.architecture,
+            stage: system.stage,
+            bootloader: system.bootloader,
+            firmware: system.firmware,
+        };
+    }
+
+    let mut memory = EMPTY_MEMORY_INFO;
+    let memory_result = unsafe {
+        syscall(
+            SYS_MEMORY_INFO,
+            ptr_mut(&raw mut memory),
+            MEMORY_INFO_BYTES,
+            0,
+        )
+    };
+
+    if memory_result == 0 {
+        info.memory = MemoryData {
+            available: true,
+            frames_available: memory.flags & MEMORY_FLAG_FRAMES != 0,
+            heap_available: memory.flags & MEMORY_FLAG_HEAP != 0,
+            total_frames: memory.total_frames,
+            allocated_frames: memory.allocated_frames,
+            available_frames: memory.available_frames,
+            region_count: memory.region_count,
+            page_size_bytes: memory.page_size_bytes,
+            total_bytes: memory.total_bytes,
+            allocated_bytes: memory.allocated_bytes,
+            available_bytes: memory.available_bytes,
+            heap_total_bytes: memory.heap_total_bytes,
+            heap_used_bytes: memory.heap_used_bytes,
+            heap_free_bytes: memory.heap_free_bytes,
+        };
+    }
+
+    let mut snapshot = EMPTY_PROCESS_SNAPSHOT;
+    let process_result = unsafe {
+        syscall(
+            SYS_PROCESS_INFO,
+            ptr_mut(&raw mut snapshot),
+            PROCESS_SNAPSHOT_BYTES,
+            0,
+        )
+    };
+
+    if process_result == 0 {
+        let mut processes = ProcessListData::UNAVAILABLE;
+        processes.available = true;
+        processes.count = (snapshot.count as usize).min(MAX_PROCESS_ENTRIES);
+
+        for index in 0..MAX_PROCESS_ENTRIES {
+            let source = snapshot.processes[index];
+            processes.entries[index] = ProcessData {
+                state: source.state,
+                task_id: source.task_id,
+                pid: source.pid,
+                parent_pid: source.parent_pid,
+                exit_code: source.exit_code,
+                fault_vector: source.fault_vector,
+            };
+        }
+
+        info.processes = processes;
+    }
+
+    let mut uptime = EMPTY_UPTIME_INFO;
+    let uptime_result = unsafe {
+        syscall(
+            SYS_UPTIME_INFO,
+            ptr_mut(&raw mut uptime),
+            UPTIME_INFO_BYTES,
+            0,
+        )
+    };
+
+    if uptime_result == 0 && uptime.available != 0 {
+        info.uptime = UptimeData {
+            available: true,
+            seconds: uptime.seconds,
+            subsecond_millis: uptime.subsecond_millis,
+            tsc_hz: uptime.tsc_hz,
+        };
+    }
+
+    info
 }
 
 fn attribute_color(attribute: u8) -> u32 {
@@ -373,6 +546,10 @@ fn log_submission(session: &Session, outcome: KeyOutcome) {
             "about" => log_text("[TERMINAL] About displayed.\n"),
             "echo" => log_text("[TERMINAL] Echo displayed.\n"),
             "history" => log_text("[TERMINAL] History displayed.\n"),
+            "memory" => log_text("[TERMINAL] Memory displayed.\n"),
+            "processes" => log_text("[TERMINAL] Processes displayed.\n"),
+            "system" => log_text("[TERMINAL] System displayed.\n"),
+            "uptime" => log_text("[TERMINAL] Uptime displayed.\n"),
             "version" => log_text("[TERMINAL] Version displayed.\n"),
             _ => {}
         }
@@ -383,10 +560,7 @@ fn log_submission(session: &Session, outcome: KeyOutcome) {
     {
         let first = parsed.token(0).map(|token| token.as_str()).unwrap_or("");
 
-        if !matches!(
-            first,
-            "about" | "clear" | "echo" | "help" | "history" | "version"
-        ) {
+        if find(first).is_none() {
             log_text("[TERMINAL] Unknown command handled safely.\n");
         }
     }
@@ -696,6 +870,9 @@ pub extern "C" fn _start() -> ! {
         let is_enter = edit_key == EditKey::Enter;
 
         if is_enter {
+            let info = query_terminal_info();
+            let session = unsafe { &mut *addr_of_mut!(SESSION) };
+            session.set_info(info);
             let session = unsafe { &*addr_of_mut!(SESSION) };
             let before = unsafe { &mut *addr_of_mut!(BEFORE_CELLS) };
             snapshot_screen(session, before);

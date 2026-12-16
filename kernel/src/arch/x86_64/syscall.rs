@@ -14,15 +14,27 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use nova_syscall::{
     ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID, ERROR_PERMISSION, ERROR_STATE, KEY_EVENT_BYTES,
-    MAX_SPAWN_IMAGE_BYTES, MAX_WRITE_BYTES, SURFACE_INFO_BYTES, SURFACE_PRESENT_BYTES, SYS_EXIT,
-    SYS_GETPID, SYS_GETPPID, SYS_KEY_READ, SYS_SPAWN, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT,
-    SYS_WAIT, SYS_WRITE, SYS_YIELD, dispatch, is_error, is_valid_exit_status,
+    MAX_SPAWN_IMAGE_BYTES, MAX_WRITE_BYTES, MEMORY_FLAG_FRAMES, MEMORY_FLAG_HEAP,
+    MEMORY_INFO_BYTES, PROCESS_INFO_BYTES, PROCESS_SNAPSHOT_BYTES, SURFACE_INFO_BYTES,
+    SURFACE_PRESENT_BYTES, SYS_EXIT, SYS_GETPID, SYS_GETPPID, SYS_KEY_READ, SYS_MEMORY_INFO,
+    SYS_PROCESS_INFO, SYS_SPAWN, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT, SYS_SYSTEM_INFO,
+    SYS_UPTIME_INFO, SYS_WAIT, SYS_WRITE, SYS_YIELD, SYSTEM_INFO_BYTES, UPTIME_INFO_BYTES,
+    dispatch, is_error, is_valid_exit_status,
 };
 
 use super::idt;
 
 /// Vector used by the software syscall gate.
 pub const SYSCALL_VECTOR: u8 = 0x80;
+
+/// ABI version reported in the read-only system-information record.
+const INFO_ABI_VERSION: u32 = 0x0410;
+
+/// OS release string reported by `SYS_SYSTEM_INFO`.
+const OS_RELEASE: &str = "0.1";
+
+/// Page size reported by `SYS_MEMORY_INFO`, in bytes.
+const INFO_PAGE_SIZE_BYTES: u64 = 4096;
 
 /// Frame index of the saved first argument (`rdi`).
 const FRAME_ARG_A: usize = 9;
@@ -254,8 +266,13 @@ pub extern "C" fn nova_syscall_handler(frame: *mut u64) -> u64 {
         SYS_SURFACE_INFO if from_user => surface_info_user(a, b),
         SYS_SURFACE_PRESENT if from_user => surface_present_user(a, b),
         SYS_KEY_READ if from_user => read_key_user(a, b, frame),
+        SYS_SYSTEM_INFO if from_user => system_info_user(a, b),
+        SYS_MEMORY_INFO if from_user => memory_info_user(a, b),
+        SYS_PROCESS_INFO if from_user => process_info_user(a, b),
+        SYS_UPTIME_INFO if from_user => uptime_info_user(a, b),
         SYS_GETPID | SYS_GETPPID | SYS_WRITE | SYS_YIELD | SYS_SPAWN | SYS_WAIT
-        | SYS_SURFACE_INFO | SYS_SURFACE_PRESENT | SYS_KEY_READ => ERROR_STATE,
+        | SYS_SURFACE_INFO | SYS_SURFACE_PRESENT | SYS_KEY_READ | SYS_SYSTEM_INFO
+        | SYS_MEMORY_INFO | SYS_PROCESS_INFO | SYS_UPTIME_INFO => ERROR_STATE,
         _ => dispatch(number, a, b, c),
     };
 
@@ -579,6 +596,192 @@ fn read_key_user(address: u64, length: u64, frame: *mut u64) -> u64 {
     crate::user_sched::input_wait(frame, pid)
 }
 
+/// Validates the common output-buffer contract for the read-only info calls.
+///
+/// Order: exact byte count, active ring-3 caller in the running state, live
+/// address space, then a complete writable user range. The record content is
+/// collected only after this succeeds.
+fn validate_info_target(address: u64, length: u64, expected: u64) -> Result<(), u64> {
+    if length != expected {
+        return Err(ERROR_ARGUMENT);
+    }
+
+    if !crate::user_sched::active() {
+        return Err(ERROR_STATE);
+    }
+
+    let pid = crate::process::active_pid();
+
+    if !is_running_process(pid) {
+        return Err(ERROR_STATE);
+    }
+
+    let Some(space) = crate::process::active_space() else {
+        return Err(ERROR_STATE);
+    };
+
+    if space.validate_user_range(address, expected, true).is_err() {
+        return Err(ERROR_FAULT);
+    }
+
+    Ok(())
+}
+
+/// Writes a NUL-padded ASCII identity field into a fixed-size record slot.
+fn write_fixed_ascii(bytes: &mut [u8], offset: usize, width: usize, value: &str) {
+    let field = &mut bytes[offset..offset + width];
+    let source = value.as_bytes();
+    let length = source.len().min(width.saturating_sub(1));
+    field[..length].copy_from_slice(&source[..length]);
+}
+
+/// Copies the read-only system identity record to any active ring-3 caller.
+///
+/// Bootloader and firmware fields are compiled NOVA identity strings; the
+/// kernel does not query firmware at runtime for this record.
+fn system_info_user(address: u64, length: u64) -> u64 {
+    if let Err(error) = validate_info_target(address, length, SYSTEM_INFO_BYTES) {
+        return error;
+    }
+
+    let Some(space) = crate::process::active_space() else {
+        return ERROR_STATE;
+    };
+
+    let mut bytes = [0u8; SYSTEM_INFO_BYTES as usize];
+    write_u32(&mut bytes, 0, INFO_ABI_VERSION);
+    write_fixed_ascii(&mut bytes, 8, 32, nova_kernel::KERNEL_NAME);
+    write_fixed_ascii(&mut bytes, 40, 16, OS_RELEASE);
+    write_fixed_ascii(&mut bytes, 56, 16, nova_kernel::KERNEL_VERSION);
+    write_fixed_ascii(&mut bytes, 72, 16, "x86-64");
+    write_fixed_ascii(&mut bytes, 88, 32, nova_kernel::KERNEL_STAGE);
+    write_fixed_ascii(&mut bytes, 120, 16, "Limine");
+    write_fixed_ascii(&mut bytes, 136, 16, "UEFI");
+
+    if space.copy_to_user(address, &bytes).is_err() {
+        return ERROR_FAULT;
+    }
+
+    0
+}
+
+/// Copies aggregate memory statistics to any active ring-3 caller.
+///
+/// Only counts are exposed. Physical addresses, bitmap contents and region
+/// metadata remain kernel-private. An uninitialized heap clears its flag and
+/// reports zeros instead of failing the whole call.
+fn memory_info_user(address: u64, length: u64) -> u64 {
+    if let Err(error) = validate_info_target(address, length, MEMORY_INFO_BYTES) {
+        return error;
+    }
+
+    let Some(space) = crate::process::active_space() else {
+        return ERROR_STATE;
+    };
+    let Some(frames) = crate::process::frame_stats() else {
+        return ERROR_STATE;
+    };
+
+    let Some(total_bytes) = frames.total_frames.checked_mul(INFO_PAGE_SIZE_BYTES) else {
+        return ERROR_STATE;
+    };
+    let Some(allocated_bytes) = frames.allocated_frames.checked_mul(INFO_PAGE_SIZE_BYTES) else {
+        return ERROR_STATE;
+    };
+    let Some(available_bytes) = frames.available_frames.checked_mul(INFO_PAGE_SIZE_BYTES) else {
+        return ERROR_STATE;
+    };
+
+    let heap = crate::heap::stats();
+    let mut flags = MEMORY_FLAG_FRAMES;
+
+    if heap.is_some() {
+        flags |= MEMORY_FLAG_HEAP;
+    }
+
+    let mut bytes = [0u8; MEMORY_INFO_BYTES as usize];
+    write_u32(&mut bytes, 0, flags);
+    write_u64(&mut bytes, 8, frames.total_frames);
+    write_u64(&mut bytes, 16, frames.allocated_frames);
+    write_u64(&mut bytes, 24, frames.available_frames);
+    write_u64(&mut bytes, 32, frames.region_count);
+    write_u64(&mut bytes, 40, INFO_PAGE_SIZE_BYTES);
+    write_u64(&mut bytes, 48, total_bytes);
+    write_u64(&mut bytes, 56, allocated_bytes);
+    write_u64(&mut bytes, 64, available_bytes);
+
+    if let Some(heap) = heap {
+        write_u64(&mut bytes, 72, heap.total_bytes);
+        write_u64(&mut bytes, 80, heap.used_bytes);
+        write_u64(&mut bytes, 88, heap.free_bytes);
+    }
+
+    if space.copy_to_user(address, &bytes).is_err() {
+        return ERROR_FAULT;
+    }
+
+    0
+}
+
+/// Copies a bounded snapshot of live process records to any active ring-3
+/// caller. Only safe lifecycle fields are exposed.
+fn process_info_user(address: u64, length: u64) -> u64 {
+    if let Err(error) = validate_info_target(address, length, PROCESS_SNAPSHOT_BYTES) {
+        return error;
+    }
+
+    let Some(space) = crate::process::active_space() else {
+        return ERROR_STATE;
+    };
+    let snapshot = crate::process::process_snapshot();
+    let mut bytes = [0u8; PROCESS_SNAPSHOT_BYTES as usize];
+
+    write_u32(&mut bytes, 0, snapshot.count);
+    write_u32(&mut bytes, 4, snapshot.capacity);
+
+    for (index, record) in snapshot.records.iter().enumerate() {
+        let offset = 16 + index * PROCESS_INFO_BYTES as usize;
+        write_u64(&mut bytes, offset, record.pid);
+        write_u64(&mut bytes, offset + 8, record.parent_pid);
+        write_u64(&mut bytes, offset + 16, record.exit_code);
+        write_u64(&mut bytes, offset + 24, record.fault_vector);
+        write_u32(&mut bytes, offset + 32, record.state);
+        write_u32(&mut bytes, offset + 36, record.task_id);
+    }
+
+    if space.copy_to_user(address, &bytes).is_err() {
+        return ERROR_FAULT;
+    }
+
+    0
+}
+
+/// Copies the measured uptime record to any active ring-3 caller. When the
+/// time source is unavailable the record has `available = 0` and zero values.
+fn uptime_info_user(address: u64, length: u64) -> u64 {
+    if let Err(error) = validate_info_target(address, length, UPTIME_INFO_BYTES) {
+        return error;
+    }
+
+    let Some(space) = crate::process::active_space() else {
+        return ERROR_STATE;
+    };
+    let mut bytes = [0u8; UPTIME_INFO_BYTES as usize];
+
+    if let Some(sample) = crate::arch::x86_64::interrupts::uptime() {
+        write_u32(&mut bytes, 0, 1);
+        write_u64(&mut bytes, 8, sample.seconds);
+        write_u32(&mut bytes, 16, sample.subsecond_millis);
+        write_u64(&mut bytes, 24, sample.tsc_hz);
+    }
+
+    if space.copy_to_user(address, &bytes).is_err() {
+        return ERROR_FAULT;
+    }
+
+    0
+}
+
 /// Writes a little-endian u16 into a record buffer.
 fn write_u16(bytes: &mut [u8], offset: usize, value: u16) {
     let raw = value.to_le_bytes();
@@ -590,6 +793,12 @@ fn write_u16(bytes: &mut [u8], offset: usize, value: u16) {
 fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
     let raw = value.to_le_bytes();
     bytes[offset..offset + 4].copy_from_slice(&raw);
+}
+
+/// Writes a little-endian u64 into a record buffer.
+fn write_u64(bytes: &mut [u8], offset: usize, value: u64) {
+    let raw = value.to_le_bytes();
+    bytes[offset..offset + 8].copy_from_slice(&raw);
 }
 
 /// Reads a little-endian u32 from a record buffer.

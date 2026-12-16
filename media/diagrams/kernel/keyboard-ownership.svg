@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 860" width="1200" height="860" role="img" aria-labelledby="ko-title ko-desc" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+  <title id="ko-title">NOVA OS keyboard ownership and event flow (conceptual diagram)</title>
+  <desc id="ko-desc">Conceptual diagram of keyboard ownership: i8042 IRQ1 enters the kernel keyboard service, which decodes scan-code set 1, maintains a bounded queue, detects Ctrl+Alt+T, and checks the single input owner PID in SYS_KEY_READ. When the queue is empty, input_wait uses KEY_WAIT_ACTIVE and sti; hlt while the task stays Running, so other ready tasks cannot run during the wait. Not a screenshot or runtime capture.</desc>
+  <defs>
+    <marker id="ko-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#F2B84B"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="860" fill="#101C3D"/>
+
+  <text x="48" y="58" font-size="30" font-weight="700" fill="#FFFFFF">Keyboard ownership and event flow</text>
+  <text x="48" y="84" font-size="15" fill="#A9B8E8">i8042 IRQ1 → kernel keyboard service → owner-checked SYS_KEY_READ</text>
+
+  <rect x="48" y="100" width="1104" height="34" rx="8" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4"/>
+  <text x="64" y="122" font-size="14" font-weight="700" fill="#F2B84B" letter-spacing="1">CONCEPTUAL DIAGRAM — not a screenshot; implementation boundary shown</text>
+
+  <!-- Event flow row -->
+  <rect x="70" y="155" width="230" height="135" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="86" y="185" font-size="15.5" font-weight="700" fill="#FFFFFF">i8042 / IRQ1</text>
+  <text x="86" y="211" font-size="12.5" fill="#FFFFFF">PS/2 scan-code set 1</text>
+  <text x="86" y="233" font-size="12.5" fill="#FFFFFF">IRQ1 → I/O APIC GSI</text>
+  <text x="86" y="255" font-size="12.5" fill="#FFFFFF">vector 0x61 gate</text>
+
+  <line x1="300" y1="222" x2="326" y2="222" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#ko-arrow)"/>
+
+  <rect x="330" y="155" width="290" height="135" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="346" y="185" font-size="15.5" font-weight="700" fill="#FFFFFF">IRQ handler + decoder</text>
+  <text x="346" y="209" font-size="12.5" fill="#FFFFFF">drains ≤16 bytes per IRQ</text>
+  <text x="346" y="227" font-size="12.5" fill="#FFFFFF">decodes + modifier snapshot</text>
+  <text x="346" y="245" font-size="12.5" fill="#FFFFFF">detects Ctrl+Alt+T on T</text>
+  <text x="346" y="263" font-size="12.5" fill="#FFFFFF">latches 0x0100 focus event</text>
+  <text x="346" y="281" font-size="12.5" fill="#FFFFFF">T press/release suppressed</text>
+
+  <line x1="620" y1="222" x2="646" y2="222" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#ko-arrow)"/>
+
+  <rect x="650" y="155" width="250" height="135" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="666" y="185" font-size="15.5" font-weight="700" fill="#FFFFFF">Keyboard service queue</text>
+  <text x="666" y="211" font-size="12.5" fill="#FFFFFF">KeyQueue 64 entries</text>
+  <text x="666" y="233" font-size="12.5" fill="#FFFFFF">drop newest on overflow</text>
+  <text x="666" y="255" font-size="12.5" fill="#FFFFFF">owner_pid filter</text>
+  <text x="666" y="277" font-size="12.5" fill="#FFFFFF">cleared on grant/release</text>
+
+  <line x1="900" y1="222" x2="916" y2="222" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#ko-arrow)"/>
+
+  <rect x="920" y="155" width="210" height="135" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#2F5BFF" stroke-width="1.5"/>
+  <text x="936" y="185" font-size="15.5" font-weight="700" fill="#F2B84B">Focus event</text>
+  <text x="936" y="211" font-size="12.5" fill="#FFFFFF">Terminal receives 0x0100</text>
+  <text x="936" y="233" font-size="12.5" fill="#FFFFFF">shows focus notice</text>
+  <text x="936" y="255" font-size="12.5" fill="#FFFFFF">single instance retained</text>
+  <text x="936" y="277" font-size="12.5" fill="#FFFFFF">no process spawn</text>
+
+  <!-- Owner / syscall validation row -->
+  <rect x="70" y="315" width="320" height="185" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="86" y="345" font-size="16" font-weight="700" fill="#FFFFFF">Owner capability (kernel state)</text>
+  <text x="86" y="373" font-size="13" fill="#FFFFFF">owner_pid = 0 initially</text>
+  <text x="86" y="395" font-size="13" fill="#FFFFFF">set only by controlled launch path</text>
+  <text x="86" y="417" font-size="13" fill="#FFFFFF">released on exit, fault, cleanup</text>
+  <text x="86" y="439" font-size="13" fill="#FFFFFF">queue cleared on grant and release</text>
+  <text x="86" y="461" font-size="13" fill="#FFFFFF">no syscall can claim or transfer it</text>
+
+  <rect x="410" y="315" width="340" height="185" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#2F5BFF" stroke-width="2"/>
+  <text x="426" y="345" font-size="16" font-weight="700" fill="#F2B84B">SYS_KEY_READ (12) validation</text>
+  <text x="426" y="373" font-size="13" fill="#FFFFFF">length == 8 bytes (KEY_EVENT_BYTES)</text>
+  <text x="426" y="395" font-size="13" fill="#FFFFFF">active ring-3 caller in Running state</text>
+  <text x="426" y="417" font-size="13" fill="#FFFFFF">live address space + writable user range</text>
+  <text x="426" y="439" font-size="13" fill="#FFFFFF">input_owner() == calling PID</text>
+  <text x="426" y="461" font-size="13" fill="#F05A47">else ERROR_PERMISSION; nothing dequeued</text>
+
+  <rect x="790" y="315" width="340" height="185" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#F05A47" stroke-width="1.5"/>
+  <text x="806" y="345" font-size="16" font-weight="700" fill="#F05A47">Non-owner result</text>
+  <text x="806" y="373" font-size="13" fill="#FFFFFF">different PID → ERROR_PERMISSION</text>
+  <text x="806" y="395" font-size="13" fill="#FFFFFF">no event dequeued or wait armed</text>
+  <text x="806" y="417" font-size="13" fill="#FFFFFF">cannot impersonate the Terminal</text>
+  <text x="806" y="439" font-size="13" fill="#FFFFFF">QEMU live-owner child probe</text>
+  <text x="806" y="461" font-size="13" fill="#FFFFFF">covers same-owner / child denial</text>
+
+  <!-- Paths to event delivery -->
+  <path d="M 580 500 L 580 520 L 320 520 L 320 541" fill="none" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#ko-arrow)"/>
+  <path d="M 580 500 L 580 520 L 880 520 L 880 541" fill="none" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#ko-arrow)"/>
+  <text x="580" y="516" text-anchor="middle" font-size="12" fill="#A9B8E8">queued? event path : blocking wait</text>
+
+  <!-- Delivery paths -->
+  <rect x="70" y="545" width="500" height="150" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#2EA043" stroke-width="1.5"/>
+  <text x="88" y="575" font-size="16" font-weight="700" fill="#2EA043">Queued event path</text>
+  <text x="88" y="601" font-size="13.5" fill="#FFFFFF">SYS_KEY_READ copies KeyEventRecord (8 bytes)</text>
+  <text x="88" y="623" font-size="13.5" fill="#FFFFFF">code u16 · pressed u8 · modifiers u8 · reserved u32 = 0</text>
+  <text x="88" y="645" font-size="13.5" fill="#FFFFFF">returns 8; Terminal maps key to editor/session</text>
+  <text x="88" y="667" font-size="13.5" fill="#FFFFFF">Ctrl+Alt+T arrives as key code 0x0100</text>
+
+  <rect x="630" y="545" width="500" height="150" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#F2B84B" stroke-width="1.5"/>
+  <text x="648" y="575" font-size="16" font-weight="700" fill="#F2B84B">Empty queue → input_wait (blocking)</text>
+  <text x="648" y="601" font-size="13.5" fill="#FFFFFF">saves 22-word frame + FPU; restores kernel CR3</text>
+  <text x="648" y="623" font-size="13.5" fill="#FFFFFF">KEY_WAIT_ACTIVE = true → sti; hlt loop → cli</text>
+  <text x="648" y="645" font-size="13.5" fill="#FFFFFF">keyboard or timer IRQ wakes; queue rechecked</text>
+  <text x="648" y="667" font-size="13.5" fill="#FFFFFF">task stays Running; tick suppresses scheduling</text>
+
+  <!-- Limitation note -->
+  <rect x="70" y="720" width="1060" height="75" rx="10" fill="#101C3D" stroke="#F2B84B" stroke-width="1.5"/>
+  <rect x="70" y="720" width="8" height="75" rx="4" fill="#F2B84B"/>
+  <text x="96" y="748" font-size="14" font-weight="700" fill="#F2B84B">Single-task limitation</text>
+  <text x="96" y="770" font-size="13" fill="#FFFFFF">While input_wait runs, KEY_WAIT_ACTIVE keeps the task Running and tick() suppresses scheduler mutation; other ready user tasks cannot run.</text>
+  <text x="96" y="790" font-size="13" fill="#FFFFFF">Keyboard or 100 Hz timer interrupts wake sti; hlt. A future multi-task model needs a true Blocked scheduler path.</text>
+
+  <text x="600" y="835" text-anchor="middle" font-size="12" fill="#A9B8E8">NOVA OS conceptual diagram · implementation boundary shown · not a screenshot or runtime capture · CC BY 4.0</text>
+</svg>

@@ -70,7 +70,7 @@ class ClassificationTests(unittest.TestCase):
             "CITATION.cff": line_counts.CATEGORY_DOCS,
             "CODE_OF_CONDUCT.md": line_counts.CATEGORY_DOCS,
             "NOTICE": line_counts.CATEGORY_DOCS,
-            "assets/badges/nova-qemu-tested.svg": line_counts.CATEGORY_DOCS,
+            "assets/badges/static/terminal-native.svg": line_counts.CATEGORY_DOCS,
             "some-new-file.xyz": line_counts.CATEGORY_OTHER,
         }
         for path, expected in cases.items():

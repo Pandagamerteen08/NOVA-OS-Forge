@@ -29,7 +29,17 @@
 #
 # `linguist-language=<Name>` overrides automatic language detection for the
 # matching paths. The upstream `languages.yml` is the authority for those names
-# and aliases. Do not copy it into this repository.
+# and aliases. Git attributes are whitespace-delimited and cannot store spaces
+# in a value, so Linguist's documented override syntax replaces every space in
+# a multi-word language name with a hyphen. The canonical names are:
+#   Linker Script        -> linguist-language=Linker-Script
+#   Git Attributes       -> linguist-language=Git-Attributes
+#   Ignore List          -> linguist-language=Ignore-List
+#   JSON with Comments   -> linguist-language=JSON-with-Comments
+#   Glyph Bitmap Distribution Format -> linguist-language=Glyph-Bitmap-Distribution-Format
+# Do not write spaces inside an attribute value: Git would split it into extra
+# attributes and the language override would not apply. Do not copy
+# `languages.yml` into this repository.
 #
 # Rule types used below:
 #   text / eol=                 line-ending normalization
@@ -39,9 +49,8 @@
 #   linguist-generated          mark generated content
 #
 # GitHub shows a language by name only when it reaches 1% of counted bytes.
-# Smaller languages are grouped as "Other". The generated language page keeps
-# fixed rows for Shell, Linker Script and Makefile, so those names stay
-# visible even when GitHub's bar hides them.
+# Smaller languages are grouped under "Other". `.gitattributes` controls
+# classification and exclusion, not GitHub's percentage display threshold.
 
 # ------------------------------------------- 3. Kernel code: Rust and assembly
 # Rust: kernel, memory, drivers, system services, tests and macros.
@@ -62,6 +71,7 @@
 # ----------------------------------- 4. Systems interoperability: C and C++
 # Optional interoperability and reused third-party source. Limine exclusions
 # are in section 11; these rules stay active for genuine NOVA C and C++ code.
+# `.h` defaults to C; use `.hpp`, `.hh` or `.hxx` for C++ headers.
 *.c text eol=lf linguist-language=C
 *.h text eol=lf linguist-language=C
 *.cc text eol=lf linguist-language=C++
@@ -72,17 +82,16 @@
 *.hxx text eol=lf linguist-language=C++
 
 # --------------------------------------------------------- 5. Host tooling
-# PowerShell: Windows build, test and verification scripts.
-*.ps1 text eol=crlf linguist-language=PowerShell
-*.psm1 text eol=crlf linguist-language=PowerShell
-*.psd1 text eol=crlf linguist-language=PowerShell
+# PowerShell: Windows build, test and verification scripts. The repository
+# stores text as LF in the index, so keep LF in working copies too.
+*.ps1 text eol=lf linguist-language=PowerShell
+*.psm1 text eol=lf linguist-language=PowerShell
+*.psd1 text eol=lf linguist-language=PowerShell
 *.bat text eol=crlf linguist-language=Batchfile
 *.cmd text eol=crlf linguist-language=Batchfile
 *.sh text eol=lf linguist-language=Shell linguist-detectable=true
 *.bash text eol=lf linguist-language=Shell linguist-detectable=true
 *.zsh text eol=lf linguist-language=Shell linguist-detectable=true
-# The POSIX entry point has no extension, so no pattern above matches it.
-scripts/nova text eol=lf linguist-language=Shell linguist-detectable=true
 
 # ---------------------------------------------------------- 6. Build inputs
 Makefile text eol=lf linguist-language=Makefile linguist-detectable=true
@@ -94,10 +103,12 @@ GNUmakefile text eol=lf linguist-language=Makefile linguist-detectable=true
 *.lds text eol=lf linguist-language=Linker-Script linguist-detectable=true
 
 # ------------------------------------- 7. Project data and configuration
-# TOML, JSON and YAML are data, not code. They are explicitly not counted.
+# TOML, JSON, JSONC and YAML are data, not code. They are explicitly not counted.
 *.toml text eol=lf linguist-language=TOML linguist-detectable=false
 Cargo.lock text eol=lf linguist-language=TOML linguist-detectable=false
 *.json text eol=lf linguist-language=JSON linguist-detectable=false
+# JSON with Comments data, including .markdownlint-cli2.jsonc, is not counted.
+*.jsonc text eol=lf linguist-language=JSON-with-Comments linguist-detectable=false
 *.yml text eol=lf linguist-language=YAML linguist-detectable=false
 *.yaml text eol=lf linguist-language=YAML linguist-detectable=false
 # Citation metadata is YAML in a different file name.
@@ -176,12 +187,17 @@ tools/limine/limine-bios-hdd.h linguist-generated linguist-detectable=false
 *.rst text eol=lf linguist-language=reStructuredText linguist-detectable=false
 LICENSE text eol=lf linguist-language=Text linguist-detectable=false
 COPYING text eol=lf linguist-language=Text linguist-detectable=false
+# Plain-text project notices and authorship files.
+AUTHORS text eol=lf linguist-language=Text linguist-detectable=false
+NOTICE text eol=lf linguist-language=Text linguist-detectable=false
+# CODEOWNERS is repository metadata, not source code.
+.github/CODEOWNERS text eol=lf linguist-language=CODEOWNERS linguist-detectable=false
 # Git metadata is not code and is not counted.
 .gitattributes text eol=lf linguist-language=Git-Attributes linguist-detectable=false
 .gitignore text eol=lf linguist-language=Ignore-List linguist-detectable=false
 
 # ------------------------------------- 13. Media and tracked binaries
-# Media: PNG, JPEG, GIF, WebP and video are binary; SVG is text.
+# Media: PNG, JPEG, GIF, WebP and video are binary; SVG is text data.
 *.png binary
 *.jpg binary
 *.jpeg binary
@@ -193,8 +209,8 @@ COPYING text eol=lf linguist-language=Text linguist-detectable=false
 *.mp4 binary
 *.webm binary
 *.mov binary
-*.svg text eol=lf
-# Audio and fonts are binary project assets.
+*.svg text eol=lf linguist-language=SVG linguist-detectable=false
+# Audio and fonts are binary project assets, except the text BDF bitmap font.
 *.wav binary
 *.flac binary
 *.ogg binary
@@ -203,6 +219,7 @@ COPYING text eol=lf linguist-language=Text linguist-detectable=false
 *.otf binary
 *.woff binary
 *.woff2 binary
+*.bdf text eol=lf linguist-language=Glyph-Bitmap-Distribution-Format linguist-detectable=false
 
 # Tracked binaries: no diff, merge or line-ending conversion.
 *.bin binary

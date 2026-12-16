@@ -1,12 +1,12 @@
 # NOVA OS Native Terminal Implementation
 
-**Status:** Stage 1 persistent userland foundation, Stage 2 display and
-persistent keyboard services, Stage 3 Terminal core, Stage 4 six MVP commands,
-and the editing/completion parts of Stage 6 are implemented and QEMU-tested for
-the six approved MVP commands. Stage 5 (`system`, `memory`, `processes`,
-`uptime`) and the deferred commands (`date`, `reboot`, `shutdown`) are not
-implemented. The terminal is a ring-3 NOVA application, not a kernel command
-interpreter.
+**Status:** Stages 1-4 and the editing, completion and security-hardening work
+are implemented and QEMU-tested. The command registry has ten built-in
+commands: `about`, `clear`, `echo`, `help`, `history`, `memory`, `processes`,
+`system`, `uptime` and `version`. ABI `0x0410` adds the four bounded read-only
+information syscalls needed by `system`, `memory`, `processes` and `uptime`.
+The deferred commands (`date`, `reboot`, `shutdown`) are not implemented. The
+Terminal is a ring-3 NOVA application, not a kernel command interpreter.
 
 **Date:** 2026-12-16.
 
@@ -37,7 +37,7 @@ Normal boot (kernel/src/main.rs)
 Ring-3 Terminal process (userland/terminal/src/main.rs)
   nova_terminal::Session (screen, editor, history, parser, registry)
   Spleen 8x16 glyph renderer -> XRGB8888 dirty bands
-        |  int 0x80, ABI 0x040f
+        |  int 0x80, ABI 0x0410
         v
 Kernel mechanisms
   display_service  -> nova_graphics::Display::present_xrgb8888
@@ -46,13 +46,18 @@ Kernel mechanisms
   process/address space -> validated copy-in and copy-to-user
 ```
 
+![Conceptual Terminal architecture diagram](../../media/diagrams/architecture/terminal-architecture.svg)
+
+*Conceptual diagram of the implemented ring-3 Terminal, text/band renderer and kernel display/keyboard mechanisms. It is not a screenshot.*
+
 ### 1.1 Source map
 
 | Path | Responsibility |
 | --- | --- |
 | `crates/terminal/src/lib.rs` | `no_std` core crate exports, version string, bounded constants. |
+| `crates/terminal/src/info.rs` | Bounded `Copy` snapshots for system, memory, process and uptime data with explicit availability flags. |
 | `crates/terminal/src/parser.rs` | Whitespace tokenizer, quoting, escapes, limits, `ParseError`. |
-| `crates/terminal/src/registry.rs` | `COMMANDS` table, dispatch, `help` output, completion candidates, six handlers. |
+| `crates/terminal/src/registry.rs` | `COMMANDS` table, dispatch, `help` output, completion candidates, ten handlers. |
 | `crates/terminal/src/history.rs` | 32-entry bounded history ring with persistent one-based numbering. |
 | `crates/terminal/src/editor.rs` | Bounded 256-byte line editor with UTF-8 cursor movement, insert, delete, Home/End. |
 | `crates/terminal/src/screen.rs` | 128x48 text grid, attributes, wrapping, scrolling, 256-line scrollback ring. |
@@ -66,9 +71,12 @@ Kernel mechanisms
 | `kernel/src/drivers/keyboard.rs` | Boot self-test, persistent keyboard service, modifier snapshot, shortcut detection, queue. |
 | `kernel/src/arch/x86_64/syscall.rs` | ABI gate/dispatch, new syscall handling, bounded copies, key blocking entry. |
 | `kernel/src/arch/x86_64/process.rs` | `copy_to_user` alongside existing range validation and `copy_from_user`. |
+| `kernel/src/process.rs` | Frame-allocator statistics and bounded process-snapshot helpers for read-only info calls. |
+| `kernel/src/heap.rs` | Interrupt-safe kernel heap statistics helper. |
+| `kernel/src/arch/x86_64/interrupts.rs` | Timer calibration, early boot TSC snapshot and elapsed uptime helper. |
 | `kernel/src/user_sched.rs` | Persistent `run_terminal`, `input_wait` HLT loop, lifecycle and frame cleanup. |
 | `kernel/src/sched.rs` | Existing boot self-tests; delegates timer ticks to `user_sched` while active. |
-| `crates/syscall/src/lib.rs` | ABI numbers, version, record layouts, key code and modifier constants, pure table. |
+| `crates/syscall/src/lib.rs` | ABI numbers, version, surface/input/info record layouts, key code and modifier constants, pure table. |
 | `crates/input/src/lib.rs` | PS/2 scan-code set 1 decoder, modifiers, Home/End/Delete and punctuation keys. |
 | `crates/graphics/src/lib.rs` | Existing framebuffer `Display` plus `present_xrgb8888` bounded blit. |
 | `assets/fonts/spleen/` | Spleen 8x16 BDF, `LICENSE`, `AUTHORS` and conversion notes. |
@@ -101,7 +109,7 @@ Kernel mechanisms
    and resumes the first ring-3 frame. The kernel grants the surface and
    keyboard capability to the process record PID at this controlled launch
    point; no syscall can set or transfer ownership.
-6. The Terminal requests its PID, verifies `SYS_VERSION == 0x040f`, reads the
+6. The Terminal requests its PID, verifies `SYS_VERSION == 0x0410`, reads the
    surface geometry, requires at least 1024x768 and the XRGB8888 format, starts
    its single `Session`, renders the full screen and blocks in `SYS_KEY_READ`.
 7. The process remains alive. `SYS_KEY_READ` blocks with `sti; hlt` while the
@@ -147,14 +155,18 @@ restart loop in this milestone; the kernel logs the cleanup result and halts
 to the boot context. Recovery options and the recommendation are recorded in
 section 13.
 
-## 3. Syscall ABI `0x040f`
+## 3. Syscall ABI `0x0410`
 
 The ABI keeps the existing entry mechanism: `int 0x80` with number in `rax`,
 up to three arguments in `rdi`, `rsi`, `rdx`, result in `rax`, and the top five
 `u64` values reserved as errors (`ERROR_INVALID`, `ERROR_FAULT`,
 `ERROR_ARGUMENT`, `ERROR_STATE`, `ERROR_PERMISSION`). `SYS_VERSION` returns
-`0x040f`. Syscall handling validates user ranges page-by-page before copying
+`0x0410`. Syscall handling validates user ranges page-by-page before copying
 and never dereferences a user pointer directly.
+
+![Conceptual Terminal syscall boundary diagram](../../media/diagrams/architecture/terminal-syscall-boundary.svg)
+
+*Conceptual diagram of the ring-3 Terminal to kernel syscall boundary. It shows validation order and implemented service groups, not a screenshot.*
 
 Existing calls 0 through 9 are unchanged:
 
@@ -162,7 +174,7 @@ Existing calls 0 through 9 are unchanged:
 | --- | --- | --- |
 | 0 | `SYS_PING` | Existing |
 | 1 | `SYS_ADD` | Existing |
-| 2 | `SYS_VERSION` | Returns `0x040f` |
+| 2 | `SYS_VERSION` | Returns `0x0410` |
 | 3 | `SYS_EXIT` | Existing |
 | 4 | `SYS_GETPID` | Existing |
 | 5 | `SYS_WRITE` | Existing, serial only, maximum 256 bytes |
@@ -171,7 +183,7 @@ Existing calls 0 through 9 are unchanged:
 | 8 | `SYS_WAIT` | Existing |
 | 9 | `SYS_GETPPID` | Existing |
 
-New calls:
+Display and input calls introduced in ABI `0x040f` and retained in `0x0410`:
 
 | Number | Name | Arguments (`rdi`, `rsi`, `rdx`) | Success result |
 | --- | --- | --- | --- |
@@ -179,15 +191,36 @@ New calls:
 | 11 | `SYS_SURFACE_PRESENT` | User pointer to `SurfacePresent`, byte count | `0` |
 | 12 | `SYS_KEY_READ` | User pointer, byte count | `8` (`KEY_EVENT_BYTES`); blocks when empty |
 
-All three require a ring-3 caller and an active user process. Kernel-mode
-calls return `ERROR_STATE`. Argument and pointer validation run before the
-ownership check: malformed lengths, zero dimensions, invalid flags, nonzero
-reserved fields, out-of-surface rectangles, pixel-count overflow and requests
-exceeding the 16,384-pixel maximum return `ERROR_ARGUMENT`; null, unmapped,
-kernel-space, noncanonical or unwritable user ranges return `ERROR_FAULT`;
-a valid request from a process that does not own the surface (`SYS_SURFACE_INFO`,
+Read-only information calls added in ABI `0x0410`:
+
+| Number | Name | Arguments (`rdi`, `rsi`, `rdx`) | Success result |
+| --- | --- | --- | --- |
+| 13 | `SYS_SYSTEM_INFO` | User pointer, byte count (160) | `0`; writes one `SystemInfo` |
+| 14 | `SYS_MEMORY_INFO` | User pointer, byte count (104) | `0`; writes one `MemoryInfo` |
+| 15 | `SYS_PROCESS_INFO` | User pointer, byte count (176) | `0`; writes one `ProcessSnapshot` |
+| 16 | `SYS_UPTIME_INFO` | User pointer, byte count (40) | `0`; writes one `UptimeInfo` |
+
+Calls 10-12 require a ring-3 caller with the matching surface or input
+ownership. Argument and pointer validation run before the ownership check:
+malformed lengths, zero dimensions, invalid flags, nonzero reserved fields,
+out-of-surface rectangles, pixel-count overflow and requests exceeding the
+16,384-pixel maximum return `ERROR_ARGUMENT`; null, unmapped, kernel-space,
+noncanonical or unwritable user ranges return `ERROR_FAULT`; a valid request
+from a process that does not own the surface (`SYS_SURFACE_INFO`,
 `SYS_SURFACE_PRESENT`) or keyboard input (`SYS_KEY_READ`) returns
 `ERROR_PERMISSION`; missing process/display state returns `ERROR_STATE`.
+
+Calls 13-16 are read-only aggregate information interfaces. Any active
+ring-3 process with a live process record and address space may call them; no
+surface or keyboard ownership is required. Kernel-mode `int 0x80` calls return
+`ERROR_STATE`. `rdi` is the user output pointer and `rsi` must equal the exact
+record size above. The kernel checks the length first (`ERROR_ARGUMENT`), then
+the active running ring-3 process and address space (`ERROR_STATE`), then the
+complete writable user range (`ERROR_FAULT`), then takes a bounded snapshot and
+copies it with checked `copy_to_user`. Null, unmapped, kernel-space,
+noncanonical and read-only user ranges are rejected. No record contains a
+kernel pointer, frame address, page-table entry, address-space handle or
+arbitrary memory.
 
 ### 3.1 Record layouts
 
@@ -236,7 +269,112 @@ Home/End/Delete, Pause, F1..F12, punctuation `MINUS = 80` through `SLASH = 90`);
 unknown base/extended codes are `OTHER_BASE`/`OTHER_EXTENDED`; the
 kernel-generated focus event is `SHORTCUT_FOCUS_TERMINAL = 0x0100`.
 
+### 3.1.1 Read-only information records (`0x0410`)
+
+All text fields are fixed-size NUL-padded ASCII copies of compiled identity
+strings or bounded kernel labels. They are not pointers. Unused trailing bytes
+are zero. Little-endian byte order matches the rest of the ABI.
+
+`SystemInfo` (160 bytes, `SYSTEM_INFO_BYTES`):
+
+| Offset | Size | Field | Value |
+| --- | --- | --- | --- |
+| 0 | 4 | `abi_version` | `VERSION_VALUE` = `0x0410` |
+| 4 | 4 | `reserved0` | `0` |
+| 8 | 32 | `kernel_name` | `NOVA OS` |
+| 40 | 16 | `os_release` | `0.1` |
+| 56 | 16 | `kernel_version` | Kernel package version, `0.0.1` |
+| 72 | 16 | `architecture` | `x86-64` |
+| 88 | 32 | `stage` | `Early Development` |
+| 120 | 16 | `bootloader` | `Limine` (compiled identity string) |
+| 136 | 16 | `firmware` | `UEFI` (compiled identity string) |
+| 152 | 8 | `reserved1` | `[0; 2]` |
+
+`bootloader` and `firmware` report the compiled boot path identity, not a
+runtime firmware query. `system` reports both the OS release `0.1` and kernel
+package version `0.0.1` so the two version labels are not conflated.
+
+`MemoryInfo` (104 bytes, `MEMORY_INFO_BYTES`):
+
+| Offset | Size | Field | Meaning |
+| --- | --- | --- | --- |
+| 0 | 4 | `flags` | `MEMORY_FLAG_FRAMES = 1`, `MEMORY_FLAG_HEAP = 2` |
+| 4 | 4 | `reserved0` | `0` |
+| 8 | 8 | `total_frames` | Total managed physical frames |
+| 16 | 8 | `allocated_frames` | Allocated physical frames |
+| 24 | 8 | `available_frames` | Available physical frames |
+| 32 | 8 | `region_count` | Managed physical memory regions |
+| 40 | 8 | `page_size_bytes` | Bytes per frame (`4096`) |
+| 48 | 8 | `total_bytes` | Total managed physical bytes |
+| 56 | 8 | `allocated_bytes` | Allocated physical bytes |
+| 64 | 8 | `available_bytes` | Available physical bytes |
+| 72 | 8 | `heap_total_bytes` | Kernel heap window bytes |
+| 80 | 8 | `heap_used_bytes` | Kernel heap allocated bytes |
+| 88 | 8 | `heap_free_bytes` | Kernel heap free bytes |
+| 96 | 8 | `reserved1` | `0` |
+
+Frame statistics come from the initialized frame allocator. Heap statistics
+come from the interrupt-safe heap guard. If the heap has not been initialized,
+the kernel clears `MEMORY_FLAG_HEAP` and zeroes the heap fields rather than
+reporting a fake zero; the `memory` command prints `Kernel heap: unavailable`.
+If frame statistics are unavailable, `MEMORY_FLAG_FRAMES` is clear and the
+command prints `Physical memory: unavailable`. A missing active caller state or
+unsafe allocator state returns `ERROR_STATE`.
+
+`ProcessInfo` (40 bytes, `PROCESS_INFO_BYTES`):
+
+| Offset | Size | Field | Meaning |
+| --- | --- | --- | --- |
+| 0 | 8 | `pid` | Process identifier |
+| 8 | 8 | `parent_pid` | Parent PID, or `0` for a root process |
+| 16 | 8 | `exit_code` | Exit status or fault status; `0` if not exited/faulted |
+| 24 | 8 | `fault_vector` | Fault vector for a faulted process, else `0` |
+| 32 | 4 | `state` | Stable state code `PROCESS_STATE_*` |
+| 36 | 4 | `task_id` | Scheduler task id, or `0` when detached |
+
+State codes: `0` empty (never included in a snapshot), `1` created, `2`
+ready, `3` running, `4` exited, `5` faulted. Exited and faulted records are
+included until reaped, so `processes` shows real lifecycle records rather than
+hiding zombies.
+
+`ProcessSnapshot` (176 bytes, `PROCESS_SNAPSHOT_BYTES`):
+
+| Offset | Size | Field | Meaning |
+| --- | --- | --- | --- |
+| 0 | 4 | `count` | Valid entries in `processes` (`0..=4`) |
+| 4 | 4 | `capacity` | `MAX_PROCESS_SNAPSHOT = 4` |
+| 8 | 8 | `reserved` | `0` |
+| 16 | 160 | `processes` | Four 40-byte `ProcessInfo` records; entries after `count` are zero |
+
+The snapshot contains only live process records in table-slot order, bounded by
+the fixed four-slot process table. It never exposes task frames, address-space
+handles, page tables or kernel pointers.
+
+`UptimeInfo` (40 bytes, `UPTIME_INFO_BYTES`):
+
+| Offset | Size | Field | Meaning |
+| --- | --- | --- | --- |
+| 0 | 4 | `available` | `1` when TSC calibration and boot snapshot are valid; else `0` |
+| 4 | 4 | `reserved0` | `0` |
+| 8 | 8 | `seconds` | Whole elapsed seconds |
+| 16 | 4 | `subsecond_millis` | Remaining milliseconds in the current second (`0..999`) |
+| 20 | 4 | `reserved1` | `0` |
+| 24 | 8 | `tsc_hz` | Calibrated timestamp-counter frequency, or `0` |
+| 32 | 8 | `reserved2` | `0` |
+
+Uptime uses a boot TSC snapshot and the calibrated `TSC_HZ`, with checked
+128-bit arithmetic. It deliberately does not use `TIMER_TICKS` or scheduler
+`TICK_COUNT`, which controlled tests reset and which stop when the scheduler
+tick is paused. If TSC calibration failed, `SYS_UPTIME_INFO` still succeeds
+but returns `available = 0` and zero time fields; `uptime` prints
+`uptime: unavailable (time source not calibrated)` instead of reporting zero
+uptime.
+
 ## 4. Display surface interface
+
+![Conceptual display ownership diagram](../../media/diagrams/graphics/display-ownership.svg)
+
+*Conceptual diagram of kernel-owned display geometry, single-owner present and the `SYS_SURFACE_PRESENT` boundary. It is not a screenshot.*
 
 `kernel/src/display_service.rs` owns the single validated `Display` from
 `nova_graphics`. `SYS_SURFACE_INFO` returns only geometry and format;
@@ -365,9 +503,10 @@ compiled once for host tests and once as an rlib for the userland ELF. Its
 components:
 
 - **`Session`** owns one `Screen`, one `History`, one `LineEditor`, prompt state,
-  history navigation state, draft input and the last submitted line. A future
-  tab could own another `Session` without rewriting the parser, registry or
-  handlers. The MVP uses exactly one session and one ring-3 process.
+  history navigation state, draft input, the last submitted line and a bounded
+  `TerminalInfo` snapshot set with `Session::set_info` before a submission. A
+  future tab could own another `Session` without rewriting the parser, registry
+  or handlers. The MVP uses exactly one session and one ring-3 process.
 - **`Screen`** is a fixed 128x48 grid of `Cell { ch: u8, attr: u8 }` with
   attributes `ATTR_DEFAULT=0`, `ATTR_ACCENT=1`, `ATTR_DIM=2`, `ATTR_ERROR=3`.
   It wraps at 128 columns, scrolls at the bottom into a 256-line scrollback
@@ -382,11 +521,17 @@ components:
   the oldest end while display numbering continues increasing from one.
 - **`ScreenSink`** implements `OutputSink`; command handlers write text pieces
   and end lines without allocating.
+- **`TerminalInfo`** is a bounded `Copy` snapshot of system, memory, process and
+  uptime data with explicit per-section availability flags. The terminal crate
+  contains no syscall access; `userland/terminal/src/main.rs` queries syscalls
+  13-16 on Enter, converts the records and calls `Session::set_info`. Any failed
+  query stays unavailable and is never replaced by a fabricated zero. Host
+  contexts default to a static unavailable snapshot unless tests inject data.
 
 The prompt is `nova>` in the accent colour followed by one space. Startup banner:
 
 ```text
-NOVA Terminal 0.1 (NOVA OS 0.1, ABI 0x040f)
+NOVA Terminal 0.1 (NOVA OS 0.1, ABI 0x0410)
 Type 'help' for available commands.
 ```
 
@@ -433,9 +578,8 @@ arguments write `nova: <name>: unexpected arguments` followed by
 ### 7.2 Command registry and available commands
 
 `COMMANDS` is the single fixed table used by `help`, dispatch and completion.
-Exactly these six commands are registered in this build; `system`, `memory`,
-`processes`, `uptime`, `date`, `reboot`, `shutdown` and aliases are not
-registered.
+Exactly these ten commands are registered in this build in alphabetical order;
+`date`, `reboot`, `shutdown` and aliases are not registered.
 
 | Command | Usage | Behavior |
 | --- | --- | --- |
@@ -444,10 +588,18 @@ registered.
 | `echo` | `echo [text ...]` | Joins parsed argument tokens with one space (empty argument prints an empty line). Arguments follow the parser's quoting/escaping rules. |
 | `help` | `help` | Prints `NOVA Terminal commands:` then every registered command with its summary and a `usage:` line, using the same table as parsing and completion. Rejects arguments. |
 | `history` | `history` | Prints each stored entry as two leading spaces, its number, two spaces and the line text, oldest to newest; the current `history` command is added before execution. Rejects arguments. |
-| `version` | `version` | Prints the compiled-in line `NOVA Terminal 0.1 (NOVA OS 0.1, ABI 0x040f)`. Rejects arguments. |
+| `memory` | `memory` | Prints real aggregate kernel memory data: `Physical frames:` and `Physical bytes:` totals/allocated/available, `Page size: <n> bytes; regions: <n>`, and `Kernel heap: <total> total, <used> used, <free> free bytes`. If the frame flag is clear it prints `Physical memory: unavailable`; if the heap flag is clear it prints `Kernel heap: unavailable`; if the syscall failed it prints `memory: unavailable (kernel query failed)`. Rejects arguments. |
+| `processes` | `processes` | Prints `Processes (<count> records):` then one bounded row per live record, prefixed by two spaces: `PID <pid> PPID <ppid> STATE <state> TASK <task>`; state is lowercase `empty`/`created`/`ready`/`running`/`exited`/`faulted`/`unknown`, task is `-` when zero, and exited/faulted rows append `EXIT <exit_code>` or `FAULT <fault_vector>`. At most four records are shown. If unavailable it prints `processes: unavailable (kernel query failed)`. Rejects arguments. |
+| `system` | `system` | Prints `NOVA OS 0.1 (kernel 0.0.1)`, `Architecture: x86-64; stage: Early Development`, and `Boot: UEFI + Limine; ABI: 0x0410`. If unavailable it prints `system: unavailable (kernel query failed)`. Rejects arguments. |
+| `uptime` | `uptime` | Prints `Uptime: <seconds>.<three-digit millis> seconds (TSC <hz> Hz)`. If the time source is unavailable it prints `uptime: unavailable (time source not calibrated)`. Rejects arguments. |
+| `version` | `version` | Prints the compiled-in line `NOVA Terminal 0.1 (NOVA OS 0.1, ABI 0x0410)`. Rejects arguments. |
 
 `help` output for the current registry lists exactly: `about`, `clear`,
-`echo`, `help`, `history`, `version`.
+`echo`, `help`, `history`, `memory`, `processes`, `system`, `uptime`,
+`version`. All four information commands reject unexpected arguments with the
+same error and usage lines as the existing commands, and output stays within
+the bounded screen/scrollback model. None of the commands fabricates a value
+when its syscall or availability flag says the data is unavailable.
 
 ## 8. Keyboard mapping, editing and completion
 
@@ -546,7 +698,11 @@ monitor (including shifted punctuation keys):
 9. `clear`
 10. `sendkey ctrl-alt-t 50` (global focus shortcut)
 11. `echo "After clear [OK]"`
-12. `history`
+12. `system`
+13. `memory`
+14. `processes`
+15. `uptime`
+16. `history`
 
 The harness waits for each command marker, checks the Terminal output and
 requires the `terminal` marker section from `core/boot_markers.json`:
@@ -555,9 +711,10 @@ requires the `terminal` marker section from `core/boot_markers.json`:
 - `[TERMINAL] Launching native user-space Terminal, PID` (followed by the PID)
 - `[TERMINAL] User-space Terminal ready, PID` (followed by PID and ABI)
 - `[TERMINAL] Prompt ready.`
-- `[TERMINAL] Help registry: about clear echo help history version`
+- `[TERMINAL] Help registry: about clear echo help history memory processes system uptime version`
 - `[TERMINAL] Echo displayed.`, `Version displayed.`, `About displayed.`,
-  `History displayed.`
+  `History displayed.`, `System displayed.`, `Memory displayed.`,
+  `Processes displayed.`, `Uptime displayed.`
 - `[TERMINAL] Screen cleared.`
 - `[TERMINAL] Unknown command handled safely.`
 - `[TERMINAL] Invalid input rejected safely.`
@@ -565,18 +722,21 @@ requires the `terminal` marker section from `core/boot_markers.json`:
 - `[TERMINAL] Ctrl+Alt+T received; Terminal already focused, single instance retained.`
 
 `_check_terminal` additionally verifies one launch and one ready process with
-the same PID and ABI `0x040f`, one prompt, exactly one shortcut recognition,
-echo screen lines (`Hello, NOVA!`, `quoted [42]`, `After clear [OK]`), all six
-`help` usage entries, expected history rows including entries after `clear`
-and invalid input, and the absence of Terminal panic/end markers.
+the same PID and ABI `0x0410`, one prompt, exactly one shortcut recognition,
+echo screen lines (`Hello, NOVA!`, `quoted [42]`, `After clear [OK]`), all ten
+`help` usage entries, the four new command markers and output (`NOVA OS 0.1
+(kernel 0.0.1)`, `Physical frames:`, `Kernel heap:`, `Processes (`, `STATE
+running`, `Uptime:`, `seconds (TSC`), expected history rows including entries
+11-14 for `system`, `memory`, `processes` and `uptime`, and the absence of
+Terminal panic/end markers.
 
 Security self-test markers are also required in the normal entry:
 
-- Two `[SEC] Security probe passed: 38 checks, 0 failed.` summaries (one
-  standalone unowned run and one live-owner child run), each exactly 38 checks
-  with zero failures, plus two `[SEC] Unauthorized surface present denied:
-  ERROR_PERMISSION.` and two `[SEC] Unauthorized keyboard read denied:
-  ERROR_PERMISSION.` markers.
+- Two `[SEC] Security probe passed: <n> checks, 0 failed.` summaries (one
+  standalone unowned run and one live-owner child run), each matching the exact
+  check count required by `core/test_boot.py` with zero failures, plus two
+  `[SEC] Unauthorized surface present denied: ERROR_PERMISSION.` and two
+  `[SEC] Unauthorized keyboard read denied: ERROR_PERMISSION.` markers.
 - `[SEC] Cross-process ownership check passed: PID <n> owns display and keyboard; different PID denied.`
 - `[TERMINAL-TEST] Live-owner child probe passed: different PID denied surface and keyboard.`
 - `[TERMINAL-TEST] Exit test cleanup verified: kernel state intact, frames reclaimed, ownership released.`
@@ -586,12 +746,15 @@ Security self-test markers are also required in the normal entry:
 - Two `[SEC] Survivor process ran after failed Terminal.` markers and
   `[SEC] Security self-tests passed.`; no probe failure or cleanup failure.
 
-The ring-3 probe (`userland/terminal-security`) exercises 38 checks from ring 3:
-`SYS_SURFACE_INFO` and `SYS_SURFACE_PRESENT` and `SYS_KEY_READ` with incorrect
-lengths, null/unmapped/kernel-space/noncanonical pointers, invalid flags,
-nonzero reserved fields, zero-sized and out-of-bounds rectangles, pixel-count
-overflow and maximum-size plus one-row-over-limit requests, and valid
-unauthorized surface and keyboard requests. It runs twice: standalone while
+The ring-3 probe (`userland/terminal-security`) exercises the exact bounded
+check set required by `core/test_boot.py` from ring 3: `SYS_SURFACE_INFO`,
+`SYS_SURFACE_PRESENT` and `SYS_KEY_READ` with incorrect lengths,
+null/unmapped/kernel-space/noncanonical pointers, invalid flags, nonzero
+reserved fields, zero-sized and out-of-bounds rectangles, pixel-count overflow
+and maximum-size plus one-row-over-limit requests, and valid unauthorized
+surface and keyboard requests. It also checks the new read-only information
+calls 13-16 with malformed lengths and null or kernel pointers, requiring
+`ERROR_ARGUMENT` and `ERROR_FAULT` respectively. It runs twice: standalone while
 the services are unowned, and as a child spawned by the exit-test Terminal via
 `SYS_SPAWN`/`SYS_WAIT` while that parent PID still owns the surface and
 keyboard. The exit/fault variants verify they receive authorized
@@ -620,14 +783,23 @@ emulation evidence.
 
 ### 11.1 Genuine screenshot evidence
 
-The screenshot at `media/screenshots/boot/terminal-qemu-ovmf.png` is a genuine
-QEMU framebuffer capture obtained with `core/capture_evidence.py` after the
-`[TERMINAL] Prompt ready.` marker on the normal entry under QEMU/OVMF. It is
-labeled **QEMU/OVMF evidence**, not physical hardware evidence. The earlier
-kernel boot-screen capture remains at `media/screenshots/boot/boot-normal.png`.
-Serial logs from boot tests and capture runs are written under
-`build/reports/qemu/` by the existing harness and are separate evidence from
-the framebuffer PNG.
+The canonical Terminal startup screenshot is
+`media/screenshots/terminal/terminal-qemu-ovmf.png`. It is a genuine QEMU
+framebuffer capture obtained with `core/capture_evidence.py` after the
+`[TERMINAL] Prompt ready.` marker on the normal entry under QEMU/OVMF. It was
+moved from the generic boot category and recaptured from the final candidate
+ISO. The new command coverage is recorded by
+`media/screenshots/terminal/terminal-help-qemu-ovmf.png` and
+`media/screenshots/terminal/terminal-commands-qemu-ovmf.png`, captured from the
+same candidate with the monitor-driven command input added to
+`core/capture_evidence.py`. All are labeled **QEMU/OVMF evidence**, not physical
+hardware evidence. The earlier kernel boot-screen capture remains at
+`media/screenshots/boot/boot-normal.png`. Serial logs from boot tests and
+capture runs are written under `build/reports/qemu/` by the existing harness
+and are separate evidence from the framebuffer PNG. Exact image hashes, sizes
+and source commit/candidate ISO provenance are recorded in
+[`media/README.md`](../../media/README.md) and
+[`EVIDENCE-INDEX.md`](../reports/EVIDENCE-INDEX.md).
 
 ## 12. Storage convention and deferred path presentation
 
@@ -650,11 +822,20 @@ the filesystem and executable-loading interfaces exist.
 
 ## 13. Current limitations and deferred functionality
 
-- **Deferred commands:** `system`, `memory`, `processes`, `uptime` are not
-  registered because their versioned bounded read-only kernel interfaces are
-  not implemented yet. `date` requires a validated RTC/ACPI wall clock;
-  `reboot`/`shutdown` require an ACPI reset/S5 path and an explicit permission
-  boundary. No fake command, fake cwd or raw power access is exposed.
+- **Deferred commands:** `system`, `memory`, `processes` and `uptime` are now
+  registered through ABI `0x0410` calls 13-16. `date` requires a validated
+  RTC/ACPI wall clock; `reboot`/`shutdown` require an ACPI reset/S5 path and an
+  explicit permission boundary. No fake command, fake cwd or raw power access
+  is exposed.
+- **Information scope:** `system` reports compiled identity strings (`NOVA OS
+  0.1`, kernel `0.0.1`, `x86-64`, `Early Development`, `Limine`, `UEFI`, ABI
+  `0x0410`); bootloader and firmware are not runtime firmware queries. `memory`
+  reports aggregate frame-allocator and kernel-heap statistics only, with no
+  per-process memory accounting, addresses or page-table contents. `processes`
+  is bounded to the fixed four-record process table and exposes only stable
+  identifiers and lifecycle fields. `uptime` derives elapsed time from the
+  calibrated TSC and reports unavailable rather than zero when calibration is
+  absent.
 - **Single session:** one active session and one persistent Terminal process.
   Session state is separate so future tabs/multiple sessions can be added
   without rewriting the parser or registry, but tabs and multi-session UI do
@@ -674,13 +855,21 @@ the filesystem and executable-loading interfaces exist.
   Queue overflow drops the newest event safely; ownership provides single-owner
   filtering only, with no multiple per-process queues or per-event backpressure
   in the MVP.
-- **Blocking input scheduling:** while the single Terminal task waits in
-  `SYS_KEY_READ` with `sti; hlt`, scheduler ticks are suppressed so the kernel
-  wait cannot corrupt task state; a keyboard or timer interrupt wakes the halt
-  loop, which rechecks the queue. Another ready user task therefore cannot run
-  while the Terminal is inside that wait, and timer wakeups still occur at
-  100 Hz. This is safe for the single-task Terminal MVP; a multi-task input wait
-  should add a true `Blocked` scheduler path with owner wake delivery.
+- **Blocking input scheduling (current limitation and future design):** while
+  the single Terminal task waits in `SYS_KEY_READ` with `sti; hlt`,
+  `KEY_WAIT_ACTIVE` suppresses scheduler mutation so the kernel wait cannot
+  corrupt task state; a keyboard or timer interrupt wakes the halt loop, which
+  rechecks the queue. Another ready user task therefore cannot run while the
+  Terminal is inside that wait, and timer wakeups still occur at 100 Hz. The
+  owner-approved decision for this milestone is to retain this single-task wait
+  and not redesign the scheduler. The proposed future design (not implemented)
+  is a true `Blocked` task state: mark the waiting task blocked and save its
+  frame/FPU state, schedule another ready task or an idle path, wake the owner
+  from the keyboard IRQ without copying user memory in interrupt context, and
+  resume the waiting syscall to revalidate the address space and copy the
+  event. Its test plan must cover wake races, ownership changes while blocked,
+  cancellation/fault cleanup, timer-preemption interleaving and survivor
+  scheduling.
 - **Display scope:** fixed 1024x768 full-screen XRGB8888 surface; max 16,384
   pixels per present call; no resize/geometry-change notification, hardware
   cursor, GPU acceleration or double buffering. The caret is steady, not

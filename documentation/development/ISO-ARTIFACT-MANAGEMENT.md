@@ -157,7 +157,7 @@ A candidate is ready for promotion only when all of the following are met:
    all six jobs successful.
 2. Host tests, host and freestanding checks, host and freestanding Clippy,
    freestanding block-test Clippy, formatting, repository structure
-   verification and the language-summary check pass.
+   verification and the custom badge check pass.
 3. The consolidated QEMU suite passes all six entries on that exact candidate
    ISO: `normal`, `exception`, `page_fault`, `block`, `driver` and `dma`. The
    suite writes `build/reports/qemu/consolidated-validation.json` only when

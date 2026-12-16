@@ -691,7 +691,14 @@ def _send_terminal_sequence(monitor, serial_path, process, deadline):
     )
     time.sleep(0.4)
 
-    for line in ['echo "After clear [OK]"', "history"]:
+    for line in [
+        'echo "After clear [OK]"',
+        "system",
+        "memory",
+        "processes",
+        "uptime",
+        "history",
+    ]:
         _type_terminal_line(monitor, serial_path, line, process, deadline)
 
 
@@ -711,7 +718,7 @@ def _check_terminal(text, missing):
             "The persistent Terminal did not start exactly once and render one prompt."
         )
         missing.append("single persistent Terminal start and prompt")
-    elif launches[0] != ready[0][0] or int(ready[0][1], 16) != 0x040F:
+    elif launches[0] != ready[0][0] or int(ready[0][1], 16) != 0x0410:
         p.failed("The Terminal PID or syscall ABI version is inconsistent.")
         missing.append("Terminal PID and ABI consistency")
     else:
@@ -737,13 +744,17 @@ def _check_terminal(text, missing):
         p.ok("Ctrl+Alt+T recognized once; existing Terminal focused with no duplicate")
 
     expected_lines = [
-        "[TERMINAL] Help registry: about clear echo help history version",
+        "[TERMINAL] Help registry: about clear echo help history memory processes system uptime version",
         "[TERMINAL] Screen: Hello, NOVA!",
         "[TERMINAL] Screen: quoted [42]",
         "[TERMINAL] Screen: After clear [OK]",
         "[TERMINAL] Screen cleared.",
         "[TERMINAL] Unknown command handled safely.",
         "[TERMINAL] Invalid input rejected safely.",
+        "[TERMINAL] System displayed.",
+        "[TERMINAL] Memory displayed.",
+        "[TERMINAL] Processes displayed.",
+        "[TERMINAL] Uptime displayed.",
     ]
     missing_lines = [line for line in expected_lines if line not in text]
 
@@ -751,9 +762,39 @@ def _check_terminal(text, missing):
         p.failed("Terminal command evidence is incomplete: " + "; ".join(missing_lines))
         missing.append("Terminal command evidence")
     else:
-        p.ok("help/echo/clear/unknown/invalid command evidence matched")
+        p.ok("help/echo/clear/unknown/invalid and information command evidence matched")
 
-    help_commands = ["about", "clear", "echo", "help", "history", "version"]
+    expected_output = [
+        "NOVA OS 0.1 (kernel 0.0.1)",
+        "Physical frames:",
+        "Kernel heap:",
+        "Processes (",
+        "STATE running",
+        "Uptime:",
+        "seconds (TSC",
+    ]
+    output_missing = [item for item in expected_output if item not in text]
+
+    if output_missing:
+        p.failed(
+            "Information command output is incomplete: " + "; ".join(output_missing)
+        )
+        missing.append("Terminal information command output")
+    else:
+        p.ok("system/memory/processes/uptime command output matched")
+
+    help_commands = [
+        "about",
+        "clear",
+        "echo",
+        "help",
+        "history",
+        "memory",
+        "processes",
+        "system",
+        "uptime",
+        "version",
+    ]
     help_missing = [
         name
         for name in help_commands
@@ -764,7 +805,7 @@ def _check_terminal(text, missing):
         p.failed("help did not list usage for: " + ", ".join(help_missing))
         missing.append("help usage entries")
     else:
-        p.ok("help displayed descriptions and usage for all six registered commands")
+        p.ok("help displayed descriptions and usage for all ten registered commands")
 
     history_rows = re.findall(r"\[TERMINAL\] Screen:\s+(\d+)\s+(.+)", text)
     history_map = {}
@@ -782,6 +823,11 @@ def _check_terminal(text, missing):
         8: 'echo "unterminated',
         9: "clear",
         10: 'echo "After clear [OK]"',
+        11: "system",
+        12: "memory",
+        13: "processes",
+        14: "uptime",
+        15: "history",
     }
     history_missing = [
         number
@@ -820,7 +866,7 @@ def _check_terminal(text, missing):
 
     if (
         len(probe_passed) != 2
-        or any(int(checks) != 38 or int(failed) != 0 for checks, failed in probe_passed)
+        or any(int(checks) != 43 or int(failed) != 0 for checks, failed in probe_passed)
         or surface_denials != 2
         or keyboard_denials != 2
         or live_owner_passes != 1
@@ -836,7 +882,7 @@ def _check_terminal(text, missing):
     else:
         p.ok(
             "ring-3 security probe rejected malformed and unauthorized requests unowned and "
-            "against a live owner: 38 checks, 0 failed (2 runs)"
+            "against a live owner: 43 checks, 0 failed (2 runs)"
         )
 
     survivors = text.count("[SEC] Survivor process ran after failed Terminal.")
@@ -2801,7 +2847,7 @@ def _run_one(argv=None):
                                 monitor_pipe,
                                 serial_path,
                                 process,
-                                time.monotonic() + 60.0,
+                                time.monotonic() + 90.0,
                             )
                         except (p.ToolError, TerminalInputError) as error:
                             terminal_error = str(error)

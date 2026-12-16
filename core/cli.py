@@ -7,12 +7,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import badges
 import build
 import check
 import clean
 import environment
 import format as format_command
-import languages
 import links
 import line_counts
 import project
@@ -23,6 +23,7 @@ import verify
 import vm
 
 COMMANDS = {
+    "badges": (badges.main, "write or check the custom NOVA badge SVGs"),
     "build": (build.main, "build one validated consolidated test ISO"),
     "boot-test": (test_boot.main, "boot a consolidated ISO menu entry in QEMU"),
     "promote-known-good": (
@@ -33,7 +34,6 @@ COMMANDS = {
     "clean": (clean.main, "remove disposable build staging safely"),
     "env": (environment.main, "check host tools, payloads and source files"),
     "format": (format_command.main, "check or apply Rust formatting"),
-    "languages": (languages.main, "write or check the project language summary"),
     "line-counts": (line_counts.main, "write or check the project line-count report"),
     "links": (links.main, "validate internal Markdown links and heading anchors"),
     "report": (report_toolchains.main, "report installed host toolchains"),
@@ -52,6 +52,7 @@ The same Python implementation runs on every supported host. Python 3 is
 required; no third-party package is used.
 
 Commands:
+  badges                write or check custom NOVA badge SVGs (--check)
   build                 build one validated consolidated test ISO
   boot-test             boot a menu entry from that ISO in QEMU
   promote-known-good    promote only after all required tests pass
@@ -59,7 +60,6 @@ Commands:
   clean       remove disposable build staging safely
   env         check host tools, payloads and source files
   format      check or apply Rust formatting (--fix)
-  languages   write or check the project language summary (--check)
   line-counts write or check the project line-count report (--check)
   links       validate internal Markdown links and heading anchors
   report      report installed host toolchains

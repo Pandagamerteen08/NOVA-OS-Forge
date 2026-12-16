@@ -387,10 +387,8 @@ def tracked_markdown_files(root=None):
     tracked = None
 
     if root.resolve() == p.ROOT.resolve():
-        import languages
-
         try:
-            tracked = languages._tracked_files()
+            tracked = p.tracked_files()
         except (OSError, p.ToolError):
             tracked = None
     elif (root / ".git").exists():

@@ -99,11 +99,45 @@ pub const SYS_SURFACE_PRESENT: u64 = 11;
 /// rechecks the queue on wakeups until a keyboard event is available.
 pub const SYS_KEY_READ: u64 = 12;
 
+/// Copies bounded read-only system identity information.
+///
+/// Arguments: `rdi` = user pointer, `rsi` = byte count (must equal
+/// [`SYSTEM_INFO_BYTES`]). Any active ring-3 process may call this read-only
+/// interface. The kernel validates the exact length, caller state and
+/// writable user range, then writes one [`SystemInfo`] record. No kernel
+/// pointer or arbitrary memory is exposed.
+pub const SYS_SYSTEM_INFO: u64 = 13;
+
+/// Copies bounded read-only memory statistics.
+///
+/// Arguments: `rdi` = user pointer, `rsi` = byte count (must equal
+/// [`MEMORY_INFO_BYTES`]). The kernel writes one [`MemoryInfo`] record. The
+/// record carries aggregate frame counts and, when the heap is initialized,
+/// heap totals. Availability flags distinguish a real zero from unavailable
+/// data. No frame addresses or page-table contents are exposed.
+pub const SYS_MEMORY_INFO: u64 = 14;
+
+/// Copies a bounded snapshot of live process records.
+///
+/// Arguments: `rdi` = user pointer, `rsi` = byte count (must equal
+/// [`PROCESS_SNAPSHOT_BYTES`]). The kernel writes one [`ProcessSnapshot`]
+/// record containing at most [`MAX_PROCESS_SNAPSHOT`] entries. The snapshot
+/// contains stable identifiers and lifecycle fields only.
+pub const SYS_PROCESS_INFO: u64 = 15;
+
+/// Copies monotonic elapsed-time information.
+///
+/// Arguments: `rdi` = user pointer, `rsi` = byte count (must equal
+/// [`UPTIME_INFO_BYTES`]). The kernel writes one [`UptimeInfo`] record. If the
+/// timestamp counter was not calibrated, the call succeeds with
+/// `available == 0` so zero uptime is not fabricated.
+pub const SYS_UPTIME_INFO: u64 = 16;
+
 /// Result of [`SYS_PING`]. The bytes spell `NOVA` in little-endian order.
 pub const PING_VALUE: u64 = 0x4156_4f4e;
 
-/// Result of [`SYS_VERSION`]. High byte 4, low byte 15.
-pub const VERSION_VALUE: u64 = 0x040f;
+/// Result of [`SYS_VERSION`]. High byte 4, low byte 16.
+pub const VERSION_VALUE: u64 = 0x0410;
 
 /// Result for an unknown syscall number.
 pub const ERROR_INVALID: u64 = u64::MAX;
@@ -199,6 +233,158 @@ pub struct KeyEventRecord {
     pub reserved: u32,
 }
 
+/// Byte length of [`SystemInfo`].
+pub const SYSTEM_INFO_BYTES: u64 = 160;
+
+/// Read-only system identity copied by [`SYS_SYSTEM_INFO`].
+///
+/// All text fields are fixed-size, NUL-padded ASCII. They contain compiled
+/// identity strings, not pointers.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SystemInfo {
+    /// Syscall ABI version, [`VERSION_VALUE`].
+    pub abi_version: u32,
+    /// Reserved, zero.
+    pub reserved0: u32,
+    /// Kernel name, for example `NOVA OS`.
+    pub kernel_name: [u8; 32],
+    /// OS release, for example `0.1`.
+    pub os_release: [u8; 16],
+    /// Kernel package version, for example `0.0.1`.
+    pub kernel_version: [u8; 16],
+    /// CPU architecture, for example `x86-64`.
+    pub architecture: [u8; 16],
+    /// Development stage, for example `Early Development`.
+    pub stage: [u8; 32],
+    /// Bootloader identity, for example `Limine`.
+    pub bootloader: [u8; 16],
+    /// Firmware identity, for example `UEFI`.
+    pub firmware: [u8; 16],
+    /// Reserved, zero.
+    pub reserved1: [u32; 2],
+}
+
+/// Byte length of [`MemoryInfo`].
+pub const MEMORY_INFO_BYTES: u64 = 104;
+
+/// Availability bit: frame allocator statistics are present.
+pub const MEMORY_FLAG_FRAMES: u32 = 1;
+
+/// Availability bit: heap statistics are present.
+pub const MEMORY_FLAG_HEAP: u32 = 2;
+
+/// Read-only aggregate memory statistics copied by [`SYS_MEMORY_INFO`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MemoryInfo {
+    /// Availability flags, a bitmask of `MEMORY_FLAG_*`.
+    pub flags: u32,
+    /// Reserved, zero.
+    pub reserved0: u32,
+    /// Total managed physical frames.
+    pub total_frames: u64,
+    /// Allocated physical frames.
+    pub allocated_frames: u64,
+    /// Available physical frames.
+    pub available_frames: u64,
+    /// Managed physical memory region count.
+    pub region_count: u64,
+    /// Bytes per physical frame.
+    pub page_size_bytes: u64,
+    /// Total managed physical bytes.
+    pub total_bytes: u64,
+    /// Allocated physical bytes.
+    pub allocated_bytes: u64,
+    /// Available physical bytes.
+    pub available_bytes: u64,
+    /// Total kernel heap bytes.
+    pub heap_total_bytes: u64,
+    /// Used kernel heap bytes.
+    pub heap_used_bytes: u64,
+    /// Free kernel heap bytes.
+    pub heap_free_bytes: u64,
+    /// Reserved, zero.
+    pub reserved1: u64,
+}
+
+/// Byte length of one [`ProcessInfo`] record.
+pub const PROCESS_INFO_BYTES: u64 = 40;
+
+/// Maximum number of process records in one [`ProcessSnapshot`].
+pub const MAX_PROCESS_SNAPSHOT: usize = 4;
+
+/// Stable process state code: empty slot, not included in snapshots.
+pub const PROCESS_STATE_EMPTY: u32 = 0;
+/// Stable process state code: record created but image not ready.
+pub const PROCESS_STATE_CREATED: u32 = 1;
+/// Stable process state code: image loaded and schedulable.
+pub const PROCESS_STATE_READY: u32 = 2;
+/// Stable process state code: scheduler selected the process.
+pub const PROCESS_STATE_RUNNING: u32 = 3;
+/// Stable process state code: process called exit.
+pub const PROCESS_STATE_EXITED: u32 = 4;
+/// Stable process state code: process faulted and was terminated.
+pub const PROCESS_STATE_FAULTED: u32 = 5;
+
+/// One bounded process record copied inside [`ProcessSnapshot`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProcessInfo {
+    /// Process identifier.
+    pub pid: u64,
+    /// Parent process identifier, or zero for a root process.
+    pub parent_pid: u64,
+    /// Exit code or fault status; zero when not exited or faulted.
+    pub exit_code: u64,
+    /// Fault vector for a faulted process, otherwise zero.
+    pub fault_vector: u64,
+    /// Stable state code (`PROCESS_STATE_*`).
+    pub state: u32,
+    /// Scheduler task identifier, or zero when no task is attached.
+    pub task_id: u32,
+}
+
+/// Byte length of [`ProcessSnapshot`].
+pub const PROCESS_SNAPSHOT_BYTES: u64 = 176;
+
+/// Bounded snapshot of live process records copied by [`SYS_PROCESS_INFO`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProcessSnapshot {
+    /// Number of valid entries in [`Self::processes`].
+    pub count: u32,
+    /// Snapshot capacity, equal to [`MAX_PROCESS_SNAPSHOT`].
+    pub capacity: u32,
+    /// Reserved, zero.
+    pub reserved: u64,
+    /// Process records; entries after `count` are zero.
+    pub processes: [ProcessInfo; MAX_PROCESS_SNAPSHOT],
+}
+
+/// Byte length of [`UptimeInfo`].
+pub const UPTIME_INFO_BYTES: u64 = 40;
+
+/// Monotonic elapsed-time record copied by [`SYS_UPTIME_INFO`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UptimeInfo {
+    /// One when a reliable time source is available, zero otherwise.
+    pub available: u32,
+    /// Reserved, zero.
+    pub reserved0: u32,
+    /// Whole elapsed seconds.
+    pub seconds: u64,
+    /// Remaining elapsed milliseconds within the current second (0..999).
+    pub subsecond_millis: u32,
+    /// Reserved, zero.
+    pub reserved1: u32,
+    /// Calibrated timestamp-counter frequency in Hz, or zero when unavailable.
+    pub tsc_hz: u64,
+    /// Reserved, zero.
+    pub reserved2: u64,
+}
+
 /// Key codes for the keyboard ABI. Letters are 1..=26, digits 0..=9 are
 /// 32..=41 and named keys follow contiguously.
 pub mod key {
@@ -260,7 +446,8 @@ pub fn dispatch(number: u64, a: u64, b: u64, _c: u64) -> u64 {
         // The kernel intercepts exit and the process calls before dispatch.
         SYS_EXIT => 0,
         SYS_GETPID | SYS_WRITE | SYS_YIELD | SYS_SPAWN | SYS_WAIT | SYS_GETPPID
-        | SYS_SURFACE_INFO | SYS_SURFACE_PRESENT | SYS_KEY_READ => ERROR_STATE,
+        | SYS_SURFACE_INFO | SYS_SURFACE_PRESENT | SYS_KEY_READ | SYS_SYSTEM_INFO
+        | SYS_MEMORY_INFO | SYS_PROCESS_INFO | SYS_UPTIME_INFO => ERROR_STATE,
         _ => ERROR_INVALID,
     }
 }
@@ -317,7 +504,7 @@ mod tests {
     #[test]
     fn version_returns_the_current_abi() {
         assert_eq!(dispatch(SYS_VERSION, 0, 0, 0), VERSION_VALUE);
-        assert_eq!(VERSION_VALUE, 0x040f);
+        assert_eq!(VERSION_VALUE, 0x0410);
     }
 
     #[test]
@@ -325,6 +512,46 @@ mod tests {
         assert_eq!(dispatch(SYS_SURFACE_INFO, 0, 0, 0), ERROR_STATE);
         assert_eq!(dispatch(SYS_SURFACE_PRESENT, 0, 0, 0), ERROR_STATE);
         assert_eq!(dispatch(SYS_KEY_READ, 0, 0, 0), ERROR_STATE);
+    }
+
+    #[test]
+    fn information_calls_need_the_kernel_dispatch() {
+        assert_eq!(dispatch(SYS_SYSTEM_INFO, 0, 0, 0), ERROR_STATE);
+        assert_eq!(dispatch(SYS_MEMORY_INFO, 0, 0, 0), ERROR_STATE);
+        assert_eq!(dispatch(SYS_PROCESS_INFO, 0, 0, 0), ERROR_STATE);
+        assert_eq!(dispatch(SYS_UPTIME_INFO, 0, 0, 0), ERROR_STATE);
+    }
+
+    #[test]
+    fn information_record_layouts_match_the_abi() {
+        assert_eq!(core::mem::size_of::<SystemInfo>() as u64, SYSTEM_INFO_BYTES);
+        assert_eq!(core::mem::size_of::<MemoryInfo>() as u64, MEMORY_INFO_BYTES);
+        assert_eq!(
+            core::mem::size_of::<ProcessInfo>() as u64,
+            PROCESS_INFO_BYTES
+        );
+        assert_eq!(
+            core::mem::size_of::<ProcessSnapshot>() as u64,
+            PROCESS_SNAPSHOT_BYTES
+        );
+        assert_eq!(core::mem::size_of::<UptimeInfo>() as u64, UPTIME_INFO_BYTES);
+        assert_eq!(MAX_PROCESS_SNAPSHOT, 4);
+        assert_eq!(
+            core::mem::size_of::<ProcessInfo>() * MAX_PROCESS_SNAPSHOT + 16,
+            PROCESS_SNAPSHOT_BYTES as usize
+        );
+    }
+
+    #[test]
+    fn information_constants_match_the_abi() {
+        assert_eq!(MEMORY_FLAG_FRAMES, 1);
+        assert_eq!(MEMORY_FLAG_HEAP, 2);
+        assert_eq!(PROCESS_STATE_EMPTY, 0);
+        assert_eq!(PROCESS_STATE_CREATED, 1);
+        assert_eq!(PROCESS_STATE_READY, 2);
+        assert_eq!(PROCESS_STATE_RUNNING, 3);
+        assert_eq!(PROCESS_STATE_EXITED, 4);
+        assert_eq!(PROCESS_STATE_FAULTED, 5);
     }
 
     #[test]
@@ -399,6 +626,10 @@ mod tests {
             SYS_SURFACE_INFO,
             SYS_SURFACE_PRESENT,
             SYS_KEY_READ,
+            SYS_SYSTEM_INFO,
+            SYS_MEMORY_INFO,
+            SYS_PROCESS_INFO,
+            SYS_UPTIME_INFO,
         ];
 
         for (index, first) in numbers.iter().enumerate() {
@@ -441,7 +672,7 @@ mod tests {
 
     #[test]
     fn unknown_numbers_include_out_of_range_and_error_values() {
-        for number in [13, 99, ERROR_PERMISSION, ERROR_INVALID, u64::MAX] {
+        for number in [17, 99, ERROR_PERMISSION, ERROR_INVALID, u64::MAX] {
             assert_eq!(dispatch(number, 0, 0, 0), ERROR_INVALID);
         }
     }

@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 780" width="1200" height="780" role="img" aria-labelledby="pl-title pl-desc" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+  <title id="pl-title">NOVA OS process lifecycle and cleanup (conceptual diagram)</title>
+  <desc id="pl-desc">Conceptual diagram of the NOVA process lifecycle: Created to Ready to Running, then Exited or Faulted, then reaped to an Empty slot. Shows parent/child rules, SYS_SPAWN and SYS_WAIT, descendant cleanup, ownership release, resource reclamation and bounded retry on failed cleanup. Not a screenshot or runtime capture.</desc>
+  <defs>
+    <marker id="pl-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#F2B84B"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="780" fill="#101C3D"/>
+
+  <text x="48" y="58" font-size="30" font-weight="700" fill="#FFFFFF">Process lifecycle and cleanup</text>
+  <text x="48" y="84" font-size="15" fill="#A9B8E8">nova-process states · bounded table (MAX_PROCESSES = 4) · SYS_SPAWN / SYS_WAIT / SYS_EXIT</text>
+
+  <rect x="48" y="100" width="1104" height="34" rx="8" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4"/>
+  <text x="64" y="122" font-size="14" font-weight="700" fill="#F2B84B" letter-spacing="1">CONCEPTUAL DIAGRAM — not a screenshot; implementation boundary shown</text>
+
+  <!-- State boxes -->
+  <rect x="70" y="225" width="175" height="90" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#2F5BFF" stroke-width="1.5"/>
+  <text x="157" y="258" text-anchor="middle" font-size="17" font-weight="700" fill="#FFFFFF">Created</text>
+  <text x="157" y="280" text-anchor="middle" font-size="12.5" fill="#FFFFFF">record allocated</text>
+  <text x="157" y="298" text-anchor="middle" font-size="12.5" fill="#FFFFFF">monotonic PID</text>
+
+  <line x1="245" y1="270" x2="281" y2="270" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#pl-arrow)"/>
+
+  <rect x="285" y="225" width="175" height="90" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#2F5BFF" stroke-width="1.5"/>
+  <text x="372" y="258" text-anchor="middle" font-size="17" font-weight="700" fill="#FFFFFF">Ready</text>
+  <text x="372" y="280" text-anchor="middle" font-size="12.5" fill="#FFFFFF">ELF loaded · W^X verified</text>
+  <text x="372" y="298" text-anchor="middle" font-size="12.5" fill="#FFFFFF">scheduler task assigned</text>
+
+  <line x1="460" y1="270" x2="496" y2="270" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#pl-arrow)"/>
+
+  <rect x="500" y="225" width="175" height="90" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#2F5BFF" stroke-width="2"/>
+  <text x="587" y="258" text-anchor="middle" font-size="17" font-weight="700" fill="#FFFFFF">Running</text>
+  <text x="587" y="280" text-anchor="middle" font-size="12.5" fill="#FFFFFF">ring-3 execution</text>
+  <text x="587" y="298" text-anchor="middle" font-size="12.5" fill="#FFFFFF">timer preemption · yield</text>
+
+  <path d="M 675 270 L 700 270 L 700 197 L 721 197" fill="none" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#pl-arrow)"/>
+  <path d="M 675 270 L 700 270 L 700 347 L 721 347" fill="none" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#pl-arrow)"/>
+  <text x="696" y="238" text-anchor="end" font-size="12" fill="#F2B84B">normal exit</text>
+  <text x="696" y="336" text-anchor="end" font-size="12" fill="#F05A47">user fault</text>
+
+  <rect x="725" y="155" width="190" height="85" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#2EA043" stroke-width="1.5"/>
+  <text x="820" y="183" text-anchor="middle" font-size="16" font-weight="700" fill="#2EA043">Exited</text>
+  <text x="820" y="205" text-anchor="middle" font-size="12.5" fill="#FFFFFF">SYS_EXIT(status)</text>
+  <text x="820" y="223" text-anchor="middle" font-size="12.5" fill="#FFFFFF">exit_code recorded</text>
+
+  <rect x="725" y="305" width="190" height="85" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#F05A47" stroke-width="1.5"/>
+  <text x="820" y="333" text-anchor="middle" font-size="16" font-weight="700" fill="#F05A47">Faulted</text>
+  <text x="820" y="355" text-anchor="middle" font-size="12.5" fill="#FFFFFF">contained user fault</text>
+  <text x="820" y="373" text-anchor="middle" font-size="12.5" fill="#FFFFFF">fault_vector + fault status</text>
+
+  <path d="M 915 197 L 945 197 L 945 250 L 971 250" fill="none" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#pl-arrow)"/>
+  <path d="M 915 347 L 945 347 L 945 295 L 971 295" fill="none" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#pl-arrow)"/>
+  <text x="930" y="185" font-size="12" fill="#A9B8E8">reap</text>
+  <text x="930" y="368" font-size="12" fill="#A9B8E8">reap</text>
+
+  <rect x="975" y="225" width="155" height="90" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="1052" y="257" text-anchor="middle" font-size="15.5" font-weight="700" fill="#FFFFFF">Reaped → Empty</text>
+  <text x="1052" y="280" text-anchor="middle" font-size="12.5" fill="#FFFFFF">slot Empty</text>
+  <text x="1052" y="298" text-anchor="middle" font-size="12.5" fill="#FFFFFF">frames reclaimed</text>
+
+  <!-- Rules boxes -->
+  <rect x="70" y="450" width="520" height="150" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="88" y="478" font-size="16" font-weight="700" fill="#F2B84B">Parent and child rules</text>
+  <text x="88" y="502" font-size="13" fill="#FFFFFF">PID monotonic, never reused; root parent_pid = 0</text>
+  <text x="88" y="524" font-size="13" fill="#FFFFFF">Child created with parent_pid = live parent PID</text>
+  <text x="88" y="546" font-size="13" fill="#FFFFFF">SYS_SPAWN loads ELF64 (≤16 KiB) as a child</text>
+  <text x="88" y="568" font-size="13" fill="#FFFFFF">SYS_WAIT blocks while child live; reaps after exit/fault</text>
+  <text x="88" y="590" font-size="13" fill="#FFFFFF">Wait status returned to parent; non-child denied</text>
+
+  <rect x="610" y="450" width="520" height="150" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="628" y="478" font-size="16" font-weight="700" fill="#2EA043">Cleanup and reclamation</text>
+  <text x="628" y="502" font-size="13" fill="#FFFFFF">finish_current: release display/keyboard ownership, clear task slot</text>
+  <text x="628" y="524" font-size="13" fill="#FFFFFF">Parent exit/fault: post-order reaps all live descendants</text>
+  <text x="628" y="546" font-size="13" fill="#FFFFFF">destroy_for_cleanup: release address-space and table/data frames</text>
+  <text x="628" y="568" font-size="13" fill="#FFFFFF">destroy rejects Running or HasChildren; failed release queued/retried</text>
+  <text x="628" y="590" font-size="13" fill="#FFFFFF">Missing PID is not queued; kernel root restored before teardown</text>
+
+  <line x1="830" y1="390" x2="830" y2="446" stroke="#F2B84B" stroke-width="2.5" marker-end="url(#pl-arrow)"/>
+  <text x="842" y="424" font-size="12" fill="#A9B8E8">cleanup path</text>
+
+  <!-- Boundary note -->
+  <rect x="70" y="625" width="1060" height="75" rx="10" fill="#101C3D" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="1.5"/>
+  <text x="90" y="652" font-size="14" font-weight="700" fill="#F2B84B">Implementation boundary</text>
+  <text x="90" y="674" font-size="13" fill="#FFFFFF">Bounded process table: MAX_PROCESSES = 4 · one scheduler task per running process · no threads, signals, SMP, or general process service.</text>
+  <text x="90" y="694" font-size="13" fill="#FFFFFF">SYS_SPAWN requires a live parent; no disk-backed ELF loader or filesystem path exists yet. Evidence is QEMU/OVMF only; physical hardware is untested.</text>
+
+  <text x="600" y="745" text-anchor="middle" font-size="12" fill="#A9B8E8">NOVA OS conceptual diagram · implementation boundary shown · not a screenshot or runtime capture · CC BY 4.0</text>
+</svg>

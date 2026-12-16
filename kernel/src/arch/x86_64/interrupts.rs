@@ -18,7 +18,7 @@
 //! APIC end-of-interrupt after a handled or unhandled device interrupt.
 
 use core::arch::asm;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use nova_acpi::madt::Madt;
 use nova_apic::{
@@ -112,6 +112,23 @@ static TIMER_COUNTS_PER_TICK: AtomicU32 = AtomicU32::new(0);
 /// Measured timestamp-counter rate.
 static TSC_HZ: AtomicU64 = AtomicU64::new(0);
 
+/// Timestamp-counter value captured at early interrupt/timer initialization.
+static BOOT_TSC: AtomicU64 = AtomicU64::new(0);
+
+/// True after the early boot timestamp snapshot has been captured.
+static BOOT_TSC_VALID: AtomicBool = AtomicBool::new(false);
+
+/// One measured uptime sample for the read-only system-information ABI.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UptimeSample {
+    /// Whole seconds elapsed since the boot timestamp snapshot.
+    pub seconds: u64,
+    /// Remaining milliseconds within the current second (0..=999).
+    pub subsecond_millis: u32,
+    /// Calibrated timestamp-counter rate in Hz.
+    pub tsc_hz: u64,
+}
+
 /// General device-vector registry. The kernel owns the gates and the EOI.
 static IRQ_REGISTRY: Registry = Registry::new();
 
@@ -163,6 +180,11 @@ pub fn initialize(topology: &Madt) -> Result<(), &'static str> {
     unsafe {
         crate::serial::write_line("[IRQ] Controller initialization started.");
     }
+
+    // Capture an early boot timestamp before calibration. Uptime is measured
+    // from this point and is unavailable if TSC calibration later fails.
+    BOOT_TSC.store(read_tsc(), Ordering::SeqCst);
+    BOOT_TSC_VALID.store(true, Ordering::SeqCst);
 
     let io_apic = topology
         .io_apics()
@@ -847,6 +869,33 @@ pub fn stop_scheduler_tick() {
 /// Returns the measured timestamp-counter rate.
 pub fn tsc_frequency_hz() -> u64 {
     TSC_HZ.load(Ordering::SeqCst)
+}
+
+/// Returns elapsed uptime from the early boot TSC snapshot, or `None`.
+///
+/// `None` means the TSC rate was not calibrated, no boot snapshot exists, or
+/// the counter went backwards. It is not reported as zero uptime.
+pub fn uptime() -> Option<UptimeSample> {
+    if !BOOT_TSC_VALID.load(Ordering::SeqCst) {
+        return None;
+    }
+
+    let tsc_hz = TSC_HZ.load(Ordering::SeqCst);
+
+    if tsc_hz == 0 {
+        return None;
+    }
+
+    let boot = BOOT_TSC.load(Ordering::SeqCst);
+    let elapsed_cycles = read_tsc().checked_sub(boot)?;
+    let total_millis = (u128::from(elapsed_cycles) * 1_000u128) / u128::from(tsc_hz);
+    let total_millis = u64::try_from(total_millis).ok()?;
+
+    Some(UptimeSample {
+        seconds: total_millis / 1_000,
+        subsecond_millis: (total_millis % 1_000) as u32,
+        tsc_hz,
+    })
 }
 
 /// Calibrates the local APIC timer and returns its count for one 100 Hz tick.

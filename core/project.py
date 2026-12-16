@@ -288,6 +288,29 @@ def relative_posix(path):
     return Path(path).relative_to(ROOT).as_posix()
 
 
+def tracked_files(root=None):
+    """Return every tracked path, as POSIX text, in stable order."""
+    base = ROOT if root is None else Path(root)
+    try:
+        completed = subprocess.run(
+            ["git", "ls-files", "-z"],
+            cwd=str(base),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+    except OSError as error:
+        raise ToolError(
+            "git ls-files could not start: " + str(error)
+        ) from error
+    if completed.returncode != 0:
+        raise ToolError(
+            "git ls-files failed. Run this command inside the repository."
+        )
+    text = completed.stdout.decode("utf-8", "replace")
+    return sorted(item for item in text.split("\0") if item)
+
+
 def source_revision():
     """Return (commit, dirty) for this checkout, or (None, None) if unknown."""
     try:

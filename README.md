@@ -7,7 +7,7 @@
 NOVA OS is an experimental x86-64 operating system written in Rust. It boots
 through UEFI and Limine, runs preemptive concurrent ring-3 processes, has a
 read-only FAT mount boundary with bounded file handles, and launches a native
-full-screen ring-3 Terminal with its own NOVA command language, six MVP
+full-screen ring-3 Terminal with its own NOVA command language, ten native
 commands and a Ctrl+Alt+T focus shortcut. It is not yet a general-purpose OS.
 
 UEFI + Limine · read-only FAT mount boundary · pre-1.0
@@ -16,38 +16,56 @@ The current mark is temporary; a logo designer will create the final mark.
 
 ## Badge collection
 
+Every badge is a custom NOVA SVG design. Repository and validation badges are
+refreshed automatically from the GitHub API by the
+[badge workflow](.github/workflows/badges.yml). See the
+[badge system guide](assets/badges/README.md) for the complete inventory, data
+sources, state meanings, SVG rules and maintenance.
+
 ### Project and repository
 
-[![Status: pre-1.0 / experimental](https://img.shields.io/badge/status-pre--1.0_%2F_experimental-E3B341?style=flat-square)](PROJECT-STATUS.md)
-[![Release: unreleased](https://img.shields.io/badge/release-unreleased-E3B341?style=flat-square)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/releases)
-[![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-4B7BEC?style=flat-square)](LICENSE)
-[![Docs: CC BY 4.0](https://img.shields.io/badge/docs-CC%20BY%204.0-F05A47?style=flat-square)](LICENSES.md)
-[![GitHub stars](https://img.shields.io/github/stars/Pandagamerteen08/NOVA-OS-Forge?style=flat-square)](https://github.com/Pandagamerteen08/NOVA-OS-Forge)
-[![GitHub forks](https://img.shields.io/github/forks/Pandagamerteen08/NOVA-OS-Forge?style=flat-square)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/forks)
-[![GitHub issues](https://img.shields.io/github/issues/Pandagamerteen08/NOVA-OS-Forge?style=flat-square)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/issues)
-[![GitHub last commit](https://img.shields.io/github/last-commit/Pandagamerteen08/NOVA-OS-Forge?style=flat-square)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/commits/main)
+[![NOVA OS project status: pre-1.0 experimental](assets/badges/static/status-experimental.svg)](PROJECT-STATUS.md)
+[![NOVA OS repository stars](assets/badges/generated/repo-stars.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge)
+[![NOVA OS repository forks](assets/badges/generated/repo-forks.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/forks)
+[![NOVA OS open issues](assets/badges/generated/repo-open-issues.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/issues)
+[![NOVA OS repository licence](assets/badges/generated/repo-license.svg)](LICENSE)
+[![NOVA OS last commit](assets/badges/generated/repo-last-commit.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/commits/main)
+[![NOVA OS release status](assets/badges/generated/repo-release.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/releases)
 
-### Build and CI
+### Validation
 
-[![NOVA OS Validation](https://img.shields.io/github/actions/workflow/status/Pandagamerteen08/NOVA-OS-Forge/rust-check.yml?branch=main&style=flat-square&label=validation)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
-[![Host checks: Windows, Linux and macOS](https://img.shields.io/badge/host%20checks-Windows%20%7C%20Linux%20%7C%20macOS-2EA043?style=flat-square)](CONTRIBUTING.md)
-[![Tested in QEMU](assets/badges/nova-qemu-tested.svg)](documentation/testing/TESTING-STRATEGY.md)
+[![NOVA OS validation status](assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+[![NOVA OS host validation status](assets/badges/generated/validation-host-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+[![NOVA OS Windows host validation](assets/badges/generated/validation-host-windows.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+[![NOVA OS Linux host validation](assets/badges/generated/validation-host-linux.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+[![NOVA OS macOS host validation](assets/badges/generated/validation-host-macos.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+[![NOVA OS QEMU/OVMF validation](assets/badges/generated/validation-qemu-overall.svg)](documentation/testing/TESTING-STRATEGY.md)
+[![NOVA OS Windows QEMU/OVMF validation](assets/badges/generated/validation-qemu-windows.svg)](documentation/testing/TESTING-STRATEGY.md)
+[![NOVA OS Linux QEMU/OVMF validation](assets/badges/generated/validation-qemu-linux.svg)](documentation/testing/TESTING-STRATEGY.md)
+[![NOVA OS FreeBSD advisory tooling check](assets/badges/generated/validation-freebsd-advisory.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
 
-### Platform and storage
+### Platform and capabilities
 
-[![NOVA OS x86-64](assets/badges/nova-x86-64.svg)](#current-target)
-[![UEFI + Limine](assets/badges/nova-uefi-limine.svg)](#current-boot-method)
-[![Rust no_std](assets/badges/nova-rust-no-std.svg)](documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md)
-[![Read-only storage](assets/badges/nova-read-only-storage.svg)](documentation/storage/STORAGE-ARCHITECTURE.md)
-[![FAT12, FAT16 and FAT32](assets/badges/nova-fat-directories.svg)](documentation/filesystems/FAT-DIRECTORIES.md)
+[![NOVA OS architecture: x86-64](assets/badges/static/platform-architecture.svg)](#current-target)
+[![NOVA OS boot: UEFI and Limine](assets/badges/static/boot-uefi-limine.svg)](#current-boot-method)
+[![NOVA OS kernel: Rust no_std](assets/badges/static/kernel-rust.svg)](documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md)
+[![NOVA OS storage: read-only ATA and FAT](assets/badges/static/storage-read-only.svg)](documentation/storage/STORAGE-ARCHITECTURE.md)
+[![NOVA OS filesystem: FAT12, FAT16 and FAT32](assets/badges/static/filesystem-fat.svg)](documentation/filesystems/FAT-DIRECTORIES.md)
+[![NOVA Terminal: 10 native commands](assets/badges/static/terminal-native.svg)](documentation/terminal/TERMINAL-IMPLEMENTATION.md)
+[![NOVA OS security: validated syscall boundary](assets/badges/static/security-boundary.svg)](documentation/syscalls/SYSCALL-ENTRY.md)
+
+### Milestones
+
+[![NOVA OS milestone: kernel foundation](assets/badges/static/milestone-kernel.svg)](documentation/reports/KERNEL-COMPLETION-REPORT.md)
+[![NOVA OS milestone: Terminal hardening](assets/badges/static/milestone-terminal.svg)](documentation/terminal/TERMINAL-IMPLEMENTATION.md)
 
 ### Documentation and community
 
-[![NOVA OS documentation](assets/badges/nova-documentation.svg)](documentation/README.md)
-[![Project status](https://img.shields.io/badge/status-evidence%20and%20limits-6E4CFF?style=flat-square)](PROJECT-STATUS.md)
-[![Roadmap](https://img.shields.io/badge/plan-roadmap-0F766E?style=flat-square)](ROADMAP.md)
-[![Contributing](https://img.shields.io/badge/contribute-guide-2EA043?style=flat-square)](CONTRIBUTING.md)
-[![Security policy](https://img.shields.io/badge/security-private%20report-E05D44?style=flat-square)](SECURITY.md)
+[![NOVA OS documentation index](assets/badges/static/docs-index.svg)](documentation/README.md)
+[![NOVA OS documentation licence: CC BY 4.0](assets/badges/static/docs-license.svg)](LICENSES.md)
+[![NOVA OS roadmap](assets/badges/static/roadmap.svg)](ROADMAP.md)
+[![NOVA OS contributing guide](assets/badges/static/contributing.svg)](CONTRIBUTING.md)
+[![NOVA OS security policy](assets/badges/static/security-policy.svg)](SECURITY.md)
 
 [Back to top](#nova-os)
 
@@ -81,45 +99,36 @@ The current mark is temporary; a logo designer will create the final mark.
 
 ## Current Languages & Tooling
 
-<!-- languages:start -->
+NOVA uses Rust as its primary kernel and systems language, with x86-64 assembly
+inline and in global assembly blocks inside Rust. Python, PowerShell and shell
+are host-side tooling languages only; they are not kernel dependencies. C and
+C++ remain under evaluation for narrow interoperability, and other application
+or shader languages are not adopted. A `.gitattributes` classification records
+how GitHub Linguist counts a file type; it does not mean NOVA supports or uses
+that language. GitHub Linguist reports repository-wide language statistics.
 
-[![Rust](https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![PowerShell](https://img.shields.io/badge/PowerShell-5391FE?style=for-the-badge&logo=powershell&logoColor=white)](https://learn.microsoft.com/powershell/)
-[![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![Shell](https://img.shields.io/badge/Shell-4EAA25?style=for-the-badge&logo=gnubash&logoColor=white)](https://www.gnu.org/software/bash/)
-[![Linker Script](https://img.shields.io/badge/Linker%20Script-6E4C13?style=for-the-badge)](documentation/development/LINKER-SCRIPT.md)
-
-| Language                 | Files |     Bytes | Share of source bytes |
-| ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   126 | 2,385,505 |                 87.3% |
-| PowerShell               |    11 |    39,577 |                  1.4% |
-| Python                   |    19 |   298,483 |                 10.9% |
-| Shell                    |    15 |     4,648 |                  0.2% |
-| Linker Script            |     2 |     3,970 |                  0.1% |
-| **All source languages** |   173 | 2,732,183 |                100.0% |
-
-Only languages with tracked source files are listed. Markdown, README
-and plain-text files are not counted, and neither are vendored files
-marked `linguist-detectable=false` in `.gitattributes`.
-
-Full page: [documentation/LANGUAGES.md](documentation/LANGUAGES.md).
-
-<!-- languages:end -->
+The canonical language index, status definitions and one dedicated page per
+language are in [documentation/languages/README.md](documentation/languages/README.md).
+The adoption policy and gates are in the
+[language and toolchain plan](documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md).
 
 [Back to top](#nova-os)
 
 ## Future Languages
 
 Future languages are options under consideration. None is part of the current
-build.
+build, and no compiler, runtime or integration exists for them.
 
-- **C and C++** — conditional interoperability only, if a real component or
-  library needs it.
-- **WebAssembly** — a research candidate for a bounded foreign runtime after the
-  native platform is stable.
+- **C and C++** — under evaluation for conditional interoperability only, if a
+  real component or library needs it.
+- **WebAssembly** — not adopted; a research candidate for a bounded foreign
+  runtime after the native platform is stable.
+- Other application and shader languages in the
+  [language index](documentation/languages/README.md) are not adopted.
 
-Other application runtimes are not adopted. The roles, gates and status of every
-language are in the [language and toolchain plan](documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md).
+The status, limitations and upgrade criteria of every language are in the
+[language index](documentation/languages/README.md) and the
+[language and toolchain plan](documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md).
 
 [Back to top](#nova-os)
 
@@ -206,15 +215,12 @@ The detailed capability table, evidence and limits are in
   storage paths are read-only.
 - The six-entry QEMU suite (normal, exception, page-fault, block, driver and
   DMA) and the six-job GitHub Actions workflow define the required validation.
-  The six-entry suite passed on 2026-12-16 against the clean candidate ISO
-  built from `6bc1900` (22,550,528 bytes, SHA-256
-  `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`). It
-  covered timer preemption, FPU/SSE isolation, spawn/wait/yield, subtree
-  cleanup of exited or faulted parents, containment of corrupted timer and
-  saved-slot user frames, keyboard IRQ decoding, logging records, the
-  duplicate-vector-claim regression and FAT12/FAT16/FAT32 mount checks. All
-  six GitHub Actions jobs passed for `6bc1900` in run `49692611748`. The
-  candidate was not promoted, and the known-good ISO is unchanged. Physical
+  The verified baseline candidate was built from `226c515` (23,042,048 bytes,
+  SHA-256 `9df663db858239817127f1536fad118ca136c130450ca31e4e70644439ee156d`);
+  all six GitHub Actions jobs passed in run `49840335323`. The current
+  assignment's candidate evidence and run are recorded in
+  [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). The candidate is
+  never promoted automatically, and the known-good ISO is unchanged. Physical
   hardware has not been tested.
 
 [Back to top](#nova-os)
@@ -242,9 +248,13 @@ The detailed capability table, evidence and limits are in
   approved uniprocessor reference scope, physical hardware validation
   outstanding** (see [the completion report](documentation/reports/KERNEL-COMPLETION-REPORT.md)).
 - Input is limited to a PS/2 keyboard over i8042 scan-code set 1 with no layout
-  translation. The keyboard driver runs as a boot self-test and releases its
-  IRQ route afterward. There is no pointer input, USB/HID, network stack,
-  audio, GPU driver, compositor or desktop.
+  translation. The keyboard runs as a persistent kernel service with a bounded
+  event queue, an ownership check and Ctrl+Alt+T focus notification. While the
+  Terminal waits for a key, the single-task wait keeps the task running and
+  suppresses scheduler mutation, so other ready tasks cannot run; the future
+  Blocked-task design is documented as a proposal, not implemented. There is
+  no pointer input, USB/HID, network stack, audio, GPU driver, compositor or
+  desktop.
 - The kernel logging core is wired to a COM1 sink at boot; existing boot
   diagnostics still call the serial helpers directly. No installer, release or
   stable ABI exists. The project is pre-1.0 and experimental.
@@ -289,9 +299,11 @@ are:
 | [KERNEL-COMPLETION-REPORT](documentation/reports/KERNEL-COMPLETION-REPORT.md) | Current kernel foundation assessment, evidence and decisions |
 | [KERNEL-COMPLETION-CRITERIA](documentation/reports/KERNEL-COMPLETION-CRITERIA.md) | Kernel foundation boundary, capability inventory and criteria |
 | [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) | Approved uniprocessor foundation scope, deferred features and scope direction |
-| [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md) | Genuine QEMU/OVMF framebuffer captures, including the native Terminal prompt, and labeled verbatim host/QEMU log-excerpt images |
+| [languages/README.md](documentation/languages/README.md) | Language index, status definitions and dedicated pages for every current or planned language |
+| [assets/badges/README.md](assets/badges/README.md) | Custom NOVA badge inventory, design system, data sources, refresh workflow and maintenance |
+| [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md) | Genuine QEMU/OVMF framebuffer captures, Terminal screenshots, current validation records and labeled historical evidence |
 | [TERMINAL-DESIGN](documentation/terminal/TERMINAL-DESIGN.md) | Native Terminal design, owner-approved decisions, prerequisites, architecture and staged plan |
-| [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md) | Implemented Terminal architecture, ABI `0x040f`, command syntax, registry, font, build, QEMU tests and limits |
+| [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md) | Implemented Terminal architecture, ABI `0x0410`, ten commands, registry, font, build, QEMU tests and limits |
 | [media/README](media/README.md) | Media layout, evidence rules, provenance and licence |
 | [HARDWARE-VALIDATION-CHECKLIST](documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Physical-hardware tests still required beyond QEMU |
 | [TESTING-STRATEGY](documentation/testing/TESTING-STRATEGY.md) | Test levels, evidence rules and QEMU policy |
@@ -342,7 +354,7 @@ core/             Shared Python host tooling
 scripts/          Platform launchers in unix/ and windows/
 documentation/    Current technical documents
 assets/branding/  NOVA mark and brand notes; excluded from the ISO
-assets/badges/    Temporary documentation badge SVGs; excluded from the ISO
+assets/badges/    Custom NOVA badge SVGs (static and generated); excluded from the ISO
 assets/           Other asset category scaffolds
 media/            Screenshots, videos, diagrams and evidence (see media/README.md)
 licenses/         Canonical licence texts
@@ -382,7 +394,7 @@ and [AGENTS.md](AGENTS.md) for the full rules.
 ## Licence
 
 Software is licensed under GPL-3.0-or-later. Documentation and original NOVA
-artwork, including the temporary mark and the badge SVGs, are licensed under
+artwork, including the temporary mark and the custom badge SVGs, are licensed under
 CC BY 4.0. See [LICENSES.md](LICENSES.md),
 [licenses/README.md](licenses/README.md), [LICENSE](LICENSE) and the
 [brand asset notice](assets/branding/README.md).

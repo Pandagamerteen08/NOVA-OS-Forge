@@ -1,7 +1,7 @@
 # NOVA OS Language and Toolchain Plan
 
 **Status:** Working language policy and staged adoption plan
-**Last updated:** 2026-12-11
+**Last updated:** 2026-12-16
 
 ## 1. Purpose
 
@@ -10,22 +10,30 @@ intended architecture may need later, and the conditions for introducing them.
 The goal is not to maximize the number of languages. Every additional language
 adds compiler, build, debugging, ABI, security, licensing and maintenance costs.
 
+Each language has a dedicated page under
+[documentation/languages/](../languages/README.md). The
+[language documentation index](../languages/README.md) defines the status
+vocabulary, links every page and lists formats that are not languages. This
+document remains the policy summary and adoption-gate reference.
+
 A classification in `.gitattributes` records how a file type is counted by
 GitHub. It does not mean that NOVA uses the language. Only the status labels in
-this document describe adoption.
+this document and on the language pages describe adoption.
 
 ## 2. Status vocabulary
 
 | Status | Meaning |
 | --- | --- |
-| Currently used | The repository uses it for real work today. |
+| Implemented and supported | Real source or code exists in the repository and is maintained within the current build and test scope. |
+| Experimental | Implemented but not yet approved as stable or complete. No language currently has this status. |
+| Planned | Approved for a named future purpose, after its gate is met. No future language currently has this status. |
+| Under evaluation | Conditional interoperability option being considered only if a concrete technical requirement appears; not adopted. |
+| Not adopted | Possible in principle, but not current policy, dependency or integration. No compiler, runtime or build integration exists. |
 | Classification only | The file type is recognized for repository statistics or future use. No component uses it. |
-| Planned | Approved for a named future purpose, after its gate is met. |
-| Conditional | Adopted only if a concrete technical requirement appears and the owner approves. |
-| Not adopted | Possible in principle, but not current policy and not a dependency. |
 
 The kernel language set today is **Rust and x86-64 assembly**. PowerShell,
-Python and shell are host tooling. All other entries are future possibilities.
+Python and shell are host tooling. C and C++ are under evaluation. All other
+entries are not adopted or classification only.
 
 ## 3. Current kernel languages
 
@@ -45,7 +53,7 @@ Rust is the primary kernel implementation language. Its expected roles are:
 
 | Language | Current role | Status |
 | --- | --- | --- |
-| Rust | Kernel and implemented Rust crates | Currently used |
+| [Rust](../languages/RUST.md) | Kernel and implemented Rust crates | Implemented and supported |
 
 The existing `*.rs` rule covers every Rust module. Do not create artificial
 extensions for ordinary modules, generated code or test files.
@@ -59,6 +67,10 @@ The kernel must not depend on a managed runtime. Unsafe Rust stays small and
 documented, especially around privileged instructions and raw pointers.
 
 ### 3.2 x86-64 assembly
+
+**Status:** Implemented and supported as inline and global assembly inside Rust;
+standalone assembly source is classification only and not adopted. See
+[x86-64 Assembly](../languages/X86-64-ASSEMBLY.md).
 
 x86-64 assembly is the architecture-specific companion to Rust. Its roles are:
 
@@ -112,10 +124,10 @@ support.
 
 | Language | Current role | Status |
 | --- | --- | --- |
-| PowerShell | Windows build, test, environment and verification scripts, plus the Windows entry point | Currently used |
-| Python | Shared host tooling in `core`; standard library only | Currently used |
-| Shell | POSIX entry points such as `scripts/unix/nova.sh` and CI helper commands | Currently used |
-| Batch | Small Windows command wrappers where a `.cmd` or `.bat` file is required | Classification only |
+| [PowerShell](../languages/POWERSHELL.md) | Windows build, test, environment and verification scripts, plus the Windows entry point | Implemented and supported |
+| [Python](../languages/PYTHON.md) | Shared host tooling in `core`; standard library only | Implemented and supported |
+| [Shell](../languages/SHELL.md) | POSIX entry points such as `scripts/unix/nova.sh` and CI helper commands | Implemented and supported |
+| Batchfile | Small Windows command wrappers where a `.cmd` or `.bat` file is required | Classification only; not adopted |
 
 Python is not a kernel dependency and must not become one. It stays optional
 host automation. PowerShell remains the primary Windows workflow.
@@ -124,12 +136,13 @@ host automation. PowerShell remains the primary Windows workflow.
 
 | Language | Possible role | Gate before adoption | Status |
 | --- | --- | --- | --- |
-| C | Firmware interfaces, low-level interoperability, selected libraries and third-party components | A real reuse or interface need, ABI review and licence review | Conditional |
-| C++ | Selected libraries, graphics components, vendor integrations or native applications | A demonstrated need, a restricted runtime policy, ABI and licence review | Conditional |
+| [C](../languages/C.md) | Firmware interfaces, low-level interoperability, selected libraries and third-party components | A real reuse or interface need, ABI review and licence review | Under evaluation |
+| [C++](../languages/CPP.md) | Selected libraries, graphics components, vendor integrations or native applications | A demonstrated need, a restricted runtime policy, ABI and licence review | Under evaluation |
 
-C and C++ are optional interoperability choices. Neither is a required
-foundation for the current kernel. A compiler being installed does not make the
-language a project dependency.
+C and C++ are optional interoperability choices under evaluation. Neither is a
+required foundation for the current kernel, and no NOVA C or C++ code exists
+today. A compiler being installed does not make the language a project
+dependency.
 
 Before linking C or C++ into the kernel:
 
@@ -153,28 +166,29 @@ integration.
 
 | Language | Possible role | Gate before adoption | Status |
 | --- | --- | --- | --- |
-| C# | SDK, desktop utilities, developer tools and applications | A stable user-space process model, a runtime decision and a UI/toolkit decision | Not adopted |
-| Go | Host-side tools, networking utilities or selected standalone services | A concrete tool or service that Rust or Python does not serve well | Not adopted |
-| Kotlin | Future application ecosystem | A JVM or native runtime, system APIs and a process isolation model | Not adopted |
-| Java | Future application ecosystem | A JVM runtime, system APIs and a process isolation model | Not adopted |
-| JavaScript | Future applications or tooling | A JavaScript engine, process isolation and host APIs | Not adopted |
-| TypeScript | Future applications or tooling | A JavaScript toolchain and runtime, plus process isolation | Not adopted |
-| Lua | Optional sandboxed scripting | An allocator, host API, sandbox and user-space boundary | Not adopted |
-| WebAssembly | Portable sandboxed application or module format | Memory limits, execution fuel, a host ABI and a runtime | Not adopted |
+| [C#](../languages/CSHARP.md) | SDK, desktop utilities, developer tools and applications | A stable user-space process model, a runtime decision and a UI/toolkit decision | Not adopted |
+| [Go](../languages/GO.md) | Host-side tools, networking utilities or selected standalone services | A concrete tool or service that Rust or Python does not serve well | Not adopted |
+| [Kotlin](../languages/KOTLIN.md) | Future application ecosystem | A JVM or native runtime, system APIs and a process isolation model | Not adopted |
+| [Java](../languages/JAVA.md) | Future application ecosystem | A JVM runtime, system APIs and a process isolation model | Not adopted |
+| [JavaScript](../languages/JAVASCRIPT.md) | Future applications or tooling | A JavaScript engine, process isolation and host APIs | Not adopted |
+| [TypeScript](../languages/TYPESCRIPT.md) | Future applications or tooling | A JavaScript toolchain and runtime, plus process isolation | Not adopted |
+| [Lua](../languages/LUA.md) | Optional sandboxed scripting | An allocator, host API, sandbox and user-space boundary | Not adopted |
+| [WebAssembly](../languages/WEBASSEMBLY.md) | Portable sandboxed application or module target; research candidate | Memory limits, execution fuel, a host ABI and a runtime | Not adopted |
 
 These languages are product-layer possibilities. They do not belong in the
-immediate kernel milestone sequence. Adding a language must not imply rewriting
-the kernel in it: the kernel, system APIs, user-space runtime and applications
-are separate layers.
+immediate kernel milestone sequence. None of them has a compiler, runtime,
+build integration or implementation in the repository today. Adding a language
+must not imply rewriting the kernel in it: the kernel, system APIs, user-space
+runtime and applications are separate layers.
 
 ## 7. Graphics and shader languages
 
 | Language or format | Possible role | Gate before adoption | Status |
 | --- | --- | --- | --- |
-| GLSL | Shader source for OpenGL- or Vulkan-oriented backends | A shader-capable GPU backend, compiler and API decision | Not adopted |
-| HLSL | High Level Shading Language, commonly used with Direct3D and usable in other graphics toolchains | A graphics backend that selects it, plus a compiler and runtime | Not adopted |
-| WGSL | WebGPU shader language, potentially relevant to portable graphics tooling | A WebGPU or portable graphics decision | Not adopted |
-| SPIR-V | Shader and GPU intermediate representation | A shader compiler pipeline and runtime that consumes it | Not adopted |
+| [GLSL](../languages/GLSL.md) | Shader source for OpenGL- or Vulkan-oriented backends | A shader-capable GPU backend, compiler and API decision | Not adopted |
+| [HLSL](../languages/HLSL.md) | High Level Shading Language, commonly used with Direct3D and usable in other graphics toolchains | A graphics backend that selects it, plus a compiler and runtime | Not adopted |
+| [WGSL](../languages/WGSL.md) | WebGPU shader language, potentially relevant to portable graphics tooling | A WebGPU or portable graphics decision | Not adopted |
+| SPIR-V | Shader and GPU intermediate representation | A shader compiler pipeline and runtime that consumes it | Not adopted; format, not a language page |
 
 DirectX is a graphics and multimedia API and technology family. It is **not a
 programming language**. Direct3D is its graphics API. HLSL is a shader language
@@ -197,16 +211,19 @@ format that firmware supplies to the operating system.
 
 | Format or language | Role | Status |
 | --- | --- | --- |
-| ASL (`.asl`, `.dsl`) | Human-readable ACPI source | Classification only |
-| AML | Compiled ACPI tables consumed at runtime | Not implemented; future ACPI work |
+| ASL (`.asl`, `.dsl`) | Human-readable ACPI source | Classification only; not adopted |
+| AML | Compiled ACPI tables consumed at runtime | Compiled table format; DSDT validation implemented, AML not interpreted |
 
 ASL is not CPU assembly. A `.dsl` file is not a device-tree source merely
-because the extension is similar to other platform descriptions.
+because the extension is similar to other platform descriptions. ASL is listed
+as classification only in the [language index](../languages/README.md); it has no
+dedicated language page because NOVA does not adopt it for authoring.
 
-NOVA will initially consume and interpret firmware-provided ACPI tables. It does
-not assume that it must author ACPI tables by hand, and it does not ship an ASL
-compiler. Authoring ASL becomes relevant only if NOVA must supply or override
-platform tables, and that needs its own reviewed milestone.
+NOVA consumes firmware-provided ACPI tables and validates tables such as the
+FADT, MCFG and DSDT. It does not yet interpret AML or assume that it must author
+ACPI tables by hand, and it does not ship an ASL compiler. Authoring ASL becomes
+relevant only if NOVA must supply or override platform tables, and that needs
+its own reviewed milestone.
 
 Firmware table formats, platform description source and CPU instruction
 languages stay in separate categories. Do not treat one as evidence for another.
@@ -217,14 +234,14 @@ These are not programming languages:
 
 | Format | Use | Status |
 | --- | --- | --- |
-| TOML | Cargo, Rust toolchain and project configuration | Currently used |
-| JSON | Machine-readable data, editor configuration and CI input | Currently used |
-| YAML | CI workflow configuration | Currently used |
-| Linker script | Kernel link layout | Currently used |
-| Limine configuration | Bootloader configuration | Currently used |
+| TOML | Cargo, Rust toolchain and project configuration | Present |
+| JSON | Machine-readable data, editor configuration and CI input | Present |
+| YAML | CI workflow configuration | Present |
+| Linker script | Kernel link layout | Present; build descriptor |
+| Limine configuration | Bootloader configuration | Present |
 | Makefile | Vendored Limine build file; not a NOVA build system | Present, excluded from counts |
 | INI-style files | Editor and tool configuration | Present |
-| Markdown | Documentation | Currently used |
+| Markdown | Documentation | Present |
 | reStructuredText | Possible future documentation | Classification only |
 
 Use one format per job where possible. Any format parsed in the kernel needs
@@ -237,11 +254,12 @@ classification means in policy terms:
 
 | Classification | Adoption |
 | --- | --- |
-| Rust, x86-64 assembly, PowerShell, Python, Shell | Currently used |
-| C, C++ | Conditional interoperability |
+| Rust, x86-64 assembly, PowerShell, Python, Shell | Implemented and supported |
+| C, C++ | Under evaluation (conditional interoperability; not adopted) |
 | C#, Go, Kotlin, Java, JavaScript, TypeScript, Lua, WebAssembly | Future application or tooling, not adopted |
-| GLSL, HLSL, WGSL, SPIR-V | Future graphics, not adopted |
-| ASL | Future firmware work, classification only |
+| GLSL, HLSL, WGSL | Future graphics, not adopted |
+| SPIR-V | Not adopted; intermediate representation format, not a language page |
+| ASL, Batchfile | Classification only; not adopted |
 | TOML, JSON, YAML, linker script, Limine configuration, Markdown | Present project formats |
 | `.inc` | Deliberately unclassified because the extension is ambiguous |
 
@@ -256,13 +274,13 @@ GitHub's language statistics.
 | L1 | Complete K2 CPU and exception foundation using Rust and assembly | Complete and QEMU-verified |
 | L2 | Implement K1 physical memory and K3.1 paging foundations in Rust | Complete; K1 and K3.1 validated |
 | L2.1 | Implement K3.2 read-only page-table walking and translation in Rust | Implemented read-only; live diagnostic QEMU-verified |
-| L2.2 | Implement K3.3 page-table ownership, allocation, mapping and unmapping in Rust | Future |
-| L2.3 | Implement K3.4 kernel virtual address space, protection boundaries and heap in Rust | Future |
-| L3 | ACPI and PCI discovery in Rust, including AML table consumption | Planned |
-| L4 | Native driver/resource framework in Rust | Planned |
-| L5 | Evaluate a C or C++ integration only if a real driver or library requires it | Conditional |
-| L6 | Evaluate shader tooling when a GPU backend is justified | Later |
-| L7 | Evaluate application runtimes after user space and ABI exist | Long-term |
+| L2.2 | Implement K3.3 page-table ownership, allocation, mapping and unmapping in Rust | Complete and QEMU-verified (K3.3) |
+| L2.3 | Implement K3.4 kernel virtual address space, protection boundaries and heap in Rust | Complete and QEMU-verified (K3.4) |
+| L3 | ACPI and PCI discovery in Rust, including AML table consumption | ACPI/PCI and table discovery implemented and QEMU-verified; AML interpretation not implemented |
+| L4 | Native driver/resource framework in Rust | Partially implemented (bounded QEMU `edu` driver, MSI/DMA, read-only ATA, PS/2 keyboard and resource claims); general framework future |
+| L5 | Evaluate a C or C++ integration only if a real driver or library requires it | Under evaluation (conditional; not adopted) |
+| L6 | Evaluate shader tooling when a GPU backend is justified | Not adopted; later (requires approved GPU backend) |
+| L7 | Evaluate application runtimes after user space and ABI exist | Not adopted; long-term (requires approved runtime) |
 
 The previous proposal to make a C function-link test the next language
 milestone remains withdrawn. It is not a prerequisite for memory management,
@@ -286,8 +304,13 @@ paging or PCI discovery.
 **Approved working direction:** Rust and x86-64 assembly for the current kernel;
 PowerShell and Python for host tooling; shell for POSIX entry points.
 
-**Not currently required:** C, C++, C#, Go, Kotlin, Java, JavaScript, TypeScript,
-Lua, WebAssembly, GLSL, HLSL, WGSL, SPIR-V or ASL as kernel languages.
+**Under evaluation:** C and C++ are conditional interoperability options only;
+no NOVA C or C++ code or compiler integration exists today.
+
+**Not currently required:** C#, Go, Kotlin, Java, JavaScript, TypeScript, Lua,
+WebAssembly, GLSL, HLSL, WGSL, SPIR-V or ASL as kernel languages. ASL, Batchfile
+and standalone assembly source formats are classification only; SPIR-V is an
+intermediate representation, not a source language page.
 
 **Future flexibility:** C and C++ interoperability, additional application
 languages, shader languages and platform-description work remain possible when

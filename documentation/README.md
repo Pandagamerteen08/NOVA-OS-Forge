@@ -40,7 +40,9 @@ keeps them. A removed document is not current guidance.
 | Enforced repository rules | [REPOSITORY-AND-ENGINEERING-STANDARDS](development/REPOSITORY-AND-ENGINEERING-STANDARDS.md) |
 | Settled decisions and open questions | [NOVA-OS-PROJECT-DECISIONS](development/NOVA-OS-PROJECT-DECISIONS.md) |
 | Language roles and toolchain policy | [LANGUAGE-AND-TOOLCHAIN-PLAN](development/LANGUAGE-AND-TOOLCHAIN-PLAN.md) |
-| Generated language counts | [LANGUAGES](LANGUAGES.md) |
+| Language index: status, roles and upgrade criteria | [languages/README](languages/README.md) |
+| Badge system, inventory, generation and refresh | [assets/badges/README](../assets/badges/README.md) |
+| Current evidence index | [reports/EVIDENCE-INDEX](reports/EVIDENCE-INDEX.md) |
 | Generated physical line counts | [reports/PROJECT-LINE-COUNTS](reports/PROJECT-LINE-COUNTS.md) |
 | Security model | [SECURITY-BASELINE](security/SECURITY-BASELINE.md) |
 | Public security policy | [SECURITY](../SECURITY.md) |
@@ -67,7 +69,7 @@ keeps them. A removed document is not current guidance.
 | [scheduling/CONTEXT-SWITCH](scheduling/CONTEXT-SWITCH.md) | Kernel context switch, first frame and two-task test |
 | [scheduling/PREEMPTION](scheduling/PREEMPTION.md) | Timer-driven preemption and the two-task test |
 | [scheduling/CONCURRENT-USER-PREEMPTION](scheduling/CONCURRENT-USER-PREEMPTION.md) | Concurrent ring-3 processes, timer frame switching, exit/fault paths and limits |
-| [syscalls/SYSCALL-ENTRY](syscalls/SYSCALL-ENTRY.md) | `int 0x80` gate, ABI, call table, pointer rules and boot checks |
+| [syscalls/SYSCALL-ENTRY](syscalls/SYSCALL-ENTRY.md) | `int 0x80` gate, ABI `0x0410` (17 calls), call table, pointer rules, validation and boot/malformed checks |
 | [usermode/USER-MODE](usermode/USER-MODE.md) | Ring-3 segments, user pages, entry and exit |
 | [processes/PROCESS-MODEL](processes/PROCESS-MODEL.md) | ELF64 loading, process lifecycle, address spaces, isolation and reclamation |
 | [interrupts/PAT-APIC-MMIO](interrupts/PAT-APIC-MMIO.md) | PAT/UC mapping, APIC virtual windows and controller register reads |
@@ -87,8 +89,31 @@ keeps them. A removed document is not current guidance.
 | [hardware/HARDWARE-VALIDATION-CHECKLIST](hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Required physical-hardware validation beyond QEMU |
 | [desktop/DESKTOP](desktop/DESKTOP.md) | Desktop layers, components, applications and packaging |
 | [terminal/TERMINAL-DESIGN](terminal/TERMINAL-DESIGN.md) | Native Terminal design, owner-approved decisions, prerequisites, architecture and staged plan |
-| [terminal/TERMINAL-IMPLEMENTATION](terminal/TERMINAL-IMPLEMENTATION.md) | Implemented Terminal architecture, ABI `0x040f`, command syntax, registry, input/display services, font, build, QEMU tests and limits |
+| [terminal/TERMINAL-IMPLEMENTATION](terminal/TERMINAL-IMPLEMENTATION.md) | Implemented Terminal architecture, ABI `0x0410`, ten commands (including `system`, `memory`, `processes` and `uptime`), registry, input/display services, font, build, QEMU tests and limits |
 | [FUTURE-DIRECTIONS](FUTURE-DIRECTIONS.md) | Format support levels, foreign compatibility and ports |
+
+## Language documentation
+
+The [language documentation index](languages/README.md) links a dedicated page
+for every language that NOVA uses or formally considers. A `.gitattributes`
+rule only records GitHub Linguist classification; it does not mean support.
+Only the status on each page describes adoption. The
+[language and toolchain plan](development/LANGUAGE-AND-TOOLCHAIN-PLAN.md) keeps
+the policy rules and adoption gates, and GitHub Linguist supplies
+repository-wide language statistics.
+
+| Status | Language pages |
+| --- | --- |
+| Implemented and supported | [Rust](languages/RUST.md), [x86-64 Assembly](languages/X86-64-ASSEMBLY.md) (inside Rust `asm!`/`global_asm!`), [Python](languages/PYTHON.md), [PowerShell](languages/POWERSHELL.md), [Shell](languages/SHELL.md) |
+| Under evaluation | [C](languages/C.md), [C++](languages/CPP.md) |
+| Not adopted | [C#](languages/CSHARP.md), [Go](languages/GO.md), [Kotlin](languages/KOTLIN.md), [Java](languages/JAVA.md), [JavaScript](languages/JAVASCRIPT.md), [TypeScript](languages/TYPESCRIPT.md), [Lua](languages/LUA.md), [WebAssembly](languages/WEBASSEMBLY.md), [GLSL](languages/GLSL.md), [HLSL](languages/HLSL.md), [WGSL](languages/WGSL.md) |
+
+ASL and Batchfile are classification-only entries in the index. Linker scripts,
+Makefiles, TOML, JSON, YAML, INI, Markdown, SPIR-V, AML and image or font data
+are formats, build descriptors, intermediate representations or data, not
+programming languages.
+
+[Back to top](#documentation-index)
 
 ## Development
 
@@ -101,7 +126,7 @@ keeps them. A removed document is not current guidance.
 | [architecture/REPOSITORY-STRUCTURE](architecture/REPOSITORY-STRUCTURE.md) | Current repository assessment and proposed future subsystem boundaries |
 | [development/LINKER-SCRIPT](development/LINKER-SCRIPT.md) | Linker script location, build wiring, visibility fix and layout contract |
 | [development/REPOSITORY-AND-ENGINEERING-STANDARDS](development/REPOSITORY-AND-ENGINEERING-STANDARDS.md) | Enforced repository and engineering rules |
-| [development/LANGUAGE-AND-TOOLCHAIN-PLAN](development/LANGUAGE-AND-TOOLCHAIN-PLAN.md) | Language roles, statuses and adoption gates |
+| [development/LANGUAGE-AND-TOOLCHAIN-PLAN](development/LANGUAGE-AND-TOOLCHAIN-PLAN.md) | Language roles, statuses and adoption gates; links to the per-language pages |
 | [development/CROSS-PLATFORM-TOOLING](development/CROSS-PLATFORM-TOOLING.md) | The shared host tooling design |
 | [development/NOVA-OS-PROJECT-DECISIONS](development/NOVA-OS-PROJECT-DECISIONS.md) | Settled decisions and open questions |
 | [testing/TESTING-STRATEGY](testing/TESTING-STRATEGY.md) | Test levels, evidence and QEMU policy |
@@ -113,7 +138,7 @@ keeps them. A removed document is not current guidance.
 | [reports/KERNEL-COMPLETION-REPORT](reports/KERNEL-COMPLETION-REPORT.md) | Current kernel foundation completion decision, evidence and owner decisions |
 | [reports/KERNEL-COMPLETION-CRITERIA](reports/KERNEL-COMPLETION-CRITERIA.md) | Kernel foundation capability inventory, boundary and criteria |
 | [reports/KERNEL-ARCHITECTURE-SCOPE](reports/KERNEL-ARCHITECTURE-SCOPE.md) | Approved uniprocessor foundation scope, deferred features and scope direction |
-| [reports/EVIDENCE-INDEX](reports/EVIDENCE-INDEX.md) | Genuine QEMU framebuffer capture and labeled verbatim host/QEMU log-excerpt images |
+| [reports/EVIDENCE-INDEX](reports/EVIDENCE-INDEX.md) | Genuine QEMU/OVMF framebuffer captures (boot and Terminal), conceptual diagrams, and labeled verbatim host/QEMU evidence records |
 | [reports/KERNEL-HARDWARE-VALIDATION-PLAN](reports/KERNEL-HARDWARE-VALIDATION-PLAN.md) | Owner-assisted physical-hardware validation procedure |
 | [reports/KERNEL-V1-READINESS](reports/KERNEL-V1-READINESS.md) | Kernel v1 target, subsystem inventory, evidence, gaps and conclusion |
 | [reports/PROJECT-LINE-COUNTS](reports/PROJECT-LINE-COUNTS.md) | Generated physical line counts for every tracked text file |
@@ -132,11 +157,12 @@ including the README mark, uses the same licence. Software is licensed under
 GPL-3.0-or-later; the exact text is [`LICENSE`](../LICENSE). Third-party
 components keep their own notices.
 
-The temporary NOVA mark is in [`assets/branding/`](../assets/branding/README.md)
-and the temporary documentation badges are in
-[`assets/badges/`](../assets/badges/README.md). The ISO build validates an exact
-boot-file allowlist, so documentation, branding and badge assets stay out of the
-bootable image.
+The temporary NOVA mark is in [`assets/branding/`](../assets/branding/README.md).
+The custom NOVA badge system, including its static and generated SVGs, data
+snapshot and refresh workflow, is documented in
+[`assets/badges/README.md`](../assets/badges/README.md). The ISO build validates
+an exact boot-file allowlist, so documentation, branding and badge assets stay
+out of the bootable image.
 
 See [`LICENSES.md`](../LICENSES.md) for the scope and
 [`licenses/README.md`](../licenses/README.md) for the canonical file guide.
@@ -151,6 +177,9 @@ state, or planned far-future work in too much detail:
 - The separate application, desktop-component and file-format catalogues.
 - The separate capacity, performance, compatibility and architecture-port
   notes. Their live rules are in the documents above.
+- The redundant generated language summary page, generator, CLI command, shell
+  wrapper and CI check. GitHub Linguist supplies repository language
+  statistics; per-language status lives in the language documentation and plan.
 
 Git history keeps every removed file. Do not restore one as current guidance
 without a review.

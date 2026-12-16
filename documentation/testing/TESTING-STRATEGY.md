@@ -17,8 +17,8 @@ State every check as **PASS**, **FAIL** or **NOT RUN**.
 | Physically hardware-tested | **NOT RUN** — all hardware checklist items remain open. |
 | Deliberately deferred | SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, networking, audio, GPU acceleration and desktop. |
 
-Markdown lint, language-summary and line-count checks run after documentation
-or tracked-file changes are staged and generated reports are regenerated.
+Markdown lint and line-count checks run after documentation or tracked-file
+changes are staged and the generated report is regenerated.
 
 ## Current automated checks
 
@@ -34,13 +34,18 @@ The checks run locally and in the `NOVA OS Validation` workflow:
   `-D warnings`.
 - Host tests: `cargo test --workspace --exclude nova-kernel`.
 - Python tooling: `python -m compileall -q core` and
-  `python -m unittest discover -s core -p 'test_*.py'`.
+  `python -m unittest discover -s core -p 'test_*.py'`, including badge
+  generation/state tests, language-classification tests and media checks.
 - Repository verification: `python core/cli.py verify`. This includes internal
-  Markdown link and heading-anchor checks from `core/links.py`.
+  Markdown link and heading-anchor checks from `core/links.py` and the offline
+  custom badge check.
 - Link check: `python core/cli.py links`.
-- Language and line-count reports: `python core/cli.py languages --check` and
-  `python core/cli.py line-counts --check`. Run the matching generator after
-  staging added, renamed or removed tracked files.
+- Custom badge check: `python core/cli.py badges --check` validates the badge
+  snapshot, deterministic SVGs, SVG safety, inventory and badge README without
+  network access.
+- Line-count report: `python core/cli.py line-counts --check`. Run
+  `python core/cli.py line-counts` after staging added, renamed or removed
+  tracked files.
 - Markdown lint: `npx --yes markdownlint-cli2@0.24.2` with the tracked
   `.markdownlint-cli2.jsonc` configuration.
 - ISO build and QEMU suite: `python core/cli.py build` and
@@ -79,7 +84,15 @@ The normal entry checks:
 - PS/2 keyboard initialization, IRQ routing, QEMU-injected key sequence and
   counter checks;
 - bounded boot logging records;
-- framebuffer rendering markers.
+- framebuffer rendering markers;
+- native Terminal launch, single instance, Ctrl+Alt+T and ten registered
+  commands (`help`, `clear`, `version`, `about`, `echo`, `history`, `system`,
+  `memory`, `processes`, `uptime`), including quoting, editing, history,
+  completion, clear and unavailable-vs-zero output behavior;
+- the 43-check ring-3 security probe covering malformed and unauthorized
+  surface, keyboard and read-only information syscalls, including the compact
+  checks for `SYS_SYSTEM_INFO`, `SYS_MEMORY_INFO`, `SYS_PROCESS_INFO` and
+  `SYS_UPTIME_INFO`.
 
 The harness requires exactly two contained concurrent-user fault records: one
 for the invalid live timer frame and one for the corrupted saved-slot frame.
@@ -121,13 +134,14 @@ The workflow `.github/workflows/rust-check.yml` has six jobs:
 6. FreeBSD tooling check, advisory (`continue-on-error: true`).
 
 The host jobs run tooling syntax and help, host and freestanding checks,
-formatting, workspace tests, structure verification, link checks, the language
-summary check, shared tooling tests, Clippy variants and — on Ubuntu —
-line-count and Markdown lint checks. The boot jobs build the ISO and run all
-six QEMU tests.
+formatting, workspace tests, structure verification, link checks, shared
+tooling tests, Clippy variants and — on Ubuntu — the offline custom badge
+check, line-count check and Markdown lint. The boot jobs build the ISO and run
+all six QEMU tests.
 
-A green run is evidence only for the commit it ran on. The code commit
-`6bc1900` passed run `49692611748`; any later commit needs its own run.
+A green run is evidence only for the commit it ran on. The current tracked
+evidence is in [EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md); any later commit
+needs its own run.
 
 ## Test layers
 

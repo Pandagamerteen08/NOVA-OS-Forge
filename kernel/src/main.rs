@@ -10,6 +10,7 @@
 use core::arch::asm;
 use core::mem::MaybeUninit;
 use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use nova_boot_protocol::{
     BaseRevisionTag, BootloaderInfoRequest, FramebufferRequest, HhdmRequest, LIMINE_BASE_REVISION,
@@ -113,6 +114,12 @@ static mut FRAME_BITMAP: [u64; MAX_FRAME_BITMAP_WORDS] = [0; MAX_FRAME_BITMAP_WO
 /// The allocator is initialized once during early boot. The kernel is
 /// currently single-core at this stage, with external interrupts disabled.
 static mut FRAME_ALLOCATOR: MaybeUninit<FrameAllocator<'static>> = MaybeUninit::uninit();
+
+/// True after the physical frame allocator has been initialized.
+///
+/// Read-only system-information syscalls check this before they touch the
+/// allocator storage, so an uninitialized allocator can never be read.
+pub(crate) static FRAME_ALLOCATOR_READY: AtomicBool = AtomicBool::new(false);
 
 // ============================================================
 // CPU CONTROL
@@ -310,6 +317,7 @@ fn initialize_frame_allocator() -> bool {
     unsafe {
         core::ptr::addr_of_mut!(FRAME_ALLOCATOR).write(MaybeUninit::new(allocator));
     }
+    FRAME_ALLOCATOR_READY.store(true, Ordering::Release);
 
     // Obtain exclusive access to the initialized allocator.
     //

@@ -27,6 +27,7 @@ fn main() {
     for path in [
         root.join("kernel/build.rs"),
         root.join("crates/terminal/src/lib.rs"),
+        root.join("crates/terminal/src/info.rs"),
         root.join("crates/terminal/src/parser.rs"),
         root.join("crates/terminal/src/registry.rs"),
         root.join("crates/terminal/src/session.rs"),

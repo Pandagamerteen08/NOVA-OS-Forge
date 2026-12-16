@@ -1,11 +1,12 @@
 # NOVA OS Native Terminal Design and Implementation Plan
 
 **Status:** Owner-approved design decisions and staged plan. The MVP Terminal
-(full-screen ring-3 process, six built-in commands, Ctrl+Alt+T focus shortcut)
-is implemented, host-tested and QEMU/OVMF-verified as of 2026-12-16. System
-information commands and deferred power/time commands are not implemented.
-See [TERMINAL-IMPLEMENTATION](TERMINAL-IMPLEMENTATION.md) for the implemented
-architecture, ABI, commands, tests and limits.
+(full-screen ring-3 process, ten built-in commands, Ctrl+Alt+T focus shortcut)
+is implemented, host-tested and QEMU/OVMF-verified as of 2026-12-16. The
+read-only `system`, `memory`, `processes` and `uptime` commands are implemented
+with ABI `0x0410`; deferred power/time commands (`date`, `reboot`, `shutdown`)
+are not implemented. See [TERMINAL-IMPLEMENTATION](TERMINAL-IMPLEMENTATION.md)
+for the implemented architecture, ABI, commands, tests and limits.
 **Date:** 2026-12-16.
 **Scope:** The next user-facing milestone after the approved kernel-foundation
 closeout. The terminal is a native user-space application with its own command
@@ -18,12 +19,17 @@ are retained as design history and baseline analysis where they describe the
 pre-implementation state; the implemented result is in
 [TERMINAL-IMPLEMENTATION](TERMINAL-IMPLEMENTATION.md).
 
-## 1. Current capability boundary
+## 1. Historical capability boundary
 
-The kernel foundation is complete for the approved uniprocessor QEMU profile
+This section records the baseline capability boundary at design time, before
+the Terminal milestone. It is kept as design history; the implemented state is
+ABI `0x0410` with 17 syscalls (`0`-`16`), ten registered Terminal commands and
+the display, input and read-only information interfaces in
+[TERMINAL-IMPLEMENTATION](TERMINAL-IMPLEMENTATION.md). Physical hardware
+validation is still outstanding.
+
+The kernel foundation was complete for the approved uniprocessor QEMU profile
 (commit `6bc19008116324b8854e82af48b2cd521c7b78e5`, CI run `49692611748`).
-Physical hardware validation is outstanding. The following facts define what a
-terminal can use today.
 
 | Area | What exists now | Limit for a terminal |
 | --- | --- | --- |
@@ -40,10 +46,12 @@ the terminal is an application process, not a privileged command interpreter
 inside the kernel. Kernel code must not contain ordinary command parsing, help
 text, history or command handlers.
 
-## 2. Missing prerequisites
+## 2. Missing prerequisites (historical)
 
-These gaps must be closed before the terminal can be useful. None requires a
-new kernel architecture outside the approved scope.
+These were the gaps identified before implementation. Prerequisites 1-8 were
+closed by the Terminal milestone; prerequisite 9 (`date`, `reboot`, `shutdown`)
+remains future work. None required a new kernel architecture outside the
+approved scope.
 
 1. **Persistent userland launch.** Keep the timer and scheduler alive after the
    existing self-tests and start one user process that stays running. The boot
@@ -151,10 +159,10 @@ claim a capability that has no safe supporting interface.
 | `about` | Explain NOVA OS | Yes, static text | None |
 | `echo` | Print supplied text | Yes | None |
 | `history` | Show previous commands | Yes, bounded in-memory history | None |
-| `system` | Show system information | After read-only info query | Copy-out, versioned system info |
-| `memory` | Show available memory information | After read-only info query | Copy-out, allocator summary |
-| `processes` | Show process information | After read-only info query | Copy-out, bounded process snapshot |
-| `uptime` | Show uptime | After tick exposure | Continuous timer tick counter, copy-out |
+| `system` | Show system information | Implemented in ABI `0x0410` via `SYS_SYSTEM_INFO` | Copy-out, versioned system info |
+| `memory` | Show available memory information | Implemented in ABI `0x0410` via `SYS_MEMORY_INFO` | Copy-out, aggregate frame/heap summary with availability flags |
+| `processes` | Show process information | Implemented in ABI `0x0410` via `SYS_PROCESS_INFO` | Copy-out, bounded four-record process snapshot |
+| `uptime` | Show uptime | Implemented in ABI `0x0410` via `SYS_UPTIME_INFO` | Monotonic TSC-based elapsed time with unavailable state |
 | `date` | Show date and time | Later | Validated RTC/ACPI wall-clock service and timezone policy |
 | `reboot` | Request controlled reboot | Later, privileged | ACPI reset path, permission check, halt fallback |
 | `shutdown` | Request controlled shutdown | Later, privileged | ACPI S5 path, permission check, halt fallback |
@@ -187,7 +195,11 @@ existing Terminal, emits no second process, and logs
 ## 6. Staged implementation plan
 
 The stages are ordered by dependency. Each stage ends with host tests and,
-where relevant, QEMU markers and genuine evidence.
+where relevant, QEMU markers and genuine evidence. For the current Terminal
+milestone, stages 1-4, keyboard/editing/completion, bounded surface/input
+ownership and QEMU/security verification are implemented; stage 8 (future
+desktop integration) and deferred `date`/`reboot`/`shutdown` work remain future.
+The table below is retained as the staged plan.
 
 | Stage | Scope | Main work | Exit evidence |
 | --- | --- | --- | --- |
@@ -215,10 +227,24 @@ user-space NOVA terminal smoke milestone**:
 4. the QEMU suite proves injected input reaches the terminal, command output
    appears, and a genuine framebuffer screenshot records it.
 
-This proves the complete path from kernel mechanisms to a ring-3 terminal
-without pretending that files, process listing, memory queries, wall-clock time
-or power control exist. Stage 1 and the display/input parts of Stage 2 are the
-prerequisite kernel mechanisms inside this milestone.
+This proved the complete path from kernel mechanisms to a ring-3 terminal
+without pretending that files, wall-clock time or power control existed at that
+first milestone. The subsequent read-only information milestone now adds
+`system`, `memory`, `processes` and `uptime` through ABI `0x0410`; files,
+wall-clock time and power control remain absent.
+
+### 6.2 Future input-wait design (not implemented)
+
+The current single-Terminal milestone deliberately retains the blocking
+`SYS_KEY_READ` wait: `KEY_WAIT_ACTIVE` suppresses scheduler mutation while the
+Terminal waits in `sti; hlt`, so another ready user task cannot run during that
+wait. This is safe for one Terminal task and is not redesigned here. A future
+multi-task design should mark the waiting task `Blocked` and save its frame/FPU
+state, schedule another ready task or an idle path, wake the owner from the
+keyboard IRQ without copying user memory in interrupt context, and resume the
+waiting syscall to revalidate and copy the event. Its tests must cover wake
+races, ownership changes, cancellation/fault cleanup, timer-preemption
+interleaving and survivor scheduling.
 
 ## 7. Owner-approved decisions (2026-12-16)
 
@@ -240,8 +266,10 @@ questions and are authoritative for implementation.
 5. **MVP commands:** `help`, `clear`, `version`, `about`, `echo`, `history`.
    `help` uses the same registry as parsing and Tab completion and lists every
    registered command with description and usage. No fake commands.
-6. **Next commands:** `system`, `memory`, `processes`, `uptime` once real
-   read-only kernel interfaces exist. They are not implemented yet.
+6. **Information commands (now implemented):** `system`, `memory`, `processes`
+   and `uptime` are registered once real read-only kernel interfaces exist.
+   ABI `0x0410` provides syscalls 13-16 for this; commands distinguish
+   unavailable information from a real zero.
 7. **Deferred commands:** `date`, `reboot`, `shutdown`. Power commands require
    real ACPI support and a permission boundary that ordinary user processes do
    not have.
@@ -277,7 +305,7 @@ questions and are authoritative for implementation.
 - [Graphics architecture](../graphics/GRAPHICS-ARCHITECTURE.md) records the
   framebuffer-only current state and the surface/compositor direction.
 - [Syscall entry and ABI](../syscalls/SYSCALL-ENTRY.md) defines the current
-  ten-call ABI that must be extended carefully.
+  17-call ABI `0x0410` that must be extended carefully.
 - [PS/2 keyboard input](../input/PS2-KEYBOARD.md) records the decoder, driver,
   self-test and teardown limits.
 - [Process model](../processes/PROCESS-MODEL.md) records the process, ELF and

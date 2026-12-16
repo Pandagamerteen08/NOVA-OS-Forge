@@ -9,7 +9,7 @@ There is one copy. Do not copy it into either platform folder.
 
 The entry point is `cli.py`. The platform scripts call it and pass the task name.
 Commands include `build`, `boot-test`, `check`, `test`, `format`, `verify`,
-`links`, `languages`, `line-counts`, `env`, `clean` and `report`.
+`links`, `line-counts`, `env`, `clean` and `report`.
 
 Key modules:
 
@@ -17,7 +17,7 @@ Key modules:
 - `test_boot.py` runs the QEMU boot suite and checks `boot_markers.json`.
 - `links.py` checks internal Markdown links and heading anchors. It also runs
   inside `verify.py`.
-- `languages.py` and `line_counts.py` generate and check repository reports.
+- `line_counts.py` generates and checks the repository line-count report.
 - `capture_evidence.py` boots the ISO in QEMU and saves a genuine framebuffer
   PNG with the QEMU monitor `screendump` command. It is a helper script, not a
   `cli.py` command.

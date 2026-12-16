@@ -140,6 +140,31 @@ fn with_heap<R>(operation: impl FnOnce(&mut BlockHeap) -> R) -> Option<R> {
     Some(operation(heap))
 }
 
+/// Snapshot of kernel heap usage.
+///
+/// All values are byte counts reported by the locked `BlockHeap`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeapStats {
+    /// Total heap window size in bytes.
+    pub total_bytes: u64,
+    /// Allocated bytes, rounded to heap blocks.
+    pub used_bytes: u64,
+    /// Free bytes currently available.
+    pub free_bytes: u64,
+}
+
+/// Returns heap statistics, or `None` before the heap is initialized.
+///
+/// The read takes the same interrupt-safe heap lock as allocation, so it never
+/// observes a partially updated allocator state.
+pub fn stats() -> Option<HeapStats> {
+    with_heap(|heap| HeapStats {
+        total_bytes: heap.bytes(),
+        used_bytes: heap.used_bytes(),
+        free_bytes: heap.free_bytes(),
+    })
+}
+
 /// Initializes the heap over the mapped window.
 ///
 /// A second call after successful initialization fails rather than replacing

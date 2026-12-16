@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import platform
 import re
 import shutil
@@ -40,7 +41,34 @@ BOOT_ENTRIES = (
 )
 
 DEFAULT_MARKER = "[GRAPHICS] NOVA screen rendered."
+DEFAULT_TERMINAL_MARKER = "[TERMINAL] Prompt ready."
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+# QEMU monitor sendkey names for terminal characters. Keep this in sync with
+# the key map used by ``core/test_boot.py`` for Terminal input tests.
+_QEMU_KEYS = {
+    " ": "spc",
+    "!": "shift-1",
+    '\"': "shift-apostrophe",
+    "'": "apostrophe",
+    "[": "bracket_left",
+    "]": "bracket_right",
+    ",": "comma",
+    ".": "dot",
+    "-": "minus",
+    "_": "shift-minus",
+    ":": "shift-semicolon",
+    ";": "semicolon",
+    "/": "slash",
+    "\\": "backslash",
+    "?": "shift-slash",
+    "=": "equal",
+    "+": "shift-equal",
+    "<": "shift-comma",
+    ">": "shift-dot",
+    "(": "shift-9",
+    ")": "shift-0",
+}
 
 
 class CaptureError(Exception):
@@ -97,6 +125,19 @@ def _entry(index_or_key):
     )
 
 
+def _terminal_key_name(character):
+    if "a" <= character <= "z" or "0" <= character <= "9":
+        return character
+    if "A" <= character <= "Z":
+        return "shift-" + character.lower()
+    try:
+        return _QEMU_KEYS[character]
+    except KeyError as error:
+        raise CaptureError(
+            "No QEMU key mapping for Terminal character: " + repr(character)
+        ) from error
+
+
 def _send_monitor(monitor, command):
     try:
         monitor.write((command + "\n").encode("ascii"))
@@ -108,12 +149,42 @@ def _send_monitor(monitor, command):
     time.sleep(0.25)
 
 
+def _send_monitor_quick(monitor, command, pause=0.05):
+    try:
+        monitor.write((command + "\n").encode("ascii"))
+        monitor.flush()
+    except (BrokenPipeError, OSError) as error:
+        raise CaptureError(
+            "QEMU monitor closed during Terminal input: " + str(error)
+        ) from error
+    time.sleep(pause)
+
+
 def _visible_serial(serial_path):
     if not serial_path.is_file():
         return ""
     return ANSI_ESCAPE.sub(
         "", serial_path.read_text(encoding="utf-8", errors="replace")
     )
+
+
+def _marker_count(serial_path, marker):
+    return _visible_serial(serial_path).count(marker)
+
+
+def _wait_for_marker_count(serial_path, marker, previous_count, deadline, process):
+    while time.monotonic() < deadline:
+        if _marker_count(serial_path, marker) > previous_count:
+            return True
+        if process.poll() is not None:
+            raise CaptureError(
+                "QEMU exited with code "
+                + str(process.returncode)
+                + " before the serial marker appeared: "
+                + marker.strip()
+            )
+        time.sleep(0.1)
+    return False
 
 
 def _wait_for_text(serial_path, text, deadline, process):
@@ -156,12 +227,26 @@ def _tail(path, limit=2000):
 def capture(args):
     iso = Path(args.iso).resolve()
     output = Path(args.output).resolve()
-    marker = args.marker or DEFAULT_MARKER
+    commands = list(getattr(args, "command", None) or [])
+    after_marker = getattr(args, "after_marker", None)
+    marker = getattr(args, "marker", None) or (
+        DEFAULT_TERMINAL_MARKER if commands else DEFAULT_MARKER
+    )
     timeout = float(args.timeout)
     menu_timeout = float(args.menu_timeout)
 
     if not iso.is_file():
         raise CaptureError("ISO not found: " + str(iso))
+
+    for line in commands:
+        if not line or not line.strip():
+            raise CaptureError("Terminal command line must not be empty.")
+        if "\n" in line or "\r" in line:
+            raise CaptureError(
+                "Terminal command line must not contain a newline."
+            )
+        for character in line:
+            _terminal_key_name(character)
     if not OVMF_CODE.is_file() or not OVMF_VARS.is_file():
         raise CaptureError(
             "OVMF firmware files are missing under tools/ovmf/x64/."
@@ -185,9 +270,6 @@ def capture(args):
     serial_path.parent.mkdir(parents=True, exist_ok=True)
     if serial_path.exists():
         serial_path.unlink()
-
-    if output.exists():
-        output.unlink()
 
     temporary = tempfile.TemporaryDirectory(prefix="nova-capture-")
     temp_dir = Path(temporary.name)
@@ -242,8 +324,15 @@ def capture(args):
 
     process = None
     monitor = None
+    staging_dir = None
+    staged_png = None
 
     try:
+        staging_dir = Path(
+            tempfile.mkdtemp(prefix=".nova-capture-", dir=str(output.parent))
+        )
+        staged_png = staging_dir / "screendump.png"
+
         with open(stdout_path, "w", encoding="utf-8") as out, open(
             stderr_path, "w", encoding="utf-8"
         ) as err:
@@ -284,22 +373,66 @@ def capture(args):
                     + str(serial_path)
                 )
 
+            for line in commands:
+                command_marker = "[TERMINAL] Command: " + line + "\n"
+                previous_count = _marker_count(serial_path, command_marker)
+
+                for character in line:
+                    _send_monitor_quick(
+                        monitor,
+                        "sendkey " + _terminal_key_name(character) + " 25",
+                    )
+                _send_monitor_quick(monitor, "sendkey ret 40")
+
+                if not _wait_for_marker_count(
+                    serial_path,
+                    command_marker,
+                    previous_count,
+                    time.monotonic() + timeout,
+                    process,
+                ):
+                    raise CaptureError(
+                        "Terminal did not report the command marker before the "
+                        "timeout: "
+                        + command_marker.strip()
+                        + ". Check the serial log: "
+                        + str(serial_path)
+                    )
+
+                # Let the Terminal render the command output before the next
+                # command or the final framebuffer dump.
+                time.sleep(0.4)
+
+            if after_marker:
+                if not _wait_for_text(
+                    serial_path,
+                    after_marker,
+                    time.monotonic() + timeout,
+                    process,
+                ):
+                    raise CaptureError(
+                        "Serial marker did not appear before the timeout: "
+                        + after_marker
+                        + ". Check the serial log: "
+                        + str(serial_path)
+                    )
+
             if args.settle > 0:
                 time.sleep(args.settle)
 
             _send_monitor(
-                monitor, "screendump " + output.as_posix() + " -f png"
+                monitor, "screendump " + staged_png.as_posix() + " -f png"
             )
 
             deadline = time.monotonic() + 10.0
             while time.monotonic() < deadline:
-                if output.is_file() and output.stat().st_size > 0:
+                if staged_png.is_file() and staged_png.stat().st_size > 0:
                     break
                 if process.poll() is not None:
                     break
                 time.sleep(0.2)
 
-            if not output.is_file() or output.stat().st_size == 0:
+            if not staged_png.is_file() or staged_png.stat().st_size == 0:
                 raise CaptureError(
                     "QEMU did not write the PNG screenshot. Ensure the "
                     "selected entry reaches a graphical framebuffer, or try "
@@ -308,6 +441,10 @@ def capture(args):
                     + "\nQEMU stdout tail:\n"
                     + _tail(stdout_path)
                 )
+
+            # Replace the destination only after a complete screendump, so a
+            # failed capture leaves any existing evidence intact.
+            os.replace(staged_png, output)
 
             try:
                 _send_monitor(monitor, "quit")
@@ -324,6 +461,8 @@ def capture(args):
                 monitor.close()
             except OSError:
                 pass
+        if staging_dir is not None:
+            shutil.rmtree(staging_dir, ignore_errors=True)
         temporary.cleanup()
 
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
@@ -333,6 +472,10 @@ def capture(args):
     print("ISO: " + str(iso))
     print("Entry: " + entry_key + " (" + entry_label + ")")
     print("Marker: " + marker)
+    if commands:
+        print("Terminal commands: " + "; ".join(commands))
+    if after_marker:
+        print("After marker: " + after_marker)
     print("Screenshot: " + str(output))
     print("Size: " + str(size) + " bytes")
     print("SHA-256: " + digest)
@@ -345,7 +488,9 @@ def main(argv=None):
         description=(
             "Boot the consolidated NOVA ISO in QEMU, select a Limine entry, "
             "wait for a serial marker and save a genuine framebuffer PNG "
-            "with the QEMU monitor screendump command."
+            "with the QEMU monitor screendump command. With --command, type "
+            "each Terminal command through the monitor and wait for its "
+            "serial confirmation before capture."
         )
     )
     parser.add_argument(
@@ -361,8 +506,26 @@ def main(argv=None):
     )
     parser.add_argument(
         "--marker",
-        default=DEFAULT_MARKER,
-        help="Serial marker to wait for before capture (default: %(default)s)",
+        default=None,
+        help="Serial marker to wait for before typing or capture (default: "
+        + DEFAULT_MARKER
+        + "; with --command, "
+        + DEFAULT_TERMINAL_MARKER
+        + ")",
+    )
+    parser.add_argument(
+        "--command",
+        action="append",
+        default=[],
+        metavar="LINE",
+        help="Terminal command line to type before screendump; repeat for "
+        "multiple commands. Use the normal entry and the Terminal prompt marker.",
+    )
+    parser.add_argument(
+        "--after-marker",
+        default=None,
+        help="Optional serial marker to wait for after all --command lines and "
+        "before screendump",
     )
     parser.add_argument(
         "--output",

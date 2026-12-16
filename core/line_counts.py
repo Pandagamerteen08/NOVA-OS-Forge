@@ -1,8 +1,7 @@
 """Generate the tracked-file physical line-count report.
 
-The report is separate from ``documentation/LANGUAGES.md``. The language page
-answers "which languages and how many bytes"; this report answers "how many
-physical lines are in each tracked text file".
+This report answers "how many physical lines are in each tracked text file".
+It does not produce language statistics; GitHub Linguist reports those.
 
 The inventory is ``git ls-files``. A tracked file is excluded only when its
 content is binary (NUL byte or a high control-byte ratio). ``.gitkeep``
@@ -24,7 +23,6 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-import languages
 import project as p
 
 REPORT_PATH = p.ROOT / "documentation" / "reports" / "PROJECT-LINE-COUNTS.md"
@@ -103,8 +101,8 @@ class BinaryEntry:
 
 
 def _tracked_files():
-    """Return the tracked inventory through the existing language helper."""
-    return languages._tracked_files()
+    """Return the tracked inventory in stable order."""
+    return p.tracked_files()
 
 
 def _is_placeholder(path):

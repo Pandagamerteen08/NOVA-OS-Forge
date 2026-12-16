@@ -33,7 +33,7 @@ boot-test   boot the ISO in QEMU and check the serial markers
 vm          open the graphical virtual machine
 verify      check repository structure and references
 links       validate internal Markdown links and heading anchors
-languages   write or check the language summary (--check)
+badges      write or check the custom NOVA badge SVGs (--check)
 line-counts write or check the line-count report (--check)
 report      report installed host toolchains
 clean       remove disposable staging; --preview shows the plan
@@ -55,8 +55,8 @@ shared implementation is in `core/`.
    `sh scripts/unix/nova.sh links`.
 8. Run the Python shared-tooling tests:
    `python -m unittest discover -s core -p 'test_*.py'`.
-9. Regenerate and check language and line-count reports after staging tracked
-   file changes: `languages` / `languages --check` and `line-counts` /
+9. Check custom badges and regenerate the line-count report after staged
+   tracked-file changes: `badges --check` and `line-counts` /
    `line-counts --check`.
 10. Lint Markdown when Node.js/npx is available: `npx --yes markdownlint-cli2@0.24.2`.
 11. Check the diff with `git diff --check` and record architectural changes in

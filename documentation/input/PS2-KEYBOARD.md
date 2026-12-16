@@ -9,6 +9,10 @@ Ctrl+Alt+T focuses the single Terminal instance. No desktop input router or
 pointer/mouse support exists. See
 [TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md).
 
+![Conceptual keyboard ownership and event flow diagram](../../media/diagrams/kernel/keyboard-ownership.svg)
+
+*Conceptual diagram of the implemented i8042 IRQ1 to `SYS_KEY_READ` path and its single-owner check. It is a conceptual illustration, not a runtime screenshot; the limitation note in the diagram reflects the current single-task wait behavior described below.*
+
 ## 1. Layers
 
 | Layer | Owner | Responsibility |
@@ -117,6 +121,33 @@ and a ring-3 probe verifies unauthorized keyboard reads are denied. The
 exception-test, page-fault-test and block-test kernels keep the original bounded
 self-test only.
 
+![Historical QEMU serial excerpt showing interrupt-controller initialization and eight decoded PS/2 keyboard events](../../media/evidence/logs/interrupt-keyboard-log.png)
+
+*Historical QEMU/OVMF serial-log excerpt from the pre-final 2026-12-15/16 worktree, not the current candidate and not physical-hardware evidence. It shows the IRQ self-test and eight injected keyboard events (A, B, Shift+X), IRQ/scancode/event counts, zero unsupported bytes and zero queue overflows; the persistent ownership and blocking `SYS_KEY_READ` service was added after this excerpt.*
+
+### 4.1 Input-wait architecture and limitation
+
+The current single-task wait in `kernel/src/user_sched.rs` keeps the Terminal
+task `Running` and suppresses scheduler mutation through `KEY_WAIT_ACTIVE` and
+tick suppression while the kernel loops in `sti; hlt`. Keyboard and timer
+interrupts wake the loop and the event queue is rechecked, but other ready user
+tasks cannot run during the keyboard wait. This limitation is intentionally
+retained for the single-Terminal MVP; the synchronous read-only information
+commands (`system`, `memory`, `processes`, `uptime`) do not require or introduce
+a scheduler change.
+
+**Future design proposal (not implemented):** to let other ready tasks run
+during a Terminal keyboard wait, add a true `Blocked` task state. The syscall
+would save the task frame and FPU/SSE state, mark the task blocked on input, and
+schedule another ready task or idle. The keyboard IRQ would mark the owner task
+ready and request rescheduling without copying user memory in interrupt
+context; after resumption, the syscall would validate and copy the queued event
+to the user buffer and return. Required tests include: the blocked task does
+not consume CPU, another ready task runs, wake ordering and single delivery,
+owner denial, cleanup on exit/fault while blocked, no lost event, and no
+IRQ-context user-memory access. This proposal is not part of the current
+implementation.
+
 ## 5. Tests
 
 - `cargo test -p nova-input`: 30 passed (decoder sequences, modifiers, extended
@@ -159,7 +190,8 @@ owner PID for the Terminal. A spawned child cannot read the queue because
 - `kernel/src/drivers/keyboard.rs`: driver, handler, bounded self-test and
   persistent keyboard service with Ctrl+Alt+T latch.
 - `kernel/src/arch/x86_64/syscall.rs`: `SYS_KEY_READ` (12) pointer, length and
-  blocking-copy path.
+  blocking-copy path in ABI `0x0410`; syscalls 13-16 are read-only
+  system-information calls with no keyboard access.
 - `kernel/src/arch/x86_64/idt.rs`: `nova_irq_keyboard` stub (vector `0x61`).
 - `kernel/src/arch/x86_64/interrupts.rs`: `claim_keyboard_vector`,
   `release_keyboard_vector`, saved I/O APIC state.

@@ -18,6 +18,7 @@ extern crate std;
 pub mod editor;
 pub mod font;
 pub mod history;
+pub mod info;
 pub mod parser;
 pub mod registry;
 pub mod screen;
@@ -25,6 +26,10 @@ pub mod session;
 
 pub use editor::LineEditor;
 pub use history::{History, HistoryEntry};
+pub use info::{
+    MAX_PROCESS_ENTRIES, MemoryData, ProcessData, ProcessListData, SystemData, TerminalInfo,
+    UptimeData, field_text,
+};
 pub use parser::{ParseError, ParsedCommand, Token, parse};
 pub use registry::{
     COMMANDS, CommandAction, CommandContext, CommandHandler, CommandSpec, CompletionSet,
@@ -52,4 +57,4 @@ pub const MAX_LINE_LEN: usize = 256;
 pub const HISTORY_CAPACITY: usize = 32;
 
 /// Version line compiled into the Terminal for this ABI.
-pub const TERMINAL_VERSION_LINE: &str = "NOVA Terminal 0.1 (NOVA OS 0.1, ABI 0x040f)";
+pub const TERMINAL_VERSION_LINE: &str = "NOVA Terminal 0.1 (NOVA OS 0.1, ABI 0x0410)";

@@ -1,11 +1,14 @@
 # Syscall entry and ABI (K4.9 to K4.13)
 
 **Status:** K4.9 entry, K4.10 ring-3 caller and K4.13 ABI and pointer checks are
-complete and QEMU-verified on 2026-12-12.
-**Updated 2026-12-16:** ABI `0x040f` adds `SYS_SURFACE_INFO` (10),
-`SYS_SURFACE_PRESENT` (11) and `SYS_KEY_READ` (12) for the native Terminal,
-together with checked `copy_to_user` and kernel-granted per-process surface and
-keyboard ownership (`ERROR_PERMISSION` for valid unauthorized requests); see
+complete and QEMU-verified. ABI `0x0410` is the current Terminal and read-only
+information interface.
+**Updated 2026-12-16:** ABI `0x0410` retains the `0x040f` display/input calls
+`SYS_SURFACE_INFO` (10), `SYS_SURFACE_PRESENT` (11) and `SYS_KEY_READ` (12),
+including checked `copy_to_user` and kernel-granted per-process surface and
+keyboard ownership (`ERROR_PERMISSION` for valid unauthorized requests), and
+adds read-only `SYS_SYSTEM_INFO` (13), `SYS_MEMORY_INFO` (14),
+`SYS_PROCESS_INFO` (15) and `SYS_UPTIME_INFO` (16). See
 [TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md).
 `SYS_ADD` is checked, PID values are capped below
 the syscall error range, and a bounded two-process preemptive test calls
@@ -24,7 +27,7 @@ retried, and invalid live or saved resume frames are contained user faults.
 | Arguments | `rdi`, `rsi`, `rdx`, in that order |
 | Result | `rax` |
 | Error values | `0xffff_ffff_ffff_ffff` and the next four values |
-| ABI version | `0x040f`, returned by `SYS_VERSION` |
+| ABI version | `0x0410`, returned by `SYS_VERSION` |
 | Preserved registers | Callee-saved `rbp`, `rbx`, `r12` to `r15` are saved and restored by the stub; the kernel test helper `syscall::invoke` declares every caller-saved clobber explicitly |
 | Clobbered registers | Caller-saved registers may change; `rax` holds the result, and `rdi`, `rsi`, `rdx` carry arguments on entry |
 | Stack | The TSS ring-0 stack; the kernel abandons it on exit or fault |
@@ -54,7 +57,7 @@ current error set cannot collide with them. A future ABI change must bump
 | --- | --- | --- | --- |
 | 0 | `SYS_PING` | None | `0x41564f4e` (`NOVA`) |
 | 1 | `SYS_ADD` | `a`, `b` | `a + b`, checked; overflow returns `ERROR_ARGUMENT` |
-| 2 | `SYS_VERSION` | None | `0x040f` |
+| 2 | `SYS_VERSION` | None | `0x0410` |
 | 3 | `SYS_EXIT` | Status | Does not return |
 | 4 | `SYS_GETPID` | None | Calling PID |
 | 5 | `SYS_WRITE` | User pointer, length | Number of bytes written |
@@ -65,7 +68,15 @@ current error set cannot collide with them. A future ABI change must bump
 | 10 | `SYS_SURFACE_INFO` | User pointer, byte count (32) | `0`; writes one `SurfaceInfo` record |
 | 11 | `SYS_SURFACE_PRESENT` | User pointer to `SurfacePresent`, byte count (32) | `0`; validates and presents one bounded XRGB8888 rectangle |
 | 12 | `SYS_KEY_READ` | User pointer, byte count (8) | `8` (`KEY_EVENT_BYTES`); writes one ordered `KeyEventRecord`, blocking until an event is queued |
+| 13 | `SYS_SYSTEM_INFO` | User pointer, byte count (160) | `0`; writes one `SystemInfo` record |
+| 14 | `SYS_MEMORY_INFO` | User pointer, byte count (104) | `0`; writes one `MemoryInfo` record |
+| 15 | `SYS_PROCESS_INFO` | User pointer, byte count (176) | `0`; writes one `ProcessSnapshot` record |
+| 16 | `SYS_UPTIME_INFO` | User pointer, byte count (40) | `0`; writes one `UptimeInfo` record |
 | other | None | None | `ERROR_INVALID` |
+
+![Conceptual Terminal syscall boundary diagram](../../media/diagrams/architecture/terminal-syscall-boundary.svg)
+
+*Conceptual diagram of the ring-3 Terminal to kernel syscall boundary and validation order. It is not a screenshot.*
 
 `SYS_WRITE` writes raw bytes to COM1, not to a terminal device. Length must
 be 1 to 256 bytes. The user range must be readable in the calling process.
@@ -81,6 +92,41 @@ process return `ERROR_PERMISSION`; malformed arguments return
 `ERROR_ARGUMENT` and invalid/unmapped/kernel/noncanonical pointers return
 `ERROR_FAULT` before any ownership check. Capabilities are released on every
 exit, fault and cleanup path.
+
+ABI `0x0410` adds four read-only aggregate information calls. Each takes
+`rdi` = user output pointer and `rsi` = exact record byte count (`SystemInfo`
+160, `MemoryInfo` 104, `ProcessSnapshot` 176, `UptimeInfo` 40), ignores `rdx`,
+returns `0` and writes one record. Any active ring-3 process with a live
+process record and address space may call them; no surface or keyboard
+ownership is required. Kernel-mode calls return `ERROR_STATE`. Validation order
+is exact length (`ERROR_ARGUMENT`), active running ring-3 process and address
+space (`ERROR_STATE`), complete writable user range (`ERROR_FAULT`), then a
+bounded snapshot copied with checked `copy_to_user`.
+
+- `SYS_SYSTEM_INFO` returns fixed-size, NUL-padded ASCII copies of compiled
+  identity strings: kernel name, OS release `0.1`, kernel package version
+  `0.0.1`, architecture `x86-64`, stage `Early Development`, bootloader
+  `Limine`, firmware `UEFI` and ABI `0x0410`. Bootloader and firmware are
+  compiled identity labels, not runtime firmware queries.
+- `SYS_MEMORY_INFO` returns aggregate physical frame totals, allocated and
+  available frame counts/bytes, region count, page size and kernel heap
+  totals/used/free bytes. `flags` bit 0 (`MEMORY_FLAG_FRAMES`) and bit 1
+  (`MEMORY_FLAG_HEAP`) mark available sections; a clear flag is unavailable
+  data, not a real zero.
+- `SYS_PROCESS_INFO` returns a bounded snapshot of up to four live process
+  records in table-slot order. Each record has PID, parent PID, exit code,
+  fault vector, stable state code (`0` empty, `1` created, `2` ready,
+  `3` running, `4` exited, `5` faulted) and task id. Exited/faulted records are
+  included until reaped. No task frames, address-space handles or page tables
+  are exposed.
+- `SYS_UPTIME_INFO` returns elapsed seconds and subsecond milliseconds from a
+  boot TSC snapshot and calibrated `TSC_HZ`, plus `available`. If TSC
+  calibration failed, the call succeeds with `available = 0` and zero time
+  fields rather than fabricating zero uptime. It does not use the reset-prone
+  `TIMER_TICKS` or scheduler `TICK_COUNT` counters.
+
+Full record offsets and field tables are in
+[TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md#311-read-only-information-records-0x0410).
 
 `SYS_ADD` uses checked addition. An overflow, or a sum equal to one of the
 top-five reserved error values, returns `ERROR_ARGUMENT`, so no successful
@@ -142,10 +188,13 @@ The check and copy happen with interrupts disabled. The process cannot unmap
 the buffer from another processor because SMP is not supported. A future
 blocking syscall must revalidate after it resumes.
 
-`SYS_SURFACE_INFO`, `SYS_SURFACE_PRESENT` and `SYS_KEY_READ` use checked
-copy-out through `AddressSpace::copy_to_user`: the destination range must be
-canonical, inside the 64 MiB user window, fully mapped `PRESENT | USER` on
-every page, and writable for output records. `SYS_SURFACE_PRESENT` validates
+`SYS_SURFACE_INFO`, `SYS_SURFACE_PRESENT`, `SYS_KEY_READ` and the four read-only
+information calls 13-16 use checked copy-out through
+`AddressSpace::copy_to_user`: the destination range must be canonical, inside
+the 64 MiB user window, fully mapped `PRESENT | USER` on every page, and
+writable for output records. The information calls require the exact record
+length before any copy and never expose kernel pointers, frame addresses or
+arbitrary memory. `SYS_SURFACE_PRESENT` validates
 the rectangle against live display geometry and the canonical XRGB8888 format,
 rejects zero or oversized rectangles (maximum 16,384 pixels), checks descriptor
 flags/reserved fields and the source buffer, and refuses to modify pixels on
@@ -163,7 +212,7 @@ Direct kernel-mode calls:
 [SYSCALL] Syscall entry test started.
 [SYSCALL] Ping: 0x41564f4e
 [SYSCALL] Add: 42
-[SYSCALL] Version: 0x40e
+[SYSCALL] Version: 0x410
 [SYSCALL] Errors: 1
 [SYSCALL] Syscall entry test passed.
 ```
@@ -203,35 +252,53 @@ NOVA-ELF-A
 ## Tests
 
 - Host tests cover results, checked addition and error-range rejection, the ABI
-  version, error values, unknown numbers, distinct call numbers, exact parent
+  version `0x0410`, record sizes/layouts for surface, input and information
+  records, error values, unknown numbers, distinct call numbers, exact parent
   records and the PID cap.
+- Host Terminal tests cover the four new commands, unavailable-vs-zero output,
+  no-argument validation, help and completion.
 - The kernel checks direct calls and calls during timer preemption.
 - Ring-3 programs cover valid and rejected pointers, `DF=1`, `NT` clearing and
   invalid saved resume frames.
+- The ring-3 security probe includes malformed length and null/kernel-pointer
+  checks for syscalls 13-16 in addition to the display and keyboard checks, and
+  the boot harness requires its exact check count with zero failures.
 - The boot harness requires the syscall marker, loader/isolation marker,
-  spawn/wait/orphan markers and saved-slot rejection markers.
-- Current local host workspace run (2026-12-16): 1,087 tests passed, 0 failed.
+  spawn/wait/orphan markers, saved-slot rejection markers and the four new
+  Terminal information command outputs.
 
 ## Limits
 
-- Thirteen calls. Bounded process creation, wait, yield and parent-PID calls
-  exist for the fixed task/process table, plus one full-screen surface and one
-  shared keyboard event queue. No system-info, memory, process-list, uptime,
-  file, power, priority, signal or thread service exists.
+- Seventeen calls. Bounded process creation, wait, yield and parent-PID calls
+  exist for the fixed task/process table, plus one full-screen surface, one
+  shared keyboard event queue and read-only system/memory/process/uptime
+  queries. No file, power, priority, signal or thread service exists.
 - `SYS_WRITE` has no terminal object, escapes, formatting or buffering.
-- Copy-out exists for the three Terminal calls; negative ring-3 tests for those
-  new calls are still a follow-up. The surface and keyboard are single-client
-  kernel services, not a per-process surface/focus model.
+- The information calls are read-only aggregates: memory is not per-process,
+  process enumeration is bounded to four records, and system bootloader/firmware
+  are compiled identity strings. Uptime is unavailable when TSC calibration
+  fails.
+- Copy-out exists for the Terminal display/input calls and the four read-only
+  information calls. The surface and keyboard are single-client kernel
+  services, not a per-process surface/focus model; ring-3 negative tests cover
+  all new call classes.
 - No signal, restart, errno table or asynchronous cancellation.
-- No capability or user-identity model; every process has the same syscall
-  rights.
+- No general capability or user-identity model; every process has the same
+  syscall rights apart from kernel-granted single-owner surface and keyboard
+  capabilities. Read-only information calls are intentionally open to any
+  active ring-3 process.
 - Error values are not POSIX `errno` values.
 - One processor. Physical hardware was not tested.
 
 ## Code
 
-- `crates/syscall/src/lib.rs`: numbers, results, errors and the pure table.
-- `kernel/src/arch/x86_64/syscall.rs`: gate, stub, dispatch, PID and copy-in.
+- `crates/syscall/src/lib.rs`: numbers, results, errors, record layouts and
+  the pure table.
+- `kernel/src/arch/x86_64/syscall.rs`: gate, stub, dispatch, PID, copy-in and
+  read-only information handlers.
+- `kernel/src/process.rs`, `kernel/src/heap.rs` and
+  `kernel/src/arch/x86_64/interrupts.rs`: frame/heap statistics, bounded
+  process snapshots and TSC-based uptime helpers.
 - `kernel/src/arch/x86_64/process.rs`: range walk, `copy_from_user` and
   checked `copy_to_user`.
 - `kernel/src/display_service.rs`, `kernel/src/drivers/keyboard.rs` and

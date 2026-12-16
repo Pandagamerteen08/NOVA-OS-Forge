@@ -28,13 +28,18 @@ What exists today, and nothing more:
   null before checking it; that undefined behaviour is fixed.
 - For the native Terminal, `kernel/src/display_service.rs` owns the live
   `Display` and a generic bounded surface/present boundary
-  (`SYS_SURFACE_INFO` = 10, `SYS_SURFACE_PRESENT` = 11 in ABI `0x040f`).
-  Terminal supplies canonical XRGB8888 pixels in rectangles of at most 16,384
-  pixels; the kernel validates format, geometry, bounds, flags and user
-  buffers, and copies pixels into the framebuffer. Ring 3 never receives
-  framebuffer memory or device registers. `kernel/build.rs` also builds a
-  Spleen 8x16 ASCII glyph table for the Terminal. See
+  (`SYS_SURFACE_INFO` = 10, `SYS_SURFACE_PRESENT` = 11 and `SYS_KEY_READ` = 12
+  in ABI `0x0410`; the same ABI also adds read-only system, memory, process and
+  uptime calls 13-16). Terminal supplies canonical XRGB8888 pixels in rectangles
+  of at most 16,384 pixels; the kernel validates format, geometry, bounds, flags
+  and user buffers, and copies pixels into the framebuffer. Ring 3 never
+  receives framebuffer memory or device registers. `kernel/build.rs` also builds
+  a Spleen 8x16 ASCII glyph table for the Terminal. See
   [TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md).
+
+![Conceptual display ownership diagram](../../media/diagrams/graphics/display-ownership.svg)
+
+*Conceptual diagram of the kernel-owned display surface, single-owner present check and the Terminal's bounded presentation path. It is not a screenshot.*
 
 What does not exist: a compositor-owned surface table, multiple surfaces or
 clients, back buffers, alpha blending, damage tracking, multiple displays,

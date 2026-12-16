@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="340" height="56" viewBox="0 0 340 56" role="img" aria-labelledby="repo-license-title repo-license-desc">
+  <title id="repo-license-title">Repository licence: GPL-3.0</title>
+  <desc id="repo-license-desc">Custom NOVA SVG badge. Repository licence: GPL-3.0. Category: repository. Data source: GitHub repository API.</desc>
+  <rect x="0.5" y="0.5" width="339" height="55" rx="10" fill="#101C3D" stroke="#2A3B6B"/>
+  <rect x="8" y="8" width="40" height="40" rx="8" fill="#F2B84B" fill-opacity="0.20" stroke="#F2B84B" stroke-width="2"/>
+  <g transform="translate(16 16)" fill="none" stroke="#F2B84B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h9l4 4V21.5H6z"/><path d="M15 2.5v4h4M9 12h7M9 15.5h7M9 19h4"/></g>
+  <text x="60" y="22" fill="#A9B8E8" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">LICENSE</text>
+  <text x="60" y="41" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700">GPL-3.0</text>
+</svg>

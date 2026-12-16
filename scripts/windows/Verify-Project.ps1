@@ -55,7 +55,6 @@ $RequiredFiles = @(
     'scripts\unix\clean.sh',
     'scripts\unix\env.sh',
     'scripts\unix\format.sh',
-    'scripts\unix\languages.sh',
     'scripts\unix\promote.sh',
     'scripts\unix\report.sh',
     'scripts\unix\run-host-checks.sh',
