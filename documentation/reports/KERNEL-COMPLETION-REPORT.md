@@ -72,7 +72,7 @@ uniprocessor scope and open owner decisions are in
 | Evidence class | Status |
 | --- | --- |
 | Host workspace tests | **PASS** — 1,087 tests passed, 0 failed (`cargo test --workspace --exclude nova-kernel`); `nova-memory` 311 and `nova-process` 29 |
-| Python tooling tests | **PASS** — 47 tests passed (`python -m unittest discover -s core -p 'test_*.py'`) |
+| Python tooling tests | **PASS** — 50 tests passed (`python -m unittest discover -s core -p 'test_*.py'`) |
 | Python syntax | **PASS** — `python -m compileall -q core` |
 | Formatting | **PASS** — `cargo fmt --all -- --check` |
 | Host Clippy | **PASS** — `cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings` |

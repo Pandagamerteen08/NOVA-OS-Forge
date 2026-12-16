@@ -59,7 +59,7 @@ is never inferred from QEMU.
 | Check | Current local evidence |
 | --- | --- |
 | Full host workspace | **PASS** — 1,087 tests passed, 0 failed; `nova-memory` 311, `nova-process` 29 |
-| Python tooling | **PASS** — 47 tests passed; `compileall` clean |
+| Python tooling | **PASS** — 50 tests passed; `compileall` clean |
 | Clippy, formatting and freestanding check | **PASS** — host all-targets and freestanding workspace Clippy, `block-test`/`exception-test`/`page-fault-test` Clippy, `cargo check`, and `cargo fmt --check` |
 | Repository verification and links | **PASS** — `nova verify`, `nova links`, `git diff --check` |
 | QEMU six-entry suite | **PASS** — normal, exception, page_fault, block, driver and DMA passed on 2026-12-16; the clean final-commit candidate is rerun after commit with logs in `build/reports/qemu/` |
@@ -250,7 +250,7 @@ until the declared physical hardware profile has evidence.
 reference scope, physical hardware validation outstanding.** The 2026-12-16
 pass fixed all seven blocking memory/lifecycle findings and added the matching
 tests. Local host checks pass (1,087 workspace tests, 311 `nova-memory` tests,
-29 `nova-process` tests, 47 Python tests, all Clippy variants, formatting,
+29 `nova-process` tests, 50 Python tests, all Clippy variants, formatting,
 repository verification, links, Markdown lint and Python tooling checks), and
 the six-entry QEMU suite passed. The clean final-commit candidate ISO manifest,
 size, SHA-256 and boot logs are recorded in local build artifacts and the final

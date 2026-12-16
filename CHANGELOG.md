@@ -84,7 +84,7 @@ cleanup before their handle drops.
 | Host, freestanding and test-kernel Clippy | **PASS** — host, freestanding, `block-test`, `exception-test` and `page-fault-test`, all with `-D warnings`. |
 | Repository verification | **PASS** — `python core/cli.py verify`. |
 | Internal links and anchors | **PASS** — `python core/cli.py links`. |
-| Shared tooling tests | **PASS** — 47 Python tests passed (`python -m unittest discover -s core -p 'test_*.py'`). |
+| Shared tooling tests | **PASS** — 50 Python tests passed (`python -m unittest discover -s core -p 'test_*.py'`). |
 | Language summary | **PASS** — regenerated after staging; `python core/cli.py languages --check`. |
 | Line-count report | **PASS** — regenerated after staging; `python core/cli.py line-counts --check`. |
 | Markdown lint | **PASS** — `npx --yes markdownlint-cli2@0.24.2`. |

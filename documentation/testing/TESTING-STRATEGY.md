@@ -11,7 +11,7 @@ State every check as **PASS**, **FAIL** or **NOT RUN**.
 
 | Category | Status |
 | --- | --- |
-| Host-tested | **PASS** — 1,087 workspace tests passed with 0 failures (`cargo test --workspace --exclude nova-kernel`), including 311 `nova-memory` tests and 29 `nova-process` tests. Formatting, host and freestanding checks, all Clippy variants, `nova verify`, `nova links`, and 47 Python shared-tooling tests passed. |
+| Host-tested | **PASS** — 1,087 workspace tests passed with 0 failures (`cargo test --workspace --exclude nova-kernel`), including 311 `nova-memory` tests and 29 `nova-process` tests. Formatting, host and freestanding checks, all Clippy variants, `nova verify`, `nova links`, and 50 Python shared-tooling tests passed. |
 | QEMU-tested | **PASS (interim)** — six-entry suite passed on an interim candidate built from the working tree before the final clean commit. The final clean candidate must be rebuilt and tested again. |
 | CI-verified | **NOT RUN for the final commit** — the final commit has not yet been pushed. Earlier runs are history and are not evidence for this tree. |
 | Physically hardware-tested | **NOT RUN** — all hardware checklist items remain open. |

@@ -14,7 +14,7 @@ hardware support. The current software classification and evidence are in
 
 | Evidence category | Current state |
 | --- | --- |
-| Implemented and host-tested | **PASS** — 1,087 workspace tests, formatting, host and freestanding checks, Clippy variants, 47 Python tests, `nova verify` and `nova links` passed. Language, line-count and Markdown lint checks pass. |
+| Implemented and host-tested | **PASS** — 1,087 workspace tests, formatting, host and freestanding checks, Clippy variants, 50 Python tests, `nova verify` and `nova links` passed. Language, line-count and Markdown lint checks pass. |
 | Implemented and QEMU-tested | **PASS (interim)** — the six-entry suite passed on an interim candidate before the final clean build. Rebuild from the clean final commit and rerun. |
 | CI-verified | **NOT RUN for the final commit** — the final commit has not been pushed. Check the workflow run for the commit under test. |
 | Physically hardware-tested | **NOT RUN** — every checklist item below is open. |
