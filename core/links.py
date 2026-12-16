@@ -154,7 +154,7 @@ def _mask_inline_code(text):
     return "".join(characters)
 
 
-def _rendered_markdown(text):
+def rendered_markdown(text):
     """Return text with non-rendered regions masked out."""
     return _mask_inline_code(_mask_fences_and_comments(text))
 
@@ -254,7 +254,7 @@ def _line_collector(text):
 
 def extract_links(text):
     """Return inline links/images and reference definitions outside code."""
-    rendered = _rendered_markdown(text)
+    rendered = rendered_markdown(text)
     line_number = _line_collector(rendered)
     links = []
     index = 0

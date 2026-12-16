@@ -9,6 +9,7 @@ import re
 
 import badges
 import links
+import media
 import project as p
 
 REQUIRED_FILES = [
@@ -371,6 +372,19 @@ def main(argv=None):
             "Internal documentation links and anchors are valid ("
             + str(link_count)
             + " Markdown files)."
+        )
+
+    media_count, media_issues = media.check_repository()
+    if media_issues:
+        p.failed("Media assets, image references or indexes have problems:")
+        for issue in media_issues:
+            p.failed(" - " + issue)
+        problems.append("media integrity")
+    else:
+        p.ok(
+            "Media assets, image references and indexes are valid ("
+            + str(media_count)
+            + " assets)."
         )
 
     if denied:

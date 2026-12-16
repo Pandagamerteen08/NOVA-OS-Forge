@@ -606,10 +606,6 @@ fn validate_info_target(address: u64, length: u64, expected: u64) -> Result<(), 
         return Err(ERROR_ARGUMENT);
     }
 
-    if !crate::user_sched::active() {
-        return Err(ERROR_STATE);
-    }
-
     let pid = crate::process::active_pid();
 
     if !is_running_process(pid) {
