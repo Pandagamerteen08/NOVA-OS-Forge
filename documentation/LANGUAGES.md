@@ -19,12 +19,12 @@ data or vendored files marked `linguist-detectable=false` in
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   125 | 2,341,689 |                 87.3% |
-| PowerShell               |    11 |    39,577 |                  1.5% |
-| Python                   |    19 |   293,190 |                 10.9% |
+| Rust                     |   126 | 2,385,505 |                 87.3% |
+| PowerShell               |    11 |    39,577 |                  1.4% |
+| Python                   |    19 |   298,483 |                 10.9% |
 | Shell                    |    15 |     4,648 |                  0.2% |
 | Linker Script            |     2 |     3,970 |                  0.1% |
-| **All source languages** |   172 | 2,683,074 |                100.0% |
+| **All source languages** |   173 | 2,732,183 |                100.0% |
 
 GitHub groups every language below 1% of counted bytes under
 the name "Other". That covers Shell (0.2%), Linker Script (0.1%) here. GitHub
@@ -35,13 +35,13 @@ accurate view.
 
 | Group                   | Files |      Bytes | Share of tracked bytes | Main types                       |
 | ----------------------- | ----: | ---------: | ---------------------: | -------------------------------- |
-| Kernel code             |   124 |  2,323,302 |                  14.6% | `.rs`                            |
-| User-space code         |     1 |     18,387 |                   0.1% | `.rs`                            |
-| Host tooling            |    45 |    337,415 |                   2.1% | `.py`, `.sh`, `.ps1`             |
-| Build and configuration |    44 |     70,569 |                   0.4% | `.toml`, `.json`, `no extension` |
-| Third-party payloads    |    16 | 10,855,368 |                  68.4% | `.efi`, `.bin`, `.fd`            |
-| Documentation           |   126 |  2,262,905 |                  14.3% | `.md`, `.png`, `.svg`            |
-| **All counted files**   |   356 | 15,867,946 |                 100.0% |                                  |
+| Kernel code             |   124 |  2,348,855 |                  14.7% | `.rs`                            |
+| User-space code         |     2 |     36,650 |                   0.2% | `.rs`                            |
+| Host tooling            |    45 |    342,708 |                   2.2% | `.py`, `.sh`, `.ps1`             |
+| Build and configuration |    44 |     72,365 |                   0.5% | `.toml`, `.json`, `no extension` |
+| Third-party payloads    |    16 | 10,855,368 |                  68.1% | `.efi`, `.bin`, `.fd`            |
+| Documentation           |   126 |  2,277,224 |                  14.3% | `.md`, `.png`, `.svg`            |
+| **All counted files**   |   357 | 15,933,170 |                 100.0% |                                  |
 
 ## Without binary payloads
 
@@ -51,13 +51,13 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group                   | Files |     Bytes | Share of tracked bytes |
 | ----------------------- | ----: | --------: | ---------------------: |
-| Kernel code             |   124 | 2,323,302 |                  51.8% |
-| User-space code         |     1 |    18,387 |                   0.4% |
-| Host tooling            |    45 |   337,415 |                   7.5% |
-| Build and configuration |    44 |    70,569 |                   1.6% |
-| Third-party payloads    |    16 |   234,338 |                   5.2% |
-| Documentation           |   126 | 1,503,626 |                  33.5% |
-| **All text and source** |   356 | 4,487,637 |                 100.0% |
+| Kernel code             |   124 | 2,348,855 |                  51.6% |
+| User-space code         |     2 |    36,650 |                   0.8% |
+| Host tooling            |    45 |   342,708 |                   7.5% |
+| Build and configuration |    44 |    72,365 |                   1.6% |
+| Third-party payloads    |    16 |   234,338 |                   5.1% |
+| Documentation           |   126 | 1,517,945 |                  33.3% |
+| **All text and source** |   357 | 4,552,861 |                 100.0% |
 
 ## What each group holds
 

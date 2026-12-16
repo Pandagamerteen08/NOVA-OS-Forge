@@ -13,7 +13,7 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use nova_syscall::{
-    ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID, ERROR_STATE, KEY_EVENT_BYTES,
+    ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID, ERROR_PERMISSION, ERROR_STATE, KEY_EVENT_BYTES,
     MAX_SPAWN_IMAGE_BYTES, MAX_WRITE_BYTES, SURFACE_INFO_BYTES, SURFACE_PRESENT_BYTES, SYS_EXIT,
     SYS_GETPID, SYS_GETPPID, SYS_KEY_READ, SYS_SPAWN, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT,
     SYS_WAIT, SYS_WRITE, SYS_YIELD, dispatch, is_error, is_valid_exit_status,
@@ -415,7 +415,7 @@ fn spawn_error_result(error: crate::user_sched::SpawnError) -> u64 {
     }
 }
 
-/// Copies the bounded display geometry to a user buffer.
+/// Copies the bounded display geometry to the owning process.
 fn surface_info_user(address: u64, length: u64) -> u64 {
     if length != SURFACE_INFO_BYTES {
         return ERROR_ARGUMENT;
@@ -424,8 +424,20 @@ fn surface_info_user(address: u64, length: u64) -> u64 {
     let Some(space) = crate::process::active_space() else {
         return ERROR_STATE;
     };
+    let pid = crate::process::active_pid();
 
-    let info = match crate::display_service::info() {
+    if !is_running_process(pid) {
+        return ERROR_STATE;
+    }
+
+    if space
+        .validate_user_range(address, SURFACE_INFO_BYTES, true)
+        .is_err()
+    {
+        return ERROR_FAULT;
+    }
+
+    let info = match crate::display_service::info(pid) {
         Ok(info) => info,
         Err(error) => return error,
     };
@@ -444,7 +456,7 @@ fn surface_info_user(address: u64, length: u64) -> u64 {
     0
 }
 
-/// Presents one validated rectangle of user pixels on the kernel surface.
+/// Presents one validated rectangle of user pixels on the owning surface.
 fn surface_present_user(address: u64, length: u64) -> u64 {
     if length != SURFACE_PRESENT_BYTES {
         return ERROR_ARGUMENT;
@@ -453,6 +465,11 @@ fn surface_present_user(address: u64, length: u64) -> u64 {
     let Some(space) = crate::process::active_space() else {
         return ERROR_STATE;
     };
+    let pid = crate::process::active_pid();
+
+    if !is_running_process(pid) {
+        return ERROR_STATE;
+    }
 
     let mut descriptor = [0u8; SURFACE_PRESENT_BYTES as usize];
 
@@ -476,6 +493,26 @@ fn surface_present_user(address: u64, length: u64) -> u64 {
         Ok(count) => count,
         Err(error) => return error,
     };
+    let byte_count = match count
+        .checked_mul(4)
+        .and_then(|bytes| u64::try_from(bytes).ok())
+    {
+        Some(bytes) => bytes,
+        None => return ERROR_ARGUMENT,
+    };
+
+    // Validate the complete pixel range before the ownership check, so a
+    // malformed or hostile buffer is rejected as a fault and never copied.
+    if space
+        .validate_user_range(pixels, byte_count, false)
+        .is_err()
+    {
+        return ERROR_FAULT;
+    }
+
+    if let Err(error) = crate::display_service::require_owner(pid) {
+        return error;
+    }
 
     // Safety: the syscall runs with interrupts disabled on one processor, so
     // the static buffer has one owner. The byte view covers exactly `count`
@@ -488,13 +525,14 @@ fn surface_present_user(address: u64, length: u64) -> u64 {
         return ERROR_FAULT;
     }
 
-    match crate::display_service::present(x, y, width, height, &buffer[..count]) {
+    match crate::display_service::present(pid, x, y, width, height, &buffer[..count]) {
         Ok(()) => 0,
         Err(error) => error,
     }
 }
 
-/// Reads one ordered keyboard event, blocking the caller when none is queued.
+/// Reads one ordered keyboard event for the owning process, blocking when none
+/// is queued.
 fn read_key_user(address: u64, length: u64, frame: *mut u64) -> u64 {
     if length != KEY_EVENT_BYTES {
         return ERROR_ARGUMENT;
@@ -507,6 +545,11 @@ fn read_key_user(address: u64, length: u64, frame: *mut u64) -> u64 {
     let Some(space) = crate::process::active_space() else {
         return ERROR_STATE;
     };
+    let pid = crate::process::active_pid();
+
+    if !is_running_process(pid) {
+        return ERROR_STATE;
+    }
 
     if space
         .validate_user_range(address, KEY_EVENT_BYTES, true)
@@ -515,7 +558,11 @@ fn read_key_user(address: u64, length: u64, frame: *mut u64) -> u64 {
         return ERROR_FAULT;
     }
 
-    if let Some(event) = crate::drivers::keyboard::pop_service_event() {
+    if crate::drivers::keyboard::input_owner() != pid {
+        return ERROR_PERMISSION;
+    }
+
+    if let Some(event) = crate::drivers::keyboard::pop_service_event_for(pid) {
         let mut bytes = [0u8; KEY_EVENT_BYTES as usize];
         write_u16(&mut bytes, 0, event.code);
         bytes[2] = if event.pressed { 1 } else { 0 };
@@ -528,8 +575,8 @@ fn read_key_user(address: u64, length: u64, frame: *mut u64) -> u64 {
         return KEY_EVENT_BYTES;
     }
 
-    crate::user_sched::set_key_wait_pointer(address);
-    crate::user_sched::input_wait(frame)
+    crate::user_sched::set_key_wait_pointer(pid, address);
+    crate::user_sched::input_wait(frame, pid)
 }
 
 /// Writes a little-endian u16 into a record buffer.

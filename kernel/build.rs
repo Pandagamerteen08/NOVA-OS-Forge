@@ -1,14 +1,21 @@
-//! Builds the embedded native NOVA Terminal user-space ELF.
+//! Builds the embedded native NOVA Terminal and security-probe ELFs.
 //!
-//! The host toolchain compiles two `no_std` rlibs (`nova_syscall` and
-//! `nova_terminal`) and links the Terminal entry point as a static
-//! `x86_64-unknown-none` ELF. The kernel embeds the bytes with
-//! `include_bytes!` and loads them through its normal ring-3 ELF loader.
+//! The host toolchain compiles `no_std` rlibs (`nova_syscall` and
+//! `nova_terminal`) and links static `x86_64-unknown-none` ELFs. The kernel
+//! embeds the bytes with `include_bytes!` and loads them through its normal
+//! ring-3 ELF loader. The normal Terminal image is always built; the two
+//! lifecycle test variants compile the same Terminal source with a test-only
+//! `cfg`, and the security probe is a separate small ring-3 program.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Maximum image size accepted by the kernel loader budget used here.
+const MAX_IMAGE_BYTES: u64 = 512 * 1024;
+/// Largest probe ELF that the live-owner Terminal test can spawn via SYS_SPAWN.
+const MAX_SPAWN_PROBE_BYTES: u64 = 16 * 1024;
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
@@ -29,6 +36,7 @@ fn main() {
         root.join("crates/terminal/src/font.rs"),
         root.join("crates/syscall/src/lib.rs"),
         root.join("userland/terminal/src/main.rs"),
+        root.join("userland/terminal-security/src/main.rs"),
         root.join("userland/terminal/linker.ld"),
     ] {
         println!("cargo:rerun-if-changed={}", path.display());
@@ -57,12 +65,94 @@ fn main() {
 
     let syscall_rlib = out.join("libnova_syscall.rlib");
     let terminal_rlib = out.join("libnova_terminal.rlib");
-    let elf = out.join("terminal.elf");
+    let linker = root.join("userland/terminal/linker.ld");
 
-    let status = Command::new(&rustc)
+    // Build the probe and survivor first: the exit-test Terminal variant
+    // embeds the probe ELF and spawns it while holding live ownership.
+    build_probe_elf(
+        &rustc,
+        &target,
+        &root,
+        &out,
+        &linker,
+        &syscall_rlib,
+        "security_probe.elf",
+        "nova_security_probe",
+        &[],
+        &remap,
+    );
+    build_probe_elf(
+        &rustc,
+        &target,
+        &root,
+        &out,
+        &linker,
+        &syscall_rlib,
+        "survivor_probe.elf",
+        "nova_survivor_probe",
+        &["--cfg", "survivor_probe"],
+        &remap,
+    );
+    build_terminal_elf(
+        &rustc,
+        &target,
+        &root,
+        &out,
+        &linker,
+        &syscall_rlib,
+        &terminal_rlib,
+        "terminal.elf",
+        "nova_terminal_app",
+        &[],
+        &remap,
+    );
+    build_terminal_elf(
+        &rustc,
+        &target,
+        &root,
+        &out,
+        &linker,
+        &syscall_rlib,
+        &terminal_rlib,
+        "terminal_exit_test.elf",
+        "nova_terminal_exit_test",
+        &["--cfg", "terminal_test_exit"],
+        &remap,
+    );
+    build_terminal_elf(
+        &rustc,
+        &target,
+        &root,
+        &out,
+        &linker,
+        &syscall_rlib,
+        &terminal_rlib,
+        "terminal_fault_test.elf",
+        "nova_terminal_fault_test",
+        &["--cfg", "terminal_test_fault"],
+        &remap,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_terminal_elf(
+    rustc: &str,
+    target: &str,
+    root: &Path,
+    out: &Path,
+    linker: &Path,
+    syscall_rlib: &Path,
+    terminal_rlib: &Path,
+    output_name: &str,
+    crate_name: &str,
+    extra_args: &[&str],
+    remap: &str,
+) {
+    let elf = out.join(output_name);
+    let status = Command::new(rustc)
         .arg("--edition=2024")
         .arg("--target")
-        .arg(&target)
+        .arg(target)
         .args(["-C", "opt-level=2"])
         .args(["-C", "debuginfo=0"])
         .args(["-C", "strip=symbols"])
@@ -70,15 +160,13 @@ fn main() {
         .args(["-C", "relocation-model=static"])
         .args(["-C", "code-model=large"])
         .args(["-C", "codegen-units=1"])
-        .arg(&remap)
+        .arg(remap)
+        .args(extra_args)
         .arg("-C")
-        .arg(format!(
-            "link-arg=-T{}",
-            root.join("userland/terminal/linker.ld").display()
-        ))
+        .arg(format!("link-arg=-T{}", linker.display()))
         .args(["-C", "link-arg=-nostdlib"])
         .arg("--crate-name")
-        .arg("nova_terminal_app")
+        .arg(crate_name)
         .arg("--crate-type")
         .arg("bin")
         .arg("--extern")
@@ -95,10 +183,75 @@ fn main() {
 
     assert!(status.success(), "Terminal userland ELF build failed");
 
-    let size = fs::metadata(&elf).expect("Terminal ELF metadata").len();
+    check_image_size(&elf, output_name);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_probe_elf(
+    rustc: &str,
+    target: &str,
+    root: &Path,
+    out: &Path,
+    linker: &Path,
+    syscall_rlib: &Path,
+    output_name: &str,
+    crate_name: &str,
+    extra_args: &[&str],
+    remap: &str,
+) {
+    let elf = out.join(output_name);
+    let status = Command::new(rustc)
+        .arg("--edition=2024")
+        .arg("--target")
+        .arg(target)
+        .args(["-C", "opt-level=2"])
+        .args(["-C", "debuginfo=0"])
+        .args(["-C", "strip=symbols"])
+        .args(["-C", "panic=abort"])
+        .args(["-C", "relocation-model=static"])
+        .args(["-C", "code-model=large"])
+        .args(["-C", "codegen-units=1"])
+        .arg(remap)
+        .args(extra_args)
+        .arg("-C")
+        .arg(format!("link-arg=-T{}", linker.display()))
+        .args(["-C", "link-arg=-nostdlib"])
+        .arg("--crate-name")
+        .arg(crate_name)
+        .arg("--crate-type")
+        .arg("bin")
+        .arg("--extern")
+        .arg(format!("nova_syscall={}", syscall_rlib.display()))
+        .arg("-L")
+        .arg(format!("dependency={}", out.display()))
+        .arg("-o")
+        .arg(&elf)
+        .arg(root.join("userland/terminal-security/src/main.rs"))
+        .status()
+        .expect("run rustc for the security probe ELF");
+
+    assert!(status.success(), "security probe userland ELF build failed");
+
+    check_image_size(&elf, output_name);
+
+    if output_name == "security_probe.elf" {
+        let size = fs::metadata(&elf)
+            .unwrap_or_else(|_| panic!("missing built ELF {output_name}"))
+            .len();
+        assert!(
+            size <= MAX_SPAWN_PROBE_BYTES,
+            "{output_name} exceeds the SYS_SPAWN limit: {size} > {MAX_SPAWN_PROBE_BYTES}"
+        );
+    }
+}
+
+fn check_image_size(elf: &Path, output_name: &str) {
+    let size = fs::metadata(elf)
+        .unwrap_or_else(|_| panic!("missing built ELF {output_name}"))
+        .len();
     assert!(
-        size > 0 && size <= 512 * 1024,
-        "Terminal ELF size is outside the loader budget: {size}"
+        size > 0 && size <= MAX_IMAGE_BYTES,
+        "{output_name} size is outside the loader budget: {size}"
     );
 }
 

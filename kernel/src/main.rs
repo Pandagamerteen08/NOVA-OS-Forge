@@ -939,10 +939,41 @@ pub extern "C" fn _start() -> ! {
             },
         }
 
-        let _ = user_sched::run_terminal(terminal_image::TERMINAL_ELF);
+        // Bounded ring-3 security self-tests run before the real Terminal.
+        // The probe owns no surface or input capability, so valid requests
+        // must fail with ERROR_PERMISSION while malformed arguments are
+        // rejected safely. The exit and fault variants receive ownership and
+        // preserve kernel state, resources and scheduler continuity.
+        let security_ok = user_sched::run_security_probe(terminal_image::SECURITY_PROBE_ELF)
+            && user_sched::run_terminal_exit_test(terminal_image::TERMINAL_EXIT_TEST_ELF)
+            && user_sched::run_survivor_after_exit(terminal_image::SURVIVOR_PROBE_ELF)
+            && user_sched::run_terminal_fault_test(terminal_image::TERMINAL_FAULT_TEST_ELF)
+            && user_sched::run_survivor_after_fault(terminal_image::SURVIVOR_PROBE_ELF);
 
-        unsafe {
-            serial::write_line("[TERMINAL] Persistent Terminal ended; kernel remains intact.");
+        if security_ok {
+            unsafe {
+                serial::write_line("[SEC] Security self-tests passed.");
+            }
+        } else {
+            unsafe {
+                serial::write_line("[SEC] Security self-tests FAILED.");
+            }
+        }
+
+        if security_ok {
+            let terminal_ok = user_sched::run_terminal(terminal_image::TERMINAL_ELF);
+
+            unsafe {
+                if terminal_ok {
+                    serial::write_line(
+                        "[TERMINAL] Persistent Terminal ended; kernel remains intact.",
+                    );
+                } else {
+                    serial::write_line(
+                        "[TERMINAL] Persistent Terminal ended without a clean cleanup check.",
+                    );
+                }
+            }
         }
     }
 

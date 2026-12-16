@@ -103,9 +103,19 @@ queue overflow by dropping the newest event, and detects Ctrl+Alt+T in the IRQ
 handler. A latch emits one kernel-generated
 `SHORTCUT_FOCUS_TERMINAL` (`0x0100`) event per chord press. Ring-3 Terminal
 reads events with `SYS_KEY_READ`, which blocks with interrupts enabled and HLT
-until an event arrives. The QEMU harness types commands, edits them and injects
-`ctrl-alt-t` after the Terminal prompt marker. The exception-test,
-page-fault-test and block-test kernels keep the original bounded self-test only.
+until an event arrives. The persistent service records an explicit input owner
+PID (`set_input_owner`/`release_input_owner`), granted only by the controlled
+kernel Terminal launch path; `SYS_KEY_READ`, the blocking wait and event
+delivery require that owner, so another process receives `ERROR_PERMISSION`
+and cannot dequeue or impersonate Terminal input. The queue is cleared on
+grant and release so stale events cannot cross a focus or session boundary.
+The blocked wait suppresses scheduler ticks while the task remains `Running`
+in the kernel halt loop; other ready tasks cannot run during that wait in the
+current single-Terminal MVP. The QEMU harness types
+commands, edits them and injects `ctrl-alt-t` after the Terminal prompt marker,
+and a ring-3 probe verifies unauthorized keyboard reads are denied. The
+exception-test, page-fault-test and block-test kernels keep the original bounded
+self-test only.
 
 ## 5. Tests
 
@@ -124,9 +134,11 @@ page-fault-test and block-test kernels keep the original bounded self-test only.
 - Scan-code set 1 only. There is no keyboard-layout translation, character
   encoding, typematic repeat generation, LED control or key remapping.
 - No pointer/mouse driver, no desktop input router and no per-process focused
-  input queues: the MVP has one global service queue for the single Terminal
-  process. A spawned child could read the same queue; ownership and focus are
-  follow-up work for the compositor/input-router milestone.
+  input queues: the MVP has one global service queue with a single kernel-granted
+owner PID for the Terminal. A spawned child cannot read the queue because
+  `SYS_KEY_READ` and `input_wait` check the owner PID and return
+  `ERROR_PERMISSION`. Multiple simultaneous input clients and focus switching
+  belong to the compositor/input-router milestone.
 - One handler and one fixed-capacity queue; the queue drops the newest event on
   overflow and counts it. Character translation uses a fixed US layout for
   printable punctuation; Ctrl/Alt normal-key shortcuts other than Ctrl+Alt+T
@@ -135,6 +147,10 @@ page-fault-test and block-test kernels keep the original bounded self-test only.
   manual or physical boot without injection the first-byte wait skips after
   2 seconds and boot continues cleanly; the harness still requires the passed
   marker on the next QEMU validation run.
+- Input ownership is a single-owner capability for the Terminal lifecycle and
+  is released on exit, fault and cleanup. There is no per-process queue or
+  capability transfer API yet; a future compositor can extend the owner field
+  to a table of focused input clients.
 - Single processor only; no interrupt affinity or shared IRQ lines.
 
 ## 7. Code

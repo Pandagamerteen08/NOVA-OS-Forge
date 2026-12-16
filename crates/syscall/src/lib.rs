@@ -76,6 +76,8 @@ pub const SYS_GETPPID: u64 = 9;
 ///
 /// Arguments: `rdi` = user pointer, `rsi` = byte count. The count must equal
 /// [`SURFACE_INFO_BYTES`]. The kernel writes one [`SurfaceInfo`] record.
+/// A valid call from a process that does not own the display surface returns
+/// [`ERROR_PERMISSION`] after argument and user-range validation.
 pub const SYS_SURFACE_INFO: u64 = 10;
 
 /// Presents one bounded rectangle of canonical XRGB8888 pixels.
@@ -84,14 +86,17 @@ pub const SYS_SURFACE_INFO: u64 = 10;
 /// `rsi` = byte count (must equal [`SURFACE_PRESENT_BYTES`]). The descriptor
 /// names a tightly packed rectangle inside the display and the user buffer
 /// that holds it. The kernel validates the rectangle, the buffer and the
-/// byte count before it converts and writes any pixel.
+/// byte count before it checks surface ownership and converts or writes any
+/// pixel. A valid call from a non-owner returns [`ERROR_PERMISSION`].
 pub const SYS_SURFACE_PRESENT: u64 = 11;
 
 /// Reads one ordered keyboard event, blocking while the queue is empty.
 ///
 /// Arguments: `rdi` = user pointer, `rsi` = byte count (must equal
-/// [`KEY_EVENT_BYTES`]). The kernel writes one [`KeyEventRecord`]. A blocked
-/// caller sleeps until a keyboard interrupt queues an event.
+/// [`KEY_EVENT_BYTES`]). The kernel writes one [`KeyEventRecord`]. A valid
+/// call from a process that is not the kernel-granted input owner returns
+/// [`ERROR_PERMISSION`]. A blocked owner halts with interrupts enabled and
+/// rechecks the queue on wakeups until a keyboard event is available.
 pub const SYS_KEY_READ: u64 = 12;
 
 /// Result of [`SYS_PING`]. The bytes spell `NOVA` in little-endian order.

@@ -13,6 +13,40 @@ NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
 usable general-purpose OS. Kernel v1 targets its declared single-processor,
 QEMU-supported profile. Physical-hardware verification is outstanding.
 
+### Terminal security, isolation and reliability hardening (2026-12-16)
+
+- Added kernel-granted single-owner surface capability. `display_service` tracks
+  `owner_pid`; the controlled kernel launch path grants it to the Terminal and
+  lifecycle-test process records, every exit/fault/cleanup releases it, and
+  `SYS_SURFACE_INFO`/`SYS_SURFACE_PRESENT` validate owner PID after argument
+  and range checks. Valid unauthorized requests return `ERROR_PERMISSION` and
+  cannot draw over the Terminal surface.
+- Added explicit keyboard input ownership in the persistent service
+  (`owner_pid`, set/release in the controlled path).   `SYS_KEY_READ`, blocking
+  `input_wait` and event delivery require the recorded owner; another process
+  cannot consume, impersonate or wait on Terminal input, while Ctrl+Alt+T,
+  ordered modifier-aware delivery, bounded overflow behavior and HLT blocking
+  are preserved. Queues clear on grant/release to prevent stale-event crossing,
+  and the kernel wait suppresses scheduler mutation during its ring-0 HLT loop.
+- Added a ring-3 security probe (`userland/terminal-security`) run by the normal
+  kernel before Terminal launch with 38 malformed and unauthorized syscall
+  checks across `SYS_SURFACE_INFO`, `SYS_SURFACE_PRESENT` and `SYS_KEY_READ`,
+  including null/unmapped/kernel/noncanonical pointers, bad lengths, flags,
+  reserved fields, zero/out-of-bounds/overflow rectangles, over-limit presents
+  and unauthorized surface/input access. The exit-test Terminal also spawns the
+  probe as a child while retaining live ownership, proving real ring-3
+  `ERROR_PERMISSION` denial against an active owner.
+- Added compile-time Terminal lifecycle test variants: one exit test (status 23)
+  and one intentional contained vector-0xe user fault test, each verifying
+  authorized surface access and kernel cleanup of process state, scheduler task,
+  frames and both ownership capabilities. A separate ordinary survivor process
+  runs after each failure to prove scheduler continuity. The normal boot runs
+  these before launching the real Terminal and halts if any fail.
+- Updated the QEMU harness markers and assertions for security self-tests,
+  cross-process ownership denial while an owner is live, cleanup checks and
+  survivors; the existing two exact vector-0xd containment checks are retained
+  alongside the explicit new vector-0xe fault.
+
 ### Native Terminal MVP (2026-12-16)
 
 - Added the native NOVA Terminal as a persistent full-screen ring-3 process

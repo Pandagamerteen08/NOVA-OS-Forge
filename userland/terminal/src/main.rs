@@ -8,6 +8,7 @@
 
 #![no_std]
 #![no_main]
+#![allow(unexpected_cfgs)]
 
 use core::arch::asm;
 use core::panic::PanicInfo;
@@ -522,8 +523,93 @@ fn event_to_edit_key(event: KeyEventRecord) -> Option<EditKey> {
     Some(EditKey::Char(character as char))
 }
 
+/// Compile-time Terminal lifecycle test hook.
+///
+/// The normal product ELF never compiles this path. The exit and fault test
+/// variants check that kernel-granted surface ownership is live, then end
+/// deliberately so the kernel can verify cleanup, resource reclamation and
+/// ownership release before another process runs.
+#[cfg(any(terminal_test_exit, terminal_test_fault))]
+fn lifecycle_test_entry() -> ! {
+    let info_pointer = ptr_mut(&raw mut SURFACE_INFO);
+    let info_result = unsafe { syscall(SYS_SURFACE_INFO, info_pointer, SURFACE_INFO_BYTES, 0) };
+
+    if is_error(info_result) {
+        log_text("[TERMINAL-TEST] Surface ownership was not granted: ");
+        log_hex(info_result);
+        log_newline();
+        exit_process(31);
+    }
+
+    log_text("[TERMINAL-TEST] Owned surface info accessible.\n");
+
+    #[cfg(terminal_test_exit)]
+    {
+        use nova_syscall::{SYS_SPAWN, SYS_WAIT};
+
+        static CHILD_PROBE: &[u8] =
+            include_bytes!(concat!(env!("OUT_DIR"), "/security_probe.elf"));
+
+        // Spawn the unauthorized probe as a child while this process still
+        // owns the surface and keyboard queue. The child must receive
+        // ERROR_PERMISSION for valid surface and keyboard requests.
+        let child = unsafe {
+            syscall(
+                SYS_SPAWN,
+                CHILD_PROBE.as_ptr() as u64,
+                CHILD_PROBE.len() as u64,
+                0,
+            )
+        };
+
+        if is_error(child) {
+            log_text("[TERMINAL-TEST] Live-owner child probe spawn failed: ");
+            log_hex(child);
+            log_newline();
+            exit_process(24);
+        }
+
+        let status = unsafe { syscall(SYS_WAIT, child, 0, 0) };
+
+        if status != 0 {
+            log_text("[TERMINAL-TEST] Live-owner child probe failed: ");
+            log_hex(status);
+            log_newline();
+            exit_process(25);
+        }
+
+        log_text(
+            "[TERMINAL-TEST] Live-owner child probe passed: different PID denied surface and keyboard.\n",
+        );
+        log_text("[TERMINAL-TEST] Intentional exit requested.\n");
+        exit_process(23);
+    }
+
+    #[cfg(terminal_test_fault)]
+    {
+        log_text("[TERMINAL-TEST] Triggering contained user fault.\n");
+
+        // Safety: the address is inside the user window but not mapped by the
+        // loader, so this write raises a contained ring-3 page fault.
+        unsafe {
+            core::ptr::write_volatile(0x60_0200_0000 as *mut u64, 1);
+        }
+
+        log_text("[TERMINAL-TEST] Fault did not terminate the process.\n");
+        exit_process(32);
+    }
+
+    #[allow(unreachable_code)]
+    exit_process(33)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
+    #[cfg(any(terminal_test_exit, terminal_test_fault))]
+    {
+        return lifecycle_test_entry();
+    }
+
     log_text("[TERMINAL] User-space Terminal entry.\n");
 
     let pid = unsafe { syscall(SYS_GETPID, 0, 0, 0) };

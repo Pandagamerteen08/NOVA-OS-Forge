@@ -401,6 +401,7 @@ fn finish_to_boot() -> ! {
     let active_pid = crate::process::active_pid();
 
     if active_pid != 0 {
+        release_process_capabilities(active_pid);
         let _ = reap_descendants(active_pid);
         let _ = crate::process::record_fault(13, 0, 0, 0);
 
@@ -585,9 +586,18 @@ fn resume_slot(task_id: TaskId) -> ! {
 }
 
 /// Advances the user scheduler by one timer tick.
+///
+/// No scheduler state changes while a task is blocked in the kernel keyboard
+/// wait: the wait path keeps interrupts enabled only around `hlt`, so a timer
+/// tick must not move the still-`Running` task to Ready or select another task
+/// for a ring-0 frame that cannot be switched.
 pub fn tick() -> Option<TaskId> {
     // Safety: the timer gate clears IF and only this single-core kernel
     // accesses the concurrent scheduler.
+    if KEY_WAIT_ACTIVE.load(Ordering::SeqCst) {
+        return unsafe { (*scheduler()).current() };
+    }
+
     unsafe { (*scheduler()).tick() }
 }
 
@@ -769,11 +779,27 @@ fn finish_current() {
         abort("current task identifier out of range");
     }
 
+    release_process_capabilities(current_pid());
+
     if !discard_task_slot(current) {
         abort("scheduler finish failed");
     }
 
     CURRENT_TASK.store(0, Ordering::SeqCst);
+}
+
+/// Releases kernel-owned display and input capabilities held by one PID.
+///
+/// Called on every exit, fault and cleanup path. The services ignore a PID
+/// that is not their owner, so this is safe for ordinary processes too.
+fn release_process_capabilities(pid: u64) {
+    if pid == 0 {
+        return;
+    }
+
+    let _ = crate::display_service::release_owner(pid);
+    let _ = crate::drivers::keyboard::release_input_owner(pid);
+    clear_key_wait(pid);
 }
 
 /// Selects the next ready user task or returns to boot.
@@ -972,6 +998,8 @@ fn reap_descendants(parent_pid: u64) -> (u64, u64) {
     let mut failed = 0u64;
 
     for &child_pid in &descendants[..count] {
+        release_process_capabilities(child_pid);
+
         if !crate::process::terminate_orphan(child_pid) {
             failed += 1;
             continue;
@@ -1294,7 +1322,7 @@ fn reap_child(child_pid: u64) -> Result<(), WaitError> {
 /// to user memory while still in the kernel, the saved return register gets
 /// the result and the task resumes at its saved ring-3 frame.
 ///
-pub fn input_wait(frame: *mut u64) -> ! {
+pub fn input_wait(frame: *mut u64, pid: u64) -> ! {
     if !active() || frame.is_null() {
         abort("keyboard wait without an active user frame");
     }
@@ -1331,7 +1359,13 @@ pub fn input_wait(frame: *mut u64) -> ! {
         }
     }
 
+    KEY_WAIT_ACTIVE.store(true, Ordering::SeqCst);
+
     loop {
+        if crate::drivers::keyboard::input_owner() != pid {
+            break;
+        }
+
         if crate::drivers::keyboard::service_queue_len() > 0 {
             break;
         }
@@ -1339,14 +1373,17 @@ pub fn input_wait(frame: *mut u64) -> ! {
         // Safety: `sti; hlt` is one interrupt-enabling halt sequence. A
         // pending keyboard or timer interrupt wakes the processor without a
         // busy-wait loop, and the following `cli` restores the kernel rule
-        // that syscall-side state is touched with IF clear.
+        // that syscall-side state is touched with IF clear. `tick` suppresses
+        // scheduler mutation while this flag is set.
         unsafe {
             core::arch::asm!("sti; hlt", options(nomem, nostack));
             core::arch::asm!("cli", options(nomem, nostack));
         }
     }
 
-    let result = deliver_key_event();
+    KEY_WAIT_ACTIVE.store(false, Ordering::SeqCst);
+
+    let result = deliver_key_event(pid);
 
     // Safety: the slot array is static, interrupts are disabled and the task
     // was not removed while it was the only blocked task.
@@ -1357,11 +1394,15 @@ pub fn input_wait(frame: *mut u64) -> ! {
     resume_slot(current)
 }
 
-/// Pops one keyboard service event and copies its ABI record to the caller.
-fn deliver_key_event() -> u64 {
+/// Pops one keyboard service event for the owner and copies its ABI record.
+fn deliver_key_event(pid: u64) -> u64 {
     use nova_syscall::{KEY_EVENT_BYTES, KeyEventRecord};
 
-    let Some(event) = crate::drivers::keyboard::pop_service_event() else {
+    if crate::drivers::keyboard::input_owner() != pid {
+        return ERROR_PERMISSION;
+    }
+
+    let Some(event) = crate::drivers::keyboard::pop_service_event_for(pid) else {
         return ERROR_STATE;
     };
 
@@ -1378,7 +1419,9 @@ fn deliver_key_event() -> u64 {
         return ERROR_STATE;
     };
 
-    if space.copy_to_user(pending_key_pointer(), &bytes).is_err() {
+    let address = pending_key_pointer();
+
+    if pending_key_pid() != pid || space.copy_to_user(address, &bytes).is_err() {
         return ERROR_FAULT;
     }
 
@@ -1401,16 +1444,35 @@ fn record_bytes(record: &nova_syscall::KeyEventRecord) -> [u8; 8] {
     ]
 }
 
+/// True while a task is inside the kernel keyboard wait loop.
+static KEY_WAIT_ACTIVE: AtomicBool = AtomicBool::new(false);
+
 /// User destination of the current blocking keyboard read.
 static KEY_WAIT_POINTER: AtomicU64 = AtomicU64::new(0);
+
+/// PID that owns the current blocking keyboard read destination.
+static KEY_WAIT_PID: AtomicU64 = AtomicU64::new(0);
 
 fn pending_key_pointer() -> u64 {
     KEY_WAIT_POINTER.load(Ordering::SeqCst)
 }
 
+fn pending_key_pid() -> u64 {
+    KEY_WAIT_PID.load(Ordering::SeqCst)
+}
+
 /// Records the validated destination of a blocking keyboard read.
-pub fn set_key_wait_pointer(address: u64) {
+pub fn set_key_wait_pointer(pid: u64, address: u64) {
+    KEY_WAIT_PID.store(pid, Ordering::SeqCst);
     KEY_WAIT_POINTER.store(address, Ordering::SeqCst);
+}
+
+/// Clears the saved keyboard wait destination for one PID.
+fn clear_key_wait(pid: u64) {
+    if KEY_WAIT_PID.load(Ordering::SeqCst) == pid {
+        KEY_WAIT_PID.store(0, Ordering::SeqCst);
+        KEY_WAIT_POINTER.store(0, Ordering::SeqCst);
+    }
 }
 
 /// Kernel entry that starts the first user task.
@@ -1441,6 +1503,9 @@ fn reset_state() {
     CORRUPT_SAVED_FRAME.store(false, Ordering::SeqCst);
     CURRENT_TASK.store(0, Ordering::SeqCst);
     KERNEL_CR3.store(0, Ordering::SeqCst);
+    KEY_WAIT_ACTIVE.store(false, Ordering::SeqCst);
+    KEY_WAIT_PID.store(0, Ordering::SeqCst);
+    KEY_WAIT_POINTER.store(0, Ordering::SeqCst);
 
     // Safety: the boot path owns both statics and interrupts are disabled.
     unsafe {
@@ -1520,6 +1585,8 @@ fn cleanup_processes(first: u64, second: u64) -> bool {
     let mut ok = release_all_task_slots();
 
     for pid in [first, second] {
+        release_process_capabilities(pid);
+
         if pid != 0 && crate::process::destroy_for_cleanup(pid).is_err() {
             ok = false;
         }
@@ -1917,13 +1984,94 @@ fn run_user_program(image_index: usize) -> Result<UserProgramRun, &'static str> 
     })
 }
 
+/// Role of one kernel-launched ring-3 process used by the Terminal security
+/// self-tests or the real Terminal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProcessRole {
+    /// The persistent native Terminal. Owns the surface and keyboard queue.
+    Terminal,
+    /// Unauthorized probe that attempts surface and keyboard access and
+    /// hostile syscall arguments. Owns nothing.
+    SecurityProbe,
+    /// Test Terminal variant that owns the services and exits intentionally.
+    ExitTest,
+    /// Test Terminal variant that owns the services and faults intentionally.
+    FaultTest,
+    /// Ordinary process run after the intentional Terminal exit test.
+    SurvivorExit,
+    /// Ordinary process run after the intentional Terminal fault test.
+    SurvivorFault,
+}
+
+impl ProcessRole {
+    /// True when this role receives Terminal surface and input ownership.
+    const fn grants_ownership(self) -> bool {
+        matches!(self, Self::Terminal | Self::ExitTest | Self::FaultTest)
+    }
+
+    /// True when the role is expected to end through a contained user fault.
+    const fn expects_fault(self) -> bool {
+        matches!(self, Self::FaultTest)
+    }
+
+    /// Expected exit code for roles that exit normally.
+    const fn expected_exit(self) -> u64 {
+        match self {
+            Self::ExitTest => 23,
+            _ => 0,
+        }
+    }
+
+    /// Human-readable role name for non-Terminal diagnostic markers.
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Terminal => "native user-space Terminal",
+            Self::SecurityProbe => "ring-3 security probe",
+            Self::ExitTest => "Terminal exit test",
+            Self::FaultTest => "Terminal fault test",
+            Self::SurvivorExit => "survivor after exit test",
+            Self::SurvivorFault => "survivor after fault test",
+        }
+    }
+}
+
 /// Launches the persistent native Terminal process and waits for its end.
 ///
 /// Returns true only when the Terminal exits or faults cleanly: the kernel
-/// root is active, the scheduler is empty and every frame is reclaimed. The
-/// normal product path keeps running inside the Terminal task and does not
-/// return until the process ends.
+/// root is active, the scheduler is empty, ownership is released and every
+/// frame is reclaimed. The normal product path keeps running inside the
+/// Terminal task and does not return until the process ends.
 pub fn run_terminal(image: &[u8]) -> bool {
+    run_single_process(image, ProcessRole::Terminal)
+}
+
+/// Runs the unauthorized ring-3 security probe.
+pub fn run_security_probe(image: &[u8]) -> bool {
+    run_single_process(image, ProcessRole::SecurityProbe)
+}
+
+/// Runs the Terminal variant that owns the services and exits intentionally.
+pub fn run_terminal_exit_test(image: &[u8]) -> bool {
+    run_single_process(image, ProcessRole::ExitTest)
+}
+
+/// Runs the Terminal variant that owns the services and faults intentionally.
+pub fn run_terminal_fault_test(image: &[u8]) -> bool {
+    run_single_process(image, ProcessRole::FaultTest)
+}
+
+/// Runs an ordinary survivor process after the Terminal exit test.
+pub fn run_survivor_after_exit(image: &[u8]) -> bool {
+    run_single_process(image, ProcessRole::SurvivorExit)
+}
+
+/// Runs an ordinary survivor process after the Terminal fault test.
+pub fn run_survivor_after_fault(image: &[u8]) -> bool {
+    run_single_process(image, ProcessRole::SurvivorFault)
+}
+
+/// Loads, runs and verifies cleanup for one kernel-launched ring-3 process.
+fn run_single_process(image: &[u8], role: ProcessRole) -> bool {
     if active() {
         return spawn_setup_failure("the concurrent scheduler is already active");
     }
@@ -1940,6 +2088,10 @@ pub fn run_terminal(image: &[u8]) -> bool {
         return spawn_setup_failure("scheduler task slots are not released");
     }
 
+    if display_service_has_owner() || keyboard_has_owner() {
+        return spawn_setup_failure("surface or keyboard ownership was not released");
+    }
+
     reset_state();
 
     let baseline_frames = crate::process::allocated_frames();
@@ -1947,7 +2099,7 @@ pub fn run_terminal(image: &[u8]) -> bool {
         Ok(pair) => pair,
         Err(error) => {
             unsafe {
-                crate::serial::write_string("[TERMINAL] Create failed: ");
+                crate::serial::write_string("[SEC] Create failed: ");
                 crate::serial::write_line(error.description());
             }
             return false;
@@ -1962,7 +2114,7 @@ pub fn run_terminal(image: &[u8]) -> bool {
     // Safety: the scheduler is single-core and the boot path owns it.
     if unsafe { (*scheduler()).start(1) }.is_err() {
         cleanup_root_setup(handle.pid);
-        return spawn_setup_failure("the Terminal task did not start");
+        return spawn_setup_failure("the first user task did not start");
     }
 
     if let Err(reason) = interrupts::start_scheduler_tick() {
@@ -1983,23 +2135,77 @@ pub fn run_terminal(image: &[u8]) -> bool {
         return spawn_setup_failure(reason);
     }
 
+    // Ownership is granted only here, after the process exists and the task is
+    // ready, and before ring-3 code can run. A failed grant cleans up the
+    // process instead of launching it without the expected capability.
+    if role.grants_ownership() {
+        let grant = crate::display_service::grant_owner(handle.pid)
+            .map_err(|_| "the display surface ownership grant failed")
+            .and_then(|_| {
+                crate::drivers::keyboard::set_input_owner(handle.pid)
+                    .map_err(|_| "the keyboard input ownership grant failed")
+            });
+
+        if let Err(reason) = grant {
+            interrupts::stop_scheduler_tick();
+            cleanup_root_setup(handle.pid);
+            return spawn_setup_failure(reason);
+        }
+
+        // The capability is tied to the kernel process record, not a syscall
+        // argument. Check that the live owner is accepted and a different PID
+        // is rejected before any ring-3 instruction runs.
+        let other_pid = handle.pid.wrapping_add(1);
+        let isolated = crate::display_service::require_owner(handle.pid).is_ok()
+            && crate::display_service::require_owner(other_pid) == Err(ERROR_PERMISSION)
+            && crate::drivers::keyboard::input_owner() == handle.pid
+            && crate::drivers::keyboard::input_owner() != other_pid;
+
+        if !isolated {
+            interrupts::stop_scheduler_tick();
+            cleanup_root_setup(handle.pid);
+            return spawn_setup_failure("cross-process ownership isolation check failed");
+        }
+
+        if role == ProcessRole::ExitTest {
+            unsafe {
+                crate::serial::write_string("[SEC] Cross-process ownership check passed: PID ");
+                crate::write_number(handle.pid);
+                crate::serial::write_string(" owns display and keyboard; different PID denied.");
+                crate::serial::write_line("");
+            }
+        }
+    }
+
     ACTIVE.store(true, Ordering::SeqCst);
 
     unsafe {
-        crate::serial::write_string("[TERMINAL] Launching native user-space Terminal, PID ");
+        if role == ProcessRole::Terminal {
+            crate::serial::write_string("[TERMINAL] Launching native user-space Terminal, PID ");
+        } else {
+            crate::serial::write_string(
+                if matches!(role, ProcessRole::ExitTest | ProcessRole::FaultTest) {
+                    "[TERMINAL-TEST] Launching "
+                } else {
+                    "[SEC] Launching "
+                },
+            );
+            crate::serial::write_string(role.label());
+            crate::serial::write_string(", PID ");
+        }
         crate::write_number(handle.pid);
         crate::serial::write_line(".");
 
-        // Safety: the Terminal task and launch context are ready. The boot
-        // stack remains live in `RETURN_CONTEXT`.
+        // Safety: the user task and launch context are ready. The boot stack
+        // remains live in `RETURN_CONTEXT`.
         context::switch(
             core::ptr::addr_of_mut!(RETURN_CONTEXT),
             core::ptr::addr_of!(LAUNCH_CONTEXT),
         );
     }
 
-    // The boot stack resumes here only after the Terminal exits, faults or
-    // an internal failure returns to boot.
+    // The boot stack resumes here only after the process exits, faults or an
+    // internal failure returns to boot.
     unsafe {
         core::arch::asm!("cli", options(nomem, nostack));
     }
@@ -2008,6 +2214,15 @@ pub fn run_terminal(image: &[u8]) -> bool {
     ACTIVE.store(false, Ordering::SeqCst);
     CURRENT_TASK.store(0, Ordering::SeqCst);
     crate::process::set_active_pid(0);
+
+    // Verify the normal exit/fault path released ownership before the
+    // defensive fallback runs; otherwise this fallback could hide a broken
+    // capability cleanup path.
+    let ownership_released_before_fallback = !display_service_has_owner() && !keyboard_has_owner();
+
+    // Defensive release: normal exit/fault already released ownership before
+    // returning to boot, and this covers any last-resort abort path.
+    release_process_capabilities(handle.pid);
 
     let state = crate::process::state(handle.pid);
     let exit_code = crate::process::exit_code(handle.pid).unwrap_or(u64::MAX);
@@ -2019,28 +2234,110 @@ pub fn run_terminal(image: &[u8]) -> bool {
         && crate::process::live_count() == 0
         && process::kernel_root_active()
         && task_released;
+    let ownership_released =
+        ownership_released_before_fallback && !display_service_has_owner() && !keyboard_has_owner();
+    let outcome_ok = if role.expects_fault() {
+        state == crate::process::ProcessState::Faulted
+            && faults == 1
+            && exit_code == (nova_process::FAULT_EXIT_BASE | 0xe)
+            && crate::process::last_fault_vector() == 0xe
+            && crate::process::last_fault_error() == 0x6
+            && crate::process::last_fault_address() == 0x60_0200_0000
+    } else {
+        state == crate::process::ProcessState::Exited && exit_code == role.expected_exit()
+    };
 
     unsafe {
-        crate::serial::write_string("[TERMINAL] Terminal process ended, exit code ");
-        crate::write_number(exit_code);
-        crate::serial::write_string(", contained faults ");
-        crate::write_number(faults);
-        crate::serial::write_line("");
+        if role == ProcessRole::Terminal {
+            crate::serial::write_string("[TERMINAL] Terminal process ended, exit code ");
+            crate::write_number(exit_code);
+            crate::serial::write_string(", contained faults ");
+            crate::write_number(faults);
+            crate::serial::write_line("");
 
-        crate::serial::write_string("[TERMINAL] Kernel state intact after termination: ");
-        crate::serial::write_line(if kernel_active && reclaimed && cleanup_ok {
-            "yes"
+            crate::serial::write_string("[TERMINAL] Kernel state intact after termination: ");
+            crate::serial::write_line(
+                if kernel_active && reclaimed && cleanup_ok && ownership_released {
+                    "yes"
+                } else {
+                    "no"
+                },
+            );
         } else {
-            "no"
-        });
+            let prefix = if matches!(role, ProcessRole::ExitTest | ProcessRole::FaultTest) {
+                "[TERMINAL-TEST] "
+            } else {
+                "[SEC] "
+            };
+            let passed = outcome_ok
+                && kernel_active
+                && reclaimed
+                && cleanup_ok
+                && ownership_released
+                && task_released;
+
+            crate::serial::write_string(prefix);
+            crate::serial::write_string(role.label());
+            crate::serial::write_string(": exit code ");
+            crate::write_number(exit_code);
+            crate::serial::write_string(", contained faults ");
+            crate::write_number(faults);
+            crate::serial::write_line("");
+
+            crate::serial::write_string(prefix);
+            match role {
+                ProcessRole::SecurityProbe => {
+                    crate::serial::write_string("Security probe cleanup verified: ");
+                }
+                ProcessRole::ExitTest => {
+                    crate::serial::write_string("Exit test cleanup verified: ");
+                }
+                ProcessRole::FaultTest => {
+                    crate::serial::write_string("Fault test cleanup verified: ");
+                }
+                ProcessRole::SurvivorExit => {
+                    crate::serial::write_string("Survivor after exit cleanup verified: ");
+                }
+                ProcessRole::SurvivorFault => {
+                    crate::serial::write_string("Survivor after fault cleanup verified: ");
+                }
+                ProcessRole::Terminal => {}
+            }
+
+            if passed {
+                crate::serial::write_line(if role.expects_fault() {
+                    "contained fault count 1, kernel state intact, frames reclaimed, ownership released."
+                } else if matches!(role, ProcessRole::SurvivorExit | ProcessRole::SurvivorFault) {
+                    "kernel state intact and frames reclaimed."
+                } else {
+                    "kernel state intact, frames reclaimed, ownership released."
+                });
+            } else {
+                crate::serial::write_line(
+                    "FAILED: state, cleanup, frames, scheduler or ownership check failed.",
+                );
+            }
+        }
     }
 
     matches!(
         state,
         crate::process::ProcessState::Exited | crate::process::ProcessState::Faulted
-    ) && task_released
+    ) && outcome_ok
+        && task_released
         && cleanup_ok
         && reclaimed
+        && ownership_released
+}
+
+/// Returns true when the surface currently has an owner.
+fn display_service_has_owner() -> bool {
+    crate::display_service::owner_pid() != 0
+}
+
+/// Returns true when the keyboard queue currently has an owner.
+fn keyboard_has_owner() -> bool {
+    crate::drivers::keyboard::input_owner() != 0
 }
 
 /// Runs the bounded spawn/wait/yield tests and the orphan-cleanup tests.

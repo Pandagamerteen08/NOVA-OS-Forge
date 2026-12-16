@@ -91,12 +91,12 @@ The current mark is temporary; a logo designer will create the final mark.
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   125 | 2,341,689 |                 87.3% |
-| PowerShell               |    11 |    39,577 |                  1.5% |
-| Python                   |    19 |   293,190 |                 10.9% |
+| Rust                     |   126 | 2,385,505 |                 87.3% |
+| PowerShell               |    11 |    39,577 |                  1.4% |
+| Python                   |    19 |   298,483 |                 10.9% |
 | Shell                    |    15 |     4,648 |                  0.2% |
 | Linker Script            |     2 |     3,970 |                  0.1% |
-| **All source languages** |   172 | 2,683,074 |                100.0% |
+| **All source languages** |   173 | 2,732,183 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files

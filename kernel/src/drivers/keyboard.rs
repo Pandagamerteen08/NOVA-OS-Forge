@@ -679,6 +679,8 @@ struct ServiceState {
     irq_count: u64,
     bytes: u64,
     unsupported: u64,
+    /// PID allowed to consume queued events, or zero when unowned.
+    owner_pid: u64,
 }
 
 impl ServiceState {
@@ -695,6 +697,7 @@ impl ServiceState {
             irq_count: 0,
             bytes: 0,
             unsupported: 0,
+            owner_pid: 0,
         }
     }
 
@@ -718,6 +721,12 @@ impl ServiceState {
         self.head = (self.head + 1) % SERVICE_QUEUE_CAPACITY;
         self.len -= 1;
         Some(event)
+    }
+
+    fn clear_queue(&mut self) {
+        self.head = 0;
+        self.tail = 0;
+        self.len = 0;
     }
 }
 
@@ -901,10 +910,6 @@ fn keyboard_service_handler() {
                         continue;
                     }
 
-                    if !chord && state.shortcut_latched {
-                        state.shortcut_latched = false;
-                    }
-
                     state.push(ServiceEvent {
                         code: encode_key(event.code),
                         pressed: event.pressed,
@@ -940,9 +945,92 @@ pub fn start_service() -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Removes the oldest queued service event, if any.
-pub fn pop_service_event() -> Option<ServiceEvent> {
-    without_interrupts(|| with_service(|state| state.pop()))
+/// Grants the single keyboard event queue to one kernel-selected process.
+///
+/// Called only by the controlled Terminal launch path. A second process cannot
+/// take ownership from a live owner, and no syscall can change the owner.
+pub fn set_input_owner(pid: u64) -> Result<(), &'static str> {
+    if pid == 0 {
+        return Err("the keyboard owner PID is zero");
+    }
+
+    let result = without_interrupts(|| {
+        with_service(|state| {
+            if state.owner_pid == pid {
+                return Ok(());
+            }
+
+            if state.owner_pid != 0 {
+                return Err("the keyboard queue already has an owner");
+            }
+
+            // Events queued while unowned must not cross the focus boundary
+            // into the new session.
+            state.clear_queue();
+            state.owner_pid = pid;
+            Ok(())
+        })
+    });
+
+    if result.is_ok() {
+        unsafe {
+            crate::serial::write_string("[INPUT] Keyboard input owner set to PID ");
+            crate::write_number(pid);
+            crate::serial::write_line(".");
+        }
+    }
+
+    result
+}
+
+/// Returns the PID that owns the keyboard event queue, or zero.
+pub fn input_owner() -> u64 {
+    without_interrupts(|| with_service(|state| state.owner_pid))
+}
+
+/// Releases keyboard ownership when the owning process exits or faults.
+///
+/// Returns true when no owner remains after the call. Releasing an unowned
+/// queue or another PID's queue leaves the owner unchanged.
+pub fn release_input_owner(pid: u64) -> bool {
+    if pid == 0 {
+        return input_owner() == 0;
+    }
+
+    let (released, changed) = without_interrupts(|| {
+        with_service(|state| {
+            if state.owner_pid == pid {
+                state.owner_pid = 0;
+                state.clear_queue();
+                (true, true)
+            } else {
+                (state.owner_pid == 0, false)
+            }
+        })
+    });
+
+    if changed {
+        unsafe {
+            crate::serial::write_string("[INPUT] Keyboard input ownership released for PID ");
+            crate::write_number(pid);
+            crate::serial::write_line(".");
+        }
+    }
+
+    released
+}
+
+/// Removes the oldest queued service event for the owning process.
+pub fn pop_service_event_for(pid: u64) -> Option<ServiceEvent> {
+    without_interrupts(|| {
+        with_service(|state| {
+            if state.owner_pid == 0 || state.owner_pid != pid {
+                return None;
+            }
+
+            state.pop()
+        })
+    })
 }
 
 /// Returns the number of queued service events.

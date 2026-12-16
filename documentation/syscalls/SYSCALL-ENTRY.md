@@ -4,7 +4,8 @@
 complete and QEMU-verified on 2026-12-12.
 **Updated 2026-12-16:** ABI `0x040f` adds `SYS_SURFACE_INFO` (10),
 `SYS_SURFACE_PRESENT` (11) and `SYS_KEY_READ` (12) for the native Terminal,
-together with checked `copy_to_user`; see
+together with checked `copy_to_user` and kernel-granted per-process surface and
+keyboard ownership (`ERROR_PERMISSION` for valid unauthorized requests); see
 [TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md).
 `SYS_ADD` is checked, PID values are capped below
 the syscall error range, and a bounded two-process preemptive test calls
@@ -41,7 +42,7 @@ Errors are high `u64` values, not negative `errno` integers:
 | `u64::MAX - 1` | `ERROR_FAULT` | Invalid or unmapped user pointer or range |
 | `u64::MAX - 2` | `ERROR_ARGUMENT` | Invalid argument value or length |
 | `u64::MAX - 3` | `ERROR_STATE` | No active process for a process call |
-| `u64::MAX - 4` | `ERROR_PERMISSION` | Reserved for an access failure |
+| `u64::MAX - 4` | `ERROR_PERMISSION` | Valid request lacks surface or keyboard ownership |
 
 `nova-syscall` provides `is_error`. Normal results are small values, so the
 current error set cannot collide with them. A future ABI change must bump
@@ -63,7 +64,7 @@ current error set cannot collide with them. A future ABI change must bump
 | 9 | `SYS_GETPPID` | None | Parent PID, or `0` for a root process |
 | 10 | `SYS_SURFACE_INFO` | User pointer, byte count (32) | `0`; writes one `SurfaceInfo` record |
 | 11 | `SYS_SURFACE_PRESENT` | User pointer to `SurfacePresent`, byte count (32) | `0`; validates and presents one bounded XRGB8888 rectangle |
-| 12 | `SYS_KEY_READ` | User pointer, byte count (8) | `0`; writes one ordered `KeyEventRecord`, blocking until an event is queued |
+| 12 | `SYS_KEY_READ` | User pointer, byte count (8) | `8` (`KEY_EVENT_BYTES`); writes one ordered `KeyEventRecord`, blocking until an event is queued |
 | other | None | None | `ERROR_INVALID` |
 
 `SYS_WRITE` writes raw bytes to COM1, not to a terminal device. Length must
@@ -71,6 +72,15 @@ be 1 to 256 bytes. The user range must be readable in the calling process.
 The Terminal draws through `SYS_SURFACE_INFO`/`SYS_SURFACE_PRESENT` and reads
 keyboard events through `SYS_KEY_READ`; there is still no general terminal
 device or file syscall.
+
+The surface and keyboard syscalls enforce capability ownership after argument
+and user-range validation. The kernel grants single-owner surface and input
+capability to the terminal process record only in the controlled launch path;
+no syscall can claim, transfer or impersonate it. Valid calls from a different
+process return `ERROR_PERMISSION`; malformed arguments return
+`ERROR_ARGUMENT` and invalid/unmapped/kernel/noncanonical pointers return
+`ERROR_FAULT` before any ownership check. Capabilities are released on every
+exit, fault and cleanup path.
 
 `SYS_ADD` uses checked addition. An overflow, or a sum equal to one of the
 top-five reserved error values, returns `ERROR_ARGUMENT`, so no successful

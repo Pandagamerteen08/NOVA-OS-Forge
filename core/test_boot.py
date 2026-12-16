@@ -795,6 +795,71 @@ def _check_terminal(text, missing):
     else:
         p.ok("history reported prior commands including after clear and invalid input")
 
+    probe_passed = re.findall(
+        r"\[SEC\] Security probe passed: (\d+) checks, (\d+) failed\.", text
+    )
+    probe_failed = (
+        "[SEC] Probe FAIL" in text
+        or "[SEC] Security probe PANIC" in text
+        or "[TERMINAL-TEST] Surface ownership was not granted" in text
+        or "[TERMINAL-TEST] Fault did not terminate" in text
+        or "[TERMINAL-TEST] Live-owner child probe failed:" in text
+        or "[TERMINAL-TEST] Live-owner child probe spawn failed:" in text
+    )
+    surface_denials = text.count(
+        "[SEC] Unauthorized surface present denied: ERROR_PERMISSION."
+    )
+    keyboard_denials = text.count(
+        "[SEC] Unauthorized keyboard read denied: ERROR_PERMISSION."
+    )
+    live_owner_passes = text.count(
+        "[TERMINAL-TEST] Live-owner child probe passed: different PID denied surface and keyboard."
+    )
+    cross_owner_checks = text.count("[SEC] Cross-process ownership check passed: PID ")
+    self_test_passes = text.count("[SEC] Security self-tests passed.")
+
+    if (
+        len(probe_passed) != 2
+        or any(int(checks) != 38 or int(failed) != 0 for checks, failed in probe_passed)
+        or surface_denials != 2
+        or keyboard_denials != 2
+        or live_owner_passes != 1
+        or cross_owner_checks != 1
+        or self_test_passes != 1
+        or probe_failed
+    ):
+        p.failed(
+            "The ring-3 security probe did not pass every malformed and unauthorized syscall check "
+            "both unowned and while a live owner held the services."
+        )
+        missing.append("ring-3 security probe results")
+    else:
+        p.ok(
+            "ring-3 security probe rejected malformed and unauthorized requests unowned and "
+            "against a live owner: 38 checks, 0 failed (2 runs)"
+        )
+
+    survivors = text.count("[SEC] Survivor process ran after failed Terminal.")
+    cleanup_failed = (
+        "[SEC] Security probe cleanup verified: FAILED" in text
+        or "[TERMINAL-TEST] Exit test cleanup verified: FAILED" in text
+        or "[TERMINAL-TEST] Fault test cleanup verified: FAILED" in text
+        or "[SEC] Survivor after exit cleanup verified: FAILED" in text
+        or "[SEC] Survivor after fault cleanup verified: FAILED" in text
+        or "[SEC] Security self-tests FAILED." in text
+    )
+
+    if survivors != 2 or cleanup_failed:
+        p.failed(
+            "Terminal exit/fault cleanup or the following survivor process check failed."
+        )
+        missing.append("Terminal exit/fault containment and survivor checks")
+    else:
+        p.ok(
+            "intentional Terminal exit and contained user fault reclaimed resources, "
+            "released ownership and allowed two survivor runs"
+        )
+
     if "[TERMINAL] PANIC" in text or "[TERMINAL] Persistent Terminal ended" in text:
         p.failed("The Terminal panicked or ended during the interaction test.")
         missing.append("Terminal fault containment")
@@ -976,7 +1041,7 @@ def _check_keyboard(text, missing):
         )
 
 
-def _check_concurrent_user(text, missing):
+def _check_concurrent_user(text, missing, require_terminal_security=False):
     """Independently verify the concurrent user process preemption evidence."""
     created_a = SCHED_CREATED_A.findall(text)
     created_b = SCHED_CREATED_B.findall(text)
@@ -1038,6 +1103,16 @@ def _check_concurrent_user(text, missing):
     orphan_u = ORPHAN_PARENT_U_CREATED.findall(text)
     orphan_cleanups = ORPHAN_CLEANUP.findall(text)
     orphan_counters = ORPHAN_COUNTERS.findall(text)
+    exit_test_pids = re.findall(
+        r"\[TERMINAL-TEST\] Launching Terminal exit test, PID (\d+)\.", text
+    )
+    if require_terminal_security:
+        has_terminal_security = True
+        exit_test_launch_ok = len(exit_test_pids) == 1
+    else:
+        has_terminal_security = len(exit_test_pids) > 0
+        exit_test_launch_ok = len(exit_test_pids) <= 1
+    exit_test_pid = exit_test_pids[0] if len(exit_test_pids) == 1 else None
     spawn_passes = text.count("[PROCESS] Spawn test passed.")
     spawn_reclaimed = text.count("[PROCESS] Spawn test frames reclaimed: yes")
     orphan_passes = text.count("[PROCESS] Orphan lifecycle test passed.")
@@ -1059,11 +1134,15 @@ def _check_concurrent_user(text, missing):
             + " waits and at least one yield."
         )
         missing.append("spawn test counters")
-    elif len(child) != SPAWNED_TOTAL or len(spawned) != SPAWNED_TOTAL:
+    elif (
+        len(child) != SPAWNED_TOTAL
+        or len(spawned) != SPAWNED_TOTAL + (1 if has_terminal_security else 0)
+    ):
         p.failed(
             "The spawn/orphan tests did not create and spawn exactly "
             + str(SPAWNED_TOTAL)
-            + " child images."
+            + " test child images"
+            + (" plus one Terminal live-owner probe child." if has_terminal_security else ".")
         )
         missing.append("spawn process creation records")
     elif len(orphan_t) != ORPHAN_TEST_CYCLES // 2 or len(orphan_u) != ORPHAN_TEST_CYCLES // 2:
@@ -1086,17 +1165,42 @@ def _check_concurrent_user(text, missing):
         spawn_parent = parent[0]
         orphan_parents = list(orphan_t) + list(orphan_u)
         expected_parents = set(orphan_parents) | {spawn_parent}
-        spawned_children = [entry[0] for entry in spawned]
-        spawned_parents = [entry[1] for entry in spawned]
+        test_spawned = [entry for entry in spawned if entry[1] in expected_parents]
+        live_probe_spawned = [
+            entry for entry in spawned if entry[1] not in expected_parents
+        ]
+        spawned_children = [entry[0] for entry in test_spawned]
+        spawned_parents = [entry[1] for entry in test_spawned]
         child_set = set(child)
 
         spawn_counts = {
-            pid: sum(1 for child_pid, parent_pid in spawned if parent_pid == pid)
+            pid: sum(1 for child_pid, parent_pid in test_spawned if parent_pid == pid)
             for pid in expected_parents
         }
         cleanup_parents = [entry[2] for entry in orphan_cleanups]
 
-        if (
+        if has_terminal_security and (
+            not exit_test_launch_ok
+            or exit_test_pid is None
+            or len(test_spawned) != SPAWNED_TOTAL
+            or len(live_probe_spawned) != 1
+            or live_probe_spawned[0][1] != exit_test_pid
+            or int(live_probe_spawned[0][0]) <= int(exit_test_pid)
+        ):
+            p.failed(
+                "The live-owner probe spawn was not the single extra child of the Terminal exit test."
+            )
+            missing.append("live-owner probe spawn ownership")
+        elif not has_terminal_security and (
+            not exit_test_launch_ok
+            or len(test_spawned) != SPAWNED_TOTAL
+            or live_probe_spawned
+        ):
+            p.failed(
+                "An unexpected extra child spawn appeared without the Terminal security lifecycle."
+            )
+            missing.append("unexpected extra child spawn")
+        elif (
             len(set(spawned_children)) != SPAWNED_TOTAL
             or set(spawned_children) != child_set
             or len(spawned_parents) != SPAWNED_TOTAL
@@ -1183,14 +1287,27 @@ def _check_concurrent_user(text, missing):
     )
 
     saved_rejections = text.count("[SCHED] Saved slot frame rejected before resume.")
+    terminal_fault_lines = text.count("[SCHED] Concurrent user fault: vector 0xe,")
+    terminal_fault_address = text.count(
+        "[SCHED] Concurrent user fault: vector 0xe, error 0x6, address 0x6002000000,"
+    )
+    terminal_fault_status = text.count(
+        "[TERMINAL-TEST] Terminal fault test: exit code 9223372036854775822, contained faults 1"
+    )
+    expected_fault_count = 3 if has_terminal_security else 2
+    expected_terminal_faults = 1 if has_terminal_security else 0
 
     if (
-        len(all_fault_lines) != 2
+        len(all_fault_lines) != expected_fault_count
         or len(all_faults) != 2
+        or terminal_fault_lines != expected_terminal_faults
+        or terminal_fault_address != expected_terminal_faults
+        or terminal_fault_status != expected_terminal_faults
         or len(saved_frame_errors) != 1
     ):
         p.failed(
-            "The corrupted saved-slot resume frame did not cause exactly one contained vector 0xd user fault, or an unexpected concurrent-user fault occurred."
+            "The corrupted saved-slot resume frame did not cause exactly one contained vector 0xd user fault, "
+            "the Terminal security lifecycle did not match its expected faults, or an unexpected concurrent-user fault occurred."
         )
         missing.append("invalid saved-slot frame containment")
     elif saved_start != 1 or saved_passes != 1 or saved_reclaimed != 1 or saved_rejections != 1:
@@ -2792,7 +2909,7 @@ def _run_one(argv=None):
         else:
             _check_terminal(serial, missing)
 
-    _check_concurrent_user(serial, missing)
+    _check_concurrent_user(serial, missing, mode_key == "normal")
 
     if args.exception_test:
         _check_exception_details(serial, missing)

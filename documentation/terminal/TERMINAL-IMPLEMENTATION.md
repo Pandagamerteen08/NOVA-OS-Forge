@@ -87,16 +87,27 @@ Kernel mechanisms
    keyboard service (`keyboard::start_service`). The service reinitializes the
    i8042 controller and claims the keyboard vector permanently after the
    self-test released its temporary route.
-4. `user_sched::run_terminal` loads `terminal_image::TERMINAL_ELF` through the
+4. Before launching the product Terminal, the normal build runs bounded
+   ring-3 security self-tests (`user_sched::run_security_probe`,
+   `run_terminal_exit_test`, `run_terminal_fault_test` and two survivor runs).
+   The probe runs with no capability and proves malformed and unauthorized
+   syscalls are rejected; the lifecycle variants receive ownership through the
+   controlled launch path, then exit intentionally (status 23) or raise one
+   contained vector-0xe user page fault, after which a separate survivor
+   process runs. See sections 4.1, 5.1 and 11.
+5. `user_sched::run_terminal` loads `terminal_image::TERMINAL_ELF` through the
    normal W^X ELF loader as a root process, registers one user scheduler task,
    starts the calibrated 100 Hz scheduler tick, enters the user address space
-   and resumes the first ring-3 frame.
-5. The Terminal requests its PID, verifies `SYS_VERSION == 0x040f`, reads the
+   and resumes the first ring-3 frame. The kernel grants the surface and
+   keyboard capability to the process record PID at this controlled launch
+   point; no syscall can set or transfer ownership.
+6. The Terminal requests its PID, verifies `SYS_VERSION == 0x040f`, reads the
    surface geometry, requires at least 1024x768 and the XRGB8888 format, starts
    its single `Session`, renders the full screen and blocks in `SYS_KEY_READ`.
-6. The process remains alive. `SYS_KEY_READ` blocks with `sti; hlt` while the
+7. The process remains alive. `SYS_KEY_READ` blocks with `sti; hlt` while the
    keyboard queue is empty; a keyboard interrupt queues an event and wakes the
-   processor. There is no busy-wait loop.
+   processor (timer interrupts also wake the halt loop, which rechecks the
+   queue). There is no busy-wait loop.
 
 The normal build gate is a compile-time configuration:
 `kernel/src/main.rs` launches the service and Terminal only when none of
@@ -107,9 +118,13 @@ their existing markers; they do not require Terminal interaction markers.
 
 If the Terminal calls `SYS_EXIT`, faults, or panics, the existing contained
 exit/fault path (`exit_current`/`fault_current` -> `finish_to_boot`) restores
-the kernel page tables, marks the process exited/faulted and detaches its task.
-`run_terminal` then stops the timer, destroys the process, checks task release,
-kernel-root activity and frame reclamation, and logs:
+the kernel page tables, marks the process exited/faulted, detaches its task,
+and releases every capability held by that PID (`release_process_capabilities`:
+surface owner and keyboard input owner). `run_terminal` then stops the timer,
+destroys the process, checks task release, kernel-root activity, frame
+reclamation and that neither service retains an owner. `run_terminal` logs
+the first two lines below, and `kernel/src/main.rs` logs the final line after
+`run_terminal` returns:
 
 ```text
 [TERMINAL] Terminal process ended, exit code <code>, contained faults <n>
@@ -117,11 +132,20 @@ kernel-root activity and frame reclamation, and logs:
 [TERMINAL] Persistent Terminal ended; kernel remains intact.
 ```
 
+If `run_terminal` returns false (for example a panic or startup failure exit
+status), the kernel logs
+`[TERMINAL] Persistent Terminal ended without a clean cleanup check.` instead
+of the clean-end message.
+
 The normal boot path then halts. The Terminal's panic handler logs a marker
 with its source location and exits with status 70; startup failures exit with
-statuses 2 through 9. The QEMU interaction test keeps the Terminal alive and
-does not inject an exit request; exit/fault cleanup is also covered by the
-existing boot self-tests for user processes.
+statuses 2 through 9. Dedicated QEMU coverage now intentionally terminates a
+Terminal lifecycle-test variant and intentionally faults another one, checks
+the kernel, scheduler, resources and ownership, and runs an ordinary survivor
+process after each failure. Unexpected Terminal exit has no supervisor or
+restart loop in this milestone; the kernel logs the cleanup result and halts
+to the boot context. Recovery options and the recommendation are recorded in
+section 13.
 
 ## 3. Syscall ABI `0x040f`
 
@@ -156,10 +180,14 @@ New calls:
 | 12 | `SYS_KEY_READ` | User pointer, byte count | `8` (`KEY_EVENT_BYTES`); blocks when empty |
 
 All three require a ring-3 caller and an active user process. Kernel-mode
-calls return `ERROR_STATE`. Malformed lengths, zero dimensions, invalid flags,
-out-of-surface rectangles and undersized/oversized buffers are rejected with
-`ERROR_ARGUMENT`; invalid or unwritable user ranges return `ERROR_FAULT`;
-missing process/display state returns `ERROR_STATE`.
+calls return `ERROR_STATE`. Argument and pointer validation run before the
+ownership check: malformed lengths, zero dimensions, invalid flags, nonzero
+reserved fields, out-of-surface rectangles, pixel-count overflow and requests
+exceeding the 16,384-pixel maximum return `ERROR_ARGUMENT`; null, unmapped,
+kernel-space, noncanonical or unwritable user ranges return `ERROR_FAULT`;
+a valid request from a process that does not own the surface (`SYS_SURFACE_INFO`,
+`SYS_SURFACE_PRESENT`) or keyboard input (`SYS_KEY_READ`) returns
+`ERROR_PERMISSION`; missing process/display state returns `ERROR_STATE`.
 
 ### 3.1 Record layouts
 
@@ -215,10 +243,37 @@ kernel-generated focus event is `SHORTCUT_FOCUS_TERMINAL = 0x0100`.
 `SYS_SURFACE_PRESENT` accepts a `SurfacePresent` descriptor and validated
 user pixel buffer.
 
+### 4.1 Surface ownership and validation
+
+- `SurfaceState` stores `owner_pid`, initially `0` (unowned).
+  `display_service::grant_owner(pid)` is called only by the controlled
+  `user_sched::run_single_process` launch path for the Terminal role and the
+  two Terminal lifecycle-test roles; no syscall can claim, change or transfer
+  ownership. `release_owner(pid)` runs on every exit, fault and cleanup path.
+- `SYS_SURFACE_INFO` and `SYS_SURFACE_PRESENT` check the active ring-3 PID
+  against `owner_pid` via `require_owner(pid)`. `surface_present_user` also
+  rechecks ownership inside `display_service::present`. A process that knows
+  the syscall numbers but does not own the surface receives
+  `ERROR_PERMISSION` and cannot draw over the Terminal. Kernel-side isolation
+  is also checked while a lifecycle-test owner is live: the active owner is
+  accepted and a different PID is rejected before ring-3 entry. In addition,
+  the exit-test Terminal embeds and spawns the ring-3 probe as a child while
+  its own PID still owns both services; the child's valid surface and keyboard
+  requests return `ERROR_PERMISSION` and the child exits with status 0.
+- Geometry, format, pixel format, visible bounds, maximum present size,
+  framebuffer address/pitch/channel masks and pixel conversion stay entirely
+  kernel-controlled. The ownership key follows the kernel process record and
+  launch role rather than a hardcoded PID value; PID reuse is safe because a
+  finishing process releases its capability before its record is destroyed.
+  This single-owner capability boundary can be extended later to one surface
+  record per compositor client.
+
 Kernel rules in `validate_rect` and `surface_present_user`:
 
 - Width and height must be non-zero and `width * height` must not exceed
-  `MAX_PRESENT_PIXELS = 16_384` (64 KiB of XRGB8888 pixels).
+  `MAX_PRESENT_PIXELS = 16_384` (64 KiB of XRGB8888 pixels), with checked
+  arithmetic so pixel-count overflow is rejected.
+- Flags and reserved fields must be zero (checked before ownership).
 - `x + width` and `y + height` must stay inside the visible surface.
 - The descriptor length must be 32; flags and reserved must be zero.
 - The descriptor page range must be user-readable; the pixel range must be
@@ -269,6 +324,19 @@ Service behavior:
   newest event is dropped and the overflow counter increments; existing queued
   events stay intact. Queue and decoder state are accessed only with
   interrupts disabled, and device ports remain kernel-only.
+- The persistent service stores an `owner_pid` input focus/recipient distinct
+  from the queue data. It starts at `0` and is set through
+  `keyboard::set_input_owner(pid)` only in the controlled kernel launch path
+  for the Terminal role and the Terminal lifecycle-test roles. No syscall can
+  set, impersonate or transfer input ownership. `release_input_owner(pid)`
+  runs on every exit, fault and cleanup path. `SYS_KEY_READ` and
+  `user_sched::input_wait` require `input_owner() == calling_pid`; otherwise
+  they return `ERROR_PERMISSION` without dequeuing an event or arming a wait.
+  `deliver_key_event(pid)` also consumes only for the recorded waiting owner,
+  preserving ordered delivery and blocking without busy-waiting. Queued events
+  are cleared when ownership is granted and when it is released, so keys typed
+  before a session starts or during an owner transition cannot cross the focus
+  boundary into the next owner.
 - `Ctrl+Alt+T` is detected in the keyboard service on a T make when Ctrl and
   Alt are active. A latch suppresses typematic repeats and the T press/release
   pair is not delivered as normal text. The service queues one
@@ -502,6 +570,40 @@ echo screen lines (`Hello, NOVA!`, `quoted [42]`, `After clear [OK]`), all six
 `help` usage entries, expected history rows including entries after `clear`
 and invalid input, and the absence of Terminal panic/end markers.
 
+Security self-test markers are also required in the normal entry:
+
+- Two `[SEC] Security probe passed: 38 checks, 0 failed.` summaries (one
+  standalone unowned run and one live-owner child run), each exactly 38 checks
+  with zero failures, plus two `[SEC] Unauthorized surface present denied:
+  ERROR_PERMISSION.` and two `[SEC] Unauthorized keyboard read denied:
+  ERROR_PERMISSION.` markers.
+- `[SEC] Cross-process ownership check passed: PID <n> owns display and keyboard; different PID denied.`
+- `[TERMINAL-TEST] Live-owner child probe passed: different PID denied surface and keyboard.`
+- `[TERMINAL-TEST] Exit test cleanup verified: kernel state intact, frames reclaimed, ownership released.`
+- `[SEC] Survivor after exit cleanup verified: kernel state intact and frames reclaimed.`
+- `[TERMINAL-TEST] Fault test cleanup verified: contained fault count 1, kernel state intact, frames reclaimed, ownership released.`
+- `[SEC] Survivor after fault cleanup verified: kernel state intact and frames reclaimed.`
+- Two `[SEC] Survivor process ran after failed Terminal.` markers and
+  `[SEC] Security self-tests passed.`; no probe failure or cleanup failure.
+
+The ring-3 probe (`userland/terminal-security`) exercises 38 checks from ring 3:
+`SYS_SURFACE_INFO` and `SYS_SURFACE_PRESENT` and `SYS_KEY_READ` with incorrect
+lengths, null/unmapped/kernel-space/noncanonical pointers, invalid flags,
+nonzero reserved fields, zero-sized and out-of-bounds rectangles, pixel-count
+overflow and maximum-size plus one-row-over-limit requests, and valid
+unauthorized surface and keyboard requests. It runs twice: standalone while
+the services are unowned, and as a child spawned by the exit-test Terminal via
+`SYS_SPAWN`/`SYS_WAIT` while that parent PID still owns the surface and
+keyboard. The exit/fault variants verify they receive authorized
+`SYS_SURFACE_INFO`; the exit variant waits for the live-owner child probe and
+requires exit status 0, then exits with status 23, while the fault variant
+raises one intentional vector-0xe user page fault (write at unmapped
+`0x6002000000`, error `0x6`). The kernel checks process state, task release,
+frame reclamation and ownership release; the survivor process shows the
+scheduler continues. The existing two concurrent-user vector-0xd checks remain
+exact, and on the normal entry the harness expects exactly one additional
+explicit vector-0xe Terminal fault with the matching fault-test exit status.
+
 Run the checks with the existing tooling:
 
 ```text
@@ -569,21 +671,41 @@ the filesystem and executable-loading interfaces exist.
   the Terminal; one-process keyboard consumption; no keyboard repeat
   generation in the driver (typematic T repeats are suppressed for the
   shortcut); Ctrl+C/L, paste, clipboard, non-ASCII input and mouse are absent.
-  Queue overflow drops the newest event safely; there is no per-event
-  backpressure or per-process filtering in the MVP.
+  Queue overflow drops the newest event safely; ownership provides single-owner
+  filtering only, with no multiple per-process queues or per-event backpressure
+  in the MVP.
+- **Blocking input scheduling:** while the single Terminal task waits in
+  `SYS_KEY_READ` with `sti; hlt`, scheduler ticks are suppressed so the kernel
+  wait cannot corrupt task state; a keyboard or timer interrupt wakes the halt
+  loop, which rechecks the queue. Another ready user task therefore cannot run
+  while the Terminal is inside that wait, and timer wakeups still occur at
+  100 Hz. This is safe for the single-task Terminal MVP; a multi-task input wait
+  should add a true `Blocked` scheduler path with owner wake delivery.
 - **Display scope:** fixed 1024x768 full-screen XRGB8888 surface; max 16,384
   pixels per present call; no resize/geometry-change notification, hardware
   cursor, GPU acceleration or double buffering. The caret is steady, not
   blinking. The scrollback ring is retained by the screen model but has no
   scrollback viewport navigation yet.
-- **Lifecycle:** the Terminal is launched only by the normal boot path; there
-  is no launcher, service manager, restart-on-crash loop or persistent storage
-  across reboot. On exit/fault/panic the kernel logs cleanup status and halts.
-  Block/exception/page-fault test builds do not launch the Terminal.
+- **Lifecycle and recovery:** the Terminal is launched only by the normal boot
+  path; there is no launcher, service manager, restart-on-crash loop or
+  persistent storage across reboot. On exit/fault/panic the kernel logs cleanup
+  status and halts. Block/exception/page-fault test builds do not launch the
+  Terminal. Recovery options considered: (a) return to a minimal kernel shell
+  or diagnostic menu; (b) a kernel-owned supervisor that relaunches the
+  Terminal with bounded restart backoff and a reboot threshold; (c) a separate
+  ring-3 service manager with spawn/wait capability and a recovery console.
+  Recommended next recovery step: a small kernel-owned supervisor for the
+  single Terminal with bounded retries and ownership re-grant on each launch,
+  because it reuses the existing controlled launch path and fails closed
+  without adding a new user-facing recovery interface yet. A ring-3 service
+  manager should wait until a more general capability and IPC model exists.
 - **Security boundary:** syscall user pointers are range-validated and copied
   through page tables; surface bounds and input queue sizes are kernel-owned;
-  there is no per-process capability/identity model yet. `SYS_WRITE` remains a
-  bounded raw serial diagnostic call, not a terminal device. No kernel command
-  interpreter exists.
+  a single-owner surface and keyboard capability is bound to the active process
+  record and checked on every relevant syscall. There is no general
+  multi-surface or per-client capability table, no multiple-input-device focus
+  routing, and no IPC handle passing yet; those belong with the compositor
+  milestone. `SYS_WRITE` remains a bounded raw serial diagnostic call, not a
+  terminal device. No kernel command interpreter exists.
 - **Validation scope:** QEMU/OVMF TCG only; physical hardware, USB HID,
   SMP and other display modes are not validated.

@@ -580,6 +580,46 @@
     {
       "text": "[TERMINAL] Ctrl+Alt+T received; Terminal already focused, single instance retained.",
       "description": "Terminal handled the focus shortcut without a duplicate process"
+    },
+    {
+      "text": "[SEC] Unauthorized surface present denied: ERROR_PERMISSION.",
+      "description": "unauthorized ring-3 process denied surface present"
+    },
+    {
+      "text": "[SEC] Unauthorized keyboard read denied: ERROR_PERMISSION.",
+      "description": "unauthorized ring-3 process denied keyboard read"
+    },
+    {
+      "text": "[SEC] Security probe passed: ",
+      "description": "ring-3 malformed and unauthorized syscall checks passed"
+    },
+    {
+      "text": "[SEC] Cross-process ownership check passed: PID ",
+      "description": "active owner accepted and different PID denied display and keyboard access"
+    },
+    {
+      "text": "[TERMINAL-TEST] Live-owner child probe passed: different PID denied surface and keyboard.",
+      "description": "ring-3 child probe denied while Terminal exit-test process owns services"
+    },
+    {
+      "text": "[TERMINAL-TEST] Exit test cleanup verified: kernel state intact, frames reclaimed, ownership released.",
+      "description": "intentional Terminal exit cleanup verified"
+    },
+    {
+      "text": "[SEC] Survivor after exit cleanup verified: kernel state intact and frames reclaimed.",
+      "description": "survivor process ran after Terminal exit"
+    },
+    {
+      "text": "[TERMINAL-TEST] Fault test cleanup verified: contained fault count 1, kernel state intact, frames reclaimed, ownership released.",
+      "description": "intentional Terminal fault containment verified"
+    },
+    {
+      "text": "[SEC] Survivor after fault cleanup verified: kernel state intact and frames reclaimed.",
+      "description": "survivor process ran after Terminal fault"
+    },
+    {
+      "text": "[SEC] Security self-tests passed.",
+      "description": "Terminal security self-tests completed before real Terminal"
     }
   ],
   "exception": [
