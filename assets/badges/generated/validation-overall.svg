@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="340" height="56" viewBox="0 0 340 56" role="img" aria-labelledby="validation-overall-title validation-overall-desc">
-  <title id="validation-overall-title">Validation status: failing</title>
-  <desc id="validation-overall-desc">Custom NOVA SVG badge. Validation status: failing. Category: validation. Data source: GitHub Actions API (NOVA OS Validation).</desc>
+  <title id="validation-overall-title">Validation status: running</title>
+  <desc id="validation-overall-desc">Custom NOVA SVG badge. Validation status: running. Category: validation. Data source: GitHub Actions API (NOVA OS Validation).</desc>
   <rect x="0.5" y="0.5" width="339" height="55" rx="10" fill="#101C3D" stroke="#2A3B6B"/>
-  <rect x="8" y="8" width="40" height="40" rx="8" fill="#E05D44" fill-opacity="0.20" stroke="#E05D44" stroke-width="2"/>
-  <g transform="translate(16 16)" fill="none" stroke="#E05D44" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M7.5 12.2l3 3 6-6.5"/></g>
+  <rect x="8" y="8" width="40" height="40" rx="8" fill="#2F5BFF" fill-opacity="0.20" stroke="#2F5BFF" stroke-width="2"/>
+  <g transform="translate(16 16)" fill="none" stroke="#2F5BFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M7.5 12.2l3 3 6-6.5"/></g>
   <text x="60" y="22" fill="#A9B8E8" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">VALIDATION</text>
-  <text x="60" y="41" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700">failing</text>
+  <text x="60" y="41" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700">running</text>
 </svg>
