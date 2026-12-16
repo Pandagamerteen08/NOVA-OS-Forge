@@ -53,16 +53,29 @@ physical file, its Git tracking and its Cargo reference were already correct.
 
 ## Build wiring
 
-`.cargo/config.toml` passes the script to the freestanding linker:
+The host is a development environment, not the NOVA target. Both link paths
+explicitly select `x86_64-unknown-none` and the GNU-compatible LLVM linker
+`rust-lld`.
+
+### Kernel image through Cargo
+
+`.cargo/config.toml` passes the script to the freestanding kernel linker:
 
 ```toml
 [target.x86_64-unknown-none]
 rustflags = [
     "-C", "relocation-model=static",
     "-C", "code-model=kernel",
+    "-C", "linker=rust-lld",
     "-C", "link-arg=-Tkernel/linker.ld",
 ]
 ```
+
+These flags apply only when Cargo builds for `x86_64-unknown-none`. The target
+configuration explicitly selects `rust-lld`, and the target specification
+supplies the `gnu-lld` linker flavor. `.cargo/config.toml` does not set a
+global `[build] target`, so host tooling and host tests stay native. The editor
+settings and every freestanding Cargo command select the target explicitly.
 
 The shared tooling runs Cargo from the repository root, so the relative script
 path is stable. The direct kernel build is:
@@ -70,6 +83,29 @@ path is stable. The direct kernel build is:
 ```sh
 cargo build -p nova-kernel --target x86_64-unknown-none
 ```
+
+### Userland ELFs through `kernel/build.rs`
+
+`kernel/build.rs` invokes `rustc` directly for the embedded userland rlibs and
+ELF images. Direct `rustc` calls do not receive Cargo's target rustflags or
+Cargo's linker selection, so the build script:
+
+- asserts that Cargo's `TARGET` is `x86_64-unknown-none`, which rejects an
+  accidental host-target kernel build before MSVC `link.exe` or another host
+  linker can be used;
+- compiles every userland rlib and ELF with the fixed
+  `x86_64-unknown-none` target;
+- passes `-C linker=rust-lld` for each ELF link, with the GNU linker flavor
+  supplied by the target specification;
+- passes `-C link-arg=-T<absolute path to userland/terminal/linker.ld>` and
+  `-C link-arg=-nostdlib` directly to that linker;
+- validates that each linked image is a little-endian ELF64 x86-64 executable
+  before compiling it into the kernel.
+
+Stable Rust rejects `-C linker-flavor=gnu-lld` as an unstable option; the fix
+uses the target default for the linker flavor and explicit `rust-lld` for the
+linker. The build script is the boundary for the freestanding ELFs, so the host
+Windows target and its MSVC linker cannot be selected for them.
 
 The build scripts also require `kernel/linker.ld` before they invoke Cargo.
 `nova env` and `nova verify` report it as a required source file.
@@ -108,6 +144,10 @@ sh scripts/unix/nova.sh build
 readelf -lSW target/x86_64-unknown-none/debug/nova-kernel
 ```
 
+For editor diagnostics, `.vscode/settings.json` runs Clippy for
+`x86_64-unknown-none`, matching
+`cargo clippy --workspace --target x86_64-unknown-none -- -D warnings`.
+
 The boot test requires `[MEMORY] Kernel layout validated:` and the per-region
 protection markers. A successful link alone is not proof that the layout is
 correct.
@@ -117,7 +157,8 @@ correct.
 - The script is x86-64 specific. Other architectures need their own script.
 - The kernel does not define a stack section. Limine supplies the boot stack.
 - There is no init-array or constructor support.
-- The relative linker argument assumes Cargo is invoked from the repository
-  root, as the documented commands do.
+- The relative kernel linker argument assumes Cargo is invoked from the
+  repository root, as the documented commands do. The userland build script
+  passes an absolute script path.
 
 [Back to top](#kernel-linker-script)

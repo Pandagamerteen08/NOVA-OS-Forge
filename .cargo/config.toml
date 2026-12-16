@@ -3,5 +3,6 @@
 rustflags = [
     "-C", "relocation-model=static",
     "-C", "code-model=kernel",
+    "-C", "linker=rust-lld",
     "-C", "link-arg=-Tkernel/linker.ld",
 ]

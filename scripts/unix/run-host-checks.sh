@@ -16,11 +16,20 @@ cargo test --workspace --exclude nova-kernel
 echo '== Host Clippy =='
 cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings
 
+echo '== Freestanding workspace check =='
+cargo check --workspace --target x86_64-unknown-none
+
 echo '== Freestanding Clippy =='
 cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
 
 echo '== Block-test feature Clippy =='
 cargo clippy -p nova-kernel --features block-test --target x86_64-unknown-none -- -D warnings
+
+echo '== Exception-test feature Clippy =='
+cargo clippy -p nova-kernel --features exception-test --target x86_64-unknown-none -- -D warnings
+
+echo '== Page-fault-test feature Clippy =='
+cargo clippy -p nova-kernel --features page-fault-test --target x86_64-unknown-none -- -D warnings
 
 python_command=
 for candidate in python3 python; do

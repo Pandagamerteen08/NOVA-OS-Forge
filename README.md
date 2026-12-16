@@ -288,7 +288,6 @@ are:
 | [ISO-KERNEL-IMAGE-ANALYSIS](documentation/development/ISO-KERNEL-IMAGE-ANALYSIS.md) | The four kernel images and the recommendation to keep them separate |
 | [ISO-REPRODUCIBILITY](documentation/development/ISO-REPRODUCIBILITY.md) | Observed ISO build variance and the fixed-date experiment |
 | [EVIDENCE-LABELS](documentation/development/EVIDENCE-LABELS.md) | Implemented, host-tested, QEMU-tested, CI-verified, hardware-tested and release-ready |
-| [PROJECT-LINE-COUNTS](documentation/reports/PROJECT-LINE-COUNTS.md) | Generated physical line counts for every tracked text file |
 | [DEV-CONTAINER-EVALUATION](documentation/development/DEV-CONTAINER-EVALUATION.md) | Proposal and open questions for an optional Linux development container |
 | [STORAGE-ARCHITECTURE](documentation/storage/STORAGE-ARCHITECTURE.md) | The read-only storage layers and trust boundaries |
 | [FAT-TABLE-AND-CHAINS](documentation/filesystems/FAT-TABLE-AND-CHAINS.md) | The read-only FAT table and cluster-chain milestone |

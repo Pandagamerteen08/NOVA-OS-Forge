@@ -110,7 +110,6 @@ cargo clippy -p nova-kernel --features exception-test --target x86_64-unknown-no
 cargo clippy -p nova-kernel --features page-fault-test --target x86_64-unknown-none -- -D warnings
 python core/cli.py verify
 python core/cli.py links
-python core/cli.py line-counts --check
 python -m unittest discover -s core -p 'test_*.py'
 ```
 
@@ -144,10 +143,6 @@ For documentation-only changes:
   `.markdownlint-cli2.jsonc` configuration (`MD013` line length and `MD033`
   inline HTML are intentionally disabled). CI runs this check on Ubuntu; if
   Node.js is not available locally, state that it was not run.
-- If tracked source files were added, removed or renamed, stage them and run
-  `python core/cli.py line-counts` to regenerate
-  `documentation/reports/PROJECT-LINE-COUNTS.md`; then run
-  `python core/cli.py line-counts --check`. Do not hand-edit generated counts.
 
 A formatting or Clippy failure is a failure, even if tests pass. CI
 (`.github/workflows/rust-check.yml`) must remain at least as strict as these

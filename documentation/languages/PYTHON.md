@@ -13,7 +13,7 @@ in the kernel, the boot image, the Terminal or the NOVA user-space runtime.
 
 Python implements the shared host tooling in `core/`: command-line dispatch,
 ISO build orchestration, host and QEMU test harnesses, repository verification,
-link and line-count checks, evidence capture, environment reporting and related
+link checks, evidence capture, environment reporting and related
 developer utilities. The POSIX shell and Windows PowerShell launchers delegate
 to the same Python implementation.
 
@@ -59,7 +59,7 @@ modules and command entry points; NOVA has no plugin system.
 
 The Python tooling is checked with `python -m compileall`, command-line help
 checks, `python -m unittest discover -s core -p 'test_*.py'`, repository
-verification, link checks, line-count checks and the six host/CI jobs. New
+verification, link checks and the six host/CI jobs. New
 tooling changes need focused Python tests and must preserve standard-library
 only operation.
 

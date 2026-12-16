@@ -84,8 +84,7 @@ remain under `assets/badges/`, not under `media/`.
    `documentation/testing/TESTING-STRATEGY.md`,
    `documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md`,
    `documentation/terminal/TERMINAL-IMPLEMENTATION.md`,
-   `documentation/desktop/DESKTOP.md`, subsystem documents and the generated
-   line-count report.
+   `documentation/desktop/DESKTOP.md` and subsystem documents.
 9. **No video added:** static screenshots, complete serial logs and structured
    test records show the current behavior; no short recording adds essential
    evidence. Video category folders remain placeholders.
@@ -133,7 +132,7 @@ remain under `assets/badges/`, not under `media/`.
 
 Validation for this pass is recorded in [`CHANGELOG.md`](../../CHANGELOG.md):
 112 Python tooling tests, `nova verify` with the new media-integrity check,
-internal links, badge checks, line-count report, Markdown lint, 1,201 workspace
+internal links, badge checks, Markdown lint, 1,201 workspace
 tests and the six-entry QEMU suite passed for the clean candidate built from
 `1af5432`. CI status for the current pushed commit is tracked by the validation
 badges and GitHub Actions.

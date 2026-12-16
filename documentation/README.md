@@ -43,7 +43,6 @@ keeps them. A removed document is not current guidance.
 | Language index: status, roles and upgrade criteria | [languages/README](languages/README.md) |
 | Badge system, inventory, generation and refresh | [assets/badges/README](../assets/badges/README.md) |
 | Current evidence index | [reports/EVIDENCE-INDEX](reports/EVIDENCE-INDEX.md) |
-| Generated physical line counts | [reports/PROJECT-LINE-COUNTS](reports/PROJECT-LINE-COUNTS.md) |
 | Security model | [SECURITY-BASELINE](security/SECURITY-BASELINE.md) |
 | Public security policy | [SECURITY](../SECURITY.md) |
 | Media layout, evidence rules and provenance | [media/README](../media/README.md) |
@@ -141,7 +140,6 @@ programming languages.
 | [reports/EVIDENCE-INDEX](reports/EVIDENCE-INDEX.md) | Genuine QEMU/OVMF framebuffer captures (boot and Terminal), conceptual diagrams, and labeled verbatim host/QEMU evidence records |
 | [reports/KERNEL-HARDWARE-VALIDATION-PLAN](reports/KERNEL-HARDWARE-VALIDATION-PLAN.md) | Owner-assisted physical-hardware validation procedure |
 | [reports/KERNEL-V1-READINESS](reports/KERNEL-V1-READINESS.md) | Kernel v1 target, subsystem inventory, evidence, gaps and conclusion |
-| [reports/PROJECT-LINE-COUNTS](reports/PROJECT-LINE-COUNTS.md) | Generated physical line counts for every tracked text file |
 | [reports/K4-COMPLETION-REPORT](reports/K4-COMPLETION-REPORT.md) | Historical K4.12 to K4.15 completion, evidence, limits and next milestone at close-out |
 | [reports/PHASE-3-CLOSEOUT](reports/PHASE-3-CLOSEOUT.md) | Phase 3 review findings, evidence and limits |
 | [reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT](reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT.md) | Linker, build, K4 and graphics validation evidence |

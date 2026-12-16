@@ -29,7 +29,7 @@ or physical-hardware evidence. Architecture text documents remain authoritative.
 | --- | --- | --- |
 | `kernel/` | `kernel/src/main.rs`, `lib.rs`, `arch/x86_64/` modules, `src/drivers/` (`ata`, `edu`, `keyboard`, `pci`), scheduler, user scheduler, syscall handlers (ABI `0x0410`), user images, heap, logging, `kernel/linker.ld`, feature flags for test kernels | Implemented, QEMU-tested |
 | `crates/` | 23 workspace libraries (24 workspace members with `kernel/`): 18 with real implementations (`acpi`, `apic`, `boot-protocol`, `cpu`, `drivers`, `elf`, `filesystem`, `graphics`, `input`, `irq`, `logging`, `memory`, `process`, `sched`, `storage`, `syscall`, `terminal`, `time`) and 5 four-line scaffolds (`audio`, `networking`, `hal`, `device-manager`, `security`) | Mixed: real libraries and scaffolds |
-| `core/` | Shared Python modules (`build.py`, `test_boot.py`, `verify.py`, `links.py`, `badges.py`, `line_counts.py`, `capture_evidence.py`, `cli.py`, `project.py`, ...) and tests (`test_badges.py`, `test_language_classification.py`, `test_links.py`, `test_line_counts.py`, `test_boot.py`, `test_build.py`, ...), plus `boot_markers.json` and `README.md` | Implemented host tooling |
+| `core/` | Shared Python modules (`build.py`, `test_boot.py`, `verify.py`, `links.py`, `badges.py`, `capture_evidence.py`, `cli.py`, `project.py`, ...) and tests (`test_badges.py`, `test_language_classification.py`, `test_links.py`, `test_boot.py`, `test_build.py`, ...), plus `boot_markers.json` and `README.md` | Implemented host tooling |
 | `scripts/` | `unix/` POSIX launchers and `windows/` PowerShell launchers; both delegate to `core/cli.py` | Implemented |
 | `boot/limine/` | `limine.conf` | Implemented |
 | `tools/` | Protected tracked Limine and OVMF payloads plus notes; other category folders contain only `.gitkeep` files | Payloads real; tool categories empty |
@@ -225,8 +225,8 @@ Before deleting placeholder trees, review references in
 [`REPOSITORY-AND-ENGINEERING-STANDARDS.md`](../development/REPOSITORY-AND-ENGINEERING-STANDARDS.md),
 the asset and badge READMEs under `assets/` (the custom badge system remains
 under `assets/badges/`), `documentation/reports/ASSET-MEDIA-ORGANIZATION-REPORT.md`,
-`core/verify.py`, `core/line_counts.py` and the language documentation index
-under `documentation/languages/`. A cleanup change must update those references in the
-same commit and must not remove any real file.
+`core/verify.py` and the language documentation index under
+`documentation/languages/`. A cleanup change must update those references in
+the same commit and must not remove any real file.
 
 [Back to top](#nova-os-repository-structure)

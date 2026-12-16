@@ -658,17 +658,19 @@ no anti-aliasing or external rendering dependency.
 `kernel/build.rs` builds the embedded ELF before compiling the kernel:
 
 1. Compiles `crates/syscall/src/lib.rs` to `libnova_syscall.rlib` and
-   `crates/terminal/src/lib.rs` to `libnova_terminal.rlib` with the host
-   `rustc`, target `x86_64-unknown-none`, edition 2024, `opt-level=2`,
-   `debuginfo=0`, `panic=abort`, `codegen-units=1`, and a
-   `--remap-path-prefix` from the repository root to `/nova`.
+   `crates/terminal/src/lib.rs` to `libnova_terminal.rlib` with the toolchain's
+   `rustc` for the fixed `x86_64-unknown-none` target, edition 2024,
+   `opt-level=2`, `debuginfo=0`, `panic=abort`, `codegen-units=1`, and a
+   `--remap-path-prefix` from the repository root to `/nova`. The build script
+   rejects any Cargo `TARGET` other than `x86_64-unknown-none`.
 2. Compiles `userland/terminal/src/main.rs` against those rlibs as a static
    ELF at `OUT_DIR/terminal.elf` with `relocation-model=static`,
    `code-model=large` (required for the `0x6000000000` user window),
-   `-nostdlib`, `link-arg=-T userland/terminal/linker.ld`, debug info
-   suppressed and symbols stripped.
-3. Checks that the image is non-empty and no larger than 512 KiB (the loader
-   limit is `MAX_IMAGE_BYTES = 512 * 1024`).
+   `-C linker=rust-lld` (GNU flavor from the target specification),
+   `-nostdlib`, `-C link-arg=-T<absolute path to
+   userland/terminal/linker.ld>`, debug info suppressed and symbols stripped.
+3. Checks that the image is an ELF64 x86-64 executable, non-empty and no
+   larger than 512 KiB (the loader limit is `MAX_IMAGE_BYTES = 512 * 1024`).
 4. `kernel/src/terminal_image.rs` embeds the bytes with `include_bytes!`; no
    filesystem-backed executable loader is involved.
 

@@ -34,13 +34,36 @@ vm          open the graphical virtual machine
 verify      check repository structure and references
 links       validate internal Markdown links and heading anchors
 badges      write or check the custom NOVA badge SVGs (--check)
-line-counts write or check the line-count report (--check)
 report      report installed host toolchains
 clean       remove disposable staging; --preview shows the plan
 ```
 
 The Windows scripts in `scripts/windows/` still work on Windows. The
 shared implementation is in `core/`.
+
+## Editor analysis and target selection
+
+The workspace is a host development environment; NOVA itself targets
+`x86_64-unknown-none`. `.vscode/settings.json` therefore selects that target
+for rust-analyzer and its Clippy checks:
+
+- `rust-analyzer.check.command`: `clippy`
+- `rust-analyzer.cargo.target`: `x86_64-unknown-none`
+- `rust-analyzer.check.targets`: `["x86_64-unknown-none"]`
+- `rust-analyzer.cargo.allTargets` and `rust-analyzer.check.allTargets`: `false`
+
+This keeps kernel diagnostics enabled while avoiding host-target builds of the
+freestanding kernel and preventing host-only crates and Python tooling from
+being forced onto the freestanding target. `.cargo/config.toml` intentionally
+does not set `[build] target`; host tests exclude the kernel
+(`cargo test --workspace --exclude nova-kernel`) and kernel/freestanding
+commands name `--target x86_64-unknown-none` explicitly.
+
+`rust-toolchain.toml` installs the target, rustfmt and Clippy. Rust toolchains
+also bundle `rust-lld`; no separate GNU linker installation is required. The
+kernel and the `kernel/build.rs` userland ELFs use `rust-lld` with the GNU
+linker flavor supplied by the `x86_64-unknown-none` target specification. See
+[`LINKER-SCRIPT.md`](LINKER-SCRIPT.md) for the linker-script wiring.
 
 ## Suggested workflow
 
@@ -55,9 +78,8 @@ shared implementation is in `core/`.
    `sh scripts/unix/nova.sh links`.
 8. Run the Python shared-tooling tests:
    `python -m unittest discover -s core -p 'test_*.py'`.
-9. Check custom badges and regenerate the line-count report after staged
-   tracked-file changes: `badges --check` and `line-counts` /
-   `line-counts --check`.
+9. Check custom badges when badge assets change:
+   `sh scripts/unix/nova.sh badges --check`.
 10. Lint Markdown when Node.js/npx is available: `npx --yes markdownlint-cli2@0.24.2`.
 11. Check the diff with `git diff --check` and record architectural changes in
     documentation.

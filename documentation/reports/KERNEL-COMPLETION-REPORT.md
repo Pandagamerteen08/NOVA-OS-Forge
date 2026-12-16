@@ -97,7 +97,7 @@ uniprocessor scope and open owner decisions are in
 | Clean candidate ISO (historical completion pass) | Built from clean commit `6bc1900` (`source_dirty: false`), 22,550,528 bytes, SHA-256 `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`; the current manifest and candidate are recorded in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md); no candidate is promoted |
 | Known-good ISO | Unchanged: 18,962,432 bytes, SHA-256 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` |
 | Final CI (historical completion pass) | **PASS** — run `49692611748` at `6bc1900`: all six jobs completed with `success` (Host checks Windows/Linux/macOS, Consolidated QEMU boot validation Windows/Linux, advisory FreeBSD tooling); this record covers `6bc1900`, not later commits |
-| Markdown lint and line-count checks | **PASS** — regenerated after staging and linted; the later pass removed the generated language summary and added per-language documentation and the media-integrity check |
+| Markdown lint | **PASS** — linted after staging; the later pass removed the generated language summary and added per-language documentation and the media-integrity check |
 | Evidence images | **PASS** — genuine QEMU framebuffer capture and labeled verbatim log excerpts under `media/evidence/`, indexed in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md) |
 | Physical hardware | **NOT RUN** — no checklist item has physical evidence |
 
@@ -131,8 +131,8 @@ documentation and media changes do not alter the kernel code):
    six-entry QEMU suite passed against it on 2026-12-16. The known-good ISO
    remains unchanged and no candidate is promoted; current candidate evidence
    is in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md).
-3. Language and line-count summaries are regenerated after staging, Markdown
-   lint passes, and the repository, link, Python, Rust and Clippy checks pass.
+3. Markdown lint passes after staging, and the repository, link, Python, Rust
+   and Clippy checks pass.
 4. The owner scope direction records the uniprocessor reference scope and the
    deferred advanced features in
    [KERNEL-ARCHITECTURE-SCOPE.md](KERNEL-ARCHITECTURE-SCOPE.md). The earlier

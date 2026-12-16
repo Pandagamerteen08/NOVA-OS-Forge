@@ -26,7 +26,6 @@ core/
   environment.py    host, payload and source checks
   format.py         formatting check or fix
   badges.py         custom NOVA badge generator, checker and GitHub refresh
-  line_counts.py    line-count report generator and check
   links.py          internal Markdown link and heading-anchor checker
   report_toolchains.py
   test.py           host-side workspace tests
@@ -34,7 +33,6 @@ core/
   test_build.py     shared build tooling tests
   test_badges.py    custom badge generator, state mapping and SVG safety tests
   test_language_classification.py  .gitattributes language classification tests
-  test_line_counts.py line-count tooling tests
   test_links.py     link-checker tests
   boot_markers.json the required serial markers, shared by both harnesses
   capture_evidence.py QEMU boot and genuine framebuffer capture helper
@@ -78,7 +76,6 @@ Windows Store `python3` alias cannot mask a working `python` installation.
 | Structure verification | `sh scripts/unix/nova.sh verify` | `.\scripts\windows\nova.ps1 verify` |
 | Link and anchor check | `sh scripts/unix/nova.sh links` | `.\scripts\windows\nova.ps1 links` |
 | Custom badge check | `sh scripts/unix/nova.sh badges --check` | `.\scripts\windows\nova.ps1 badges --check` |
-| Line-count report | `sh scripts/unix/nova.sh line-counts --check` | `.\scripts\windows\nova.ps1 line-counts --check` |
 | Toolchain report | `sh scripts/unix/nova.sh report` | `.\scripts\windows\nova.ps1 report` |
 | Safe clean | `sh scripts/unix/nova.sh clean` | `.\scripts\windows\nova.ps1 clean` |
 
@@ -144,7 +141,7 @@ those before this document claims support.
 1. **Host checks on Windows, Ubuntu and macOS** (three jobs): tooling syntax
    and help, formatting, host and freestanding checks, workspace tests,
    `nova verify`, `nova links`, `nova badges --check` and shared-tooling
-   tests. Ubuntu also runs `nova line-counts --check` and Markdown lint.
+   tests. Ubuntu also runs Markdown lint.
    Clippy runs on the host workspace, the freestanding workspace and the
    `block-test`, `exception-test` and `page-fault-test` kernel features.
 2. **QEMU boot validation (Windows)**: builds the consolidated ISO and runs

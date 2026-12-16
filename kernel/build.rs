@@ -16,13 +16,19 @@ use std::process::Command;
 const MAX_IMAGE_BYTES: u64 = 512 * 1024;
 /// Largest probe ELF that the live-owner Terminal test can spawn via SYS_SPAWN.
 const MAX_SPAWN_PROBE_BYTES: u64 = 16 * 1024;
+/// The only target allowed for the freestanding userland images.
+const FREESTANDING_TARGET: &str = "x86_64-unknown-none";
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let root = manifest.parent().expect("workspace root").to_path_buf();
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let rustc = env::var("RUSTC").unwrap_or_else(|_| String::from("rustc"));
-    let target = env::var("TARGET").expect("target triple");
+    let cargo_target = env::var("TARGET").expect("target triple");
+    assert_eq!(
+        cargo_target, FREESTANDING_TARGET,
+        "nova-kernel must be built for {FREESTANDING_TARGET}, not {cargo_target}; pass --target {FREESTANDING_TARGET}"
+    );
 
     for path in [
         root.join("kernel/build.rs"),
@@ -47,7 +53,7 @@ fn main() {
 
     build_rlib(
         &rustc,
-        &target,
+        FREESTANDING_TARGET,
         &root,
         &out,
         "nova_syscall",
@@ -56,7 +62,7 @@ fn main() {
     );
     build_rlib(
         &rustc,
-        &target,
+        FREESTANDING_TARGET,
         &root,
         &out,
         "nova_terminal",
@@ -72,7 +78,7 @@ fn main() {
     // embeds the probe ELF and spawns it while holding live ownership.
     build_probe_elf(
         &rustc,
-        &target,
+        FREESTANDING_TARGET,
         &root,
         &out,
         &linker,
@@ -84,7 +90,7 @@ fn main() {
     );
     build_probe_elf(
         &rustc,
-        &target,
+        FREESTANDING_TARGET,
         &root,
         &out,
         &linker,
@@ -96,7 +102,7 @@ fn main() {
     );
     build_terminal_elf(
         &rustc,
-        &target,
+        FREESTANDING_TARGET,
         &root,
         &out,
         &linker,
@@ -109,7 +115,7 @@ fn main() {
     );
     build_terminal_elf(
         &rustc,
-        &target,
+        FREESTANDING_TARGET,
         &root,
         &out,
         &linker,
@@ -122,7 +128,7 @@ fn main() {
     );
     build_terminal_elf(
         &rustc,
-        &target,
+        FREESTANDING_TARGET,
         &root,
         &out,
         &linker,
@@ -160,6 +166,7 @@ fn build_terminal_elf(
         .args(["-C", "panic=abort"])
         .args(["-C", "relocation-model=static"])
         .args(["-C", "code-model=large"])
+        .args(["-C", "linker=rust-lld"])
         .args(["-C", "codegen-units=1"])
         .arg(remap)
         .args(extra_args)
@@ -184,7 +191,7 @@ fn build_terminal_elf(
 
     assert!(status.success(), "Terminal userland ELF build failed");
 
-    check_image_size(&elf, output_name);
+    check_elf_image(&elf, output_name);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -211,6 +218,7 @@ fn build_probe_elf(
         .args(["-C", "panic=abort"])
         .args(["-C", "relocation-model=static"])
         .args(["-C", "code-model=large"])
+        .args(["-C", "linker=rust-lld"])
         .args(["-C", "codegen-units=1"])
         .arg(remap)
         .args(extra_args)
@@ -233,7 +241,7 @@ fn build_probe_elf(
 
     assert!(status.success(), "security probe userland ELF build failed");
 
-    check_image_size(&elf, output_name);
+    check_elf_image(&elf, output_name);
 
     if output_name == "security_probe.elf" {
         let size = fs::metadata(&elf)
@@ -244,6 +252,36 @@ fn build_probe_elf(
             "{output_name} exceeds the SYS_SPAWN limit: {size} > {MAX_SPAWN_PROBE_BYTES}"
         );
     }
+}
+
+fn check_elf_image(elf: &Path, output_name: &str) {
+    check_elf_header(elf, output_name);
+    check_image_size(elf, output_name);
+}
+
+fn check_elf_header(elf: &Path, output_name: &str) {
+    let data = fs::read(elf).unwrap_or_else(|_| panic!("missing built ELF {output_name}"));
+    assert!(
+        data.len() >= 20,
+        "{output_name} is too short for an ELF64 header: {} bytes",
+        data.len()
+    );
+    assert!(
+        data.starts_with(b"\x7fELF"),
+        "{output_name} is not an ELF image"
+    );
+    assert_eq!(data[4], 2, "{output_name} is not 64-bit ELF");
+    assert_eq!(data[5], 1, "{output_name} is not little-endian ELF");
+    let elf_type = u16::from_le_bytes([data[16], data[17]]);
+    assert_eq!(
+        elf_type, 2,
+        "{output_name} is not an ELF executable (e_type={elf_type})"
+    );
+    let machine = u16::from_le_bytes([data[18], data[19]]);
+    assert_eq!(
+        machine, 62,
+        "{output_name} is not an x86-64 ELF binary (e_machine={machine})"
+    );
 }
 
 fn check_image_size(elf: &Path, output_name: &str) {

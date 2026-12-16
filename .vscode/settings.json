@@ -5,7 +5,10 @@
     "files.trimTrailingWhitespace": true,
     "files.insertFinalNewline": true,
     "rust-analyzer.check.command": "clippy",
-    "rust-analyzer.cargo.allTargets": true,
+    "rust-analyzer.cargo.target": "x86_64-unknown-none",
+    "rust-analyzer.cargo.allTargets": false,
+    "rust-analyzer.check.targets": ["x86_64-unknown-none"],
+    "rust-analyzer.check.allTargets": false,
     "search.exclude": {
         "**/target": true,
         "**/build": true,

@@ -13,6 +13,28 @@ NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
 usable general-purpose OS. Kernel v1 targets its declared single-processor,
 QEMU-supported profile. Physical-hardware verification is outstanding.
 
+### Editor target, freestanding linker and repository tooling cleanup (2026-12-16)
+
+- Configured `.vscode/settings.json` so rust-analyzer analyzes and runs Clippy
+  for `x86_64-unknown-none` without forcing host crates or host tooling onto
+  the freestanding target.
+- Hardened `kernel/build.rs`: every direct userland rlib and ELF build uses
+  `x86_64-unknown-none`, a host-target kernel build is rejected, ELF links use
+  `rust-lld` with the target-supplied GNU linker flavor, and each output is
+  validated as an ELF64 x86-64 executable.
+- Fixed `scripts/windows/Test.ps1` to exclude `nova-kernel` from host tests and
+  aligned `scripts/unix/run-host-checks.sh` with the freestanding Clippy
+  variants.
+- Removed the obsolete tracked-file reporting tool, its CLI command, tests,
+  generated report, CI step and documentation references. The unrelated
+  `.gitkeep` placeholder invariant is preserved in `core/test_repository.py`.
+
+Validation on the current tree: 1,201 workspace tests, 94 Python tooling tests,
+formatting, host/freestanding/feature Clippy, Windows security-probe ELF build,
+`nova verify`, links, badge check, Markdown lint and `git diff --check` passed.
+The embedded userland ELF hashes are unchanged, so the `1af5432` candidate and
+known-good ISOs were not rebuilt or changed.
+
 ### Terminal information commands, custom badges, language docs and media audit (2026-12-16)
 
 - Added ABI `0x0410` with four bounded read-only syscalls (`SYS_SYSTEM_INFO`,
@@ -53,7 +75,7 @@ QEMU-supported profile. Physical-hardware verification is outstanding.
 Validation for `1af5432`: 1,201 workspace tests passed (`cargo test --workspace
 --exclude nova-kernel -j 1`), 112 Python tooling tests passed, formatting,
 host/freestanding/feature Clippy, `nova verify` (including media integrity),
-links, badge check, line-count check, Markdown lint and `git diff --check`
+links, badge check, Markdown lint and `git diff --check`
 passed. The six-entry QEMU/OVMF suite passed on 2026-12-16 against clean
 candidate ISO `build/candidate/nova-os-uefi-candidate.iso` (23,191,552 bytes,
 SHA-256

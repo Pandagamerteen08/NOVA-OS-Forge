@@ -11,14 +11,13 @@ State every check as **PASS**, **FAIL** or **NOT RUN**.
 
 | Category | Status |
 | --- | --- |
-| Host-tested | **PASS** — 1,201 workspace tests passed with 0 failures (`cargo test --workspace --exclude nova-kernel -j 1`). Formatting, host and freestanding checks, all Clippy variants, `nova verify` (including media integrity), `nova links`, badge check, line-count check, Markdown lint and 112 Python tooling tests passed. |
+| Host-tested | **PASS** — 1,201 workspace tests passed with 0 failures (`cargo test --workspace --exclude nova-kernel -j 1`). Formatting, host and freestanding checks, all Clippy variants, `nova verify` (including media integrity), `nova links`, badge check, Markdown lint and 94 Python tooling tests passed. |
 | QEMU-tested | **PASS** — the six-entry suite passed on 2026-12-16 against the clean candidate ISO built from `1af5432` (23,191,552 bytes, SHA-256 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). |
 | CI-verified | **NOT RUN (local)** — GitHub Actions runs on push; the current pushed commit's result is tracked by the validation badges and Actions. Historical baseline `226c515` passed run `49840335323`; earlier runs are history and are not evidence for later commits. |
 | Physically hardware-tested | **NOT RUN** — all hardware checklist items remain open. |
 | Deliberately deferred | SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, networking, audio, GPU acceleration and desktop. |
 
-Markdown lint and line-count checks run after documentation or tracked-file
-changes are staged and the generated report is regenerated.
+Markdown lint runs after documentation changes are staged.
 
 ## Current automated checks
 
@@ -43,9 +42,6 @@ The checks run locally and in the `NOVA OS Validation` workflow:
 - Custom badge check: `python core/cli.py badges --check` validates the badge
   snapshot, deterministic SVGs, SVG safety, inventory and badge README without
   network access.
-- Line-count report: `python core/cli.py line-counts --check`. Run
-  `python core/cli.py line-counts` after staging added, renamed or removed
-  tracked files.
 - Markdown lint: `npx --yes markdownlint-cli2@0.24.2` with the tracked
   `.markdownlint-cli2.jsonc` configuration.
 - ISO build and QEMU suite: `python core/cli.py build` and
@@ -136,7 +132,7 @@ The workflow `.github/workflows/rust-check.yml` has six jobs:
 The host jobs run tooling syntax and help, host and freestanding checks,
 formatting, workspace tests, structure verification, link checks, shared
 tooling tests, Clippy variants and — on Ubuntu — the offline custom badge
-check, line-count check and Markdown lint. The boot jobs build the ISO and run
+check and Markdown lint. The boot jobs build the ISO and run
 all six QEMU tests.
 
 A green run is evidence only for the commit it ran on. The current tracked

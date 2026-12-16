@@ -20,7 +20,7 @@
 (Kernel v1 baseline `2d5f922`, source `3e29367`).
 The closeout code commit is `93488a5`; `74d425a` adds the agent workflow,
 documentation reconciliation and Markdown lint check; `c123799` and `fa12b84`
-record the closeout evidence; `a834c4e` adds the line-count report, ISO
+record the closeout evidence; `a834c4e` adds the ISO
 inventory, reproducibility analysis and evidence labels. All six jobs passed
 for `fa12b84` in CI run `49605510010` (run 182). The prior Kernel v1 baseline
 `2d5f922` passed run `49580153245` (run 177), and `4823a5d` passed run

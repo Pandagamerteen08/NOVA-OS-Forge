@@ -287,7 +287,7 @@ request and manual dispatch. It has these jobs:
   host workspace check, freestanding x86-64 check, formatting, workspace tests
   excluding the kernel, structure verification, link checks, shared-tooling
   tests, host Clippy and freestanding Clippy with `-D warnings`. Ubuntu also
-  runs the offline custom badge check, line-count check and Markdown lint.
+  runs the offline custom badge check and Markdown lint.
 - Consolidated QEMU boot validation on Windows and Linux: build the four-entry
   ISO and run all six boot tests through `boot-test --all`.
 - An advisory FreeBSD tooling check inside a VM. It is not a Rust build or a

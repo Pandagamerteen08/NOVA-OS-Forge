@@ -35,10 +35,10 @@ CI result.
 ## Current state (2026-12-16)
 
 Local host verification is **host-tested** for the declared single-processor
-x86-64 QEMU profile: 1,201 workspace tests, 112 Python tooling tests,
+x86-64 QEMU profile: 1,201 workspace tests, 94 Python tooling tests,
 host/freestanding/feature Clippy, formatting, repository verification (including
-the offline media-integrity check), links, badge check, line-count check and
-Markdown lint passed for commit `1af5432`. The six-entry QEMU suite passed on
+the offline media-integrity check), links, badge check and Markdown lint
+passed on the current tree. The six-entry QEMU suite passed on
 2026-12-16 against the clean candidate ISO built from `1af5432` (23,191,552
 bytes, SHA-256
 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). Its
