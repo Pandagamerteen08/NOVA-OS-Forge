@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import languages
 import links
 
 
@@ -267,6 +268,31 @@ class ValidationTests(unittest.TestCase):
             child.parent.mkdir(parents=True)
             child.write_bytes(b"# Child\r\n")
             self.assertEqual(links.check_tree(root)[1], [])
+
+
+class TrackedFileTests(unittest.TestCase):
+    def test_falls_back_to_walk_when_repository_tracking_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "README.md").write_text("# Home\n", encoding="utf-8")
+            (root / "docs").mkdir()
+            (root / "docs" / "guide.md").write_text("# Guide\n", encoding="utf-8")
+            with mock.patch.object(links.p, "ROOT", root), mock.patch.object(
+                languages, "_tracked_files", side_effect=FileNotFoundError("git")
+            ):
+                files = links.tracked_markdown_files(root)
+            self.assertEqual(files, ["README.md", "docs/guide.md"])
+
+    def test_falls_back_to_walk_when_git_command_is_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".git").mkdir()
+            (root / "README.md").write_text("# Home\n", encoding="utf-8")
+            with mock.patch.object(
+                links.subprocess, "run", side_effect=FileNotFoundError("git")
+            ):
+                files = links.tracked_markdown_files(root)
+            self.assertEqual(files, ["README.md"])
 
 
 class CommandTests(unittest.TestCase):

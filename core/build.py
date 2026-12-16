@@ -107,6 +107,31 @@ def _build_metadata():
     }
 
 
+def _candidate_manifest(
+    output, digest, source_start, source_end, kernels, cargo, rustup, xorriso
+):
+    """Build the candidate manifest before the new ISO is promoted."""
+    return {
+        "kind": "consolidated-test-iso",
+        "iso": output.iso.name,
+        "sha256": digest,
+        "size": output.building.stat().st_size,
+        "source_commit": source_end[0],
+        "source_dirty": source_end[1],
+        "source_revision_start": {
+            "commit": source_start[0],
+            "dirty": source_start[1],
+        },
+        "source_revision_end": {
+            "commit": source_end[0],
+            "dirty": source_end[1],
+        },
+        "build": _build_metadata(),
+        "toolchain": _toolchain_metadata(cargo, rustup, xorriso),
+        "entries": [kernels[entry["key"]] for entry in p.BOOT_ENTRIES],
+    }
+
+
 def _checksum_record(digest, iso_name):
     """Return the exact POSIX ``sha256sum`` record for one ISO."""
     return digest + "  " + iso_name + "\n"
@@ -697,25 +722,10 @@ def main(argv=None):
             )
 
         checksum = _checksum_record(digest, output.iso.name)
-        manifest = {
-            "kind": "consolidated-test-iso",
-            "iso": output.iso.name,
-            "sha256": digest,
-            "size": output.iso.stat().st_size,
-            "source_commit": source_end[0],
-            "source_dirty": source_end[1],
-            "source_revision_start": {
-                "commit": source_start[0],
-                "dirty": source_start[1],
-            },
-            "source_revision_end": {
-                "commit": source_end[0],
-                "dirty": source_end[1],
-            },
-            "build": _build_metadata(),
-            "toolchain": _toolchain_metadata(cargo, rustup, xorriso),
-            "entries": [kernels[entry["key"]] for entry in p.BOOT_ENTRIES],
-        }
+        manifest = _candidate_manifest(
+            output, digest, source_start, source_end, kernels,
+            cargo, rustup, xorriso,
+        )
 
         # Prepare both metadata files before replacing the ISO so a write
         # error cannot leave a new candidate with stale metadata.

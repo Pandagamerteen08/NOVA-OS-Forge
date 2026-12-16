@@ -389,16 +389,22 @@ def tracked_markdown_files(root=None):
     if root.resolve() == p.ROOT.resolve():
         import languages
 
-        tracked = languages._tracked_files()
+        try:
+            tracked = languages._tracked_files()
+        except (OSError, p.ToolError):
+            tracked = None
     elif (root / ".git").exists():
-        completed = subprocess.run(
-            ["git", "ls-files", "-z"],
-            cwd=str(root),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-        )
-        if completed.returncode == 0:
+        try:
+            completed = subprocess.run(
+                ["git", "ls-files", "-z"],
+                cwd=str(root),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+        except OSError:
+            completed = None
+        if completed is not None and completed.returncode == 0:
             tracked = sorted(
                 item
                 for item in completed.stdout.decode("utf-8", "replace").split("\0")

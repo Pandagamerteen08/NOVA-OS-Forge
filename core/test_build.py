@@ -210,6 +210,43 @@ class ManifestTests(unittest.TestCase):
             build._validate_candidate_manifest(manifest, "a" * 64, 123456)
 
 
+class CandidateManifestTests(unittest.TestCase):
+    def test_size_comes_from_new_image_before_promotion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = SimpleNamespace(
+                iso=root / "candidate.iso",
+                building=root / "candidate.building.iso",
+            )
+            output.iso.write_bytes(b"old")
+            output.building.write_bytes(b"new-image-bytes")
+            kernels = {
+                entry["key"]: {"key": entry["key"]}
+                for entry in p.BOOT_ENTRIES
+            }
+            with mock.patch.object(
+                build, "_build_metadata", return_value={"host": "test"}
+            ), mock.patch.object(
+                build, "_toolchain_metadata", return_value={"rustc": "test"}
+            ):
+                manifest = build._candidate_manifest(
+                    output,
+                    "a" * 64,
+                    ("c" * 40, False),
+                    ("c" * 40, False),
+                    kernels,
+                    Path("cargo"),
+                    Path("rustup"),
+                    Path("xorriso"),
+                )
+            self.assertEqual(manifest["size"], len(b"new-image-bytes"))
+            self.assertEqual(manifest["iso"], "candidate.iso")
+            self.assertEqual(
+                manifest["entries"],
+                [kernels[entry["key"]] for entry in p.BOOT_ENTRIES],
+            )
+
+
 class OutputTests(unittest.TestCase):
     def test_building_metadata_paths_are_siblings(self):
         output = build._Output()
