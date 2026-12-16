@@ -15,7 +15,6 @@ keeps them. A removed document is not current guidance.
 | [PROJECT-STATUS](../PROJECT-STATUS.md) | What works today, with evidence and limits |
 | [ROADMAP](../ROADMAP.md) | Detailed milestones, dependencies and exit criteria |
 | [CHANGELOG](../CHANGELOG.md) | The latest rolling update |
-| [ARCHITECTURE-DIAGRAM](ARCHITECTURE-DIAGRAM.md) | Theme-neutral Mermaid overview of the boot, runtime and storage path |
 | [CONTRIBUTING](../CONTRIBUTING.md) | How to build, test and send a change |
 | [LICENSES](../LICENSES.md) | Software, documentation and artwork licence summary |
 | [licenses/README](../licenses/README.md) | Canonical licence texts and their scope |
@@ -110,6 +109,8 @@ keeps them. A removed document is not current guidance.
 | --- | --- |
 | [reports/KERNEL-COMPLETION-REPORT](reports/KERNEL-COMPLETION-REPORT.md) | Current kernel foundation completion decision, evidence and owner decisions |
 | [reports/KERNEL-COMPLETION-CRITERIA](reports/KERNEL-COMPLETION-CRITERIA.md) | Kernel foundation capability inventory, boundary and criteria |
+| [reports/KERNEL-ARCHITECTURE-SCOPE](reports/KERNEL-ARCHITECTURE-SCOPE.md) | Approved uniprocessor foundation scope, deferred features and scope direction |
+| [reports/EVIDENCE-INDEX](reports/EVIDENCE-INDEX.md) | Genuine QEMU framebuffer capture and labeled verbatim host/QEMU log-excerpt images |
 | [reports/KERNEL-HARDWARE-VALIDATION-PLAN](reports/KERNEL-HARDWARE-VALIDATION-PLAN.md) | Owner-assisted physical-hardware validation procedure |
 | [reports/KERNEL-V1-READINESS](reports/KERNEL-V1-READINESS.md) | Kernel v1 target, subsystem inventory, evidence, gaps and conclusion |
 | [reports/PROJECT-LINE-COUNTS](reports/PROJECT-LINE-COUNTS.md) | Generated physical line counts for every tracked text file |

@@ -32,14 +32,28 @@ CI result.
 - Keep current evidence separate from history and plans. A design document does
   not make a subsystem implemented.
 
-## Current Kernel v1 state
+## Current kernel-foundation state (2026-12-16)
 
-Kernel v1 is **implemented, host-tested, QEMU-tested and CI-verified** for its
-declared single-processor QEMU x86-64 profile. It is **not physically
-hardware-tested** and **not release-ready**. The classification remains
-**Kernel implementation complete, hardware verification outstanding**.
+Local host verification is **host-tested** for the declared single-processor
+x86-64 QEMU profile: 1,087 workspace tests, host/freestanding/feature Clippy,
+formatting, repository verification, links, Markdown lint and Python tooling
+checks passed. The six-entry QEMU suite passed on 2026-12-16; the clean
+final-commit candidate is built and rerun after commit, with its manifest,
+SHA-256 and logs recorded in `build/candidate/`, `build/reports/qemu/` and the
+final handoff. The six-job CI result for the pushed final commit is recorded in
+GitHub Actions and the handoff; earlier runs do not cover it.
 
-See the [Kernel v1 readiness report](../reports/KERNEL-V1-READINESS.md), the
+The classification for the approved uniprocessor reference scope is **Kernel
+foundation complete for the approved uniprocessor reference scope, physical
+hardware validation outstanding**. Physical hardware is **NOT RUN** and **not
+physically hardware-tested**; the kernel is **not release-ready**. The approved
+scope and deferred features are in the
+[architecture scope report](../reports/KERNEL-ARCHITECTURE-SCOPE.md). Genuine
+QEMU and host-output evidence images are indexed in
+[EVIDENCE-INDEX.md](../reports/EVIDENCE-INDEX.md).
+
+See the [Kernel completion report](../reports/KERNEL-COMPLETION-REPORT.md), the
+[Kernel v1 readiness report](../reports/KERNEL-V1-READINESS.md), the
 [testing strategy](../testing/TESTING-STRATEGY.md) and the
 [hardware validation checklist](../hardware/HARDWARE-VALIDATION-CHECKLIST.md)
 for the evidence and the open physical tests.

@@ -46,7 +46,22 @@ processes. They are not a certification and do not cover general applications.
 - Address-space operations validate intermediate table entries for user/write
   policy during both lookup and new-page mapping, reject five-level paging
   (LA57), bound table/data frame counts, and flush TLB entries after permission
-  or mapping changes.
+  or mapping changes. Traversal touches only owned table frames and owned leaf
+  user frames; non-present leaves with nonzero address bits are rejected. Reads
+  of shared tables require active owned-tree membership, alignment and canonical
+  HHDM coverage, and shared mappings are capped at 8,192 entries.
+- Unmap always reports the unmapped page and records pending cleanup if frame
+  release fails. Adopted page-table cleanup is retried through
+  `OwnedPageTable::retry_pending_cleanup` and `retry_adopted_cleanup`; the active
+  tree shares one static deferred-release list across handles, `open_active`
+  sweeps leftover cleanup before reuse, and ECAM and EDU retry pending cleanup
+  before their handle drops. The kernel page-table store reserves its
+  pending-release slot before removing ownership and fails closed. Cloned tables
+  reject zero or misaligned sources and strip USER from copied leaves.
+- APIC and BAR MMIO mapping validates every overlapping Limine memory-map
+  entry, including partial entries: a page in an uncovered MMIO hole is
+  allowed, while any RAM or firmware-owned overlap and malformed maps are
+  rejected.
 - Syscall entry clears the direction flag (`cld`) at the start of
   `nova_syscall_stub` before touching the stack or calling Rust, so a ring-3
   `std` cannot reverse kernel string copies; the saved user RFLAGS still
@@ -55,13 +70,22 @@ processes. They are not a certification and do not cover general applications.
 - `SYS_ADD` uses checked addition and returns `ERROR_ARGUMENT` on overflow or
   when a sum lands in the reserved error range, so a successful result cannot
   be mistaken for an error. PIDs are capped below the error range.
-- A bounded concurrent test now preempts two ring-3 processes with the timer
+- A bounded concurrent test preempts two ring-3 processes with the timer
   interrupt, switching saved frames and CR3 in separate address spaces; it
   checks exit codes, user-fault count, kernel-root restoration and exact frame
-  reclamation. `preempt` verifies that the saved `CS` and `SS` have RPL 3
-  before saving or switching; teardown clears the static address-space slot
-  before destroying it and attempts cleanup of both processes. See
+  reclamation. `preempt` verifies that the saved `CS` and `SS` have RPL 3 and
+  validates exact selectors and canonical RIP/RSP before saving or switching.
+  Invalid live timer frames, syscall frames, saved-slot frames and no-runnable
+  yield/wait paths terminate only the offending task as contained user faults;
+  `finish_to_boot` terminates/detaches a still-`Running` active user task. See
   [CONCURRENT-USER-PREEMPTION.md](../scheduling/CONCURRENT-USER-PREEMPTION.md).
+- Parent exit or fault reaps the descendant subtree, and `ProcessTable::destroy`
+  rejects a process with children (`HasChildren`). Failed address-space cleanup
+  is queued and retried instead of being dropped. `try_destroy_cleanup` releases
+  the scheduler task slot through `release_task_for_cleanup` before reattempting
+  destroy; missing PIDs are not queued. The normal QEMU boot verifies orphan
+  cleanup and a corrupt saved-slot resume frame; it expects two contained
+  concurrent-user faults in total.
 - The kernel heap is accessed only through an interrupt-safe atomic guard and a
   closure-scoped mutable reference; no `&'static mut` escapes. Duplicate
   initialization is rejected. See [KERNEL-HEAP.md](../memory/KERNEL-HEAP.md).
@@ -79,8 +103,8 @@ bounded `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD` process calls, no signals/threads,
 no filesystem-backed loader or application file ABI, no MAC or capability
 model. Every process has the same syscall rights. User return frames are
 checked for exact selectors and canonical RIP/RSP, and RFLAGS is sanitized
-(clearing NT/TF/IOPL) on syscall, resume and live timer return. The remainder
-of the kernel foundation is classification C; see
+(clearing NT/TF/IOPL) on syscall, resume and live timer return. The current
+kernel completion classification and evidence are recorded in
 [KERNEL-COMPLETION-REPORT](../reports/KERNEL-COMPLETION-REPORT.md). Not a
 security certification and not tested on physical hardware.
 

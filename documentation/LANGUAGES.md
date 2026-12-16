@@ -19,12 +19,12 @@ data or vendored files marked `linguist-detectable=false` in
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   112 | 1,958,877 |                 88.3% |
-| PowerShell               |    11 |    39,577 |                  1.8% |
-| Python                   |    15 |   213,172 |                  9.6% |
-| Shell                    |    15 |     4,551 |                  0.2% |
+| Rust                     |   113 | 2,171,293 |                 86.9% |
+| PowerShell               |    11 |    39,577 |                  1.6% |
+| Python                   |    19 |   281,078 |                 11.2% |
+| Shell                    |    15 |     4,648 |                  0.2% |
 | Linker Script            |     1 |     2,735 |                  0.1% |
-| **All source languages** |   154 | 2,218,912 |                100.0% |
+| **All source languages** |   159 | 2,499,331 |                100.0% |
 
 GitHub groups every language below 1% of counted bytes under
 the name "Other". That covers Shell (0.2%), Linker Script (0.1%) here. GitHub
@@ -35,27 +35,27 @@ accurate view.
 
 | Group                   | Files |      Bytes | Share of tracked bytes | Main types                       |
 | ----------------------- | ----: | ---------: | ---------------------: | -------------------------------- |
-| Kernel code             |   112 |  1,958,877 |                  13.6% | `.rs`                            |
-| Host tooling            |    41 |    257,300 |                   1.8% | `.py`, `.sh`, `.ps1`             |
-| Build and configuration |    42 |     64,083 |                   0.4% | `.toml`, `.json`, `no extension` |
-| Third-party payloads    |    16 | 10,855,368 |                  75.4% | `.efi`, `.bin`, `.fd`            |
-| Documentation           |   109 |  1,262,308 |                   8.8% | `.md`, `.svg`, `.txt`            |
-| **All counted files**   |   320 | 14,397,936 |                 100.0% |                                  |
+| Kernel code             |   113 |  2,171,293 |                  14.1% | `.rs`                            |
+| Host tooling            |    45 |    325,303 |                   2.1% | `.py`, `.sh`, `.ps1`             |
+| Build and configuration |    42 |     67,206 |                   0.4% | `.toml`, `.json`, `no extension` |
+| Third-party payloads    |    16 | 10,855,368 |                  70.3% | `.efi`, `.bin`, `.fd`            |
+| Documentation           |   117 |  2,023,585 |                  13.1% | `.md`, `.svg`, `.png`            |
+| **All counted files**   |   333 | 15,442,755 |                 100.0% |                                  |
 
 ## Without binary payloads
 
 Firmware and boot images are large. This table leaves out the
 binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
-`.img`, `.elf`, `.svg`), so source and text are easier to compare.
+`.img`, `.elf`, `.svg`, `.png`), so source and text are easier to compare.
 
 | Group                   | Files |     Bytes | Share of tracked bytes |
 | ----------------------- | ----: | --------: | ---------------------: |
-| Kernel code             |   112 | 1,958,877 |                  52.0% |
-| Host tooling            |    41 |   257,300 |                   6.8% |
-| Build and configuration |    42 |    64,083 |                   1.7% |
-| Third-party payloads    |    16 |   234,338 |                   6.2% |
-| Documentation           |   109 | 1,255,647 |                  33.3% |
-| **All text and source** |   320 | 3,770,245 |                 100.0% |
+| Kernel code             |   113 | 2,171,293 |                  53.4% |
+| Host tooling            |    45 |   325,303 |                   8.0% |
+| Build and configuration |    42 |    67,206 |                   1.7% |
+| Third-party payloads    |    16 |   234,338 |                   5.8% |
+| Documentation           |   117 | 1,269,452 |                  31.2% |
+| **All text and source** |   333 | 4,067,592 |                 100.0% |
 
 ## What each group holds
 
@@ -80,8 +80,10 @@ The rules are applied in this order:
 5. `scripts/` and `core/` are **Host tooling**.
 6. `tools/`, `third-party/` and `licenses/` are
    **Third-party payloads**.
-7. `assets/` is **Documentation**: NOVA-authored artwork such as
-   `.svg` files is counted, but its image suffix is not source text.
+7. `assets/` and `media/` are **Documentation**: NOVA-authored
+   artwork such as `.svg` files and genuine evidence screenshots
+   such as `.png` files are counted, but their image suffixes are
+   not source text.
 8. An unknown file type or unmatched repository location causes
    generation to fail. There is no fallback `Other` group.
 
@@ -91,7 +93,7 @@ added deliberately to the classification rules in
 
 ## Notes
 
-- `.gitkeep` placeholders are not counted. There are 445 of them.
+- `.gitkeep` placeholders are not counted. There are 376 of them.
 - Bytes are file sizes, not line counts.
 - This page measures the repository. It does not describe how far
   each subsystem is implemented. See `PROJECT-STATUS.md` for that.

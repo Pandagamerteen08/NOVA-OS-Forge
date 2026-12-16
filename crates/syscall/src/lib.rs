@@ -11,8 +11,10 @@
 //! A successful call returns a value that is not an error. An error is one of
 //! the `ERROR_*` values; they are the top five `u64` values. `SYS_ADD` is
 //! checked and converts both arithmetic overflow and a sum that would collide
-//! with the error range into `ERROR_ARGUMENT`, so no successful result equals
-//! an error value.
+//! with the error range into `ERROR_ARGUMENT`. `SYS_EXIT` rejects a status in
+//! the error range with `ERROR_ARGUMENT`, so `SYS_WAIT` cannot return an
+//! error-looking success value either. No successful result equals an error
+//! value.
 //!
 //! Pointer arguments are never dereferenced here. The kernel validates them
 //! against the live process page tables before it copies any byte.
@@ -64,7 +66,10 @@ pub const SYS_SPAWN: u64 = 7;
 /// calling process.
 pub const SYS_WAIT: u64 = 8;
 
-/// Returns the calling process's parent PID, or zero for a root process.
+/// Returns the calling process's parent PID.
+///
+/// A root process, or a caller whose parent has finished or is missing,
+/// receives zero. A stale or missing caller record receives `ERROR_STATE`.
 pub const SYS_GETPPID: u64 = 9;
 
 /// Result of [`SYS_PING`]. The bytes spell `NOVA` in little-endian order.
@@ -116,6 +121,14 @@ pub fn dispatch(number: u64, a: u64, b: u64, _c: u64) -> u64 {
 /// Returns true when a result is an error value.
 pub const fn is_error(result: u64) -> bool {
     result >= ERROR_PERMISSION
+}
+
+/// Returns true when an exit status can be returned as a successful result.
+///
+/// `SYS_EXIT` accepts any status outside the top-five error range. This keeps
+/// the `SYS_WAIT` success result distinguishable from `ERROR_*` values.
+pub const fn is_valid_exit_status(status: u64) -> bool {
+    !is_error(status)
 }
 
 #[cfg(test)]
@@ -225,5 +238,52 @@ mod tests {
     #[test]
     fn exit_returns_zero_from_the_table() {
         assert_eq!(dispatch(SYS_EXIT, 7, 0, 0), 0);
+    }
+
+    #[test]
+    fn exit_statuses_cannot_collide_with_error_values() {
+        for status in [
+            0,
+            1,
+            42,
+            0xff,
+            u64::from(u32::MAX),
+            0x8000_0000_0000_0000,
+            ERROR_PERMISSION - 1,
+        ] {
+            assert!(is_valid_exit_status(status));
+        }
+
+        for status in [
+            ERROR_PERMISSION,
+            ERROR_STATE,
+            ERROR_ARGUMENT,
+            ERROR_FAULT,
+            ERROR_INVALID,
+            u64::MAX,
+        ] {
+            assert!(!is_valid_exit_status(status));
+        }
+    }
+
+    #[test]
+    fn unknown_numbers_include_out_of_range_and_error_values() {
+        for number in [10, 99, ERROR_PERMISSION, ERROR_INVALID, u64::MAX] {
+            assert_eq!(dispatch(number, 0, 0, 0), ERROR_INVALID);
+        }
+    }
+
+    #[test]
+    fn every_successful_table_result_is_not_an_error() {
+        let results = [
+            dispatch(SYS_PING, 0, 0, 0),
+            dispatch(SYS_ADD, 20, 22, 0),
+            dispatch(SYS_VERSION, 0, 0, 0),
+            dispatch(SYS_EXIT, 7, 0, 0),
+        ];
+
+        for result in results {
+            assert!(!is_error(result));
+        }
     }
 }

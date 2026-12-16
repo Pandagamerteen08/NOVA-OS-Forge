@@ -2,7 +2,7 @@
 
 **Status:** Implemented in `core/` with platform launchers in `scripts/unix/`
 and `scripts/windows/`.
-**Last updated:** 2026-12-13
+**Last updated:** 2026-12-16
 
 ## 1. Why one implementation
 
@@ -25,10 +25,17 @@ core/
   clean.py          safe removal of disposable staging
   environment.py    host, payload and source checks
   format.py         formatting check or fix
+  languages.py      language-summary generator and check
+  line_counts.py    line-count report generator and check
+  links.py          internal Markdown link and heading-anchor checker
   report_toolchains.py
   test.py           host-side workspace tests
   test_boot.py      QEMU boot test and serial marker checks
+  test_build.py     shared build tooling tests
+  test_line_counts.py line-count tooling tests
+  test_links.py     link-checker tests
   boot_markers.json the required serial markers, shared by both harnesses
+  capture_evidence.py QEMU boot and genuine framebuffer capture helper
   verify.py         repository structure and reference checks
   vm.py             graphical QEMU session
 ```
@@ -66,6 +73,9 @@ Windows Store `python3` alias cannot mask a working `python` installation.
 | Known-good promotion | `sh scripts/unix/nova.sh promote-known-good` | `.\scripts\windows\nova.ps1 promote-known-good` |
 | Graphical VM | `sh scripts/unix/nova.sh vm` | `.\scripts\windows\nova.ps1 vm` |
 | Structure verification | `sh scripts/unix/nova.sh verify` | `.\scripts\windows\nova.ps1 verify` |
+| Link and anchor check | `sh scripts/unix/nova.sh links` | `.\scripts\windows\nova.ps1 links` |
+| Language summary | `sh scripts/unix/nova.sh languages --check` | `.\scripts\windows\nova.ps1 languages --check` |
+| Line-count report | `sh scripts/unix/nova.sh line-counts --check` | `.\scripts\windows\nova.ps1 line-counts --check` |
 | Toolchain report | `sh scripts/unix/nova.sh report` | `.\scripts\windows\nova.ps1 report` |
 | Safe clean | `sh scripts/unix/nova.sh clean` | `.\scripts\windows\nova.ps1 clean` |
 
@@ -126,17 +136,21 @@ those before this document claims support.
 
 ## 7. Continuous integration
 
-`.github/workflows/rust-check.yml` runs:
+`.github/workflows/rust-check.yml` has six jobs:
 
-1. **Host checks** on Windows, Ubuntu and macOS: tooling syntax, formatting,
-   host compilation, freestanding compilation, Clippy on both, workspace
-   tests, `nova verify` and `nova languages --check`.
-2. **QEMU boot validation (Windows)**: the `Build-NOVA.ps1` and
-   `Test-NOVA.ps1` path. The test wrapper delegates to the same Python
-   consolidated-ISO harness and marker file.
-3. **QEMU boot validation (Linux)**: the shared tooling with `xorriso` and
-   QEMU installed.
-4. **FreeBSD tooling check (advisory)**: structure and syntax only.
+1. **Host checks on Windows, Ubuntu and macOS** (three jobs): tooling syntax
+   and help, formatting, host and freestanding checks, workspace tests,
+   `nova verify`, `nova links`, `nova languages --check` and shared-tooling
+   tests. Ubuntu also runs `nova line-counts --check` and Markdown lint.
+   Clippy runs on the host workspace, the freestanding workspace and the
+   `block-test`, `exception-test` and `page-fault-test` kernel features.
+2. **QEMU boot validation (Windows)**: builds the consolidated ISO and runs
+   the full six-test QEMU suite with the shared Python harness and marker
+   file.
+3. **QEMU boot validation (Linux)**: the same build and six-test suite with
+   `xorriso` and QEMU installed.
+4. **FreeBSD tooling check (advisory)**: `continue-on-error: true`; runs
+   Python syntax, help, link and structure checks inside a FreeBSD VM only.
 
 The x86-64 freestanding kernel is always checked with `x86_64-unknown-none`.
 Host compilation is not a substitute for that check.
@@ -144,10 +158,9 @@ Host compilation is not a substitute for that check.
 ## 8. Known limits
 
 - The FreeBSD path is not confirmed on native hardware.
-- The latest inspected workflow is run `49169246574` at `de29482`: all three
-  host checks, both QEMU boots and the advisory FreeBSD job passed. The prior
-  run `49138511818` had passed QEMU and FreeBSD but failed the host jobs on a
-  stale language summary; regenerating it fixed the cause.
+- CI evidence applies only to the commit that the run tested. The current
+  working tree's final commit must be pushed and its six job results checked
+  separately; no earlier run proves this tree.
 - macOS is validated for host checks only. A macOS QEMU boot job was not
   added, because nested virtualisation on macOS runners is less reliable.
 - The PowerShell scripts and the shared tooling are two implementations on

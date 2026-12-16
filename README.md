@@ -65,7 +65,6 @@ The current mark is temporary; a logo designer will create the final mark.
 - [Current Target](#current-target)
 - [Future Targets](#future-targets)
 - [Current Boot Method](#current-boot-method)
-- [Architecture diagram](#architecture-diagram)
 
 ### Project details
 
@@ -90,12 +89,12 @@ The current mark is temporary; a logo designer will create the final mark.
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   112 | 1,958,877 |                 88.3% |
-| PowerShell               |    11 |    39,577 |                  1.8% |
-| Python                   |    15 |   213,172 |                  9.6% |
-| Shell                    |    15 |     4,551 |                  0.2% |
+| Rust                     |   113 | 2,171,293 |                 86.9% |
+| PowerShell               |    11 |    39,577 |                  1.6% |
+| Python                   |    19 |   281,078 |                 11.2% |
+| Shell                    |    15 |     4,648 |                  0.2% |
 | Linker Script            |     1 |     2,735 |                  0.1% |
-| **All source languages** |   154 | 2,218,912 |                100.0% |
+| **All source languages** |   159 | 2,499,331 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
@@ -162,23 +161,6 @@ exception, page-fault and block-test kernels all use this path. See the
 
 [Back to top](#nova-os)
 
-## Architecture diagram
-
-[![Architecture diagram](https://gitdiagram.com/diagram-badge.svg)](https://gitdiagram.com/pandagamerteen08/nova-os-forge?utm_source=readme&utm_medium=badge)
-
-The editable, theme-neutral Mermaid version is in
-[documentation/ARCHITECTURE-DIAGRAM.md](documentation/ARCHITECTURE-DIAGRAM.md).
-It follows the reader's GitHub theme and shows the boot, runtime, device and
-read-only storage paths.
-
-GitDiagram caches its diagram. It has no supported automatic refresh after
-commits. Regenerate it from the page menu after engineering commits and verify
-the repository, date and components. Do not regenerate a diagram that is already
-current. The [diagram freshness notes](documentation/ARCHITECTURE-DIAGRAM.md#gitdiagram-freshness)
-record the checks.
-
-[Back to top](#nova-os)
-
 ## Project overview
 
 NOVA OS is an independent operating-system research and development project. It
@@ -206,8 +188,10 @@ The detailed capability table, evidence and limits are in
   Limine framebuffer output.
 - Owns its GDT/TSS/IDT and page tables; has a 4 KiB frame allocator, a locked
   bootstrap heap, a preemptive single-core scheduler, ring-3 ELF64 processes,
-  validated syscalls, process isolation and reclamation, and a concurrent
-  two-process timer-preemption test with CR3 switching and frame reclamation.
+  validated syscalls with bounded spawn/wait/yield, process isolation,
+  retryable teardown, descendant reaping after parent exit or fault, and a
+  concurrent two-process timer-preemption test with CR3 switching, FPU/SSE
+  isolation and frame reclamation.
 - Enumerates PCI and PCI Express ECAM devices; has one QEMU `edu` driver with MSI
   and constrained DMA, a read-only ATA PIO path used only by the block-test
   entry, a PS/2 keyboard driver over i8042 IRQ1 with a bounded key queue, and a
@@ -220,13 +204,17 @@ The detailed capability table, evidence and limits are in
   storage paths are read-only.
 - The six-entry QEMU suite (normal, exception, page-fault, block, driver and
   DMA) and the six-job GitHub Actions workflow define the required validation.
-  On 2026-12-15 the clean six-entry suite passed on the final candidate ISO
-  (size, SHA-256 and source commit are recorded in the candidate manifest): at least six timer
-  preemptions per entry (exact counts vary per run), two DF=1 `SYS_WRITE` regression outputs,
-  keyboard IRQ decoding, logging records and the duplicate-vector-claim
-  regression in all six entries, and FAT12/FAT16/FAT32 mount checks. All six CI
-  jobs are required for the pushed commit. Physical hardware has not been
-  tested.
+  A local six-entry suite run passed on 2026-12-16 on an interim ISO built from
+  the current worktree. It covered timer preemption, FPU/SSE isolation,
+  spawn/wait/yield, subtree cleanup of exited or faulted parents, containment
+  of corrupted timer and saved-slot user frames, keyboard IRQ decoding,
+  logging records, the duplicate-vector-claim regression and
+  FAT12/FAT16/FAT32 mount checks. The clean final-commit candidate ISO is
+  built from the pushed commit and rerun through the same suite; its manifest,
+  SHA-256 and logs are recorded in local build artifacts and the final handoff.
+  The six-job GitHub Actions workflow validates the pushed commit; read the
+  result for that commit in GitHub Actions and the handoff. Physical hardware
+  has not been tested.
 
 [Back to top](#nova-os)
 
@@ -247,8 +235,11 @@ The detailed capability table, evidence and limits are in
   MXCSR isolation. Bounded `SYS_SPAWN`, `SYS_WAIT`, `SYS_YIELD` and
   `SYS_GETPPID` process lifecycle calls exist. There is no demand paging,
   copy-on-write, signals, threads, general file syscall interface or POSIX
-  environment; the current kernel foundation classification is **C —
-  incomplete** (see [the completion report](documentation/reports/KERNEL-COMPLETION-REPORT.md)).
+  environment. The approved uniprocessor reference scope and deferred advanced
+  features are in the [architecture scope report](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md).
+  The classification for that scope is **Kernel foundation complete for the
+  approved uniprocessor reference scope, physical hardware validation
+  outstanding** (see [the completion report](documentation/reports/KERNEL-COMPLETION-REPORT.md)).
 - Input is limited to a PS/2 keyboard over i8042 scan-code set 1 with no layout
   translation. The keyboard driver runs as a boot self-test and releases its
   IRQ route afterward. There is no pointer input, USB/HID, network stack,
@@ -283,7 +274,6 @@ are:
 | [EVIDENCE-LABELS](documentation/development/EVIDENCE-LABELS.md) | Implemented, host-tested, QEMU-tested, CI-verified, hardware-tested and release-ready |
 | [PROJECT-LINE-COUNTS](documentation/reports/PROJECT-LINE-COUNTS.md) | Generated physical line counts for every tracked text file |
 | [DEV-CONTAINER-EVALUATION](documentation/development/DEV-CONTAINER-EVALUATION.md) | Proposal and open questions for an optional Linux development container |
-| [ARCHITECTURE-DIAGRAM](documentation/ARCHITECTURE-DIAGRAM.md) | Theme-neutral Mermaid overview of the boot, runtime and storage path |
 | [STORAGE-ARCHITECTURE](documentation/storage/STORAGE-ARCHITECTURE.md) | The read-only storage layers and trust boundaries |
 | [FAT-TABLE-AND-CHAINS](documentation/filesystems/FAT-TABLE-AND-CHAINS.md) | The read-only FAT table and cluster-chain milestone |
 | [FAT-DIRECTORIES](documentation/filesystems/FAT-DIRECTORIES.md) | The read-only short-entry root and subdirectory milestone |
@@ -297,6 +287,8 @@ are:
 | [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md) | Kernel v1 scope, subsystem evidence, gaps and conclusion |
 | [KERNEL-COMPLETION-REPORT](documentation/reports/KERNEL-COMPLETION-REPORT.md) | Current kernel foundation assessment, evidence and decisions |
 | [KERNEL-COMPLETION-CRITERIA](documentation/reports/KERNEL-COMPLETION-CRITERIA.md) | Kernel foundation boundary, capability inventory and criteria |
+| [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) | Approved uniprocessor foundation scope, deferred features and scope direction |
+| [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md) | Genuine QEMU framebuffer capture and labeled verbatim host/QEMU log-excerpt images |
 | [HARDWARE-VALIDATION-CHECKLIST](documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Physical-hardware tests still required beyond QEMU |
 | [TESTING-STRATEGY](documentation/testing/TESTING-STRATEGY.md) | Test levels, evidence rules and QEMU policy |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, commands and review flow |

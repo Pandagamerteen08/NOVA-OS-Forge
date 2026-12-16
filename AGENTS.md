@@ -42,12 +42,15 @@ PCI/ACPI plus a QEMU `edu` DMA test.
 
 - QEMU evidence is not physical-hardware validation. Physical hardware has not
   been tested.
-- The current readiness classification is **C. Kernel foundation incomplete**
-  per the canonical
-  [`documentation/reports/KERNEL-COMPLETION-REPORT.md`](documentation/reports/KERNEL-COMPLETION-REPORT.md)
-  and
+- The current readiness classification and evidence are in the canonical
+  [`documentation/reports/KERNEL-COMPLETION-REPORT.md`](documentation/reports/KERNEL-COMPLETION-REPORT.md),
+  with the criteria in
   [`documentation/reports/KERNEL-COMPLETION-CRITERIA.md`](documentation/reports/KERNEL-COMPLETION-CRITERIA.md).
-  Do not claim full kernel-foundation or OS completion.
+  The
+  [architecture scope report](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md)
+  records the recommended uniprocessor reference profile and deferred work.
+  Do not claim more than that report and the recorded CI result for the
+  reviewed commit support.
 - Deliberately deferred beyond Kernel v1: networking, audio, pointer/USB input,
   GPU acceleration and desktop, SMP, IOMMU, KPTI, demand paging, copy-on-write,
   writable filesystems, general VFS and file syscalls, disk-backed ELF loading,
@@ -103,9 +106,13 @@ cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings
 cargo check --workspace --target x86_64-unknown-none
 cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
 cargo clippy -p nova-kernel --features block-test --target x86_64-unknown-none -- -D warnings
+cargo clippy -p nova-kernel --features exception-test --target x86_64-unknown-none -- -D warnings
+cargo clippy -p nova-kernel --features page-fault-test --target x86_64-unknown-none -- -D warnings
 python core/cli.py verify
+python core/cli.py links
 python core/cli.py languages --check
 python core/cli.py line-counts --check
+python -m unittest discover -s core -p 'test_*.py'
 ```
 
 Also run `cargo check --workspace --exclude nova-kernel` for host compile
@@ -129,10 +136,10 @@ For documentation-only changes:
 
 - Run `git diff --check`.
 - Run `python core/cli.py verify`.
-- Check every relative link you add or change. `python core/cli.py verify`
-  checks repository structure and selected references, but it does not scan
-  every Markdown link; use a relative-link checker or a careful link-by-link
-  review for new or moved documents.
+- Check every relative link and heading anchor you add or change.
+  `python core/cli.py links` checks internal Markdown links and anchors, and
+  `python core/cli.py verify` runs the same check as part of repository
+  verification.
 - Run the Markdown lint check with Node.js/npx available:
   `npx --yes markdownlint-cli2@0.24.2`. It uses the tracked
   `.markdownlint-cli2.jsonc` configuration (`MD013` line length and `MD033`
@@ -160,6 +167,10 @@ checks.
   move or delete `build/known-good/` during ordinary development, builds or
   tests. Promotion is a separate owner-approved command; do not run it unless
   the owner explicitly asks.
+- Genuine evidence images come from real test output. `core/capture_evidence.py`
+  boots the ISO in QEMU and saves a framebuffer PNG with the QEMU monitor
+  `screendump` command. Label log-derived images as log excerpts; never
+  fabricate or reconstruct a result image.
 - Do not hide failures by changing expectations, weakening tests or editing
   documentation to match a broken result. Fix the cause or report the defect.
 - Record what was tested, what was not tested, the source commit and the ISO
@@ -179,6 +190,9 @@ checks.
   still outstanding.
 - Keep relative links valid and follow the repository's naming and style
   rules. Do not duplicate subsystem manuals in `AGENTS.md`; link to them.
+- Do not keep a redundant `.gitkeep` in a tracked subtree that already holds a
+  meaningful tracked file other than `.gitkeep` or `.gitignore`. Ignored files
+  do not count as content. Never remove `.gitignore`.
 
 ## Git and synchronization
 

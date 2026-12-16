@@ -1,32 +1,37 @@
 # NOVA OS Kernel v1 Readiness Report
 
-> **Current completion note (2026-12-15):** This document records the Kernel v1
-> closeout baseline. It is superseded for the kernel-foundation decision by
-> [KERNEL-COMPLETION-REPORT.md](KERNEL-COMPLETION-REPORT.md) and
-> [KERNEL-COMPLETION-CRITERIA.md](KERNEL-COMPLETION-CRITERIA.md). The current
-> classification is **C. Kernel foundation incomplete**; the FPU/x87/SSE,
-> bounded spawn/wait/yield and memory-hardening work added after this baseline
-> is described there.
+> **Current status note (2026-12-16):** This document is the historical Kernel
+> v1 closeout record at `fa12b84` (CI run `49605510010`). It is superseded for
+> current status by [KERNEL-COMPLETION-REPORT.md](KERNEL-COMPLETION-REPORT.md)
+> and [KERNEL-COMPLETION-CRITERIA.md](KERNEL-COMPLETION-CRITERIA.md). The
+> current worktree is based on `55b5b81` plus the kernel-foundation completion
+> pass. Local host checks pass (1,087 workspace tests) and the six-entry QEMU
+> suite passed; the clean final-commit candidate and six-job CI records are in
+> the handoff and build artifacts. Physical hardware validation is **NOT RUN**.
+> Classification for the approved uniprocessor reference scope: **Kernel
+> foundation complete for the approved uniprocessor reference scope, physical
+> hardware validation outstanding.**
 
-**Report date:** 2026-12-15
-**Repository baseline:** `main` at the final closeout commit
-(closeout implementation; Kernel v1 baseline `2d5f922`, source `3e29367`).
+**Report date:** 2026-12-15 (historical Kernel v1 closeout)
+**Historical closeout baseline:** `main` at the Kernel v1 closeout record
+(Kernel v1 baseline `2d5f922`, source `3e29367`).
 The closeout code commit is `93488a5`; `74d425a` adds the agent workflow,
 documentation reconciliation and Markdown lint check; `c123799` and `fa12b84`
 record the closeout evidence; `a834c4e` adds the line-count report, ISO
 inventory, reproducibility analysis and evidence labels. All six jobs passed
-for `fa12b84` in CI run `49605510010` (run 182); the final closeout commit is
-checked by the same workflow. The prior Kernel v1 baseline
+for `fa12b84` in CI run `49605510010` (run 182). The prior Kernel v1 baseline
 `2d5f922` passed run `49580153245` (run 177), and `4823a5d` passed run
-`49451615983`.
-**Evidence state:** committed and CI-verified at the final closeout commit. A
-clean candidate ISO built from that commit is 21,137,408 bytes with SHA-256
-recorded in the candidate manifest; its manifest and boot evidence record
-`source_commit` and `source_dirty: false`. The local six-entry QEMU suite passed, along with 957
-host tests, formatting, host/freestanding Clippy, block-test feature Clippy,
-`nova verify`, Markdown lint and a relative-link check. The closeout audit
-found no critical/high findings. Physical hardware has not been tested, and
-the candidate ISO has not been promoted.
+`49451615983`. These are historical runs, not evidence for the current
+worktree.
+**Historical evidence state (2026-12-15):** committed and CI-verified at the
+Kernel v1 closeout commit. A clean candidate ISO built from that commit was
+21,137,408 bytes with SHA-256 recorded in the candidate manifest; its manifest
+and boot evidence recorded `source_commit` and `source_dirty: false`. The local
+six-entry QEMU suite passed, along with 957 host tests, formatting,
+host/freestanding Clippy, block-test feature Clippy, `nova verify`, Markdown
+lint and a relative-link check. The closeout audit found no critical/high
+findings. Physical hardware was not tested, and the candidate ISO was not
+promoted.
 
 This report is the engineering readiness record for the declared first-generation
 x86-64 kernel target. It states what exists, what was exercised, what is still
@@ -78,8 +83,8 @@ support claims.
   successfully. Host checks passed on Windows, Linux and macOS; consolidated
   QEMU validation passed on Windows and Linux; the advisory FreeBSD tooling
   check passed. The Ubuntu host job also ran the new Markdown lint check.
-- **Clean candidate:** built from the clean final closeout commit. The
-  six-entry suite passed with at least six timer preemptions in every entry
+- **Clean candidate (historical closeout):** built from the clean 2026-12-15
+  closeout commit. The six-entry suite passed with at least six timer preemptions in every entry
   (exact counts vary per run), PIDs 14/15, exit codes 24/25, two DF=1
   `SYS_WRITE` outputs, keyboard and logging markers, FAT mount checks and the
   `[IRQ] Duplicate vector claim regression passed.` marker in every entry.
@@ -93,11 +98,11 @@ support claims.
 
 ## Evidence categories
 
-| Category | Meaning for this report | Current Kernel v1 evidence |
+| Category | Meaning for this report | Historical Kernel v1 evidence |
 | --- | --- | --- |
-| Implemented and host-tested | Source exists and named host-crate tests or host checks pass. | 957 workspace tests, formatting, host/freestanding checks, Clippy (including the block-test feature), `nova verify`, Markdown lint and relative-link checks passed locally; CI repeated the host checks on Windows, Linux and macOS. |
-| Implemented and QEMU-tested | Code runs in the QEMU/OVMF profile and emits the required marker evidence. | Six-entry suite passed locally on the clean final candidate ISO (size, SHA-256 and source commit in the manifest); the Windows and Linux QEMU jobs repeated the six-entry suite for the recorded `fa12b84` run `49605510010`. |
-| CI-verified | The pushed commit passed all required GitHub Actions jobs. | Run `49605510010` at `fa12b84` completed successfully: Host checks (Windows, Linux, macOS), Consolidated QEMU boot validation (Windows, Linux) and advisory FreeBSD tooling. The final closeout commit is checked by the same six-job workflow. |
+| Implemented and host-tested | Source exists and named host-crate tests or host checks pass. | 957 workspace tests, formatting, host/freestanding checks, Clippy (including the block-test feature), `nova verify`, Markdown lint and relative-link checks passed locally for the closeout; CI repeated the host checks on Windows, Linux and macOS. |
+| Implemented and QEMU-tested | Code runs in the QEMU/OVMF profile and emits the required marker evidence. | Six-entry suite passed locally on the closeout candidate ISO (size, SHA-256 and source commit in its manifest); the Windows and Linux QEMU jobs repeated the six-entry suite for the recorded `fa12b84` run `49605510010`. |
+| CI-verified | The pushed commit passed all required GitHub Actions jobs. | Historical run `49605510010` at `fa12b84` completed successfully: Host checks (Windows, Linux, macOS), Consolidated QEMU boot validation (Windows, Linux) and advisory FreeBSD tooling. |
 | Physically hardware-tested | Exercised on physical x86-64 hardware with recorded machine and firmware evidence. | None. Every item in the [hardware validation checklist](../hardware/HARDWARE-VALIDATION-CHECKLIST.md) remains not tested. |
 | Deliberately deferred | Outside the declared Kernel v1 scope. | Networking, audio, pointer/USB input, GPU acceleration/desktop, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, process-creation syscall, signals and threads. |
 
@@ -105,8 +110,8 @@ support claims.
 
 Status terms: **host-tested** means the named crate tests passed; **QEMU-tested**
 means the six-entry QEMU suite passed; **CI-verified** means all six GitHub
-Actions jobs passed for the recorded closeout commit `fa12b84` (run
-`49605510010`) and the same workflow checks the final commit; **scaffold** means
+Actions jobs passed for the historical closeout commit `fa12b84` (run
+`49605510010`) and does not describe the current worktree; **scaffold** means
 only the module marker exists. No subsystem in this table has been tested on
 physical hardware.
 
@@ -214,8 +219,9 @@ Evidence collected on 2026-12-15 (local QEMU, host checks and CI):
   (`windows-latest`), Host checks (`ubuntu-latest`), Host checks
   (`macos-latest`), Consolidated QEMU boot validation (Windows), Consolidated
   QEMU boot validation (Linux), and the advisory FreeBSD tooling check. The
-  Ubuntu host job also ran the Markdown lint check. The final closeout commit
-  is verified by the same workflow on `main`.
+  Ubuntu host job also ran the Markdown lint check. That historical run does not
+  cover the completion pass; the completion-pass run is recorded in GitHub
+  Actions and the final handoff.
 - **Physical-hardware validation:** not tested. All P1 to P12 checklist items
   remain open; no physical-hardware claim is made.
 
@@ -290,17 +296,19 @@ Evidence collected on 2026-12-15 (local QEMU, host checks and CI):
 - Add fuzzing, out-of-memory/fault injection, stress testing and continuous
   physical-hardware regression testing.
 
-## Conclusion
+## Historical closeout conclusion (2026-12-15)
 
-**Classification: Kernel implementation complete, hardware verification outstanding.**
+**Historical classification: Kernel implementation complete, hardware verification outstanding**
+for the Kernel v1 closeout scope at `fa12b84`.
 
-The declared Kernel v1 software criteria are met and independently audited
+The declared Kernel v1 software criteria were met and independently audited
 with no critical or high findings. The clean six-entry QEMU suite passed for
-the final candidate ISO with real concurrent ring-3 preemption, DF=1 `SYS_WRITE`
-regression evidence, the duplicate-vector-claim regression, keyboard IRQ
-decoding, logging records and FAT mount checks. The 957-test host workspace,
-freestanding checks, Clippy (including the block-test feature), `nova verify`,
-Markdown lint and relative-link checks pass. The workflow verified all six jobs
-at `fa12b84` in run `49605510010` and checks the final closeout commit.
-Physical-hardware validation has not started and remains outstanding. The stronger classification ("Kernel v1 completion
-achieved") is not supported.
+the closeout candidate ISO with real concurrent ring-3 preemption, DF=1
+`SYS_WRITE` regression evidence, the duplicate-vector-claim regression,
+keyboard IRQ decoding, logging records and FAT mount checks. The 957-test host
+workspace, freestanding checks, Clippy (including the block-test feature),
+`nova verify`, Markdown lint and relative-link checks passed. The workflow
+verified all six jobs at `fa12b84` in run `49605510010`. Physical-hardware
+validation has not started and remains outstanding. This historical conclusion
+does not describe the current uncommitted worktree; see
+[KERNEL-COMPLETION-REPORT.md](KERNEL-COMPLETION-REPORT.md).

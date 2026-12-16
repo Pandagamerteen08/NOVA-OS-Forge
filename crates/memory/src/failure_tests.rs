@@ -8,7 +8,7 @@ use nova_boot_protocol::{MEMMAP_RESERVED, MEMMAP_USABLE, MemoryMapEntry};
 use crate::address::{
     AddressError, PhysicalAddress, PhysicalFrame, VirtualAddress, VirtualAddressWidth,
 };
-use crate::frame::{FrameAllocator, FrameAllocatorError, FrameRegion};
+use crate::frame::{FrameAllocator, FrameAllocatorError, FrameRegion, release_tracked_frames};
 use crate::heap::{BLOCK_BYTES, BlockHeap, HeapError};
 use crate::page::PageSize;
 use crate::paging::capabilities::{ActivePagingState, PagingCapabilities};
@@ -251,6 +251,81 @@ fn adjacent_usable_regions_are_not_treated_as_overlapping() {
     assert_eq!(allocator.allocate_frame(), Ok(0x1000));
     assert_eq!(allocator.allocate_frame(), Ok(0x2000));
     assert_eq!(allocator.allocate_frame(), Ok(0x3000));
+}
+
+// ============================================================
+// RETRYABLE FRAME LEDGER CLEANUP
+// ============================================================
+
+#[test]
+fn tracked_frame_release_failure_is_retried_without_duplicates() {
+    let mut frames = [0x1000u64, 0x2000, 0x3000, 0x7000];
+    let mut count = 4usize;
+    let mut released = std::vec::Vec::new();
+    let mut fail_once = true;
+
+    let result = release_tracked_frames(&mut frames, &mut count, 1, |frame| {
+        if fail_once && frame == 0x2000 {
+            fail_once = false;
+            return Err(frame);
+        }
+
+        released.push(frame);
+        Ok(())
+    });
+
+    assert_eq!(result, Err(0x2000));
+    assert_eq!(frames[0], 0x1000, "the root frame must stay untouched");
+    assert_eq!(count, 2);
+    assert_eq!(&frames[..count], &[0x1000, 0x2000]);
+    assert_eq!(released, std::vec![0x3000, 0x7000]);
+
+    let retry = release_tracked_frames(&mut frames, &mut count, 1, |frame| -> Result<(), u64> {
+        released.push(frame);
+        Ok(())
+    });
+
+    assert_eq!(retry, Ok(()));
+    assert_eq!(count, 1);
+    assert_eq!(frames[0], 0x1000);
+    assert_eq!(released, std::vec![0x3000, 0x7000, 0x2000]);
+
+    let mut unique = released.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), released.len(), "a frame was released twice");
+}
+
+#[test]
+fn tracked_frame_release_keeps_every_failed_frame_for_a_second_pass() {
+    let mut frames = [0xa000u64, 0xb000, 0xc000];
+    let mut count = 3usize;
+    let mut released = std::vec::Vec::new();
+
+    let result = release_tracked_frames(&mut frames, &mut count, 0, |frame| {
+        if frame == 0xa000 || frame == 0xc000 {
+            return Err(frame);
+        }
+
+        released.push(frame);
+        Ok(())
+    });
+
+    assert_eq!(result, Err(0xa000));
+    assert_eq!(released, std::vec![0xb000]);
+    assert_eq!(count, 2);
+    let mut remaining = std::vec![frames[0], frames[1]];
+    remaining.sort_unstable();
+    assert_eq!(remaining, std::vec![0xa000, 0xc000]);
+
+    let retry = release_tracked_frames(&mut frames, &mut count, 0, |frame| -> Result<(), u64> {
+        released.push(frame);
+        Ok(())
+    });
+
+    assert_eq!(retry, Ok(()));
+    assert_eq!(count, 0);
+    assert_eq!(released, std::vec![0xb000, 0xa000, 0xc000]);
 }
 
 // ============================================================

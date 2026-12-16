@@ -29,6 +29,8 @@ pub enum TimeError {
     ZeroFrequency,
     /// The requested frequency is too low for a 16-bit divisor.
     FrequencyTooLow,
+    /// The requested frequency is above the PIT input clock.
+    FrequencyTooHigh,
     /// The measurement window is zero.
     ZeroInterval,
     /// The measurement window is too short to produce a divisor.
@@ -47,6 +49,7 @@ impl TimeError {
         match self {
             Self::ZeroFrequency => "the timer frequency is zero",
             Self::FrequencyTooLow => "the timer frequency is too low",
+            Self::FrequencyTooHigh => "the timer frequency is above the PIT input clock",
             Self::ZeroInterval => "the measurement window is zero",
             Self::IntervalTooShort => "the measurement window is too short",
             Self::IntervalTooLong => "the measurement window is too long",
@@ -74,10 +77,16 @@ pub const fn pit_calibration_command() -> u8 {
 /// Returns the 16-bit divisor for one PIT frequency.
 ///
 /// The result is rounded to the nearest integer. Frequencies below
-/// [`PIT_MIN_HZ`] are rejected because their divisor does not fit.
+/// [`PIT_MIN_HZ`] are rejected because their divisor does not fit, and
+/// frequencies above [`PIT_MAX_HZ`] are rejected because the PIT cannot count
+/// faster than its input clock.
 pub fn pit_divisor(hz: u32) -> Result<u16, TimeError> {
     if hz == 0 {
         return Err(TimeError::ZeroFrequency);
+    }
+
+    if hz > PIT_MAX_HZ {
+        return Err(TimeError::FrequencyTooHigh);
     }
 
     let divisor = (PIT_INPUT_HZ + hz / 2) / hz;
@@ -175,6 +184,16 @@ mod tests {
     #[test]
     fn rejects_a_frequency_below_the_minimum() {
         assert_eq!(pit_divisor(18), Err(TimeError::FrequencyTooLow));
+    }
+
+    #[test]
+    fn rejects_a_frequency_above_the_maximum() {
+        assert_eq!(pit_divisor(PIT_INPUT_HZ), Ok(1));
+        assert_eq!(
+            pit_divisor(PIT_MAX_HZ + 1),
+            Err(TimeError::FrequencyTooHigh)
+        );
+        assert_eq!(pit_divisor(2_000_000), Err(TimeError::FrequencyTooHigh));
     }
 
     #[test]

@@ -5,10 +5,11 @@
 //! the next. This module does not depend on lazy `CR0.TS` switching.
 //!
 //! Initialization must run once at CPL0 with maskable interrupts disabled,
-//! before any kernel or user code executes x87/SSE instructions. The kernel
-//! target does not use SSE registers in Rust code; user code starts from
-//! [`FxSaveArea::default_state`]. A future kernel change that uses SSE must save
-//! the current user state around that use.
+//! before any kernel or user code executes x87/SSE instructions. It verifies
+//! the CR0 and CR4 control bits by readback, including that `CR4.OSXSAVE` is
+//! clear. The kernel target does not use SSE registers in Rust code; user code
+//! starts from [`FxSaveArea::default_state`]. A future kernel change that uses
+//! SSE must save the current user state around that use.
 //!
 //! All functions in this module are single-processor operations. A future SMP
 //! implementation must run the enable sequence on each CPU and provide a
@@ -131,8 +132,9 @@ fn cpu_supports_fxsave() -> Result<(), &'static str> {
 /// This checks CPUID for FXSR, SSE and SSE2, clears `CR0.EM` and `CR0.TS`,
 /// sets `CR0.MP`, sets `CR4.OSFXSR` and `CR4.OSXMMEXCPT`, and clears
 /// `CR4.OSXSAVE` so AVX/AVX-512 extended state cannot be active while the
-/// kernel switches only legacy `FXSAVE` state. It then loads the default
-/// x87/SSE state with `FXRSTOR`.
+/// kernel switches only legacy `FXSAVE` state. It reads CR0 and CR4 back and
+/// fails closed if any required bit did not take effect. It then loads the
+/// default x87/SSE state with `FXRSTOR`.
 ///
 /// # Safety
 ///
@@ -163,6 +165,22 @@ pub unsafe fn initialize() -> Result<(), &'static str> {
         unsafe {
             write_cr4(new_cr4);
         }
+    }
+
+    // Verify the write took effect before using any state instruction. A
+    // partially applied control-register update must fail closed at boot.
+    //
+    // Safety: the caller guarantees CPL0; reads have no side effects.
+    let applied_cr0 = unsafe { read_cr0() };
+    if (applied_cr0 & (CR0_EM | CR0_TS)) != 0 || (applied_cr0 & CR0_MP) == 0 {
+        return Err("CR0 x87/SSE control bits did not take effect");
+    }
+
+    // Safety: the caller guarantees CPL0; reads have no side effects.
+    let applied_cr4 = unsafe { read_cr4() };
+    let required_cr4 = CR4_OSFXSR | CR4_OSXMMEXCPT;
+    if (applied_cr4 & required_cr4) != required_cr4 || (applied_cr4 & CR4_OSXSAVE) != 0 {
+        return Err("CR4 x87/SSE control bits did not take effect");
     }
 
     // Reset every x87/SSE register and load the default controls after
@@ -211,12 +229,24 @@ pub unsafe fn save(area: &mut FxSaveArea) {
 /// - `area` must contain a valid state saved by `FXSAVE` on this CPU, a state
 ///   produced by [`FxSaveArea::default_state`], or another architecturally
 ///   valid state. The caller must not restore a user-controlled area without
-///   validating it first.
+///   validating it first. This wrapper independently rejects reserved MXCSR
+///   bits and halts in ring 0 instead of executing a faulting `FXRSTOR`.
 /// - [`initialize`] must have succeeded on this CPU.
 pub unsafe fn restore(area: &FxSaveArea) {
+    if let Err(error) = area.validate_mxcsr() {
+        // Safety: the caller has interrupts disabled; serial output is
+        // best-effort before halting on corrupted task state.
+        unsafe {
+            crate::serial::write_string("[FPU] Refusing invalid saved state: ");
+            crate::serial::write_line(error.description());
+        }
+
+        crate::halt();
+    }
+
     // Safety: the caller guarantees the required CPL, interrupt state,
-    // initialized FPU and state provenance; `FxSaveArea` has the required
-    // size and alignment.
+    // initialized FPU and state provenance; the MXCSR value was validated
+    // above; `FxSaveArea` has the required size and alignment.
     unsafe {
         asm!(
             "fxrstor [{}]",

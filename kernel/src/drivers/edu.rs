@@ -13,6 +13,7 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use nova_boot_protocol::MemoryMapResponse;
 use nova_memory::HhdmSummary;
+use nova_memory::PAGE_SIZE;
 use nova_memory::address::{PhysicalAddress, VirtualAddress, VirtualAddressWidth};
 use nova_memory::page::PageSize;
 use nova_memory::paging::flags::{PageCacheMode, PagePermissions};
@@ -20,7 +21,6 @@ use nova_memory::paging::levels::PagingLevels;
 use nova_memory::paging::reader::PageTableEntryReader;
 use nova_memory::paging::table::OwnedPageTable;
 use nova_memory::paging::walker::translate;
-use nova_memory::{MemoryType, PAGE_SIZE};
 
 use crate::arch::x86_64::interrupts;
 use crate::arch::x86_64::paging::capabilities::PagingSnapshot;
@@ -152,8 +152,7 @@ pub fn run(
     }
 
     if let Err(reason) = verify_mapping(table, resource.base, pages, paging) {
-        let _ = unmap_pages(table, pages, paging);
-        return Outcome::Failed(reason);
+        return fail_after_unmap(table, pages, paging, reason);
     }
 
     let base = WINDOW_BASE;
@@ -163,8 +162,12 @@ pub fn run(
     let id = unsafe { ptr::read_volatile((base + REG_ID) as *const u32) };
 
     if id & 0xff != ID_LOW_BYTE {
-        let _ = unmap_pages(table, pages, paging);
-        return Outcome::Failed("the edu identification register is invalid");
+        return fail_after_unmap(
+            table,
+            pages,
+            paging,
+            "the edu identification register is invalid",
+        );
     }
 
     unsafe {
@@ -179,8 +182,7 @@ pub fn run(
         let value = ptr::read_volatile((base + REG_LIVENESS) as *const u32);
 
         if value != !LIVENESS_VALUE {
-            let _ = unmap_pages(table, pages, paging);
-            return Outcome::Failed("the edu liveness check failed");
+            return fail_after_unmap(table, pages, paging, "the edu liveness check failed");
         }
 
         crate::serial::write_string("[DRIVER] Liveness value: ");
@@ -189,16 +191,12 @@ pub fn run(
     }
 
     let Some(capability) = find_msi_capability(&LegacyPciConfig, device.address) else {
-        let _ = unmap_pages(table, pages, paging);
-        return Outcome::Failed("the device reports no MSI capability");
+        return fail_after_unmap(table, pages, paging, "the device reports no MSI capability");
     };
 
     let vector = match interrupts::claim_driver_vector(edu_interrupt) {
         Ok(vector) => vector,
-        Err(reason) => {
-            let _ = unmap_pages(table, pages, paging);
-            return Outcome::Failed(reason);
-        }
+        Err(reason) => return fail_after_unmap(table, pages, paging, reason),
     };
 
     unsafe {
@@ -206,6 +204,12 @@ pub fn run(
         crate::write_hex_u64(u64::from(vector));
         crate::serial::write_line("");
     }
+
+    // Publish the base before enabling MSI so the handler can acknowledge an
+    // interrupt even when enable_msi fails partway through.
+    EDU_BASE.store(base, Ordering::SeqCst);
+    EDU_IRQ_STATUS.store(0, Ordering::SeqCst);
+    EDU_INTERRUPTS.store(0, Ordering::SeqCst);
 
     let state = match unsafe { enable_msi(&LegacyPciConfig, device.address, capability, vector) } {
         Ok(state) => state,
@@ -216,18 +220,26 @@ pub fn run(
                 unsafe { disable_msi(&LegacyPciConfig, device.address, capability) }.is_ok();
 
             if !masked {
+                // Keep EDU_BASE, the handler and the mapping so an active
+                // source can still be acknowledged.
                 return Outcome::Failed("MSI enable failed and could not be masked; BAR retained");
             }
 
-            let _ = interrupts::release_driver_vector();
-            let _ = unmap_pages(table, pages, paging);
+            EDU_BASE.store(0, Ordering::SeqCst);
+            let release = interrupts::release_driver_vector();
+            let cleanup = unmap_pages(table, pages, paging);
+
+            if let Err(error) = release {
+                return Outcome::Failed(error);
+            }
+
+            if cleanup.is_err() {
+                return Outcome::Failed("MSI enable failed and the BAR could not be unmapped");
+            }
+
             return Outcome::Failed(reason);
         }
     };
-
-    EDU_BASE.store(base, Ordering::SeqCst);
-    EDU_IRQ_STATUS.store(0, Ordering::SeqCst);
-    EDU_INTERRUPTS.store(0, Ordering::SeqCst);
 
     // Safety: the device register accepts 4-byte writes and the handler is
     // installed. Interrupts are enabled only for the bounded wait.
@@ -288,13 +300,17 @@ pub fn run(
     }
 
     if let Err(reason) = restore {
-        let _ = unmap_pages(table, pages, paging);
-        return Outcome::Failed(reason);
+        return match unmap_pages(table, pages, paging) {
+            Ok(()) => Outcome::Failed(reason),
+            Err(_) => Outcome::Failed("the MSI restore failed and the BAR could not be unmapped"),
+        };
     }
 
     if let Err(reason) = release {
-        let _ = unmap_pages(table, pages, paging);
-        return Outcome::Failed(reason);
+        return match unmap_pages(table, pages, paging) {
+            Ok(()) => Outcome::Failed(reason),
+            Err(_) => Outcome::Failed("the IRQ release failed and the BAR could not be unmapped"),
+        };
     }
 
     // The MSI source is masked and the mapping is still active. The bounded DMA
@@ -302,11 +318,11 @@ pub fn run(
     let dma = run_dma(device, base, dma_physical, hhdm);
     let unmap = unmap_pages(table, pages, paging);
 
-    if let Err(reason) = dma {
+    if let Err(reason) = unmap {
         return Outcome::Failed(reason);
     }
 
-    if let Err(reason) = unmap {
+    if let Err(reason) = dma {
         return Outcome::Failed(reason);
     }
 
@@ -644,9 +660,8 @@ fn validate_pages(
         PhysicalAddress::new(physical, paging.capabilities.physical_address_bits)
             .map_err(|_| "the BAR is outside the physical address range")?;
 
-        match crate::arch::x86_64::acpi::page_kind_optional(memory_map, physical)? {
-            None | Some(MemoryType::Reserved | MemoryType::ReservedMapped) => {}
-            Some(_) => return Err("the BAR overlaps RAM or firmware-owned data"),
+        if crate::arch::x86_64::acpi::page_overlaps_protected_memory(memory_map, physical)? {
+            return Err("the BAR overlaps RAM or firmware-owned data");
         }
     }
 
@@ -683,15 +698,19 @@ fn map_pages(
             PageCacheMode::Uncacheable,
         ) {
             let reason = describe_table_error(&error);
-            let _ = unmap_pages(table, page, paging);
-            return Err(reason);
+            return match unmap_pages(table, page, paging) {
+                Ok(()) => Err(reason),
+                Err(_) => {
+                    Err("the BAR mapping failed and the rollback could not unmap mapped pages")
+                }
+            };
         }
     }
 
     Ok(())
 }
 
-/// Checks the first mapping and both guard pages.
+/// Checks every BAR page and both guard pages.
 fn verify_mapping(
     table: &mut OwnedPageTable<PageTableFrameStore<'_>>,
     base: u64,
@@ -699,36 +718,45 @@ fn verify_mapping(
     paging: PagingSnapshot,
 ) -> Result<(), &'static str> {
     let width = virtual_width(paging)?;
-    let address = window_page(0, width)?;
-    let root = table.root();
-    let mut reader = PageTableEntryReader::new(table.store_mut());
-    let translation = translate(
-        root,
-        address,
-        paging.capabilities,
-        paging.state,
-        &mut reader,
-    )
-    .map_err(|_| "the BAR window does not translate")?;
 
-    if translation.physical_address.get() != base {
-        return Err("the BAR window maps the wrong physical page");
-    }
+    for page in 0..pages {
+        let address = window_page(page, width)?;
+        let offset = (page as u64)
+            .checked_mul(PAGE_SIZE)
+            .ok_or("the BAR window length overflows")?;
+        let expected = base
+            .checked_add(offset)
+            .ok_or("the BAR window address overflows")?;
+        let root = table.root();
+        let mut reader = PageTableEntryReader::new(table.store_mut());
+        let translation = translate(
+            root,
+            address,
+            paging.capabilities,
+            paging.state,
+            &mut reader,
+        )
+        .map_err(|_| "the BAR window does not translate")?;
 
-    if !translation.pat {
-        return Err("the BAR window is not uncacheable");
-    }
+        if translation.physical_address.get() != expected {
+            return Err("the BAR window maps the wrong physical page");
+        }
 
-    if !translation.permissions.writable {
-        return Err("the BAR window is not writable");
-    }
+        if !translation.pat {
+            return Err("the BAR window is not uncacheable");
+        }
 
-    if translation.permissions.executable {
-        return Err("the BAR window is executable");
-    }
+        if !translation.permissions.writable {
+            return Err("the BAR window is not writable");
+        }
 
-    if translation.page_size != PageSize::Size4KiB {
-        return Err("the BAR window is not a 4 KiB mapping");
+        if translation.permissions.executable {
+            return Err("the BAR window is executable");
+        }
+
+        if translation.page_size != PageSize::Size4KiB {
+            return Err("the BAR window is not a 4 KiB mapping");
+        }
     }
 
     let high = WINDOW_BASE
@@ -753,23 +781,62 @@ fn verify_mapping(
     Ok(())
 }
 
-/// Unmaps the first `count` pages.
+/// Attempts every unmap and returns the first error.
+///
+/// The page-table entry always changes before its TLB entry is invalidated.
+/// Continuing after an error prevents later pages from remaining silently
+/// mapped while preserving the first diagnostic.
 fn unmap_pages(
     table: &mut OwnedPageTable<PageTableFrameStore<'_>>,
     count: usize,
     paging: PagingSnapshot,
 ) -> Result<(), &'static str> {
     let width = virtual_width(paging)?;
+    let mut first_error = None;
 
     for page in 0..count {
         let address = window_page(page, width)?;
-        tlb::invalidate_page(address);
-        table
-            .unmap(address)
-            .map_err(|error| describe_table_error(&error))?;
+
+        match table.unmap(address) {
+            Ok(_) => {
+                tlb::invalidate_page(address);
+
+                if table.has_pending_cleanup()
+                    && let Err(error) = table.retry_pending_cleanup()
+                    && first_error.is_none()
+                {
+                    first_error = Some(describe_table_error(&error));
+                }
+            }
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(describe_table_error(&error));
+                }
+            }
+        }
     }
 
-    Ok(())
+    if table.has_pending_cleanup() && first_error.is_none() {
+        first_error = Some("the EDU page-table cleanup remains pending");
+    }
+
+    match first_error {
+        Some(reason) => Err(reason),
+        None => Ok(()),
+    }
+}
+
+/// Unmaps the BAR after a failure and reports a cleanup error explicitly.
+fn fail_after_unmap(
+    table: &mut OwnedPageTable<PageTableFrameStore<'_>>,
+    pages: usize,
+    paging: PagingSnapshot,
+    reason: &'static str,
+) -> Outcome {
+    match unmap_pages(table, pages, paging) {
+        Ok(()) => Outcome::Failed(reason),
+        Err(_) => Outcome::Failed("the BAR could not be unmapped during failure cleanup"),
+    }
 }
 
 /// Returns the virtual address of one page.

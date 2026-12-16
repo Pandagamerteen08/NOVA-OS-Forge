@@ -2,10 +2,13 @@
 
 **Status:** K4.9 entry, K4.10 ring-3 caller and K4.13 ABI and pointer checks are
 complete and QEMU-verified on 2026-12-12.
-**Updated 2026-12-15:** `SYS_ADD` is now checked, PID values are capped below
+**Updated 2026-12-16:** `SYS_ADD` is checked, PID values are capped below
 the syscall error range, and a bounded two-process preemptive test calls
 `SYS_GETPID`/`SYS_ADD` across timer preemption (see
 [CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md)).
+Bounded `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD`/`SYS_GETPPID` calls use exact parent
+records; parent exit or fault reaps descendants, failed cleanup is queued and
+retried, and invalid live or saved resume frames are contained user faults.
 
 ## ABI
 
@@ -67,7 +70,12 @@ result can be confused with an error.
 `SYS_YIELD` requests a scheduler handoff. The timer interrupt also preempts
 user tasks. `SYS_SPAWN` copies and loads one bounded in-memory ELF image as a
 child; `SYS_WAIT` blocks until that child exits or faults, reaps it and returns
-its status. Signals and a general thread API do not exist.
+its status. `SYS_GETPPID` returns the exact parent PID recorded at spawn, or `0`
+for a root process with the same error ABI. Parent exit or fault reaps the
+descendant subtree, and `ProcessTable::destroy` rejects a process that still has
+children. A no-runnable `SYS_YIELD` or `SYS_WAIT` path is contained as a user
+fault instead of leaving the task `Running`. Signals and a general thread API do
+not exist.
 
 ## Entry path
 
@@ -87,10 +95,12 @@ its status. Signals and a general thread API do not exist.
 
 `SYS_EXIT` and a contained user fault do not use step 6. In the concurrent
 scheduler path they finish the current task and either switch CR3 to the next
-ready user task and resume its saved 22-word frame with `iretq`, or restore the
-kernel CR3 and return to the boot context when no task remains. The sequential
-path restores the kernel CR3 and returns to the saved boot context. CR3 switches
-flush cached translations.
+ready user task and resume its validated saved 22-word frame with `iretq`, or
+restore the kernel CR3 and return to the boot context when no task remains. A
+corrupt saved resume frame is rejected before restore as a contained user fault;
+`finish_to_boot` terminates and detaches a still-`Running` active user task. The
+sequential path restores the kernel CR3 and returns to the saved boot context.
+CR3 switches flush cached translations.
 
 ## User-pointer rule
 
@@ -125,7 +135,7 @@ Direct kernel-mode calls:
 [SYSCALL] Syscall entry test started.
 [SYSCALL] Ping: 0x41564f4e
 [SYSCALL] Add: 42
-[SYSCALL] Version: 0x40d
+[SYSCALL] Version: 0x40e
 [SYSCALL] Errors: 1
 [SYSCALL] Syscall entry test passed.
 ```
@@ -142,10 +152,14 @@ Ring-3 checks from loaded ELF programs:
   on `[USER] DF=1 test\n`, attempt `RFLAGS.NT` before a syscall, load
   PID-derived x87/SSE state and verify it across preemption, then call
   `SYS_GETPID` and checked `SYS_ADD` 500,000 times each and exit with
-  `PID + 10`; observed exit codes are 24 and 25 with 120 preemptions in the
-  2026-12-15 verification run (exact counts vary per run). The normal QEMU
-  entry also runs the bounded spawn/wait/yield test and checks child status 42
-  and frame reclamation.
+  `PID + 10`; observed exit codes are 24 and 25, and preemption counts vary per
+  run. The normal QEMU entry also runs the bounded spawn/wait/yield test,
+  checks child status 42 and frame reclamation, runs the orphan cleanup test
+  (four parent exits reaped four descendants), and runs the invalid saved-slot
+  frame test. That test rejects the frame before resume with
+  `[SCHED] Saved slot frame rejected before resume.`, terminates the offending
+  task, reclaims its frames and leaves two contained concurrent-user faults in
+  total with the invalid live timer-frame test.
 - Syscall entry executes `cld` before saving registers or calling Rust, so the
   DF=1 user call cannot reverse kernel string copies; the user's saved RFLAGS
   restore DF on `iretq`. The host harness requires exactly two
@@ -155,22 +169,26 @@ QEMU output includes:
 
 ```text
 NOVA-ELF-A
-[SYSCALL] Syscalls under preemption: 2173
+[SYSCALL] Syscalls under preemption: 2243
 ```
 
 ## Tests
 
-- `nova-syscall` now has 12 host tests for results, checked addition and
-error-range rejection, the ABI version, error values, unknown numbers and
-distinct call numbers; `nova-process` has 20 tests including the PID cap.
+- Host tests cover results, checked addition and error-range rejection, the ABI
+  version, error values, unknown numbers, distinct call numbers, exact parent
+  records and the PID cap.
 - The kernel checks direct calls and calls during timer preemption.
-- Ring-3 programs cover valid and rejected pointers.
-- The boot harness requires the syscall marker and the loader/isolation marker.
-- Full workspace: 522 tests passed.
+- Ring-3 programs cover valid and rejected pointers, `DF=1`, `NT` clearing and
+  invalid saved resume frames.
+- The boot harness requires the syscall marker, loader/isolation marker,
+  spawn/wait/orphan markers and saved-slot rejection markers.
+- Current local host workspace run (2026-12-16): 1,087 tests passed, 0 failed.
 
 ## Limits
 
-- Six calls. No memory, file, device, time, yield or process-creation service.
+- Ten calls. Bounded process creation, wait, yield and parent-PID calls exist for
+  the fixed task/process table. No memory, file, device, time, priority, signal
+  or thread service exists.
 - `SYS_WRITE` has no terminal object, escapes, formatting or buffering.
 - No copy-out syscall, so the write-permission path is tested only by address
   space unit checks, not from ring 3.

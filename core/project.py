@@ -262,6 +262,20 @@ def write_text(path, text):
     path.write_text(text, encoding="utf-8")
 
 
+def write_text_lf(path, text):
+    """Write UTF-8 text with LF line endings on every host.
+
+    ``Path.write_text`` translates newlines on Windows. Checksum files and
+    generated metadata are checked by ``sha256sum -c`` and other POSIX tools,
+    so their line endings must be stable across hosts.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(normalized)
+
+
 def sha256_file(path):
     digest = hashlib.sha256()
     with open(path, "rb") as handle:

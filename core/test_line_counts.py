@@ -226,7 +226,15 @@ class ReportTests(unittest.TestCase):
 
     def test_collect_real_repository(self):
         entries, binaries, placeholders = line_counts.collect()
-        self.assertGreater(len(entries), 700)
+        tracked = line_counts._tracked_files()
+        expected_inventory = set(tracked)
+        if line_counts.REPORT_RELATIVE not in expected_inventory:
+            expected_inventory.add(line_counts.REPORT_RELATIVE)
+        self.assertEqual(
+            {entry.path for entry in entries} | {item.path for item in binaries},
+            expected_inventory,
+        )
+        self.assertEqual(len(entries) + len(binaries), len(expected_inventory))
         self.assertTrue(
             any(entry.category == line_counts.CATEGORY_KERNEL for entry in entries)
         )
@@ -239,14 +247,35 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(
             any(entry.category == line_counts.CATEGORY_DOCS for entry in entries)
         )
-        self.assertTrue(
-            any(entry.path.endswith("/.gitkeep") for entry in entries)
-        )
         self.assertTrue(binaries)
-        self.assertGreater(len(placeholders), 400)
         self.assertTrue(
             any(entry.path == line_counts.REPORT_RELATIVE for entry in entries)
         )
+        self.assertTrue(placeholders)
+
+        # The owner's placeholder rule: a .gitkeep is retained only when its
+        # tracked subtree contains no meaningful file other than .gitkeep and
+        # .gitignore. This asserts the rule instead of a hard-coded file count.
+        tracked_placeholders = sorted(
+            path for path in tracked if line_counts._is_placeholder(path)
+        )
+        self.assertEqual(placeholders, tracked_placeholders)
+
+        for placeholder in placeholders:
+            directory = placeholder.rsplit("/", 1)[0] if "/" in placeholder else ""
+            prefix = directory + "/" if directory else ""
+            meaningful = [
+                path
+                for path in tracked
+                if path.startswith(prefix)
+                and Path(path).name not in (".gitkeep", ".gitignore")
+            ]
+            self.assertEqual(
+                meaningful,
+                [],
+                "placeholder should have been removed because its tracked "
+                "subtree contains real content: " + placeholder,
+            )
 
 
 if __name__ == "__main__":

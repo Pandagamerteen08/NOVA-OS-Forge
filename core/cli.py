@@ -13,6 +13,7 @@ import clean
 import environment
 import format as format_command
 import languages
+import links
 import line_counts
 import project
 import report_toolchains
@@ -34,6 +35,7 @@ COMMANDS = {
     "format": (format_command.main, "check or apply Rust formatting"),
     "languages": (languages.main, "write or check the project language summary"),
     "line-counts": (line_counts.main, "write or check the project line-count report"),
+    "links": (links.main, "validate internal Markdown links and heading anchors"),
     "report": (report_toolchains.main, "report installed host toolchains"),
     "test": (test.main, "run the host-side workspace tests"),
     "verify": (verify.main, "verify repository structure and references"),
@@ -59,6 +61,7 @@ Commands:
   format      check or apply Rust formatting (--fix)
   languages   write or check the project language summary (--check)
   line-counts write or check the project line-count report (--check)
+  links       validate internal Markdown links and heading anchors
   report      report installed host toolchains
   test        run the host-side workspace tests
   verify      verify repository structure and references

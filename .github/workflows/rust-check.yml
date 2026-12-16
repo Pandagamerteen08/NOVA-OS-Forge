@@ -78,6 +78,11 @@ jobs:
       - name: Verify project structure
         run: ${{ matrix.python }} core/cli.py verify
 
+      # Relative links and heading anchors are checked against the tracked
+      # Markdown files. The same check also runs inside nova verify.
+      - name: Validate documentation links and anchors
+        run: ${{ matrix.python }} core/cli.py links
+
       # The page and the README block are generated from the tracked
       # files. A stale page is a documentation defect, so it fails here.
       - name: Check the language summary is current
@@ -166,6 +171,20 @@ jobs:
         shell: pwsh
         run: python core/cli.py boot-test --all
 
+      - name: Upload build and boot evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-evidence-windows
+          if-no-files-found: warn
+          path: |
+            build/candidate/nova-os-uefi-candidate.json
+            build/candidate/nova-os-uefi-candidate.iso.sha256
+            build/reports/qemu/*.log
+            build/reports/qemu/consolidated-validation.json
+            build/reports/latest-build.txt
+            build/reports/history/*.txt
+
   boot-linux:
     name: Consolidated QEMU boot validation (Linux)
     runs-on: ubuntu-latest
@@ -187,6 +206,20 @@ jobs:
 
       - name: Run all consolidated boot tests
         run: python3 core/cli.py boot-test --all
+
+      - name: Upload build and boot evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-evidence-linux
+          if-no-files-found: warn
+          path: |
+            build/candidate/nova-os-uefi-candidate.json
+            build/candidate/nova-os-uefi-candidate.iso.sha256
+            build/reports/qemu/*.log
+            build/reports/qemu/consolidated-validation.json
+            build/reports/latest-build.txt
+            build/reports/history/*.txt
 
   # ----------------------------------------------------------------
   # FreeBSD has no native GitHub runner. This job runs the repository
@@ -211,4 +244,5 @@ jobs:
           run: |
             python3 -m compileall -q core
             python3 core/cli.py --help
+            python3 core/cli.py links
             python3 core/cli.py verify

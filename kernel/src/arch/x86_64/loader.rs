@@ -105,7 +105,11 @@ pub fn load(space: &mut AddressSpace, image: &[u8]) -> Result<LoadedProgram, Loa
 
     let plan = parse(image, user_range())?;
 
-    if plan.overlaps(USER_STACK_BASE, USER_STACK_PAGES as u64 * PAGE_BYTES) {
+    let stack_bytes = (USER_STACK_PAGES as u64)
+        .checked_mul(PAGE_BYTES)
+        .ok_or(LoadError::Space(SpaceError::LengthOverflow))?;
+
+    if plan.overlaps(USER_STACK_BASE, stack_bytes) {
         return Err(LoadError::StackOverlap);
     }
 
@@ -119,7 +123,10 @@ pub fn load(space: &mut AddressSpace, image: &[u8]) -> Result<LoadedProgram, Loa
             .virtual_address
             .checked_add(segment.memory_size)
             .ok_or(LoadError::Space(SpaceError::LengthOverflow))?;
-        let last = end.saturating_add(0xfff) & !0xfff;
+        let last = end
+            .checked_add(0xfff)
+            .ok_or(LoadError::Space(SpaceError::LengthOverflow))?
+            & !0xfff;
         let mut page = first;
 
         while page < last {
@@ -128,35 +135,59 @@ pub fn load(space: &mut AddressSpace, image: &[u8]) -> Result<LoadedProgram, Loa
                 executable: segment.executable,
             };
             let frame = space.map_new_page(page, permissions)?;
-            pages += 1;
+            pages = pages
+                .checked_add(1)
+                .ok_or(LoadError::Space(SpaceError::LengthOverflow))?;
 
             // The file bytes for this page start at the segment file offset
-            // plus the distance from the segment start to the page start.
+            // plus the distance from the segment start to the page start. The
+            // first page starts below an unaligned segment address, so the
+            // distance is clamped to zero for that page.
             let page_file_start = page.saturating_sub(segment.virtual_address);
             let copy_from = page_file_start.min(segment.file_size);
-            let copy_end = segment
-                .file_size
-                .min(page_file_start.saturating_add(PAGE_BYTES));
+            let copy_end = segment.file_size.min(
+                page_file_start
+                    .checked_add(PAGE_BYTES)
+                    .ok_or(LoadError::Space(SpaceError::LengthOverflow))?,
+            );
 
             if copy_end > copy_from {
                 let length = (copy_end - copy_from) as usize;
-                let file_start = segment
+                let file_start_u64 = segment
                     .file_offset
                     .checked_add(copy_from)
-                    .ok_or(LoadError::Space(SpaceError::LengthOverflow))?
-                    as usize;
-                let file_end = file_start + length;
+                    .ok_or(LoadError::Space(SpaceError::LengthOverflow))?;
+                let file_start = usize::try_from(file_start_u64)
+                    .map_err(|_| LoadError::Space(SpaceError::LengthOverflow))?;
+                let file_end = file_start
+                    .checked_add(length)
+                    .ok_or(LoadError::Space(SpaceError::LengthOverflow))?;
 
                 if file_end > image.len() {
                     return Err(LoadError::Elf(ElfError::SegmentOutOfBounds));
                 }
 
-                let offset = (segment.virtual_address + copy_from - page) as usize;
+                let offset_u64 = segment
+                    .virtual_address
+                    .checked_add(copy_from)
+                    .and_then(|address| address.checked_sub(page))
+                    .ok_or(LoadError::Space(SpaceError::LengthOverflow))?;
+                let offset = usize::try_from(offset_u64)
+                    .map_err(|_| LoadError::Space(SpaceError::LengthOverflow))?;
+
+                if offset >= PAGE_BYTES as usize {
+                    return Err(LoadError::Space(SpaceError::LengthOverflow));
+                }
+
                 space.write_frame(frame, offset, &image[file_start..file_end])?;
-                file_bytes += length as u64;
+                file_bytes = file_bytes
+                    .checked_add(length as u64)
+                    .ok_or(LoadError::Space(SpaceError::LengthOverflow))?;
             }
 
-            zero_bytes += PAGE_BYTES - (copy_end - copy_from);
+            zero_bytes = zero_bytes
+                .checked_add(PAGE_BYTES - (copy_end - copy_from))
+                .ok_or(LoadError::Space(SpaceError::LengthOverflow))?;
 
             page = page
                 .checked_add(PAGE_BYTES)
@@ -165,11 +196,16 @@ pub fn load(space: &mut AddressSpace, image: &[u8]) -> Result<LoadedProgram, Loa
     }
 
     for index in 0..USER_STACK_PAGES {
-        space
-            .map_new_page(
-                USER_STACK_BASE + index as u64 * PAGE_BYTES,
-                UserPermissions::READ_WRITE,
+        let stack_address = USER_STACK_BASE
+            .checked_add(
+                (index as u64)
+                    .checked_mul(PAGE_BYTES)
+                    .ok_or(LoadError::Space(SpaceError::LengthOverflow))?,
             )
+            .ok_or(LoadError::Space(SpaceError::LengthOverflow))?;
+
+        space
+            .map_new_page(stack_address, UserPermissions::READ_WRITE)
             .map_err(|error| match error {
                 SpaceError::OutOfMemory | SpaceError::FrameCapacity => LoadError::StackFailed,
                 other => LoadError::Space(other),

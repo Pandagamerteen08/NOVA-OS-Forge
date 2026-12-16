@@ -6,7 +6,7 @@ use core::ptr::addr_of_mut;
 
 use nova_cpu::descriptor::IdtGate;
 
-use super::gdt::{KERNEL_CODE_SELECTOR, LIMINE_CODE_SELECTOR};
+use super::gdt::{KERNEL_CODE_SELECTOR, LIMINE_CODE_SELECTOR, USER_CODE_SELECTOR};
 use super::tss::{DOUBLE_FAULT_IST_INDEX, MACHINE_CHECK_IST_INDEX, NMI_IST_INDEX};
 
 /// Number of entries in the x86-64 IDT.
@@ -57,6 +57,8 @@ static mut TRANSITION_IDT: [IdtEntry; IDT_ENTRY_COUNT] = [IdtGate::ABSENT; IDT_E
 /// IDTR descriptor for the temporary transition IDT.
 static mut TRANSITION_IDTR: IdtPointer = IdtPointer::empty();
 
+const _: () = assert!(IDT_ENTRY_COUNT == 256);
+const _: () = assert!(EXCEPTION_COUNT == 32);
 const _: () = assert!(size_of::<IdtGate>() == 16);
 const _: () = assert!(size_of::<IdtPointer>() == 10);
 
@@ -79,6 +81,11 @@ pub fn gate(vector: usize) -> IdtGate {
 // TRANSITION EXCEPTION HANDLER
 // ============================================================
 
+// The transition IDT uses Limine's code selector before the NOVA GDT and TSS
+// are active. Every vector enters this minimal fail-closed loop with interrupts
+// disabled; none of the permanent descriptor or IST diagnostics are available
+// yet. The permanent IDT replaces it before normal initialization continues.
+
 core::arch::global_asm!(
     r#"
     .section .text
@@ -100,6 +107,10 @@ core::arch::global_asm!(
     r#"
     .section .text
 
+    // Hardware pushes an error code for vectors 8, 10, 11, 12, 13, 14, 17,
+    // 20 (#VE), 21, 29 and 30. Those stubs push only the vector so the common
+    // path sees [vector, error_code, RIP, CS, RFLAGS] on the stack. Every other
+    // vector stub pushes a synthetic zero error code before the vector.
     .global nova_exception_0
     nova_exception_0:
         push 0
@@ -215,7 +226,7 @@ core::arch::global_asm!(
 
     .global nova_exception_20
     nova_exception_20:
-        push 0
+        // #VE pushes a hardware error code; do not overwrite it with zero.
         push 20
         jmp nova_exception_common
 
@@ -292,6 +303,7 @@ core::arch::global_asm!(
 
     .global nova_exception_common
     nova_exception_common:
+        cli
         cld
 
         push rax
@@ -373,6 +385,7 @@ core::arch::global_asm!(
     // Interrupt gates have no CPU error code. Normalise the frame with a
     // zero error code, then share the register-save path.
     nova_interrupt_common:
+        cli
         cld
 
         push rax
@@ -592,6 +605,10 @@ pub unsafe fn install_interrupt_gate(
         return Err("the interrupt IST index is invalid");
     }
 
+    if gate(vector as usize).is_present() {
+        return Err("the interrupt gate vector is already installed");
+    }
+
     let entry = IdtGate::new(handler, KERNEL_CODE_SELECTOR, ist_index);
 
     // Safety: the IDT is active and the caller guarantees that interrupts are
@@ -628,6 +645,10 @@ pub unsafe fn install_user_interrupt_gate(
         return Err("the interrupt IST index is invalid");
     }
 
+    if vector == 0xff || gate(vector as usize).is_present() {
+        return Err("the user interrupt gate vector is reserved or already installed");
+    }
+
     let entry = IdtEntry::new_user(handler, KERNEL_CODE_SELECTOR, ist_index);
 
     // Safety: the IDT is active and the caller guarantees that interrupts are
@@ -647,6 +668,16 @@ pub unsafe fn install_user_interrupt_gate(
 #[unsafe(no_mangle)]
 pub extern "C" fn nova_interrupt_handler(vector: u64, frame: u64) {
     super::interrupts::dispatch_with_frame(vector, frame);
+}
+
+/// Returns the assembly entry address for an exception vector, or `None` when
+/// the vector is outside the architecturally defined exception range.
+pub fn exception_stub_address(vector: usize) -> Option<u64> {
+    if vector >= EXCEPTION_COUNT {
+        None
+    } else {
+        Some(exception_handler_address(vector))
+    }
 }
 
 /// Returns the assembly entry address for an exception vector.
@@ -704,6 +735,17 @@ pub fn exception_ist_index(vector: u64) -> u8 {
     }
 }
 
+/// Returns the assembly entry address for one controlled IST probe gate.
+#[cfg(feature = "exception-test")]
+pub fn ist_probe_stub_address(index: u8) -> Option<u64> {
+    match index {
+        1 => Some(nova_ist_probe_1 as *const () as u64),
+        2 => Some(nova_ist_probe_2 as *const () as u64),
+        3 => Some(nova_ist_probe_3 as *const () as u64),
+        _ => None,
+    }
+}
+
 /// Prepares the NOVA IDT and IDTR in permanent kernel memory.
 ///
 /// This function does not execute LIDT and does not enable interrupts.
@@ -716,6 +758,12 @@ pub unsafe fn initialize() {
     unsafe {
         let idt_ptr = addr_of_mut!(IDT);
         let entries = idt_ptr.cast::<IdtEntry>();
+
+        // Reset every gate first so a second initialization cannot leave a
+        // previously installed device or syscall gate active.
+        for vector in 0..IDT_ENTRY_COUNT {
+            entries.add(vector).write(IdtGate::ABSENT);
+        }
 
         for vector in 0..EXCEPTION_COUNT {
             let handler = exception_handler_address(vector);
@@ -799,9 +847,13 @@ pub unsafe fn activate_transition() {
 ///
 /// This must be called after the NOVA GDT is active and the TSS has
 /// been loaded. The permanent IDT uses the NOVA kernel code selector
-/// and the configured IST stacks.
-///
-/// Interrupts remain disabled.
+/// and the configured IST stacks. Once the permanent IDT is loaded, this
+/// function also enables `CR4.MCE` when CPUID reports machine-check support
+/// and verifies the control-register readback, so a delivered machine check
+/// reaches vector 18 on IST 3 instead of the platform shutdown path. It halts
+/// fail-closed if the enable sequence does not take effect. Interrupts remain
+/// disabled. Delivery of NMI, double fault or machine check is not tested by
+/// the software IST probes.
 ///
 /// # Safety
 ///
@@ -820,7 +872,74 @@ pub unsafe fn activate() {
             in(reg) idtr_ptr,
             options(nostack, preserves_flags)
         );
+
+        if let Err(reason) = enable_machine_check_delivery() {
+            crate::serial::write_string("[CPU] Machine-check initialization failed: ");
+            crate::serial::write_line(reason);
+            crate::serial::write_line("[BOOT] Kernel initialization halted.");
+            crate::halt();
+        }
     }
+}
+
+/// CR4 bit 6 enables machine-check exception delivery.
+const CR4_MCE: u64 = 1 << 6;
+
+/// CPUID leaf 1 EDX bit 7 reports machine-check exception support.
+const CPUID_EDX_MCE: u32 = 1 << 7;
+
+/// Enables machine-check exception delivery after the permanent IDT is live.
+///
+/// The fatal vector-18 gate already selects IST 3. When CPUID does not report
+/// MCE support, the bit is left unchanged and a platform machine check follows
+/// the firmware/hardware shutdown policy. When MCE is supported, this function
+/// reads CR4 back and fails closed if the bit did not take effect or if an
+/// unrelated CR4 bit changed. Delivery of vector 18 is not tested by the
+/// software IST probes; this only programs and verifies the control register.
+unsafe fn enable_machine_check_delivery() -> Result<(), &'static str> {
+    if core::arch::x86_64::__cpuid(1).edx & CPUID_EDX_MCE == 0 {
+        return Ok(());
+    }
+
+    let cr4: u64;
+
+    // Safety: CPL0, interrupts disabled and CPUID reported MCE support.
+    unsafe {
+        asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags));
+    }
+
+    if cr4 & CR4_MCE != 0 {
+        return Ok(());
+    }
+
+    let new_cr4 = cr4 | CR4_MCE;
+
+    // Safety: setting an architectural CR4 bit that CPUID reported as
+    // supported has no effect on paging, segment or interrupt state.
+    unsafe {
+        asm!(
+            "mov cr4, {}",
+            in(reg) new_cr4,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+
+    let applied_cr4: u64;
+
+    // Safety: CPL0 readback has no side effects.
+    unsafe {
+        asm!("mov {}, cr4", out(reg) applied_cr4, options(nomem, nostack, preserves_flags));
+    }
+
+    if applied_cr4 & CR4_MCE == 0 {
+        return Err("CR4.MCE did not take effect");
+    }
+
+    if (applied_cr4 & !CR4_MCE) != (cr4 & !CR4_MCE) {
+        return Err("CR4 changed unrelated bits while enabling machine checks");
+    }
+
+    Ok(())
 }
 
 // ============================================================
@@ -952,6 +1071,34 @@ fn exception_name(vector: u64) -> &'static str {
     }
 }
 
+/// Returns true when the exception represents an ordinary ring-3 program
+/// fault that the scheduler may contain.
+///
+/// Containment requires the exact ring-3 code selector and an active user
+/// process. NMI (2), double fault (8), machine check (18), reserved vectors
+/// and the hypervisor/security vectors (`#VE` 20, `#HV` 28, `#VC` 29 and `#SX`
+/// 30) always stay fatal. `#CP` (21) remains containable because a user
+/// program can trigger a control-protection violation directly.
+fn is_containable_user_fault(vector: u64, code_segment: u64, active_process: bool) -> bool {
+    active_process
+        && code_segment == u64::from(USER_CODE_SELECTOR | 3)
+        && is_user_fault_vector(vector)
+}
+
+/// Returns a short reason for the fail-closed fatal exception policy.
+fn fatal_policy_reason(vector: u64, code_segment: u64) -> &'static str {
+    match vector {
+        2 => "NMI delivery is fatal by policy",
+        8 => "double fault is fatal by policy",
+        18 => "machine check is fatal by policy",
+        _ if code_segment & 3 != 3 => "kernel-mode exception is fail-closed",
+        _ if !is_user_fault_vector(vector) => {
+            "system, reserved or hypervisor/security exception is fail-closed"
+        }
+        _ => "no active user process for the ring-3 fault",
+    }
+}
+
 /// Reads the current stack pointer.
 fn current_stack_pointer() -> u64 {
     let value: u64;
@@ -966,14 +1113,14 @@ fn current_stack_pointer() -> u64 {
 
 /// Returns true when an exception vector can be caused by ordinary user code.
 ///
-/// NMI (2), double fault (8), machine check (18) and reserved or system
-/// vectors stay fatal even when the frame reports ring 3. They indicate
-/// hardware or kernel state corruption and must never be contained as an
-/// ordinary user-program fault.
+/// NMI (2), double fault (8), machine check (18), reserved vectors and the
+/// hypervisor/security system vectors stay fatal even when the frame reports
+/// ring 3. They indicate hardware or kernel state corruption and must never be
+/// contained as an ordinary user-program fault.
 fn is_user_fault_vector(vector: u64) -> bool {
     matches!(
         vector,
-        0 | 1 | 3 | 4 | 5 | 6 | 7 | 11 | 12 | 13 | 14 | 16 | 17 | 19 | 20 | 21 | 28 | 29 | 30
+        0 | 1 | 3 | 4 | 5 | 6 | 7 | 11 | 12 | 13 | 14 | 16 | 17 | 19 | 21
     )
 }
 
@@ -987,7 +1134,16 @@ fn is_user_fault_vector(vector: u64) -> bool {
 /// - processor_flags: saved RFLAGS register.
 /// - fault_address: CR2 for page faults, otherwise zero.
 ///
-/// This initial handler reports the exception and halts the processor.
+/// Exception policy:
+/// - A ring-3 fault from the allowlisted vectors, with the exact user code
+///   selector and an active user process, is recorded against that process
+///   and control returns to the scheduler.
+/// - Every other vector is fatal: ring-0 faults, NMI, double fault, machine
+///   check, reserved vectors, hypervisor/security vectors and ring-3 faults
+///   with no active user process print the frame and halt fail-closed. NMI,
+///   double fault and machine check use IST 1, 2 and 3 respectively.
+/// - NMI, double-fault and machine-check delivery is not tested by software
+///   IST probes; those probes only verify the gate stack-selection mechanism.
 #[unsafe(no_mangle)]
 pub extern "C" fn nova_exception_handler(
     vector: u64,
@@ -1000,9 +1156,10 @@ pub extern "C" fn nova_exception_handler(
     // A genuine user-program fault raised by a loaded ring-3 process is
     // contained. It is recorded against that process and control returns to
     // the scheduler. NMI, double fault, machine check and system vectors keep
-    // the fatal path below, as does every ring-0 fault, so kernel or hardware
-    // corruption is never mistaken for an ordinary user error.
-    if code_segment & 3 == 3 && is_user_fault_vector(vector) && crate::process::is_active() {
+    // the fatal path below, as does every ring-0 fault and any frame with a
+    // different code selector, so kernel or hardware corruption is never
+    // mistaken for an ordinary user error.
+    if is_containable_user_fault(vector, code_segment, crate::process::is_active()) {
         crate::sched::user_fault(vector, error_code, instruction_pointer, fault_address);
     }
 
@@ -1045,6 +1202,12 @@ pub extern "C" fn nova_exception_handler(
     }
 
     crate::write_hex_u64(processor_flags);
+
+    unsafe {
+        crate::serial::write_line("");
+        crate::serial::write_string("[EXCEPTION] Fatal policy: ");
+        crate::serial::write_line(fatal_policy_reason(vector, code_segment));
+    }
 
     if vector == 14 {
         unsafe {

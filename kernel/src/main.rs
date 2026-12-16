@@ -717,6 +717,18 @@ pub extern "C" fn _start() -> ! {
                 match arch::x86_64::paging::switch::open_active(allocator, hhdm, paging) {
                     Ok(mut ecam_table) => {
                         arch::x86_64::ecam::probe(&mut ecam_table, mcfg, memory_map, paging);
+
+                        // Retry any cleanup left pending by a window unmap
+                        // before this short-lived adopted handle drops.
+                        if ecam_table.has_pending_cleanup()
+                            && ecam_table.retry_adopted_cleanup().is_err()
+                        {
+                            unsafe {
+                                serial::write_line(
+                                    "[ECAM] Pending page-table cleanup could not be completed.",
+                                );
+                            }
+                        }
                     }
                     Err(reason) => unsafe {
                         serial::write_string("[ECAM] Active page table not available: ");
@@ -1434,7 +1446,7 @@ fn run_driver_test(
         }
     };
 
-    match drivers::edu::run(
+    let outcome = drivers::edu::run(
         &mut table,
         device,
         resource,
@@ -1442,7 +1454,15 @@ fn run_driver_test(
         paging,
         hhdm,
         dma_physical,
-    ) {
+    );
+
+    if table.has_pending_cleanup() && table.retry_adopted_cleanup().is_err() {
+        unsafe {
+            serial::write_line("[DRIVER] Pending page-table cleanup could not be completed.");
+        }
+    }
+
+    match outcome {
         drivers::edu::Outcome::Passed => unsafe {
             serial::write_line("[DRIVER] edu probe passed.");
             serial::write_line("[DRIVER] BAR unmapped, MSI masked, vector released.");

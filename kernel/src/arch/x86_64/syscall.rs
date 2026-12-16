@@ -15,7 +15,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use nova_syscall::{
     ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID, ERROR_STATE, MAX_SPAWN_IMAGE_BYTES,
     MAX_WRITE_BYTES, SYS_EXIT, SYS_GETPID, SYS_GETPPID, SYS_SPAWN, SYS_WAIT, SYS_WRITE, SYS_YIELD,
-    dispatch, is_error,
+    dispatch, is_error, is_valid_exit_status,
 };
 
 use super::idt;
@@ -34,6 +34,12 @@ const FRAME_ARG_C: usize = 11;
 
 /// Frame index of the saved return register (`rax`).
 const FRAME_RESULT: usize = 14;
+
+/// Frame index of the saved instruction pointer (`rip`).
+const FRAME_RIP: usize = 17;
+
+/// Frame index of the saved code segment selector (`cs`).
+const FRAME_CS: usize = 18;
 
 /// Bounded copy buffer for one `SYS_SPAWN` image. The syscall runs with
 /// interrupts disabled on one processor, so this static buffer has one owner.
@@ -186,19 +192,20 @@ pub extern "C" fn nova_syscall_handler(frame: *mut u64) -> u64 {
     }
 
     if let Err(reason) = crate::user_sched::sanitize_syscall_frame(frame) {
-        if crate::user_sched::active() {
-            // Safety: the frame is the live ring-3 frame; its saved RIP is read
-            // only for the fault record before the task is terminated.
-            let instruction_pointer = unsafe { *frame.add(17) };
-            crate::user_sched::fault_current(13, 0, instruction_pointer, 0);
-        }
+        // Safety: the frame is the live ring-3 frame; its saved RIP is read
+        // only for the fault record before the task is terminated.
+        let instruction_pointer = unsafe { *frame.add(FRAME_RIP) };
 
         unsafe {
             crate::serial::write_string("[SYSCALL] Rejected user frame: ");
             crate::serial::write_line(reason);
         }
 
-        crate::halt();
+        // Contain the rejected frame in both the sequential and concurrent
+        // user paths. The syscall gate runs with interrupts disabled, so this
+        // abandons the syscall stack and returns through the saved kernel
+        // context instead of halting the whole kernel.
+        crate::sched::user_fault(13, 0, instruction_pointer, 0);
     }
 
     // Safety: the assembly stub built a valid 22-word frame for a ring-3
@@ -213,27 +220,33 @@ pub extern "C" fn nova_syscall_handler(frame: *mut u64) -> u64 {
         )
     };
 
+    // Safety: sanitize_syscall_frame above accepted this frame. CS is present
+    // in both the 20-word ring-0 and 22-word ring-3 frames.
+    let from_user = unsafe { *frame.add(FRAME_CS) & 3 == 3 };
+
     SYSCALL_CALLS.fetch_add(1, Ordering::SeqCst);
 
-    if number == SYS_EXIT {
-        // A ring-3 program cannot return through this handler. The kernel
-        // saves its own boot context and resumes it with this switch.
-        crate::sched::user_exit(a);
-    }
-
     let result = match number {
-        SYS_GETPID => getpid(),
-        SYS_GETPPID => getppid(),
-        SYS_WRITE => write_user(a, b),
-        SYS_YIELD => {
+        // Process calls require a ring-3 caller. Kernel-mode `int 0x80` calls
+        // are limited to the pure ABI checks.
+        SYS_EXIT if !from_user => ERROR_STATE,
+        // A status in the error range would make SYS_WAIT's success result
+        // indistinguishable from an error. Reject it as an invalid argument.
+        SYS_EXIT if !is_valid_exit_status(a) => ERROR_ARGUMENT,
+        SYS_EXIT => crate::sched::user_exit(a),
+        SYS_GETPID if from_user => getpid(),
+        SYS_GETPPID if from_user => getppid(),
+        SYS_WRITE if from_user => write_user(a, b),
+        SYS_YIELD if from_user => {
             if crate::user_sched::active() {
                 crate::user_sched::yield_current(frame);
             } else {
                 ERROR_STATE
             }
         }
-        SYS_SPAWN => spawn_child(a, b),
-        SYS_WAIT => wait_child(a, frame),
+        SYS_SPAWN if from_user => spawn_child(a, b),
+        SYS_WAIT if from_user => wait_child(a, frame),
+        SYS_GETPID | SYS_GETPPID | SYS_WRITE | SYS_YIELD | SYS_SPAWN | SYS_WAIT => ERROR_STATE,
         _ => dispatch(number, a, b, c),
     };
 
@@ -259,22 +272,48 @@ pub extern "C" fn nova_syscall_handler(frame: *mut u64) -> u64 {
     result
 }
 
+/// Returns true when PID names the running process record.
+fn is_running_process(pid: u64) -> bool {
+    pid != 0 && crate::process::state(pid) == crate::process::ProcessState::Running
+}
+
 /// Returns the calling process identifier.
 fn getpid() -> u64 {
     let pid = crate::process::active_pid();
 
-    if pid == 0 { ERROR_STATE } else { pid }
+    if !is_running_process(pid) {
+        ERROR_STATE
+    } else {
+        pid
+    }
 }
 
 /// Returns the calling process's parent identifier.
+///
+/// A root process returns zero. A live child returns its exact parent PID.
+/// If the parent has finished, is missing, or the caller has no observable
+/// parent record, the call returns zero. A missing or stale caller process
+/// record returns `ERROR_STATE` instead of exposing a stale identifier.
 fn getppid() -> u64 {
     let pid = crate::process::active_pid();
 
-    if pid == 0 {
+    if !is_running_process(pid) {
         return ERROR_STATE;
     }
 
-    crate::process::parent_pid(pid).unwrap_or(0)
+    let Some(parent) = crate::process::parent_pid(pid) else {
+        return 0;
+    };
+
+    if parent == 0 {
+        return 0;
+    }
+
+    match crate::process::state(parent) {
+        crate::process::ProcessState::Exited | crate::process::ProcessState::Faulted => 0,
+        state if state.is_live() => parent,
+        _ => 0,
+    }
 }
 
 /// Copies one validated user buffer to the serial console.
@@ -319,7 +358,7 @@ fn spawn_child(address: u64, length: u64) -> u64 {
 
     let parent_pid = crate::process::active_pid();
 
-    if parent_pid == 0 {
+    if !is_running_process(parent_pid) {
         return ERROR_STATE;
     }
 
@@ -340,7 +379,30 @@ fn spawn_child(address: u64, length: u64) -> u64 {
 
     match crate::user_sched::spawn(bytes, parent_pid) {
         Ok(pid) => pid,
-        Err(error) => error.result(),
+        Err(error) => spawn_error_result(error),
+    }
+}
+
+/// Maps one spawn failure to the syscall error classes.
+///
+/// Invalid ELF images are argument errors. Table, task, address-space and
+/// verification failures are state errors, not caller argument errors.
+fn spawn_error_result(error: crate::user_sched::SpawnError) -> u64 {
+    use crate::arch::x86_64::loader::LoadError;
+    use crate::process::CreateError;
+    use crate::user_sched::SpawnError;
+
+    match error {
+        SpawnError::Inactive | SpawnError::TaskFull | SpawnError::Register => ERROR_STATE,
+        SpawnError::Process(CreateError::Load(
+            LoadError::Elf(_)
+            | LoadError::ImageTooLarge
+            | LoadError::StackOverlap
+            | LoadError::EntryNotMapped
+            | LoadError::EntryWritable
+            | LoadError::EntryNotExecutable,
+        )) => ERROR_ARGUMENT,
+        SpawnError::Process(_) => ERROR_STATE,
     }
 }
 
@@ -351,7 +413,9 @@ fn wait_child(pid: u64, frame: *mut u64) -> u64 {
     }
 
     match crate::user_sched::wait_current(pid, frame) {
-        Ok(status) => status,
+        Ok(status) if is_valid_exit_status(status) => status,
+        Ok(_) => ERROR_STATE,
+        Err(crate::user_sched::WaitError::Reap) => ERROR_STATE,
         Err(error) => error.result(),
     }
 }

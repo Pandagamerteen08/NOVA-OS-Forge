@@ -177,6 +177,10 @@ pub fn initialize(topology: &Madt) -> Result<(), &'static str> {
         return Err("the I/O APIC reports no redirection entries");
     }
 
+    // Validate the relevant MADT overrides before changing any gate or route.
+    let gsi = irq_override_gsi(topology, 0)?;
+    let keyboard_gsi = irq_override_gsi(topology, 1)?;
+
     mask_legacy_pic();
 
     unsafe {
@@ -248,8 +252,6 @@ pub fn initialize(topology: &Madt) -> Result<(), &'static str> {
         write_io_redirection(io_base, u32::from(index), 1 << 16, 0);
     }
 
-    let gsi = irq0_gsi(topology);
-    let keyboard_gsi = irq_keyboard_gsi(topology);
     KEYBOARD_GSI.store(keyboard_gsi, Ordering::SeqCst);
     let index = gsi
         .checked_sub(io_apic.gsi_base)
@@ -457,14 +459,18 @@ pub fn claim_driver_vector(handler: nova_irq::Handler) -> Result<u8, &'static st
 }
 
 /// Releases the dedicated driver vector after its device source is masked.
+///
+/// The IDT gate is cleared first. If that fails, the registry entry remains so
+/// the live route can still be inspected and released again; no new interrupt
+/// can enter through the cleared gate once the call succeeds.
 pub fn release_driver_vector() -> Result<(), &'static str> {
-    IRQ_REGISTRY
-        .unregister(DRIVER_VECTOR)
-        .map_err(|error| error.description())?;
-
     unsafe {
         idt::clear_interrupt_gate(DRIVER_VECTOR as usize)?;
     }
+
+    IRQ_REGISTRY
+        .unregister(DRIVER_VECTOR)
+        .map_err(|error| error.description())?;
 
     Ok(())
 }
@@ -498,6 +504,11 @@ pub fn claim_keyboard_vector(handler: nova_irq::Handler) -> Result<u8, &'static 
         return Err("the keyboard GSI is outside the I/O APIC table");
     }
 
+    let (masked_low, high) = encode_redirection(KEYBOARD_VECTOR, local_id, true)
+        .ok_or("the keyboard I/O APIC vector is invalid")?;
+    let (low, _) = encode_redirection(KEYBOARD_VECTOR, local_id, false)
+        .ok_or("the keyboard I/O APIC vector is invalid")?;
+
     unsafe {
         idt::install_interrupt_gate(KEYBOARD_VECTOR, idt::keyboard_stub_address(), 0)?;
     }
@@ -521,12 +532,7 @@ pub fn claim_keyboard_vector(handler: nova_irq::Handler) -> Result<u8, &'static 
         return Err("the keyboard interrupt gate did not install");
     }
 
-    let (masked_low, high) = encode_redirection(KEYBOARD_VECTOR, local_id, true)
-        .ok_or("the keyboard I/O APIC vector is invalid")?;
     write_io_redirection(io_base, index, masked_low, high);
-
-    let (low, _) = encode_redirection(KEYBOARD_VECTOR, local_id, false)
-        .ok_or("the keyboard I/O APIC vector is invalid")?;
     write_io_redirection(io_base, index, low, high);
 
     Ok(KEYBOARD_VECTOR)
@@ -546,13 +552,13 @@ pub fn release_keyboard_vector() -> Result<(), &'static str> {
         write_io_redirection(io_base, index, 1 << 16, 0);
     }
 
-    IRQ_REGISTRY
-        .unregister(KEYBOARD_VECTOR)
-        .map_err(|error| error.description())?;
-
     unsafe {
         idt::clear_interrupt_gate(KEYBOARD_VECTOR as usize)?;
     }
+
+    IRQ_REGISTRY
+        .unregister(KEYBOARD_VECTOR)
+        .map_err(|error| error.description())?;
 
     Ok(())
 }
@@ -634,24 +640,37 @@ pub fn dispatch_with_frame(vector: u64, frame: u64) {
     CURRENT_INTERRUPT_FRAME.store(0, Ordering::SeqCst);
 }
 
-/// Finds the global system interrupt for ISA IRQ0.
-fn irq0_gsi(topology: &Madt) -> u32 {
-    topology
-        .overrides()
-        .iter()
-        .find(|entry| entry.source == 0)
-        .map(|entry| entry.gsi)
-        .unwrap_or(0)
-}
+/// Returns the GSI for one ISA IRQ, honoring a compatible MADT override.
+///
+/// Only bus-zero ISA sources are considered. The bounded I/O APIC route is
+/// fixed active-high and edge-triggered, so overrides requesting active-low or
+/// level-triggered delivery are rejected explicitly instead of misprogrammed.
+fn irq_override_gsi(topology: &Madt, source: u8) -> Result<u32, &'static str> {
+    let mut gsi = u32::from(source);
 
-/// Finds the global system interrupt for ISA IRQ1 (PS/2 keyboard).
-fn irq_keyboard_gsi(topology: &Madt) -> u32 {
-    topology
-        .overrides()
-        .iter()
-        .find(|entry| entry.source == 1)
-        .map(|entry| entry.gsi)
-        .unwrap_or(1)
+    for entry in topology.overrides() {
+        if entry.bus != 0 || entry.source != source {
+            continue;
+        }
+
+        let polarity = entry.flags & 0x3;
+        let trigger = (entry.flags >> 2) & 0x3;
+
+        if polarity == 2 || trigger == 2 {
+            return Err("a MADT interrupt override uses reserved flags");
+        }
+
+        if polarity == 3 || trigger == 3 {
+            return Err(
+                "a MADT interrupt override requires unsupported active-low or level-triggered routing",
+            );
+        }
+
+        gsi = entry.gsi;
+        break;
+    }
+
+    Ok(gsi)
 }
 
 /// Masks both 8259 PIC interrupt mask registers.

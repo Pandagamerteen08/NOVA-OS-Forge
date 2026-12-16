@@ -86,6 +86,10 @@ fn read_topology(paging: PagingSnapshot, topology: Option<&Madt>) -> Result<(), 
         return Err("the local APIC is in x2APIC mode, so its MMIO window is not active");
     }
 
+    if !base.enabled {
+        return Err("the local APIC is disabled in IA32_APIC_BASE");
+    }
+
     unsafe {
         crate::serial::write_string("[APIC] IA32_APIC_BASE: ");
         crate::write_hex_u64(msr);

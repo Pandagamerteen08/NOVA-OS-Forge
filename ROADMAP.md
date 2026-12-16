@@ -1,8 +1,8 @@
 # NOVA OS Roadmap
 
 **Status:** Active development roadmap
-**Last reviewed:** 2026-12-15
-**Repository baseline:** `main` at the final closeout commit (closeout implementation; Kernel v1 baseline `2d5f922`, source `3e29367`; closeout CI run `49605510010`, baseline run `49580153245`). The previous baseline `4823a5d` passed all six jobs in run `49451615983`. See [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
+**Last reviewed:** 2026-12-16
+**Repository baseline:** `main` at `55b5b81b534d506b7238d4c0c26b27cc16f8b142` with current memory, lifecycle and documentation hardening in the working tree. Earlier closeout and milestone CI runs below are historical records for their own commits; the final commit from this tree has not yet been pushed or checked in CI. The final clean candidate ISO, QEMU suite and CI run are recorded after commit and build. See [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md) and [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -34,30 +34,36 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 | 9     | Additional CPU architectures                                  | Deferred                                                             |
 | 10    | Foreign application compatibility                             | Deferred                                                             |
 
-## Kernel v1 integration (committed and CI-verified)
+## Kernel v1 integration and current foundation work
 
 Kernel v1 is committed on `main` at `2d5f922` (source `3e29367`) on top of
 `4823a5d` and completes the declared first-generation kernel scope in software.
 Closeout commits `93488a5`, `74d425a`, `c123799` and `fa12b84` harden duplicate
 IRQ vector claims and keyboard initialization, add ISO source provenance, the
-agent workflow and evidence reconciliation, and pass all six jobs in run
-`49605510010`; `a834c4e` and the final evidence commit add the line-count
-report and ISO documentation, and are checked by the same workflow. Baseline
-`2d5f922` passed run `49580153245`. Scope:
+agent workflow and evidence reconciliation, and passed CI run `49605510010` for
+those commits. The current working tree on baseline `55b5b81` adds page-table
+ownership and shared-table checks, adopted-table cleanup retry, lifecycle
+retry with task-slot release, abort containment, the corrupted saved-slot frame
+test, APIC MMIO validation, internal link checks and a QEMU capture helper.
+Scope:
 execution and syscall hardening; bounded locked kernel heap; isolated user
 address spaces; real timer-preempted concurrent ring-3 processes; checked ELF64
 loading and syscall ABI; read-only ATA/GPT/partition/FAT stack with a mount and
 bounded file handles; PS/2 keyboard driver with a bounded queue; bounded
 logging core wired at boot; QEMU harness checks and CI. Deliberately outside
-Kernel v1: networking, audio, pointer input, GPU acceleration, desktop, SMP,
-IOMMU, writable filesystems, general VFS and disk-backed ELF loading. On
-2026-12-15 the clean six-entry QEMU suite passed for the final candidate ISO
-(exact size, SHA-256 and source commit in the candidate manifest; unpromoted):
-at least six timer preemptions per entry (exact counts vary per run; see boot evidence),
-two DF=1 `SYS_WRITE` regression outputs, keyboard IRQ decoding, logging
-records and the duplicate-vector-claim regression in all six entries, and FAT
-mount checks in the block entry. Physical hardware validation remains
-outstanding. See
+the initial foundation: networking, audio, pointer input, GPU acceleration,
+desktop, SMP, IOMMU, writable filesystems, general VFS and disk-backed ELF
+loading. The interim candidate passed the local six-test QEMU suite (normal,
+exception, page_fault, block, driver and dma), including timer preemption,
+DF=1 output, FPU/SSE isolation, spawn/wait/yield, orphan cleanup, invalid live
+and saved-slot frame containment, keyboard decoding, logging records,
+duplicate-vector-claim regression and FAT mount checks. The interim candidate
+was built from a dirty worktree; rebuild from the clean final commit and rerun
+the suite before recording final evidence. The candidate is unpromoted and
+physical hardware validation remains outstanding. The architecture diagram
+document has been removed with no replacement. See
+[KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md)
+for the recommended uniprocessor profile and deferred features, and
 [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md) for
 evidence categories and limits.
 
@@ -354,16 +360,17 @@ Read-only FAT12, FAT16 and FAT32 metadata validation, table entries, bounded
 cluster chains, short and long directory enumeration with name-metadata
 validation, read-only file-content streaming, absolute path resolution and a
 read-only mount boundary with bounded file handles are implemented,
-host-tested, QEMU-tested and CI-verified. Kernel v1 adds concurrent ring-3
-timer preemption, a PS/2 keyboard driver and a boot logging sink. On
-2026-12-15 the clean six-entry QEMU suite passed for the final candidate ISO
-(exact SHA-256 in the manifest): at least six timer preemptions per entry
-(exact counts vary per run), two DF=1 `SYS_WRITE` regression
-outputs, keyboard IRQ decoding, logging records and the duplicate-vector-claim
-regression in all six entries, and FAT mount checks in the block entry. CI
-passed all six jobs at `fa12b84` (run `49605510010`); the final closeout commit
-is checked by the same workflow. Baseline `2d5f922` passed run `49580153245`.
-There is no general VFS, file syscall or write path.
+host-tested and QEMU-tested. Kernel v1 adds concurrent ring-3 timer preemption,
+a PS/2 keyboard driver and a boot logging sink. The interim candidate passed
+the six-test QEMU suite: timer preemptions, DF=1 `SYS_WRITE` outputs, FPU/SSE
+isolation, process lifecycle and orphan cleanup, contained invalid live and
+saved-slot frames, keyboard IRQ decoding, logging records, duplicate-vector
+claims and FAT mount checks. The clean final-commit candidate and six-job CI
+records are kept in local build artifacts and the final handoff. Earlier
+baseline `2d5f922` passed run
+`49580153245`, and historical closeout commits passed run `49605510010`; those
+runs do not cover later changes. There is no general VFS, file syscall or write
+path.
 
 Dependencies:
 
@@ -1273,11 +1280,12 @@ bounded read-only partition view, the storage trust-boundary hardening,
 read-only FAT12/FAT16/FAT32 volume metadata validation, read-only FAT table
 entry and bounded cluster-chain validation, short and long directory
 enumeration with name validation, read-only file-content streaming and
-read-only path resolution are complete and CI-verified. A read-only mount
-boundary with a fixed table of eight bounded file handles is implemented,
-QEMU-tested in the block entry and CI-verified at `2d5f922`. No general VFS,
-file syscall interface or write path exists. Phase 4 items 1 to 4 and these FAT
-submilestones are complete.
+read-only path resolution are complete and hosted at their milestones. A
+read-only mount boundary with a fixed table of eight bounded file handles is
+implemented and QEMU-tested in the block entry. The final commit's six-job CI
+result is recorded in GitHub Actions and the final handoff. No general VFS,
+file syscall interface or write path exists. Phase 4 items 1 to 4 and these FAT submilestones are
+complete.
 
 Sequence:
 
@@ -1321,8 +1329,8 @@ Sequence:
    (`ReadOnlyFatMount`) with eight generation-checked file handles, validated
    opens, bounded reads and stale-handle rejection. The block QEMU entry mounts
    FAT12, FAT16 and FAT32 and verifies two-call, empty long-name, interleaved,
-   failure, table-full and stale-handle behavior; recorded CI-verified at
-   `fa12b84` (run `49605510010`). A general VFS and file syscalls are next.
+   failure, table-full and stale-handle behavior. A general VFS and file
+   syscalls are next.
 8. Write support only after power-loss and corruption behaviour are tested.
    Not started.
 9. NOVA-native filesystem only after requirements are established. Not

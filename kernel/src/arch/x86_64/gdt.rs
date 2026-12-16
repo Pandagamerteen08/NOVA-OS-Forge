@@ -60,6 +60,41 @@ pub fn tss_descriptor() -> [u64; 2] {
     }
 }
 
+/// Returns true when the static code, data and null descriptors in the live
+/// GDT still match the configuration built at initialization.
+///
+/// The TSS pair is checked separately because `LTR` changes its busy bit.
+pub fn static_entries_valid() -> bool {
+    let entries = core::ptr::addr_of!(KERNEL_GDT).cast::<u64>();
+    // The processor sets the accessed bit (bit 0 of the access byte, bit 40 of
+    // the descriptor) when a segment selector is loaded. Mask it out so live
+    // validation accepts the expected hardware update without accepting any
+    // other descriptor change.
+    const ACCESSED_BIT: u64 = 1 << 40;
+    const COMPARE_MASK: u64 = !ACCESSED_BIT;
+    let expected = [
+        (0usize, NULL_DESCRIPTOR),
+        (1, KERNEL_CODE_DESCRIPTOR),
+        (2, KERNEL_DATA_DESCRIPTOR),
+        (5, KERNEL_CODE_DESCRIPTOR),
+        (6, KERNEL_DATA_DESCRIPTOR),
+        (7, USER_CODE_DESCRIPTOR),
+        (8, USER_DATA_DESCRIPTOR),
+    ];
+
+    for (index, value) in expected {
+        // Safety: every index is inside the GDT and each entry is read without
+        // creating a reference into the mutable static.
+        let actual = unsafe { core::ptr::read_unaligned(entries.add(index)) };
+
+        if (actual & COMPARE_MASK) != (value & COMPARE_MASK) {
+            return false;
+        }
+    }
+
+    true
+}
+
 /// Constructs the NOVA x86-64 Global Descriptor Table.
 pub fn build(tss_base: u64) -> [u64; GDT_ENTRY_COUNT] {
     let limit = (TaskStateSegment::size() - 1) as u32;
@@ -92,6 +127,8 @@ pub static mut KERNEL_GDT: [u64; GDT_ENTRY_COUNT] = [0; GDT_ENTRY_COUNT];
 
 /// Permanent GDTR descriptor.
 static mut GDTR: GdtPointer = GdtPointer { limit: 0, base: 0 };
+
+const _: () = assert!(GDT_ENTRY_COUNT == 9);
 
 // ============================================================
 // GDT ACTIVATION ASSEMBLY

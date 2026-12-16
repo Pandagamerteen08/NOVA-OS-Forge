@@ -10,6 +10,8 @@ import argparse
 import datetime
 import json
 import os
+import platform
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -57,6 +59,71 @@ def _timestamp():
     return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
+def _version_line(tool, arguments):
+    """Return the first non-empty version line, or None when unavailable."""
+    if tool is None:
+        return None
+
+    try:
+        completed = p.run(
+            [str(tool)] + [str(item) for item in arguments],
+            capture=True,
+            check=False,
+        )
+    except p.ToolError:
+        return None
+
+    for line in (completed.stdout or "").splitlines():
+        line = line.strip()
+        if line:
+            return line
+    return None
+
+
+def _toolchain_metadata(cargo, rustup, xorriso):
+    """Collect toolchain identities without failing a build on optional tools."""
+    rustc = p.find_tool("rustc")
+    qemu = p.find_qemu()
+    return {
+        "cargo": _version_line(cargo, ["--version"]),
+        "rustc": _version_line(rustc, ["-V"]),
+        "rustup": _version_line(rustup, ["-V"]),
+        "xorriso": _version_line(xorriso, ["--version"]),
+        "qemu": _version_line(qemu, ["--version"]),
+        "python": platform.python_version(),
+    }
+
+
+def _build_metadata():
+    """Return build-host and timestamp metadata for the candidate manifest."""
+    return {
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
+        "host": p.host_description(),
+        "platform_system": platform.system(),
+        "platform_machine": platform.machine(),
+        "python": platform.python_version(),
+    }
+
+
+def _checksum_record(digest, iso_name):
+    """Return the exact POSIX ``sha256sum`` record for one ISO."""
+    return digest + "  " + iso_name + "\n"
+
+
+def _checksum_record_matches(path, digest, iso_name):
+    """Check one checksum record, accepting legacy CRLF input."""
+    path = Path(path)
+    if not path.is_file():
+        return False
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return text.replace("\r\n", "\n") == _checksum_record(digest, iso_name)
+
+
 class _Output:
     """Output locations for the one consolidated build."""
 
@@ -69,6 +136,14 @@ class _Output:
         self.building = p.BUILDING_ISO
         self.checksum = p.CHECKSUM_FILE
         self.manifest = p.CANDIDATE_MANIFEST
+        self.building_checksum = output_sibling(self.checksum, ".building")
+        self.building_manifest = output_sibling(self.manifest, ".building")
+
+
+def output_sibling(path, suffix):
+    """Return a same-directory temporary path for atomic metadata writes."""
+    path = Path(path)
+    return path.with_name(path.name + suffix)
 
 
 def _tools():
@@ -552,6 +627,7 @@ def main(argv=None):
 
     stamp = _timestamp()
     output = _Output()
+    source_start = p.source_revision()
     p.clear_log()
 
     try:
@@ -610,6 +686,44 @@ def main(argv=None):
         _validate_iso(xorriso, output.building)
 
         digest = p.sha256_file(output.building)
+        source_end = p.source_revision()
+        if source_start != source_end:
+            raise p.ToolError(
+                "The source revision changed during the build (start "
+                + str(source_start)
+                + ", end "
+                + str(source_end)
+                + "). No new ISO was promoted."
+            )
+
+        checksum = _checksum_record(digest, output.iso.name)
+        manifest = {
+            "kind": "consolidated-test-iso",
+            "iso": output.iso.name,
+            "sha256": digest,
+            "size": output.iso.stat().st_size,
+            "source_commit": source_end[0],
+            "source_dirty": source_end[1],
+            "source_revision_start": {
+                "commit": source_start[0],
+                "dirty": source_start[1],
+            },
+            "source_revision_end": {
+                "commit": source_end[0],
+                "dirty": source_end[1],
+            },
+            "build": _build_metadata(),
+            "toolchain": _toolchain_metadata(cargo, rustup, xorriso),
+            "entries": [kernels[entry["key"]] for entry in p.BOOT_ENTRIES],
+        }
+
+        # Prepare both metadata files before replacing the ISO so a write
+        # error cannot leave a new candidate with stale metadata.
+        p.write_text_lf(output.building_checksum, checksum)
+        p.write_text_lf(
+            output.building_manifest,
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        )
 
         p.section("Promote validated ISO")
         if output.iso.is_file():
@@ -634,23 +748,13 @@ def main(argv=None):
                 "The candidate ISO does not match the validated temporary ISO."
             )
 
-        checksum = digest + "  " + output.iso.name + "\n"
-        p.write_text(output.checksum, checksum)
-
-        source_commit, source_dirty = p.source_revision()
-        manifest = {
-            "kind": "consolidated-test-iso",
-            "iso": output.iso.name,
-            "sha256": digest,
-            "size": output.iso.stat().st_size,
-            "source_commit": source_commit,
-            "source_dirty": source_dirty,
-            "entries": [kernels[entry["key"]] for entry in p.BOOT_ENTRIES],
-        }
-        p.write_text(
-            output.manifest,
-            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        )
+        try:
+            os.replace(output.building_checksum, output.checksum)
+            os.replace(output.building_manifest, output.manifest)
+        except OSError as error:
+            raise p.ToolError(
+                "The candidate metadata could not be promoted: " + str(error)
+            ) from error
 
         p.ok("Consolidated ISO created")
         p.info("Candidate ISO: " + str(output.iso))
@@ -670,11 +774,16 @@ def main(argv=None):
         return 1
 
     finally:
-        if output.building.exists():
-            try:
-                output.building.unlink()
-            except OSError:
-                pass
+        for temporary in (
+            output.building,
+            output.building_checksum,
+            output.building_manifest,
+        ):
+            if temporary.exists():
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
         _write_report(stamp)
 
 
@@ -685,6 +794,88 @@ def _promotion_read_json(path, label):
         raise p.ToolError(label + " is missing: " + str(path))
     except ValueError as error:
         raise p.ToolError(label + " is not valid JSON: " + str(error))
+
+
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _validate_candidate_manifest(manifest, candidate_hash, candidate_size):
+    """Validate the candidate manifest schema and its identity fields."""
+    if not isinstance(manifest, dict):
+        raise p.ToolError("The candidate manifest is not a JSON object.")
+    if manifest.get("kind") != "consolidated-test-iso":
+        raise p.ToolError("The candidate manifest has an unexpected kind.")
+    if manifest.get("iso") != p.CANDIDATE_ISO.name:
+        raise p.ToolError("The candidate manifest names a different ISO file.")
+    if manifest.get("sha256") != candidate_hash:
+        raise p.ToolError("The candidate manifest hash does not match.")
+    if (
+        isinstance(manifest.get("size"), bool)
+        or not isinstance(manifest.get("size"), int)
+        or manifest.get("size") != candidate_size
+    ):
+        raise p.ToolError("The candidate manifest size does not match.")
+
+    entries = manifest.get("entries")
+    if not isinstance(entries, list) or len(entries) != len(p.BOOT_ENTRIES):
+        raise p.ToolError(
+            "The candidate manifest must list exactly "
+            + str(len(p.BOOT_ENTRIES))
+            + " kernel entries."
+        )
+
+    for entry, expected in zip(entries, p.BOOT_ENTRIES):
+        if not isinstance(entry, dict):
+            raise p.ToolError("A candidate manifest kernel entry is not an object.")
+        if (
+            entry.get("key") != expected["key"]
+            or entry.get("kernel") != expected["kernel"]
+            or entry.get("label") != expected["label"]
+            or entry.get("features") != list(expected["features"])
+        ):
+            raise p.ToolError(
+                "The candidate manifest kernel entry does not match: "
+                + str(expected["key"])
+            )
+        digest = entry.get("sha256")
+        if not isinstance(digest, str) or not _SHA256_HEX.fullmatch(digest):
+            raise p.ToolError(
+                "The candidate manifest kernel SHA-256 is malformed: "
+                + str(expected["key"])
+            )
+        size = entry.get("size")
+        if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+            raise p.ToolError(
+                "The candidate manifest kernel size is invalid: "
+                + str(expected["key"])
+            )
+
+    for field in ("build", "toolchain"):
+        if field in manifest and not isinstance(manifest[field], dict):
+            raise p.ToolError(
+                "The candidate manifest field '" + field + "' must be an object."
+            )
+
+    start = manifest.get("source_revision_start")
+    end = manifest.get("source_revision_end")
+    if start is not None or end is not None:
+        if not isinstance(start, dict) or not isinstance(end, dict):
+            raise p.ToolError(
+                "The candidate manifest source revision range is incomplete."
+            )
+        for label, revision in (("start", start), ("end", end)):
+            if revision.get("commit") != manifest.get("source_commit"):
+                raise p.ToolError(
+                    "The candidate manifest " + label + " commit does not match."
+                )
+            if revision.get("dirty") != manifest.get("source_dirty"):
+                raise p.ToolError(
+                    "The candidate manifest " + label + " dirty flag does not match."
+                )
+        if start != end:
+            raise p.ToolError(
+                "The candidate manifest recorded a source change during the build."
+            )
 
 
 def _verify_promotion_file(path, expected_hash, expected_size, label):
@@ -765,24 +956,15 @@ def promote_main(argv=None):
     p.info("SHA-256: " + candidate_hash)
     p.info("Size: " + str(candidate_size) + " bytes")
 
-    checksum_text = (
-        p.CHECKSUM_FILE.read_text(encoding="utf-8", errors="replace").strip()
-        if p.CHECKSUM_FILE.is_file()
-        else ""
-    )
-
-    if candidate_hash not in checksum_text:
+    if not _checksum_record_matches(p.CHECKSUM_FILE, candidate_hash, candidate.name):
         raise p.ToolError(
-            "The candidate checksum file is missing or does not match."
+            "The candidate checksum file is missing, malformed or does not match."
         )
-    p.ok("Candidate checksum file matches")
+    p.ok("Candidate checksum record matches")
 
     manifest = _promotion_read_json(p.CANDIDATE_MANIFEST, "Candidate manifest")
-    if manifest.get("sha256") != candidate_hash:
-        raise p.ToolError("The candidate manifest hash does not match.")
-    if manifest.get("size") != candidate_size:
-        raise p.ToolError("The candidate manifest size does not match.")
-    p.ok("Candidate manifest matches")
+    _validate_candidate_manifest(manifest, candidate_hash, candidate_size)
+    p.ok("Candidate manifest matches the ISO and schema")
 
     current_commit, current_dirty = p.source_revision()
     if current_commit is None:
@@ -889,8 +1071,8 @@ def promote_main(argv=None):
             "Promoted known-good ISO",
         )
 
-        checksum_text = candidate_hash + "  " + p.KNOWN_GOOD_ISO.name + "\n"
-        p.write_text(p.KNOWN_GOOD_BUILDING_CHECKSUM, checksum_text)
+        checksum_text = _checksum_record(candidate_hash, p.KNOWN_GOOD_ISO.name)
+        p.write_text_lf(p.KNOWN_GOOD_BUILDING_CHECKSUM, checksum_text)
         os.replace(
             p.KNOWN_GOOD_BUILDING_CHECKSUM,
             p.KNOWN_GOOD_CHECKSUM_FILE,
@@ -932,7 +1114,7 @@ def promote_main(argv=None):
         "driver_test: " + str(tests.get("driver")),
         "dma_test: " + str(tests.get("dma")),
     ]
-    p.write_text(p.PROMOTION_REPORT, "\n".join(report) + "\n")
+    p.write_text_lf(p.PROMOTION_REPORT, "\n".join(report) + "\n")
 
     p.info("")
     p.info("KNOWN-GOOD PROMOTION PASSED")

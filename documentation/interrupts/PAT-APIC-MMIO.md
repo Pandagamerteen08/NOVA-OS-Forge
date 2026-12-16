@@ -3,6 +3,11 @@
 **Status:** Complete and QEMU-verified on 2026-12-12. This is the K4.3
 milestone record. [APIC-TIMER-IRQ](APIC-TIMER-IRQ.md) adds the timer and one
 controlled route in K4.4.
+**Current state (2026-12-16):** `map_window` validates each APIC page against
+the Limine memory map with optional coverage (`page_kind_optional`). An APIC
+window in an uncovered MMIO hole is allowed; a page explicitly marked as RAM or
+firmware-owned, and a malformed memory map, are rejected. This keeps the QEMU
+APIC windows valid without permitting overlap with usable memory.
 
 K4.3 adds uncacheable page mappings, maps the local APIC and I/O APIC
 windows, and reads controller identification registers.

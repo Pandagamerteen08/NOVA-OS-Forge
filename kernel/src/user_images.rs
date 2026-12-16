@@ -55,6 +55,27 @@ pub const PROGRAM_R_BASE: u64 = 0x0000_0060_03c0_0000;
 /// Program S base, the parent test image that embeds program R.
 pub const PROGRAM_S_BASE: u64 = 0x0000_0060_03d0_0000;
 
+/// Program T base, the parent image that exits with a Ready child.
+pub const PROGRAM_T_BASE: u64 = 0x0000_0060_03e0_0000;
+
+/// Program U base, the parent image that exits after an unwaited child exits.
+pub const PROGRAM_U_BASE: u64 = 0x0000_0060_03f0_0000;
+
+/// Program X base, the invalid live timer-frame stack pointer test image.
+///
+/// The image sets a non-canonical RSP and spins. The timer interrupt must
+/// validate the live ring-3 frame before it is saved or restored. A corrupt
+/// saved-slot frame on resume also needs kernel-side corruption and is not
+/// reachable from ring 3 alone.
+pub const PROGRAM_X_BASE: u64 = 0x0000_0060_03d8_0000;
+
+/// Program Z base, the invalid saved-slot resume frame test image.
+///
+/// The image calls SYS_YIELD once. After the kernel saves its frame, the
+/// kernel-side test hook corrupts the saved RIP before resume, so the resume
+/// validation path must reject it as a contained fault.
+pub const PROGRAM_Z_BASE: u64 = 0x0000_0060_03d9_0000;
+
 /// Offset of the embedded child ELF inside the parent segment.
 const SPAWN_PAYLOAD_OFFSET: u64 = 0x800;
 
@@ -91,6 +112,11 @@ static mut IMAGE_P: Image = Image::EMPTY;
 static mut IMAGE_Q: Image = Image::EMPTY;
 static mut IMAGE_R: Image = Image::EMPTY;
 static mut IMAGE_S: Image = Image::EMPTY;
+static mut IMAGE_T: Image = Image::EMPTY;
+static mut IMAGE_U: Image = Image::EMPTY;
+static mut IMAGE_X: Image = Image::EMPTY;
+static mut IMAGE_Y: Image = Image::EMPTY;
+static mut IMAGE_Z: Image = Image::EMPTY;
 
 core::arch::global_asm!(
     r#"
@@ -460,19 +486,49 @@ core::arch::global_asm!(
 
     .global nova_image_r_start
     .global nova_image_r_end
+    .global nova_image_r_expected_parent
     nova_image_r_start:
+        /* Skip the 8-byte placeholder at offset 8 from the image start. The
+         * parent copies this ELF to writable stack memory and patches the
+         * placeholder at file offset 0x1008 with its own PID. */
+        .byte 0xeb, 0x0e
+        .byte 0, 0, 0, 0, 0, 0
+    5:
+    nova_image_r_expected_parent:
+        .quad 0
+
+        lea rbx, [rip + 5b]
+        mov rbx, qword ptr [rbx]
+
+        /* SYS_GETPPID must return exactly the parent PID passed in the ELF. */
+        mov eax, 9
+        int 0x80
+        cmp rax, rbx
+        jne 1f
+        test rax, rax
+        jz 1f
+
+        /* A child cannot wait for its parent (ERROR_PERMISSION = -5). */
+        mov eax, 8
+        mov rdi, rbx
+        int 0x80
+        cmp rax, -5
+        jne 1f
+
+        /* Print the exact-PPID marker only after the comparison passed. */
         mov eax, 5
         lea rdi, [rip + 2f]
+        mov esi, 18
+        int 0x80
+        cmp eax, 18
+        jne 1f
+
+        mov eax, 5
+        lea rdi, [rip + 3f]
         mov esi, 19
         int 0x80
         cmp eax, 19
         jne 1f
-
-        /* The child must see a real parent PID. */
-        mov eax, 9
-        int 0x80
-        test eax, eax
-        jz 1f
 
         mov eax, 3
         mov edi, 42
@@ -485,6 +541,8 @@ core::arch::global_asm!(
         ud2
 
     2:
+        .ascii "[USER] ppid exact\n"
+    3:
         .ascii "[USER] spawn child\n"
     nova_image_r_end:
 "#
@@ -497,34 +555,85 @@ core::arch::global_asm!(
     .global nova_image_s_start
     .global nova_image_s_end
     nova_image_s_start:
+        /* Save the parent PID and verify the root parent is zero. */
+        mov eax, 4
+        int 0x80
+        mov r12, rax
+        test rax, rax
+        jz 1f
+
+        mov eax, 9
+        int 0x80
+        test rax, rax
+        jnz 1f
+
         /* Yield once; no peer is ready yet, so the task resumes itself. */
         mov eax, 6
         int 0x80
-        test eax, eax
+        test rax, rax
         jnz 1f
 
-        /* A root process has parent PID zero. */
-        mov eax, 9
+        /* Invalid wait targets must fail with ERROR_ARGUMENT (-3). */
+        mov eax, 8
+        xor edi, edi
         int 0x80
-        test eax, eax
-        jnz 1f
+        cmp rax, -3
+        jne 1f
 
-        /* Spawn the embedded child ELF and reject high-bit error values. */
+        mov eax, 8
+        mov rdi, r12
+        int 0x80
+        cmp rax, -3
+        jne 1f
+
+        mov eax, 8
+        mov edi, 0x7fffffff
+        int 0x80
+        cmp rax, -3
+        jne 1f
+
+        /* Copy the embedded child ELF to the writable stack and patch the
+         * expected-parent placeholder at file offset 0x1008. */
+        mov r13, 0x6003d00800
+        mov r14, 0x6003ffc000
+        cld
+        mov rdi, r14
+        mov rsi, r13
+        mov ecx, 0x2000
+        rep movsb
+        mov qword ptr [r14 + 0x1008], r12
+
+        /* Spawn, wait and reap seven sequential children. Seven iterations
+         * exceed the six remaining task slots and the two remaining process
+         * slots, so any slot leak fails the next spawn or wait. */
+        mov r15d, 7
+    .Lspawn_loop:
         mov eax, 7
-        mov rdi, 0x6003d00800
+        mov rdi, r14
         mov esi, 0x2000
         int 0x80
         mov rbx, rax
         mov rdx, rax
         shr rdx, 63
         jnz 1f
+        cmp rbx, r12
+        jbe 1f
 
-        /* Block until the child exits and verify its exit status. */
         mov eax, 8
         mov rdi, rbx
         int 0x80
-        cmp eax, 42
+        cmp rax, 42
         jne 1f
+
+        /* The reaped child PID must no longer be waitable (ERROR_ARGUMENT). */
+        mov eax, 8
+        mov rdi, rbx
+        int 0x80
+        cmp rax, -3
+        jne 1f
+
+        dec r15d
+        jnz .Lspawn_loop
 
         mov eax, 3
         mov edi, 77
@@ -536,6 +645,192 @@ core::arch::global_asm!(
         int 0x80
         ud2
     nova_image_s_end:
+"#
+);
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_y_start
+    .global nova_image_y_end
+    .global nova_image_y_expected_parent
+    nova_image_y_start:
+        /* Quiet child for the immediate-exit parent test. It validates the
+         * exact parent PID but never prints the shared spawn markers, so a
+         * timer preemption that runs it before the parent exits cannot change
+         * the harness marker counts. */
+        .byte 0xeb, 0x0e
+        .byte 0, 0, 0, 0, 0, 0
+    5:
+    nova_image_y_expected_parent:
+        .quad 0
+
+        lea rbx, [rip + 5b]
+        mov rbx, qword ptr [rbx]
+
+        mov eax, 9
+        int 0x80
+        cmp rax, rbx
+        jne 1f
+        test rax, rax
+        jz 1f
+
+        mov eax, 3
+        mov edi, 42
+        int 0x80
+
+    1:
+        mov eax, 3
+        mov edi, 0xff
+        int 0x80
+        ud2
+    nova_image_y_end:
+"#
+);
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_t_start
+    .global nova_image_t_end
+    nova_image_t_start:
+        /* Spawn a quiet child and exit immediately without waiting or yielding,
+         * so the parent-exit path must reap it whether it stayed Ready or was
+         * timer-preempted and ran to completion first. */
+        mov eax, 4
+        int 0x80
+        mov r12, rax
+        test rax, rax
+        jz 1f
+
+        mov r13, 0x6003e00800
+        mov r14, 0x6003ffc000
+        cld
+        mov rdi, r14
+        mov rsi, r13
+        mov ecx, 0x2000
+        rep movsb
+        mov qword ptr [r14 + 0x1008], r12
+
+        mov eax, 7
+        mov rdi, r14
+        mov esi, 0x2000
+        int 0x80
+        mov rdx, rax
+        shr rdx, 63
+        jnz 1f
+        mov rbx, rax
+        cmp rbx, r12
+        jbe 1f
+
+        mov eax, 3
+        mov edi, 88
+        int 0x80
+
+    1:
+        mov eax, 3
+        mov edi, 0xff
+        int 0x80
+        ud2
+    nova_image_t_end:
+"#
+);
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_u_start
+    .global nova_image_u_end
+    nova_image_u_start:
+        /* Spawn a child, let it run to completion without waiting, then exit
+         * so parent-exit cleanup reaps the finished but unwaited child. */
+        mov eax, 4
+        int 0x80
+        mov r12, rax
+        test rax, rax
+        jz 1f
+
+        mov r13, 0x6003f00800
+        mov r14, 0x6003ffc000
+        cld
+        mov rdi, r14
+        mov rsi, r13
+        mov ecx, 0x2000
+        rep movsb
+        mov qword ptr [r14 + 0x1008], r12
+
+        mov eax, 7
+        mov rdi, r14
+        mov esi, 0x2000
+        int 0x80
+        mov rdx, rax
+        shr rdx, 63
+        jnz 1f
+        mov rbx, rax
+        cmp rbx, r12
+        jbe 1f
+
+        mov eax, 6
+        int 0x80
+        test rax, rax
+        jnz 1f
+
+        mov eax, 3
+        mov edi, 89
+        int 0x80
+
+    1:
+        mov eax, 3
+        mov edi, 0xff
+        int 0x80
+        ud2
+    nova_image_u_end:
+"#
+);
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_x_start
+    .global nova_image_x_end
+    nova_image_x_start:
+        /* Load a non-canonical stack pointer without touching the stack and
+         * spin until a timer interrupt validates the live ring-3 frame.
+         * The kernel must terminate only this task and return to boot. This
+         * covers timer-frame validation, not saved-slot resume validation. */
+        mov rsp, 0x0000800000000000
+    .Linvalid_frame_loop:
+        pause
+        jmp .Linvalid_frame_loop
+    nova_image_x_end:
+"#
+);
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_z_start
+    .global nova_image_z_end
+    nova_image_z_start:
+        /* Yield so the kernel saves a valid ring-3 frame in the task slot.
+         * The kernel-side test hook corrupts that saved frame before resume.
+         * The task must never resume through the invalid frame; the kernel
+         * must contain a fault, return to boot and reclaim the task. */
+        mov eax, 6
+        int 0x80
+        test rax, rax
+        jnz 1f
+        mov eax, 3
+        mov edi, 0
+        int 0x80
+    1:
+        ud2
+    nova_image_z_end:
 "#
 );
 
@@ -562,8 +857,20 @@ unsafe extern "C" {
     static nova_image_v_end: u8;
     static nova_image_r_start: u8;
     static nova_image_r_end: u8;
+    static nova_image_r_expected_parent: u8;
     static nova_image_s_start: u8;
     static nova_image_s_end: u8;
+    static nova_image_t_start: u8;
+    static nova_image_t_end: u8;
+    static nova_image_u_start: u8;
+    static nova_image_u_end: u8;
+    static nova_image_x_start: u8;
+    static nova_image_x_end: u8;
+    static nova_image_z_start: u8;
+    static nova_image_z_end: u8;
+    static nova_image_y_start: u8;
+    static nova_image_y_end: u8;
+    static nova_image_y_expected_parent: u8;
 }
 
 /// Writes one little-endian `u16`.
@@ -722,6 +1029,35 @@ pub fn prepare() -> Result<(), &'static str> {
         ptr::addr_of!(nova_image_s_start),
         ptr::addr_of!(nova_image_s_end),
     );
+    let t = code_range(
+        ptr::addr_of!(nova_image_t_start),
+        ptr::addr_of!(nova_image_t_end),
+    );
+    let u = code_range(
+        ptr::addr_of!(nova_image_u_start),
+        ptr::addr_of!(nova_image_u_end),
+    );
+    let x = code_range(
+        ptr::addr_of!(nova_image_x_start),
+        ptr::addr_of!(nova_image_x_end),
+    );
+    let y = code_range(
+        ptr::addr_of!(nova_image_y_start),
+        ptr::addr_of!(nova_image_y_end),
+    );
+    let z = code_range(
+        ptr::addr_of!(nova_image_z_start),
+        ptr::addr_of!(nova_image_z_end),
+    );
+
+    let expected_offset = ptr::addr_of!(nova_image_r_expected_parent) as usize
+        - ptr::addr_of!(nova_image_r_start) as usize;
+    let quiet_expected_offset = ptr::addr_of!(nova_image_y_expected_parent) as usize
+        - ptr::addr_of!(nova_image_y_start) as usize;
+
+    if expected_offset != 8 || quiet_expected_offset != 8 {
+        return Err("the spawned-child parent placeholder moved");
+    }
 
     // Safety: this runs once on the single-core boot path.
     unsafe {
@@ -803,10 +1139,19 @@ pub fn prepare() -> Result<(), &'static str> {
             r,
             r.len() as u64,
         )?;
+        build(
+            &mut *ptr::addr_of_mut!(IMAGE_Y),
+            PROGRAM_R_BASE,
+            y,
+            y.len() as u64,
+        )?;
 
         let child = &*ptr::addr_of!(IMAGE_R);
         let child_length = child.length;
         let child_bytes = &child.bytes[..child_length];
+        let quiet_child = &*ptr::addr_of!(IMAGE_Y);
+        let quiet_child_length = quiet_child.length;
+        let quiet_child_bytes = &quiet_child.bytes[..quiet_child_length];
 
         build_with_tail(
             &mut *ptr::addr_of_mut!(IMAGE_S),
@@ -815,6 +1160,34 @@ pub fn prepare() -> Result<(), &'static str> {
             SPAWN_PAYLOAD_OFFSET,
             child_bytes,
             SPAWN_PAYLOAD_OFFSET + SPAWN_PAYLOAD_BYTES,
+        )?;
+        build_with_tail(
+            &mut *ptr::addr_of_mut!(IMAGE_T),
+            PROGRAM_T_BASE,
+            t,
+            SPAWN_PAYLOAD_OFFSET,
+            quiet_child_bytes,
+            SPAWN_PAYLOAD_OFFSET + SPAWN_PAYLOAD_BYTES,
+        )?;
+        build_with_tail(
+            &mut *ptr::addr_of_mut!(IMAGE_U),
+            PROGRAM_U_BASE,
+            u,
+            SPAWN_PAYLOAD_OFFSET,
+            child_bytes,
+            SPAWN_PAYLOAD_OFFSET + SPAWN_PAYLOAD_BYTES,
+        )?;
+        build(
+            &mut *ptr::addr_of_mut!(IMAGE_X),
+            PROGRAM_X_BASE,
+            x,
+            x.len() as u64,
+        )?;
+        build(
+            &mut *ptr::addr_of_mut!(IMAGE_Z),
+            PROGRAM_Z_BASE,
+            z,
+            z.len() as u64,
         )?;
     }
 
@@ -838,6 +1211,11 @@ pub fn image(index: usize) -> Option<&'static [u8]> {
         11 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_Q)).bytes[..IMAGE_Q.length] }),
         12 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_R)).bytes[..IMAGE_R.length] }),
         13 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_S)).bytes[..IMAGE_S.length] }),
+        14 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_T)).bytes[..IMAGE_T.length] }),
+        15 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_U)).bytes[..IMAGE_U.length] }),
+        16 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_X)).bytes[..IMAGE_X.length] }),
+        17 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_Y)).bytes[..IMAGE_Y.length] }),
+        18 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_Z)).bytes[..IMAGE_Z.length] }),
         _ => None,
     }
 }

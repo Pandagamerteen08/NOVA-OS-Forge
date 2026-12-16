@@ -5,19 +5,20 @@ before claiming hardware support. QEMU/OVMF evidence is not a substitute for any
 item here. A checklist item is complete only when the recorded evidence includes
 the machine, firmware, ISO hash, exact boot entry and observable result.
 
-## Current status (2026-12-15)
+## Current status (2026-12-16)
 
-**Physical-hardware validation: not started.** No item P1 to P12 has been run or
-marked complete on physical hardware. The Kernel v1 readiness classification
-remains **Kernel implementation complete, hardware verification outstanding**.
+**Physical-hardware validation: NOT RUN.** No item P1 to P12 has been run or
+marked complete on physical hardware. QEMU/OVMF evidence does not prove
+hardware support. The current software classification and evidence are in
+[KERNEL-COMPLETION-REPORT.md](../reports/KERNEL-COMPLETION-REPORT.md).
 
 | Evidence category | Current state |
 | --- | --- |
-| Implemented and host-tested | 957 workspace tests and host checks passed; recorded successful CI run at `fa12b84` (run `49605510010`). |
-| Implemented and QEMU-tested | Six-entry suite passed locally on the clean final candidate ISO (size and SHA-256 in the candidate manifest); the same six entries run in Windows and Linux CI QEMU jobs. |
-| CI-verified | GitHub Actions run `49605510010` at `fa12b84` passed all six jobs; the final closeout commit is checked by the same workflow. |
-| Physically hardware-tested | None; every checklist item below is open. |
-| Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration/desktop, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, disk-backed ELF, process-creation syscall, signals and threads. |
+| Implemented and host-tested | **PASS** — 1,087 workspace tests, formatting, host and freestanding checks, Clippy variants, 47 Python tests, `nova verify` and `nova links` passed. Language, line-count and Markdown lint checks pass. |
+| Implemented and QEMU-tested | **PASS (interim)** — the six-entry suite passed on an interim candidate before the final clean build. Rebuild from the clean final commit and rerun. |
+| CI-verified | **NOT RUN for the final commit** — the final commit has not been pushed. Check the workflow run for the commit under test. |
+| Physically hardware-tested | **NOT RUN** — every checklist item below is open. |
+| Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration/desktop, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, disk-backed ELF, signals and threads. |
 
 ## Test record header
 
@@ -35,16 +36,18 @@ Record these fields once per machine and boot run before any result is accepted:
 | Keyboard/input | Built-in or external PS/2 keyboard model, connector path |
 | Display | Output connector, monitor model/native resolution, GPU/firmware path |
 | NOVA artifact | Candidate ISO path, size, SHA-256 and whether it is promoted |
-| Boot entry | Limine menu entry key (normal, exception, page_fault, block) |
+| Boot entry | Limine menu entry key (normal, exception, page_fault, block); driver and dma tests use the normal kernel with the emulated edu device |
 | Serial capture | COM1 cable/adapter, baud rate, log file name and hash |
 | Result | Pass, fail, blocked or not tested, with exact failing step |
 
-Start from the current unpromoted candidate ISO (21,137,408 bytes, SHA-256 recorded in the manifest at the time
-of writing, built from the final closeout commit with matching source metadata) and keep
-the known-good ISO unchanged at 18,962,432 bytes, SHA-256
-`a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
-If the ISO is rebuilt, update the artifact fields before testing; never record a
-result against an unrecorded binary.
+Start from the current unpromoted candidate ISO and record its exact size,
+SHA-256, `source_commit` and `source_dirty` from
+`build/candidate/nova-os-uefi-candidate.json` and the matching `.sha256` file
+before testing. The final candidate must come from a clean commit with
+`source_dirty: false`. Keep the known-good ISO unchanged at 18,962,432 bytes,
+SHA-256 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+If the ISO is rebuilt, update the artifact fields before testing; never record
+a result against an unrecorded binary.
 
 ## Required physical tests
 

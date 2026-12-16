@@ -100,6 +100,7 @@ BINARY_SUFFIXES = {
     ".img",
     ".elf",
     ".svg",
+    ".png",
 }
 
 # Every extension accepted by the repository accounting system must be
@@ -198,9 +199,10 @@ def classify(path):
     if path.startswith(("tools/", "third-party/", "licenses/")):
         return "Third-party payloads"
 
-    if path.startswith("assets/"):
-        # NOVA-authored artwork is documentation-adjacent. Its image suffix is
-        # in BINARY_SUFFIXES, so it is counted but not treated as source text.
+    if path.startswith(("assets/", "media/")):
+        # NOVA-authored artwork and genuine evidence screenshots are
+        # documentation-adjacent. Their image suffixes are in
+        # BINARY_SUFFIXES, so they are counted but not treated as source text.
         return "Documentation"
 
     # Everything that reaches this point is a source or payload file outside
@@ -661,7 +663,7 @@ def render_page(totals, languages, placeholders):
             "",
             "Firmware and boot images are large. This table leaves out the",
             "binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,",
-            "`.img`, `.elf`, `.svg`), so source and text are easier to compare.",
+            "`.img`, `.elf`, `.svg`, `.png`), so source and text are easier to compare.",
             "",
         ]
     )
@@ -719,8 +721,10 @@ def render_page(totals, languages, placeholders):
             "5. `scripts/` and `core/` are **Host tooling**.",
             "6. `tools/`, `third-party/` and `licenses/` are",
             "   **Third-party payloads**.",
-            "7. `assets/` is **Documentation**: NOVA-authored artwork such as",
-            "   `.svg` files is counted, but its image suffix is not source text.",
+            "7. `assets/` and `media/` are **Documentation**: NOVA-authored",
+            "   artwork such as `.svg` files and genuine evidence screenshots",
+            "   such as `.png` files are counted, but their image suffixes are",
+            "   not source text.",
             "8. An unknown file type or unmatched repository location causes",
             "   generation to fail. There is no fallback `Other` group.",
             "",

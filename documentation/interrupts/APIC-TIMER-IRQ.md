@@ -1,12 +1,16 @@
 # Local APIC timer and controlled I/O APIC routing (K4.4)
 
 **Status:** K4.4 milestone complete and QEMU-verified on 2026-12-12.
-**Current state (2026-12-15):** The calibrated 100 Hz timer now drives
+**Current state (2026-12-16):** The calibrated 100 Hz timer now drives
 scheduler preemption and a bounded two-process ring-3 preemption test. Every
 process address space copies the APIC MMIO root entry (PML4 index 320 for
 `nova_apic::MMIO_VIRTUAL_BASE = 0xffff_a000_0000_0000`) so timer EOI works
-while ring 3 is active. A second I/O APIC route for ISA IRQ1 delivers the PS/2
-keyboard vector `0x61` during its boot test; see
+while ring 3 is active. APIC MMIO windows are validated against the Limine
+memory map with optional coverage: an uncovered MMIO hole is allowed, while
+explicit RAM or firmware-owned overlap and malformed maps are rejected. Invalid
+live timer frames and corrupt saved-slot user frames are contained as user
+faults. A second I/O APIC route for ISA IRQ1 delivers the PS/2 keyboard vector
+`0x61` during its boot test; see
 [PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md) and
 [CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md).
 

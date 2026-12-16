@@ -2128,10 +2128,14 @@ fn probe() -> Result<Disk, &'static str> {
     }
     io_delay();
 
-    let status = unsafe { inb(IO_BASE + REG_STATUS) };
+    let status = wait_until_ready()?;
 
-    if status == 0 || status == 0xff {
+    if status == 0 {
         return Err("the primary master did not respond");
+    }
+
+    if status & (STATUS_ERR | STATUS_DF) != 0 {
+        return Err("the primary master reported an error before IDENTIFY");
     }
 
     unsafe {
@@ -2149,6 +2153,10 @@ fn probe() -> Result<Disk, &'static str> {
         return Err("the IDENTIFY command failed");
     }
 
+    if status & STATUS_DF != 0 {
+        return Err("the IDENTIFY command reported a device fault");
+    }
+
     if status & STATUS_DRQ == 0 {
         return Err("the IDENTIFY command produced no data");
     }
@@ -2160,7 +2168,11 @@ fn probe() -> Result<Disk, &'static str> {
     }
 
     let identify = parse_identify(&words).map_err(|error| error.description())?;
-    let geometry = Geometry::new(SECTOR_BYTES, identify.sectors, MAX_READ_SECTORS, 1)
+
+    // This path issues only LBA28 commands. Do not advertise blocks beyond
+    // the 28-bit transport limit even when a larger drive reports more.
+    let transport_sectors = identify.sectors.min(0x1000_0000);
+    let geometry = Geometry::new(SECTOR_BYTES, transport_sectors, MAX_READ_SECTORS, 1)
         .map_err(|error| error.description())?;
 
     Ok(Disk { identify, geometry })

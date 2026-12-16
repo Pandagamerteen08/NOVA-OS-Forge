@@ -7,6 +7,7 @@ import json
 import os
 import re
 
+import links
 import project as p
 
 REQUIRED_FILES = [
@@ -238,8 +239,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova verify",
         description=(
-            "Check required files, directory naming, VS Code task paths and "
-            "the .gitignore rules for tracked boot payloads."
+            "Check required files, directory naming, VS Code task paths, "
+            "internal documentation links and the .gitignore rules for "
+            "tracked boot payloads."
         ),
     )
     parser.parse_args(argv)
@@ -335,6 +337,19 @@ def main(argv=None):
         problems.append("boot marker manifest")
     else:
         p.ok("The boot marker manifest is valid and both harnesses read it.")
+
+    link_count, link_issues = links.check_repository()
+    if link_issues:
+        p.failed("Internal documentation links or anchors are broken:")
+        for issue in link_issues:
+            p.failed(" - " + links.format_issue(issue))
+        problems.append("documentation links")
+    else:
+        p.ok(
+            "Internal documentation links and anchors are valid ("
+            + str(link_count)
+            + " Markdown files)."
+        )
 
     if denied:
         p.failed("The .gitignore file hides boot payloads that the build needs:")

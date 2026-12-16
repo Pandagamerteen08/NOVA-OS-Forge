@@ -420,6 +420,58 @@
       "description": "bounded spawn, wait and yield test"
     },
     {
+      "text": "[USER] ppid exact",
+      "description": "child verified its exact parent PID"
+    },
+    {
+      "text": "[PROCESS] Orphan lifecycle test started.",
+      "description": "orphan cleanup lifecycle test started"
+    },
+    {
+      "text": "[PROCESS] Orphan cleanup: reaped=",
+      "description": "parent exit reaped its orphan descendants"
+    },
+    {
+      "text": "[PROCESS] Orphan lifecycle test counters: ",
+      "description": "orphan cleanup lifecycle counters"
+    },
+    {
+      "text": "[PROCESS] Orphan lifecycle test frames reclaimed: yes",
+      "description": "orphan cleanup frame reclamation"
+    },
+    {
+      "text": "[PROCESS] Orphan lifecycle test passed.",
+      "description": "orphan cleanup lifecycle test"
+    },
+    {
+      "text": "[PROCESS] Invalid user frame test started.",
+      "description": "invalid live timer-frame user stack pointer test started"
+    },
+    {
+      "text": "[PROCESS] Invalid user frame test frames reclaimed: yes",
+      "description": "invalid user frame test frame reclamation"
+    },
+    {
+      "text": "[PROCESS] Invalid user frame test passed.",
+      "description": "live timer-preemption ring-3 frame validation"
+    },
+    {
+      "text": "[PROCESS] Invalid saved slot frame test started.",
+      "description": "invalid saved-slot resume frame test started"
+    },
+    {
+      "text": "[SCHED] Saved slot frame rejected before resume.",
+      "description": "corrupted saved-slot frame rejected during resume validation"
+    },
+    {
+      "text": "[PROCESS] Invalid saved slot frame test frames reclaimed: yes",
+      "description": "invalid saved-slot frame test frame reclamation"
+    },
+    {
+      "text": "[PROCESS] Invalid saved slot frame test passed.",
+      "description": "saved-slot resume frame validation"
+    },
+    {
       "text": "[SCHED] Scheduler self-test passed.",
       "description": "scheduler self-test"
     },

@@ -1,7 +1,7 @@
 # NOVA OS ISO and Release-Artifact Management
 
 **Status:** Active policy for local bootable ISO artifacts.
-**Last verified:** 2026-12-15.
+**Last verified:** 2026-12-16.
 **Scope:** Local `build/` artifacts and the known-good promotion path. ISO files
 are untracked and are not committed to Git.
 
@@ -19,21 +19,20 @@ delete any ISO.
 
 | Role | Path | Size (bytes) | SHA-256 | State |
 | --- | --- | ---: | --- | --- |
-| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | See manifest | See manifest and `.sha256` | Built from the clean final closeout commit; six-entry QEMU-tested; **not promoted** |
+| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | See manifest | See manifest and `.sha256` | Clean final-commit candidate built after commit; manifest and boot logs recorded in the handoff; **not promoted** |
 | Previous known-good UEFI ISO | `build/known-good/nova-os-uefi-working.iso` | 18,962,432 | `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` | Retained, unchanged |
-| Previous candidate backup | `build/candidate/nova-os-uefi-previous.iso` | 21,137,408 | `ac32c0855d090dbe986d2a0bef8dbb5f947b3b97cba215d66a2452820eb2c426` | Automatic backup from the `a834c4e` candidate; not promoted |
+| Previous candidate backup | `build/candidate/nova-os-uefi-previous.iso` | Local intermediate backup | See local build report | Kept for development history; not promoted |
 | Previous known-good backup | `build/known-good/nova-os-uefi-previous.iso` | 4,675,584 | `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676` | Preserved legacy backup; not the current known-good |
 | Legacy ISO | `build/nova-os-uefi.iso` | 4,675,584 | `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676` | Same bytes as the legacy known-good backup; not active tooling output |
 
-Known-good and backup hashes above were measured with `sha256sum` on
-2026-12-15. The current candidate's exact size, SHA-256, `source_commit` and
+Known-good hashes above were measured with `sha256sum` on 2026-12-15 and
+remain valid. The current candidate's exact size, SHA-256, `source_commit` and
 `source_dirty` are in `build/candidate/nova-os-uefi-candidate.json` and
-`build/candidate/nova-os-uefi-candidate.iso.sha256`, which match the ISO. The
-known-good checksum file matches the known-good ISO. Earlier recorded candidate
-hashes are `e579ee8a49656c909c547ba6f7f9f9140164e0b3d7285a0f27b4ac6bc07c38d8`
-from `fa12b84` and `53651adc7cc27d389e86d5c6f9dd01fce3860401af461f940ab0f22633883f26`
-from the previous dirty closeout build; both were superseded by later clean
-builds and were not promoted.
+`build/candidate/nova-os-uefi-candidate.iso.sha256`, which must match the ISO.
+The interim candidate was built from a dirty worktree and is not final; rebuild
+from the clean final commit and record the new manifest and `.sha256`. The
+known-good checksum file matches the known-good ISO. Earlier candidate hashes
+in prior reports belong to their recorded commits and were not promoted.
 
 ISO builds are not byte-for-byte reproducible by default. Closeout builds from
 different commits produced different hashes (`8bd30acd...` from `74d425a`,
@@ -54,8 +53,9 @@ Other local paths:
 - `build/reports/qemu/consolidated-validation.json` is boot-test evidence. It
   records the ISO path, required entries, SHA-256, size, `source_commit`,
   `source_dirty` and the results of the six tests (`normal`, `exception`,
-  `page_fault`, `block`, `driver`, `dma`). For the current candidate, all six
-  are `passed` and the hash and size match the candidate ISO.
+  `page_fault`, `block`, `driver`, `dma`). For the final clean candidate, all
+  six must be `passed` and the hash, size, source commit and clean state must
+  match the candidate ISO and manifest.
 - `build/reports/latest-build.txt` and `build/reports/history/` contain build
   logs. `build/reports/qemu/` contains per-boot logs. These reports may record
   local host paths and must not be committed.
@@ -81,13 +81,13 @@ time.
 
 `promote-known-good` recomputes the current commit, requires a clean working
 tree, and requires both the manifest and the boot-test evidence to carry that
-same commit with `source_dirty: false`. The earlier baseline candidate
-`5a7e7c95...` was built before this metadata was added, so it has no commit
-fields and cannot be promoted by the hardened check. The current candidate was
-built cleanly from the final closeout commit; its exact SHA-256 is in
-`build/candidate/nova-os-uefi-candidate.json` and
-`build/candidate/nova-os-uefi-candidate.iso.sha256`, and it carries matching
-`source_commit`/`source_dirty: false` fields in its manifest and boot evidence.
+same commit with `source_dirty: false`. The earlier baseline candidate `5a7e7c95...` was built before this metadata
+was added, so it has no commit fields and cannot be promoted by the hardened
+check. The interim candidate was built from a dirty worktree and records
+`source_dirty: true`; it cannot be promoted. The final candidate must be built
+from the clean commit after all changes are committed, with matching
+`source_commit` and `source_dirty: false` fields in its manifest and boot
+evidence.
 
 That enforces local Git correspondence only. A Git commit is not a signature
 bound inside the ISO; reviewers must still confirm the commit passed the
@@ -176,14 +176,13 @@ A candidate is ready for promotion only when all of the following are met:
 
 Tooling note: `promote-known-good` checks the candidate checksum, manifest,
 evidence hash and size, requires the manifest and evidence to match the clean
-current Git commit, requires the four required menu entries to be `passed`,
-validates the ISO structure, and records the other test results in the
-promotion report. The consolidated harness itself fails the whole suite and
-writes no evidence unless all six tests pass. Promotion still relies on human
-checks for CI status, full six-entry evidence review, independent review and
-owner approval; the current promotion code does not independently verify the
-`driver` and `dma` result fields or CI state. Those remain manual or future
-hardening items.
+current Git commit, requires all six boot tests (`normal`, `exception`,
+`page_fault`, `block`, `driver`, `dma`) to be `passed`, and validates the ISO
+structure and four menu entries. The consolidated harness itself fails the
+whole suite and writes no evidence unless all six tests pass. Promotion still
+relies on human checks for CI status, independent review and owner approval;
+the current promotion code does not verify CI state. That remains a manual or
+future hardening item.
 
 ## Promotion procedure and rollback
 
@@ -269,13 +268,13 @@ Do not promote or roll back by hand-editing the manifest or evidence files.
 
 ## Current state and owner decisions
 
-- The clean candidate ISO was built from the final closeout commit, passed the
-  local six-entry QEMU suite, and carries matching `source_commit` and
-  `source_dirty: false` metadata. Its exact size and SHA-256 are in the
-  manifest and checksum. It has **not** been promoted. The known-good ISO
-  remains `a90508b4...`.
-- Promotion of the candidate requires explicit owner approval before running
-  `promote-known-good`.
+- An interim candidate built from the working tree passed the local six-entry
+  QEMU suite, but it records `source_dirty: true` and is not final. The final
+  candidate must be rebuilt from the clean final commit and must pass the same
+  suite. Its exact size and SHA-256 will be in the manifest and checksum. No
+  candidate has been promoted. The known-good ISO remains `a90508b4...`.
+- Promotion of the final candidate requires explicit owner approval before
+  running `promote-known-good`.
 - Legacy/untracked files (`build/nova-os-uefi.iso`, the legacy files under
   `build/known-good/`, and the previous candidate backup) are preserved. Any
   cleanup requires owner approval; none was performed by this policy.

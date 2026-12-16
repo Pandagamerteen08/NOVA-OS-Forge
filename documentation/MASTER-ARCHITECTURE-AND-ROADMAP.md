@@ -1,7 +1,7 @@
 # NOVA OS Master Architecture and Roadmap
 
 **Status:** Canonical architecture direction
-**Last updated:** 2026-12-15
+**Last updated:** 2026-12-16
 
 This document defines NOVA OS architecture and long-term direction. `ROADMAP.md` owns detailed subsystem status, dependencies, risks, tests and exit criteria. `PROJECT-STATUS.md` is the concise implementation snapshot.
 
@@ -16,7 +16,7 @@ Implementation claims must distinguish:
 
 NOVA OS is an independent operating system. x86-64 is the first and only current CPU target. The current boot path is UEFI firmware with Limine. The kernel direction is modular monolithic, subject to review as real subsystems are implemented.
 
-NOVA does not claim universal hardware compatibility. Support is reported per device and validated configuration.
+NOVA does not claim universal hardware compatibility. Support is reported per device and validated configuration. The current foundation scope is the uniprocessor x86-64 profile in [KERNEL-ARCHITECTURE-SCOPE.md](reports/KERNEL-ARCHITECTURE-SCOPE.md). SMP, per-CPU state, kernel threads, signals, demand paging, copy-on-write, KPTI, IOMMU confinement and a general VFS are deferred and are not claimed.
 
 ## 2. Current implementation boundary
 
@@ -64,14 +64,20 @@ frame reclamation. K4.15 proves cross-process and kernel isolation, W^X and
 controlled user faults. K4 is complete.
 
 User processes have per-process address spaces, validated ELF loading,
-syscalls and isolation. A bounded concurrent preemption test now runs two ring-3
+syscalls and isolation. A bounded concurrent preemption test runs two ring-3
 processes on one processor under the local APIC timer, switching saved user
-frames and CR3; the sequential tests remain intact. Floating-point/SIMD state is
-not context-switched, and one TSS RSP0 stack is reused because gates clear IF
-(see `scheduling/CONCURRENT-USER-PREEMPTION.md`). There is no SMP, KPTI, demand
-paging, copy-on-write, process-creation syscall, signal, filesystem-backed ELF
-loader, application file syscall or POSIX environment. The kernel stays mapped,
-supervisor-only, in every user address space.
+frames and CR3; the sequential tests remain intact. Each user task saves and
+restores per-task x87/SSE state with `FXSAVE`/`FXRSTOR`; `CR4.OSXSAVE` stays
+clear, so AVX and wider state are not enabled. One TSS RSP0 stack is reused
+because gates clear IF (see `scheduling/CONCURRENT-USER-PREEMPTION.md`). Invalid
+live timer/syscall frames, corrupt saved-slot resume frames and no-runnable
+yield/wait paths are contained as user faults. Bounded `SYS_SPAWN`, `SYS_WAIT`,
+`SYS_YIELD` and `SYS_GETPPID` calls exist for the fixed task/process table;
+parent exit or fault reaps descendants and failed cleanup is queued and retried.
+There is no SMP, KPTI, demand paging, copy-on-write, signal, thread API, general
+process service, filesystem-backed ELF loader, application file syscall or POSIX
+environment. The kernel stays mapped, supervisor-only, in every user address
+space.
 
 PCI discovery through the legacy configuration mechanism, PCI Express ECAM configuration reads, and BAR decoding/sizing/resource claims are implemented and QEMU-verified. ACPI RSDP, XSDT, MADT and the FADT/MCFG/DSDT foundation are implemented and QEMU-verified. A minimal driver registry, one mapped `edu` BAR, one MSI route, a constrained 4 KiB DMA transfer and a read-only ATA PIO path are QEMU-verified. A general driver model, IOMMU isolation and the ACPI namespace are not implemented.
 
@@ -142,6 +148,17 @@ Future memory work must establish:
 - Guarded kernel stacks.
 - User address spaces exist (K4.11 to K4.15). Future work: per-space TLB
   invalidation, copy-on-write, demand paging, guarded user stacks and KPTI.
+
+Address-space traversal touches only owned page-table frames and owned user leaf
+frames, and rejects a non-present leaf with nonzero address bits. Reads of
+shared kernel tables require active owned-tree membership, alignment and
+canonical HHDM coverage; shared mappings are bounded. Failed unmap cleanup is
+recorded and retried through adopted-table cleanup, and ECAM and EDU report any
+remaining pending cleanup; the active tree shares its deferred-release list
+across short-lived handles and sweeps leftover cleanup before reuse. APIC and
+BAR mapping validates every overlapping memory-map entry: uncovered MMIO holes
+are allowed, while RAM/firmware overlap (including partial entries) and
+malformed maps are rejected.
 
 Do not assume the HHDM maps every physical address. Every physical-memory access must be checked against the memory map and actual mapping coverage. NOVA translates an address only through the K3.2 walker and its checked HHDM reader. That walk is read-only and is not page-table ownership, mapping or unmapping.
 

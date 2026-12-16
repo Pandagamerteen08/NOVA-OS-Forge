@@ -113,6 +113,15 @@ static WAIT_COUNT: AtomicU64 = AtomicU64::new(0);
 /// Number of explicit yields in the bounded spawn test.
 static YIELD_COUNT: AtomicU64 = AtomicU64::new(0);
 
+/// Number of descendant processes reaped by parent-exit cleanup.
+static ORPHAN_REAPED: AtomicU64 = AtomicU64::new(0);
+
+/// Number of descendant cleanups that failed during parent-exit cleanup.
+static ORPHAN_FAILED: AtomicU64 = AtomicU64::new(0);
+
+/// True when the next saved yield frame is corrupted to test resume validation.
+static CORRUPT_SAVED_FRAME: AtomicBool = AtomicBool::new(false);
+
 /// Boot context resumed when the concurrent test finishes or aborts.
 static mut RETURN_CONTEXT: Context = Context::new();
 
@@ -163,16 +172,6 @@ pub enum SpawnError {
     Process(crate::process::CreateError),
     /// The task could not be registered or started.
     Register,
-}
-
-impl SpawnError {
-    /// Returns the syscall error value for this failure.
-    pub const fn result(self) -> u64 {
-        match self {
-            Self::Inactive | Self::TaskFull | Self::Register => ERROR_STATE,
-            Self::Process(_) => ERROR_ARGUMENT,
-        }
-    }
 }
 
 /// Why a wait operation failed before it could block or return.
@@ -256,8 +255,8 @@ const fn sanitize_user_rflags(flags: u64) -> u64 {
 ///
 /// Selectors must be the exact ring-3 code and data selectors, RIP and RSP
 /// must be canonical lower-half addresses, and RFLAGS is reduced to the user
-/// arithmetic and direction flags plus IF. A failure is a kernel invariant
-/// violation and must return to boot instead of restoring the frame.
+/// arithmetic and direction flags plus IF. A failure is contained as a fault
+/// of only the offending task; the frame is never restored with `iretq`.
 fn sanitize_frame(frame: &mut [u64; FRAME_WORDS]) -> Result<(), &'static str> {
     let expected_cs = u64::from(USER_CODE_SELECTOR | 3);
     let expected_ss = u64::from(USER_DATA_SELECTOR | 3);
@@ -373,8 +372,47 @@ fn abort(reason: &'static str) -> ! {
 }
 
 /// Restores the kernel page tables and resumes the boot test.
+///
+/// If execution is abandoned while a task is still marked Running, the task
+/// is terminated and detached before the switch back. A Running process is
+/// rejected by cleanup teardown, so leaving it Running would keep its address
+/// space and frames live forever. Every exit, fault and normal abort path
+/// already records its state first; this is the last-resort containment path.
 fn finish_to_boot() -> ! {
-    CURRENT_TASK.store(0, Ordering::SeqCst);
+    let kernel_cr3 = KERNEL_CR3.load(Ordering::SeqCst);
+
+    if kernel_cr3 != 0 {
+        // Safety: the value was the active kernel root before the first user
+        // switch and the CPU has left every user address space.
+        unsafe {
+            process::restore(kernel_cr3);
+        }
+    }
+
+    let active_pid = crate::process::active_pid();
+
+    if active_pid != 0 {
+        let _ = reap_descendants(active_pid);
+        let _ = crate::process::record_fault(13, 0, 0, 0);
+
+        if crate::process::detach_task(active_pid).is_err() {
+            unsafe {
+                crate::serial::write_line("[SCHED] Failed to detach an abandoned process task.");
+            }
+        }
+    }
+
+    let current_value = CURRENT_TASK.swap(0, Ordering::SeqCst);
+
+    if current_value != 0
+        && (current_value as usize) < MAX_TASKS
+        && !discard_task_slot(current_value as TaskId)
+    {
+        unsafe {
+            crate::serial::write_line("[SCHED] Failed to release an abandoned task slot.");
+        }
+    }
+
     ACTIVE.store(false, Ordering::SeqCst);
     crate::process::set_active_pid(0);
 
@@ -388,16 +426,6 @@ fn finish_to_boot() -> ! {
     // interrupts disabled. Leave them disabled while returning to boot.
     unsafe {
         core::arch::asm!("cli", options(nomem, nostack));
-    }
-
-    let kernel_cr3 = KERNEL_CR3.load(Ordering::SeqCst);
-
-    if kernel_cr3 != 0 {
-        // Safety: the value was the active kernel root before the first user
-        // switch and the CPU has left every user address space.
-        unsafe {
-            process::restore(kernel_cr3);
-        }
     }
 
     // Safety: the boot context is live and the current kernel stack is
@@ -414,29 +442,92 @@ fn finish_to_boot() -> ! {
     }
 }
 
+/// Rejects an inconsistent task slot without entering its address space.
+///
+/// The scheduler never resumes a slot whose process record and saved root do
+/// not agree. A still-running record is faulted through the normal containment
+/// path; any other inconsistent record is removed from the scheduler and left
+/// for its parent or boot cleanup. The remaining ready task, if any, runs next.
+fn quarantine_task_slot(task_id: TaskId, reason: &'static str) -> ! {
+    unsafe {
+        crate::serial::write_string("[SCHED] Concurrent user slot rejected: ");
+        crate::serial::write_line(reason);
+    }
+
+    let index = usize::from(task_id);
+
+    if index == 0 || index >= MAX_TASKS {
+        abort("task identifier out of range");
+    }
+
+    let (used, pid) = unsafe {
+        let slot = &(*slots())[index];
+        (slot.used, slot.pid)
+    };
+
+    if !used || pid == 0 {
+        if !discard_task_slot(task_id) {
+            abort("the inconsistent task slot could not be released");
+        }
+
+        continue_with_next();
+    }
+
+    if crate::process::state(pid) == crate::process::ProcessState::Running {
+        CURRENT_TASK.store(u64::from(task_id), Ordering::SeqCst);
+        crate::process::set_active_pid(pid);
+        fault_current(13, 0, 0, 0);
+    }
+
+    if !discard_task_slot(task_id) {
+        abort("the inconsistent task slot could not be released");
+    }
+
+    if crate::process::detach_task(pid).is_err() {
+        unsafe {
+            crate::serial::write_line("[SCHED] Failed to detach an inconsistent process task.");
+        }
+    }
+
+    continue_with_next()
+}
+
 /// Loads one task address space and enters ring 3 with its saved frame.
 fn resume_slot(task_id: TaskId) -> ! {
     let index = usize::from(task_id);
 
-    if index >= MAX_TASKS {
+    if index == 0 || index >= MAX_TASKS {
         abort("task identifier out of range");
     }
 
     // Safety: the static slot array is accessed with interrupts disabled.
     let slot_pointer = unsafe { core::ptr::addr_of_mut!((*slots())[index]) };
     let (used, started, pid, root) = unsafe {
-        let slot = &mut *slot_pointer;
-
-        if slot.used && sanitize_frame(&mut slot.frame).is_err() {
-            abort("saved user frame validation failed");
-        }
-
+        let slot = &*slot_pointer;
         (slot.used, slot.started, slot.pid, slot.root)
     };
 
-    if !used {
-        abort("task slot is empty");
+    if !used || pid == 0 || root == 0 {
+        quarantine_task_slot(task_id, "task slot metadata is invalid");
     }
+
+    let process_state = crate::process::state(pid);
+
+    if (!started && process_state != crate::process::ProcessState::Ready)
+        || (started && process_state != crate::process::ProcessState::Running)
+    {
+        quarantine_task_slot(task_id, "task process state does not match the slot");
+    }
+
+    let Some(space) = crate::process::space(pid) else {
+        quarantine_task_slot(task_id, "task address space is missing");
+    };
+
+    if space.root() != root {
+        quarantine_task_slot(task_id, "task address space root does not match the slot");
+    }
+
+    CURRENT_TASK.store(u64::from(task_id), Ordering::SeqCst);
 
     if !started {
         if crate::process::begin(pid).is_err() {
@@ -451,7 +542,20 @@ fn resume_slot(task_id: TaskId) -> ! {
         crate::process::set_active_pid(pid);
     }
 
-    CURRENT_TASK.store(u64::from(task_id), Ordering::SeqCst);
+    // A saved frame is revalidated on every resume. An invalid frame is a
+    // contained fault of this task only; the boot context and other tasks must
+    // survive a corrupted or stale saved slot.
+    let invalid_frame = unsafe { sanitize_frame(&mut (*slot_pointer).frame).is_err() };
+
+    if invalid_frame {
+        let saved_rip = unsafe { (*slot_pointer).frame[FRAME_RIP] };
+
+        unsafe {
+            crate::serial::write_line("[SCHED] Saved slot frame rejected before resume.");
+        }
+
+        fault_current(13, 0, saved_rip, 0);
+    }
 
     // Safety: the loader verified the user root and the kernel mappings are
     // shared. Interrupts are disabled.
@@ -590,7 +694,15 @@ pub fn preempt(selected: Option<TaskId>) {
 pub fn exit_current(code: u64) -> ! {
     let pid = current_pid();
     finish_current();
+    reap_descendants(pid);
     crate::process::record_exit(code);
+
+    if crate::process::detach_task(pid).is_err() {
+        unsafe {
+            crate::serial::write_line("[SCHED] Failed to detach the exited process task.");
+        }
+    }
+
     let status = crate::process::exit_code(pid).unwrap_or(code);
     finish_for_waiter(pid, status);
     continue_with_next()
@@ -614,14 +726,27 @@ pub fn fault_current(vector: u64, error: u64, instruction_pointer: u64, address:
 
     let pid = current_pid();
     finish_current();
+    reap_descendants(pid);
     let status = crate::process::record_fault(vector, error, address, instruction_pointer)
         .unwrap_or(nova_process::FAULT_EXIT_BASE | (vector & 0xff));
-    finish_for_waiter(pid, status);
 
+    if crate::process::detach_task(pid).is_err() {
+        unsafe {
+            crate::serial::write_line("[SCHED] Failed to detach the faulted process task.");
+        }
+    }
+
+    finish_for_waiter(pid, status);
     continue_with_next()
 }
 
-/// Marks the current scheduler task finished.
+/// Marks the current scheduler task finished and releases its slot.
+///
+/// A finished task will never be selected again. Removing its scheduler record
+/// and clearing the entire saved slot lets the identifier be reused while the
+/// lifecycle record remains available as an exited/faulted zombie for wait or
+/// boot cleanup. The caller detaches the process record's task identifier
+/// after recording the exit or fault.
 fn finish_current() {
     let current_value = CURRENT_TASK.load(Ordering::SeqCst);
 
@@ -631,14 +756,11 @@ fn finish_current() {
 
     let current = current_value as TaskId;
 
-    if usize::from(current) >= MAX_TASKS {
+    if usize::from(current) == 0 || usize::from(current) >= MAX_TASKS {
         abort("current task identifier out of range");
     }
 
-    // Safety: the scheduler is single-core and interrupts are disabled.
-    let result = unsafe { (*scheduler()).finish(current) };
-
-    if result.is_err() {
+    if !discard_task_slot(current) {
         abort("scheduler finish failed");
     }
 
@@ -704,21 +826,170 @@ fn waiting_parent_task(child_pid: u64) -> Option<TaskId> {
     }
 }
 
-/// Releases a finished task slot so its identifier can be reused.
-fn release_task_slot(task_id: TaskId) {
+/// Finishes, removes and clears one non-current task slot.
+///
+/// The task can be ready, blocked, running or already finished; none of those
+/// states is currently executing when this helper removes a slot. A slot is
+/// cleared with the full empty record only after the scheduler confirms its
+/// removal, so a stale saved frame or FPU state cannot be reused by the next
+/// process that takes the identifier. If removal fails after the task was
+/// finished, the slot remains non-runnable and can be retried.
+fn discard_task_slot(task_id: TaskId) -> bool {
     let index = usize::from(task_id);
 
-    if index >= MAX_TASKS {
-        return;
+    if index == 0 || index >= MAX_TASKS {
+        return false;
     }
 
     // Safety: the scheduler and slot array are static and single-core.
     unsafe {
-        if (*scheduler()).remove_finished(task_id).is_ok() {
-            (*slots())[index].used = false;
-            (*slots())[index].waiting_for = 0;
+        let schedule = &mut *scheduler();
+
+        match task_state(schedule, task_id) {
+            TaskState::Empty => {}
+            TaskState::Finished => {
+                if schedule.remove_finished(task_id).is_err() {
+                    return false;
+                }
+            }
+            _ => {
+                if schedule.finish(task_id).is_err() {
+                    return false;
+                }
+
+                if schedule.remove_finished(task_id).is_err() {
+                    return false;
+                }
+            }
+        }
+
+        (*slots())[index] = EMPTY_SLOT;
+        true
+    }
+}
+
+/// Returns true when no scheduler task or user slot remains allocated.
+fn scheduler_is_clean() -> bool {
+    // Safety: the scheduler and slot array are static and single-core.
+    unsafe {
+        let schedule = &*scheduler();
+        let slots_clean = (&(*slots()))[1..].iter().all(|slot| !slot.used);
+
+        slots_clean && schedule.task_count() == 0 && schedule.current().is_none()
+    }
+}
+
+/// Releases every remaining scheduler task and user slot.
+///
+/// Used only on setup-failure cleanup after the scheduler is known not to be
+/// executing a user task. Normal task exit/fault and orphan reaping release
+/// their own slots through `discard_task_slot`. Returns false if any slot
+/// could not be released so the caller never destroys a process whose
+/// scheduler task still points at it.
+fn release_all_task_slots() -> bool {
+    let mut released = true;
+
+    for index in 1..MAX_TASKS {
+        let task_id = index as TaskId;
+        let (used, state) = unsafe { ((*slots())[index].used, task_state(&*scheduler(), task_id)) };
+
+        if (used || state != TaskState::Empty) && !discard_task_slot(task_id) {
+            released = false;
         }
     }
+
+    released
+}
+
+/// Releases the scheduler task state for one process during cleanup.
+///
+/// Called by `process::destroy_for_cleanup` before the address space is
+/// touched. If the task slot cannot be cleared, the caller keeps the process
+/// queued for retry instead of destroying a process that a scheduler entry
+/// still references.
+pub(crate) fn release_task_for_cleanup(pid: u64) -> bool {
+    let Some(task_id) = crate::process::task_id(pid) else {
+        return true;
+    };
+
+    if !discard_task_slot(task_id) {
+        return false;
+    }
+
+    crate::process::detach_task(pid).is_ok()
+}
+
+/// Destroys one finished child through the retryable cleanup path.
+///
+/// The cleanup path releases the scheduler slot before touching the address
+/// space, clears the process record's task identifier, and queues the PID for
+/// retry when frame release fails. A failed teardown therefore stays owned
+/// and retryable instead of leaving a scheduler entry pointing at freed or
+/// partially released page tables.
+fn destroy_finished_child(child_pid: u64) -> bool {
+    crate::process::destroy_for_cleanup(child_pid).is_ok()
+}
+
+/// Terminates and reaps every live descendant of an exiting parent.
+///
+/// This runs on the single-core ring-0 exit or fault path after the current
+/// scheduler task is finished and before the parent lifecycle record is
+/// finished. Descendants are collected in post-order, so every child is
+/// destroyed before its parent. The kernel root is restored before teardown
+/// because the exiting parent address space is still loaded when this helper
+/// starts. Each descendant is first made non-runnable and its scheduler slot
+/// is cleared; only then is its process record destroyed. A failed teardown
+/// leaves the descendant non-schedulable and the parent `HasChildren`, so the
+/// failure is reported instead of continuing with a stale user root.
+fn reap_descendants(parent_pid: u64) -> (u64, u64) {
+    let mut descendants = [0u64; crate::process::MAX_PROCESSES];
+    let count = crate::process::descendants(parent_pid, &mut descendants);
+
+    if count == 0 {
+        return (0, 0);
+    }
+
+    let kernel_cr3 = KERNEL_CR3.load(Ordering::SeqCst);
+
+    if kernel_cr3 != 0 {
+        // Safety: the value was the kernel root saved before the first user
+        // switch and this ring-0 path is leaving the parent space for teardown.
+        unsafe {
+            process::restore(kernel_cr3);
+        }
+    }
+
+    let mut reaped = 0u64;
+    let mut failed = 0u64;
+
+    for &child_pid in &descendants[..count] {
+        if !crate::process::terminate_orphan(child_pid) {
+            failed += 1;
+            continue;
+        }
+
+        if !destroy_finished_child(child_pid) {
+            failed += 1;
+            continue;
+        }
+
+        reaped += 1;
+    }
+
+    ORPHAN_REAPED.fetch_add(reaped, Ordering::SeqCst);
+    ORPHAN_FAILED.fetch_add(failed, Ordering::SeqCst);
+
+    unsafe {
+        crate::serial::write_string("[PROCESS] Orphan cleanup: reaped=");
+        crate::write_number(reaped);
+        crate::serial::write_string(", failed=");
+        crate::write_number(failed);
+        crate::serial::write_string(", parent PID ");
+        crate::write_number(parent_pid);
+        crate::serial::write_line("");
+    }
+
+    (reaped, failed)
 }
 
 /// Wakes a parent blocked in `SYS_WAIT`, reaps the finished child and leaves
@@ -738,14 +1009,9 @@ fn finish_for_waiter(child_pid: u64, status: u64) {
         }
     }
 
-    let child_task = crate::process::task_id(child_pid);
-    let reaped = crate::process::destroy(child_pid).is_ok();
+    let reaped = destroy_finished_child(child_pid);
 
-    if reaped {
-        if let Some(task_id) = child_task {
-            release_task_slot(task_id);
-        }
-    } else {
+    if !reaped {
         unsafe {
             crate::serial::write_line("[PROCESS] Wait reap failed.");
         }
@@ -765,7 +1031,10 @@ fn finish_for_waiter(child_pid: u64, status: u64) {
         if slot.used && slot.waiting_for == child_pid {
             slot.waiting_for = 0;
             slot.frame[FRAME_RAX] = if reaped { status } else { ERROR_STATE };
-            let _ = (*scheduler()).wake(parent_task);
+
+            if (*scheduler()).wake(parent_task).is_err() {
+                crate::serial::write_line("[PROCESS] Wait wake failed.");
+            }
         }
     }
 }
@@ -774,6 +1043,12 @@ fn finish_for_waiter(child_pid: u64, status: u64) {
 pub fn spawn(image: &[u8], parent_pid: u64) -> Result<u64, SpawnError> {
     if !active() {
         return Err(SpawnError::Inactive);
+    }
+
+    if !crate::process::retry_pending_cleanups() {
+        return Err(SpawnError::Process(crate::process::CreateError::Cleanup(
+            crate::arch::x86_64::process::SpaceError::ReleaseFailed,
+        )));
     }
 
     if parent_pid == 0 {
@@ -806,14 +1081,25 @@ pub fn spawn(image: &[u8], parent_pid: u64) -> Result<u64, SpawnError> {
         crate::process::create_child(image, parent_pid).map_err(SpawnError::Process)?;
 
     if let Err(reason) = register_task(task_id, handle.pid, &loaded) {
-        let _ = crate::process::destroy(handle.pid);
+        let cleanup = crate::process::destroy_for_cleanup(handle.pid);
 
         unsafe {
             crate::serial::write_string("[PROCESS] Spawn registration failed: ");
             crate::serial::write_line(reason);
+
+            if cleanup.is_err() {
+                crate::serial::write_line(
+                    "[PROCESS] Spawn registration cleanup retained for retry.",
+                );
+            }
         }
 
-        return Err(SpawnError::Register);
+        return match cleanup {
+            Ok(()) => Err(SpawnError::Register),
+            Err(error) => Err(SpawnError::Process(crate::process::CreateError::Cleanup(
+                error,
+            ))),
+        };
     }
 
     unsafe {
@@ -863,8 +1149,21 @@ pub fn yield_current(frame: *mut u64) -> ! {
 
     save_frame(current, frame as u64);
 
+    // Test-only corruption of the just-saved frame. The next resume must
+    // reject it through the same saved-frame validation as a real corrupted
+    // slot, contain the fault to this task and never enter ring 3 with it.
+    if CORRUPT_SAVED_FRAME.swap(false, Ordering::SeqCst) {
+        // Safety: the slot is static, live and interrupts are disabled.
+        unsafe {
+            (*slots())[usize::from(current)].frame[FRAME_RIP] = USER_ADDRESS_LIMIT;
+        }
+    }
+
+    // Safety: the slot is static and the saved frame was just written.
+    let saved_rip = unsafe { (*slots())[usize::from(current)].frame[FRAME_RIP] };
+
     let Some(next) = tick() else {
-        finish_to_boot();
+        fault_current(13, 0, saved_rip, 0);
     };
 
     let index = usize::from(next);
@@ -946,8 +1245,10 @@ pub fn wait_current(child_pid: u64, frame: *mut u64) -> Result<u64, WaitError> {
         return Err(WaitError::State);
     }
 
+    let saved_rip = unsafe { core::ptr::read_volatile(frame.add(FRAME_RIP)) };
+
     let Some(next) = tick() else {
-        abort("wait has no runnable task");
+        fault_current(13, 0, saved_rip, 0);
     };
 
     let index = usize::from(next);
@@ -966,19 +1267,13 @@ pub fn wait_current(child_pid: u64, frame: *mut u64) -> Result<u64, WaitError> {
     resume_slot(next)
 }
 
-/// Reaps one already-finished child and releases its scheduler slot.
+/// Reaps one already-finished child and releases any leftover task state.
 fn reap_child(child_pid: u64) -> Result<(), WaitError> {
-    let task_id = crate::process::task_id(child_pid);
-
-    if crate::process::destroy(child_pid).is_err() {
-        return Err(WaitError::Reap);
+    if destroy_finished_child(child_pid) {
+        Ok(())
+    } else {
+        Err(WaitError::Reap)
     }
-
-    if let Some(task_id) = task_id {
-        release_task_slot(task_id);
-    }
-
-    Ok(())
 }
 
 /// Kernel entry that starts the first user task.
@@ -1004,6 +1299,9 @@ fn reset_state() {
     SPAWN_COUNT.store(0, Ordering::SeqCst);
     WAIT_COUNT.store(0, Ordering::SeqCst);
     YIELD_COUNT.store(0, Ordering::SeqCst);
+    ORPHAN_REAPED.store(0, Ordering::SeqCst);
+    ORPHAN_FAILED.store(0, Ordering::SeqCst);
+    CORRUPT_SAVED_FRAME.store(false, Ordering::SeqCst);
     CURRENT_TASK.store(0, Ordering::SeqCst);
     KERNEL_CR3.store(0, Ordering::SeqCst);
 
@@ -1017,14 +1315,31 @@ fn reset_state() {
 }
 
 /// Registers one loaded process as a ready user scheduler task.
+///
+/// Every fallible check runs before the process is marked ready or the task
+/// slot is written. If marking the process ready fails after the scheduler
+/// record was added, that record is finished and removed before returning the
+/// error, so a failed registration cannot leak a scheduler slot.
 fn register_task(task_id: TaskId, pid: u64, loaded: &LoadedProgram) -> Result<(), &'static str> {
+    let index = usize::from(task_id);
+
+    if index == 0 || index >= MAX_TASKS {
+        return Err("the task identifier is outside the table");
+    }
+
     let space = crate::process::space(pid).ok_or("the process space is missing")?;
 
     if !loaded.stack_top.is_multiple_of(16) {
         return Err("the user stack top is not aligned");
     }
 
-    crate::process::mark_ready(pid, task_id).map_err(|_| "the process was not marked ready")?;
+    // Safety: the scheduler and slot array are static and single-core.
+    let (slot_used, state) =
+        unsafe { ((*slots())[index].used, task_state(&*scheduler(), task_id)) };
+
+    if slot_used || state != TaskState::Empty {
+        return Err("the task slot is not empty");
+    }
 
     // Safety: the scheduler is single-core and interrupts are disabled.
     let schedule = unsafe { &mut *scheduler() };
@@ -1034,13 +1349,15 @@ fn register_task(task_id: TaskId, pid: u64, loaded: &LoadedProgram) -> Result<()
         .map_err(|error| error.description())?;
 
     if schedule.kind(task_id) != Some(TaskKind::User) {
+        let _ = schedule.finish(task_id);
+        let _ = schedule.remove_finished(task_id);
         return Err("the scheduler did not record a user task");
     }
 
-    let index = usize::from(task_id);
-
-    if index >= MAX_TASKS {
-        return Err("the task identifier is outside the table");
+    if crate::process::mark_ready(pid, task_id).is_err() {
+        let _ = schedule.finish(task_id);
+        let _ = schedule.remove_finished(task_id);
+        return Err("the process was not marked ready");
     }
 
     // Safety: the slot array is static and the boot path has exclusive use.
@@ -1059,15 +1376,32 @@ fn register_task(task_id: TaskId, pid: u64, loaded: &LoadedProgram) -> Result<()
     Ok(())
 }
 
-/// Destroys every live process created by the test.
-fn cleanup_processes(first: u64, second: u64) {
-    if first != 0 {
-        let _ = crate::process::destroy(first);
+/// Destroys every live process created by the test and releases scheduler
+/// state from a failed setup. Returns false when a process or task cleanup
+/// failed and must be retried later.
+fn cleanup_processes(first: u64, second: u64) -> bool {
+    let mut ok = release_all_task_slots();
+
+    for pid in [first, second] {
+        if pid != 0 && crate::process::destroy_for_cleanup(pid).is_err() {
+            ok = false;
+        }
     }
 
-    if second != 0 {
-        let _ = crate::process::destroy(second);
+    ok
+}
+
+/// Cleans up one root process after a setup failure.
+fn cleanup_root_setup(pid: u64) -> bool {
+    let cleaned = cleanup_processes(pid, 0);
+
+    if !cleaned {
+        unsafe {
+            crate::serial::write_line("[SCHED] Root setup cleanup retained for retry.");
+        }
     }
+
+    cleaned
 }
 
 /// Prints a setup failure.
@@ -1090,8 +1424,16 @@ pub fn run() -> bool {
         return setup_failure("the concurrent scheduler is already active");
     }
 
+    if !crate::process::retry_pending_cleanups() {
+        return setup_failure("pending process cleanup failed");
+    }
+
     if crate::process::live_count() != 0 {
         return setup_failure("the process table is not empty");
+    }
+
+    if !scheduler_is_clean() {
+        return setup_failure("scheduler task slots are not released");
     }
 
     reset_state();
@@ -1198,11 +1540,15 @@ pub fn run() -> bool {
     let expected_b = expected_exit(handle_b.pid);
     let kernel_active = process::kernel_root_active();
 
-    // Safety: the scheduler statics are owned by the boot path again.
-    let (task_a_finished, task_b_finished) = unsafe {
+    // Safety: the scheduler statics are owned by the boot path again. Each
+    // task released its scheduler record and slot at exit, so the identifiers
+    // are empty before boot destroys the lifecycle records.
+    let (task_a_released, task_b_released) = unsafe {
         (
-            task_state(&*scheduler(), TASK_USER_A) == TaskState::Finished,
-            task_state(&*scheduler(), TASK_USER_B) == TaskState::Finished,
+            task_state(&*scheduler(), TASK_USER_A) == TaskState::Empty
+                && !(*slots())[usize::from(TASK_USER_A)].used,
+            task_state(&*scheduler(), TASK_USER_B) == TaskState::Empty
+                && !(*slots())[usize::from(TASK_USER_B)].used,
         )
     };
 
@@ -1230,15 +1576,12 @@ pub fn run() -> bool {
         && code_a == expected_a
         && code_b == expected_b
         && kernel_active
-        && task_a_finished
-        && task_b_finished;
+        && task_a_released
+        && task_b_released;
 
     // Attempt both cleanups even when one fails so a single error cannot
     // leave the second process and its frames allocated.
-    let cleanup_a = crate::process::destroy(handle_a.pid);
-    let cleanup_b = crate::process::destroy(handle_b.pid);
-
-    if cleanup_a.is_err() || cleanup_b.is_err() {
+    if !cleanup_processes(handle_a.pid, handle_b.pid) {
         unsafe {
             crate::serial::write_line("[SCHED] Concurrent user cleanup failed.");
         }
@@ -1248,7 +1591,8 @@ pub fn run() -> bool {
 
     let reclaimed = crate::process::allocated_frames() == baseline_frames
         && crate::process::live_count() == 0
-        && process::kernel_root_active();
+        && process::kernel_root_active()
+        && scheduler_is_clean();
 
     unsafe {
         crate::serial::write_string("[SCHED] Concurrent process frames reclaimed: ");
@@ -1271,6 +1615,31 @@ pub fn run() -> bool {
     true
 }
 
+/// Number of sequential children that the spawn test creates and reaps.
+const SPAWN_TEST_CHILDREN: u64 = 7;
+
+/// Number of parent/child orphan-cleanup cycles in the lifecycle test.
+const ORPHAN_TEST_CYCLES: u64 = 4;
+
+/// Image index of the invalid saved-slot resume frame test program.
+const INVALID_SAVED_FRAME_IMAGE: usize = 18;
+
+/// Evidence captured after one isolated root user-program run.
+struct UserProgramRun {
+    state: crate::process::ProcessState,
+    exit_code: u64,
+    spawned: u64,
+    waited: u64,
+    yielded: u64,
+    faults: u64,
+    orphan_reaped: u64,
+    orphan_failed: u64,
+    kernel_active: bool,
+    task_released: bool,
+    cleanup_ok: bool,
+    reclaimed: bool,
+}
+
 /// Reports a spawn-test setup failure.
 fn spawn_setup_failure(reason: &'static str) -> bool {
     unsafe {
@@ -1281,54 +1650,66 @@ fn spawn_setup_failure(reason: &'static str) -> bool {
     false
 }
 
-/// Runs one bounded dynamic child-process test.
+/// Loads, runs and cleans up one isolated root user test program.
 ///
-/// The parent yields once, spawns a child from a user ELF image, blocks in
-/// `SYS_WAIT`, checks the child status and exits with code 77. The test checks
-/// the counters, the child reclamation and exact frame accounting.
-pub fn run_spawn_test() -> bool {
+/// The caller must have no live process and no active user scheduler. The
+/// helper resets scheduler state, starts the timer-driven ring-3 path, waits
+/// for the program to exit/fault and the boot context to resume, then stops
+/// the timer and releases the root process. Every scheduler task and user
+/// slot must already be released before the next cycle; the process table,
+/// frame allocator and kernel root must match their starting state.
+fn run_user_program(image_index: usize) -> Result<UserProgramRun, &'static str> {
     if active() {
-        return spawn_setup_failure("the concurrent scheduler is already active");
+        return Err("the concurrent scheduler is already active");
+    }
+
+    if !crate::process::retry_pending_cleanups() {
+        return Err("pending process cleanup failed");
     }
 
     if crate::process::live_count() != 0 {
-        return spawn_setup_failure("the process table is not empty");
+        return Err("the process table is not empty");
+    }
+
+    // Do not reset over leaked scheduler state from the previous cycle. Every
+    // root and child slot must already be released before a new run begins.
+    if !scheduler_is_clean() {
+        return Err("scheduler task slots were not released by the previous run");
     }
 
     reset_state();
 
+    if image_index == INVALID_SAVED_FRAME_IMAGE {
+        CORRUPT_SAVED_FRAME.store(true, Ordering::SeqCst);
+    }
+
     let baseline_frames = crate::process::allocated_frames();
-
-    let Some(image) = crate::user_images::image(13) else {
-        return spawn_setup_failure("the spawn test image is missing");
-    };
-
-    let (handle, loaded) = match crate::process::create(image) {
-        Ok(pair) => pair,
-        Err(error) => {
-            unsafe {
-                crate::serial::write_string("[PROCESS] Spawn parent create failed: ");
-                crate::serial::write_line(error.description());
-            }
-
-            return false;
-        }
-    };
+    let image = crate::user_images::image(image_index).ok_or("the test image is missing")?;
+    let (handle, loaded) = crate::process::create(image).map_err(|error| error.description())?;
 
     if let Err(reason) = register_task(1, handle.pid, &loaded) {
-        let _ = crate::process::destroy(handle.pid);
-        return spawn_setup_failure(reason);
+        if !cleanup_root_setup(handle.pid) {
+            return Err("root cleanup failed and remains pending");
+        }
+
+        return Err(reason);
     }
 
     // Safety: the scheduler is single-core and the boot path owns it.
     if unsafe { (*scheduler()).start(1) }.is_err() {
-        let _ = crate::process::destroy(handle.pid);
-        return spawn_setup_failure("the spawn parent task did not start");
+        if !cleanup_root_setup(handle.pid) {
+            return Err("root cleanup failed and remains pending");
+        }
+
+        return Err("the test parent task did not start");
     }
 
     if let Err(reason) = interrupts::start_scheduler_tick() {
-        let _ = crate::process::destroy(handle.pid);
-        return spawn_setup_failure(reason);
+        if !cleanup_root_setup(handle.pid) {
+            return Err("root cleanup failed and remains pending");
+        }
+
+        return Err(reason);
     }
 
     let launch_stack_top = unsafe { core::ptr::addr_of_mut!(LAUNCH_STACK.0).cast::<u8>() as u64 }
@@ -1340,15 +1721,16 @@ pub fn run_spawn_test() -> bool {
         launch_entry,
     ) {
         interrupts::stop_scheduler_tick();
-        let _ = crate::process::destroy(handle.pid);
-        return spawn_setup_failure(reason);
+        if !cleanup_root_setup(handle.pid) {
+            return Err("root cleanup failed and remains pending");
+        }
+
+        return Err(reason);
     }
 
     ACTIVE.store(true, Ordering::SeqCst);
 
     unsafe {
-        crate::serial::write_line("[PROCESS] Spawn test started.");
-
         // Safety: the parent task and launch context are ready. The boot stack
         // remains live in `RETURN_CONTEXT`.
         context::switch(
@@ -1366,48 +1748,295 @@ pub fn run_spawn_test() -> bool {
     CURRENT_TASK.store(0, Ordering::SeqCst);
     crate::process::set_active_pid(0);
 
+    let state = crate::process::state(handle.pid);
+    let exit_code = crate::process::exit_code(handle.pid).unwrap_or(u64::MAX);
     let spawned = SPAWN_COUNT.load(Ordering::SeqCst);
     let waited = WAIT_COUNT.load(Ordering::SeqCst);
     let yielded = YIELD_COUNT.load(Ordering::SeqCst);
-    let state = crate::process::state(handle.pid);
-    let code = crate::process::exit_code(handle.pid).unwrap_or(u64::MAX);
+    let faults = USER_FAULTS.load(Ordering::SeqCst);
+    let orphan_reaped = ORPHAN_REAPED.load(Ordering::SeqCst);
+    let orphan_failed = ORPHAN_FAILED.load(Ordering::SeqCst);
     let kernel_active = process::kernel_root_active();
-    let task_finished = unsafe { task_state(&*scheduler(), 1) == TaskState::Finished };
-    let cleanup_ok = crate::process::destroy(handle.pid).is_ok();
+    let task_released = scheduler_is_clean() && crate::process::task_id(handle.pid).is_none();
+    let cleanup_ok = crate::process::destroy_for_cleanup(handle.pid).is_ok();
     let reclaimed = crate::process::allocated_frames() == baseline_frames
         && crate::process::live_count() == 0
-        && process::kernel_root_active();
+        && process::kernel_root_active()
+        && task_released;
 
-    unsafe {
-        crate::serial::write_string("[PROCESS] Spawn test counters: spawned=");
-        crate::write_number(spawned);
-        crate::serial::write_string(", waited=");
-        crate::write_number(waited);
-        crate::serial::write_string(", yielded=");
-        crate::write_number(yielded);
-        crate::serial::write_line("");
+    Ok(UserProgramRun {
+        state,
+        exit_code,
+        spawned,
+        waited,
+        yielded,
+        faults,
+        orphan_reaped,
+        orphan_failed,
+        kernel_active,
+        task_released,
+        cleanup_ok,
+        reclaimed,
+    })
+}
 
-        crate::serial::write_string("[PROCESS] Spawn test frames reclaimed: ");
-        crate::serial::write_line(if reclaimed { "yes" } else { "no" });
+/// Runs the bounded spawn/wait/yield tests and the orphan-cleanup tests.
+///
+/// The spawn parent yields once, copies its embedded child image to its stack
+/// with the expected parent PID patched into a data placeholder, then spawns,
+/// waits and rechecks seven sequential children. The seven cycles reuse the
+/// same child scheduler and process slots, so any leaked task or process slot
+/// exhausts those slots before the seventh child completes and fails the
+/// test. Every child checks its exact parent PID and prints a separate marker
+/// only after that check passes.
+///
+/// The orphan test alternates two parent programs four times. One parent exits
+/// immediately after spawning a quiet child; parent-exit cleanup reaps that
+/// child whether it stayed Ready or was timer-preempted and ran first. The
+/// other parent yields so its child runs and finishes before the parent exits
+/// without waiting. Both exercise parent-exit descendant cleanup, slot reuse,
+/// frame reclamation and repeated parent/child creation.
+///
+/// Finally, two invalid-frame tests run. The live timer-frame test loads a
+/// non-canonical user stack pointer and spins until timer preemption rejects
+/// the live frame. The saved-slot test yields so the kernel saves a valid
+/// frame, then corrupts the saved frame before resume; the resume path must
+/// reject it with a contained vector 0xd fault. In both cases only the
+/// offending task terminates, the kernel root returns, and its address space
+/// and frames are reclaimed.
+pub fn run_spawn_test() -> bool {
+    if active() {
+        return spawn_setup_failure("the concurrent scheduler is already active");
     }
 
-    let passed = state == crate::process::ProcessState::Exited
-        && code == 77
-        && spawned == 1
-        && waited == 1
-        && yielded >= 1
-        && kernel_active
-        && task_finished
-        && cleanup_ok
-        && reclaimed;
+    if !crate::process::retry_pending_cleanups() {
+        return spawn_setup_failure("pending process cleanup failed");
+    }
+
+    if crate::process::live_count() != 0 {
+        return spawn_setup_failure("the process table is not empty");
+    }
+
+    if !scheduler_is_clean() {
+        return spawn_setup_failure("scheduler task slots are not released");
+    }
 
     unsafe {
-        if passed {
-            crate::serial::write_line("[PROCESS] Spawn test passed.");
+        crate::serial::write_line("[PROCESS] Spawn test started.");
+    }
+
+    let spawn_passed = match run_user_program(13) {
+        Ok(run) => {
+            let passed = run.state == crate::process::ProcessState::Exited
+                && run.exit_code == 77
+                && run.spawned == SPAWN_TEST_CHILDREN
+                && run.waited == SPAWN_TEST_CHILDREN
+                && run.yielded >= 1
+                && run.faults == 0
+                && run.orphan_reaped == 0
+                && run.orphan_failed == 0
+                && run.kernel_active
+                && run.task_released
+                && run.cleanup_ok
+                && run.reclaimed;
+
+            unsafe {
+                crate::serial::write_string("[PROCESS] Spawn test counters: spawned=");
+                crate::write_number(run.spawned);
+                crate::serial::write_string(", waited=");
+                crate::write_number(run.waited);
+                crate::serial::write_string(", yielded=");
+                crate::write_number(run.yielded);
+                crate::serial::write_line("");
+
+                crate::serial::write_string("[PROCESS] Spawn test frames reclaimed: ");
+                crate::serial::write_line(if run.reclaimed { "yes" } else { "no" });
+
+                if passed {
+                    crate::serial::write_line("[PROCESS] Spawn test passed.");
+                } else {
+                    crate::serial::write_line("[PROCESS] Spawn test FAILED.");
+                }
+            }
+
+            passed
+        }
+        Err(reason) => spawn_setup_failure(reason),
+    };
+
+    unsafe {
+        crate::serial::write_line("[PROCESS] Orphan lifecycle test started.");
+    }
+
+    let baseline_frames = crate::process::allocated_frames();
+    let mut orphan_cycles = 0u64;
+    let mut orphan_passed_cycles = 0u64;
+    let mut orphan_reaped = 0u64;
+    let mut orphan_failures = 0u64;
+
+    for cycle in 0..ORPHAN_TEST_CYCLES {
+        orphan_cycles += 1;
+
+        // Even cycles end with a Ready child (exit 88, no yield). Odd cycles
+        // let the child finish (exit 89, one yield) before the parent exits.
+        let (image_index, expected_code, expected_yields) = if cycle % 2 == 0 {
+            (14usize, 88u64, 0u64)
         } else {
-            crate::serial::write_line("[PROCESS] Spawn test FAILED.");
+            (15usize, 89u64, 1u64)
+        };
+
+        match run_user_program(image_index) {
+            Ok(run) => {
+                orphan_reaped += run.orphan_reaped;
+
+                let passed = run.state == crate::process::ProcessState::Exited
+                    && run.exit_code == expected_code
+                    && run.spawned == 1
+                    && run.waited == 0
+                    && run.yielded == expected_yields
+                    && run.faults == 0
+                    && run.orphan_reaped == 1
+                    && run.orphan_failed == 0
+                    && run.kernel_active
+                    && run.task_released
+                    && run.cleanup_ok
+                    && run.reclaimed;
+
+                if passed {
+                    orphan_passed_cycles += 1;
+                } else {
+                    orphan_failures += 1;
+                }
+            }
+            Err(reason) => {
+                orphan_failures += 1;
+
+                unsafe {
+                    crate::serial::write_string("[PROCESS] Orphan cycle setup failed: ");
+                    crate::serial::write_line(reason);
+                }
+            }
         }
     }
 
-    passed
+    let frames_reclaimed = crate::process::allocated_frames() == baseline_frames
+        && crate::process::live_count() == 0
+        && process::kernel_root_active()
+        && scheduler_is_clean();
+    let orphan_passed = orphan_cycles == ORPHAN_TEST_CYCLES
+        && orphan_passed_cycles == ORPHAN_TEST_CYCLES
+        && orphan_reaped == ORPHAN_TEST_CYCLES
+        && orphan_failures == 0
+        && frames_reclaimed;
+
+    unsafe {
+        crate::serial::write_string("[PROCESS] Orphan lifecycle test counters: cycles=");
+        crate::write_number(orphan_cycles);
+        crate::serial::write_string(", reaped=");
+        crate::write_number(orphan_reaped);
+        crate::serial::write_string(", failed=");
+        crate::write_number(orphan_failures);
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[PROCESS] Orphan lifecycle test frames reclaimed: ");
+        crate::serial::write_line(if frames_reclaimed { "yes" } else { "no" });
+
+        if orphan_passed {
+            crate::serial::write_line("[PROCESS] Orphan lifecycle test passed.");
+        } else {
+            crate::serial::write_line("[PROCESS] Orphan lifecycle test FAILED.");
+        }
+    }
+
+    unsafe {
+        crate::serial::write_line("[PROCESS] Invalid user frame test started.");
+    }
+
+    let invalid_frame_passed = match run_user_program(16) {
+        Ok(run) => {
+            let expected_exit = nova_process::FAULT_EXIT_BASE | 13;
+            let passed = run.state == crate::process::ProcessState::Faulted
+                && run.exit_code == expected_exit
+                && run.faults == 1
+                && run.spawned == 0
+                && run.waited == 0
+                && run.yielded == 0
+                && run.orphan_reaped == 0
+                && run.orphan_failed == 0
+                && run.kernel_active
+                && run.task_released
+                && run.cleanup_ok
+                && run.reclaimed;
+
+            unsafe {
+                crate::serial::write_string("[PROCESS] Invalid user frame test frames reclaimed: ");
+                crate::serial::write_line(if run.reclaimed { "yes" } else { "no" });
+
+                if passed {
+                    crate::serial::write_line("[PROCESS] Invalid user frame test passed.");
+                } else {
+                    crate::serial::write_line("[PROCESS] Invalid user frame test FAILED.");
+                }
+            }
+
+            passed
+        }
+        Err(reason) => {
+            unsafe {
+                crate::serial::write_string("[PROCESS] Invalid user frame test setup failed: ");
+                crate::serial::write_line(reason);
+            }
+
+            false
+        }
+    };
+
+    unsafe {
+        crate::serial::write_line("[PROCESS] Invalid saved slot frame test started.");
+    }
+
+    let invalid_saved_frame_passed = match run_user_program(INVALID_SAVED_FRAME_IMAGE) {
+        Ok(run) => {
+            let expected_exit = nova_process::FAULT_EXIT_BASE | 13;
+            let passed = run.state == crate::process::ProcessState::Faulted
+                && run.exit_code == expected_exit
+                && run.faults == 1
+                && run.spawned == 0
+                && run.waited == 0
+                && run.yielded == 1
+                && run.orphan_reaped == 0
+                && run.orphan_failed == 0
+                && run.kernel_active
+                && run.task_released
+                && run.cleanup_ok
+                && run.reclaimed;
+
+            unsafe {
+                crate::serial::write_string(
+                    "[PROCESS] Invalid saved slot frame test frames reclaimed: ",
+                );
+                crate::serial::write_line(if run.reclaimed { "yes" } else { "no" });
+
+                if passed {
+                    crate::serial::write_line("[PROCESS] Invalid saved slot frame test passed.");
+                } else {
+                    crate::serial::write_line("[PROCESS] Invalid saved slot frame test FAILED.");
+                }
+            }
+
+            passed
+        }
+        Err(reason) => {
+            unsafe {
+                crate::serial::write_string(
+                    "[PROCESS] Invalid saved slot frame test setup failed: ",
+                );
+                crate::serial::write_line(reason);
+            }
+
+            false
+        }
+    };
+
+    spawn_passed && orphan_passed && invalid_frame_passed && invalid_saved_frame_passed
 }

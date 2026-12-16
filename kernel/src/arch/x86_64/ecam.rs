@@ -467,25 +467,48 @@ fn unmap_window(
 }
 
 /// Unmaps the first `count` window pages and invalidates them.
+///
+/// Every page is attempted even when one unmap fails, so a cleanup error does
+/// not leave later window pages silently mapped. Each invalidation follows the
+/// page-table change as required by the TLB contract.
 fn unmap_pages(
     table: &mut OwnedPageTable<PageTableFrameStore<'_>>,
     count: usize,
     paging: PagingSnapshot,
 ) -> Result<(), &'static str> {
     let width = virtual_width(paging)?;
+    let mut first_error = None;
 
     for page in 0..count {
         let address = window_page(page, width)?;
 
-        // The tree is active. Invalidate before `unmap`, which may release an
-        // empty page table.
-        tlb::invalidate_page(address);
-        table
-            .unmap(address)
-            .map_err(|error| describe_table_error(&error))?;
+        match table.unmap(address) {
+            Ok(_) => {
+                tlb::invalidate_page(address);
+
+                if table.has_pending_cleanup()
+                    && let Err(error) = table.retry_pending_cleanup()
+                    && first_error.is_none()
+                {
+                    first_error = Some(describe_table_error(&error));
+                }
+            }
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(describe_table_error(&error));
+                }
+            }
+        }
     }
 
-    Ok(())
+    if table.has_pending_cleanup() && first_error.is_none() {
+        first_error = Some("the ECAM page-table cleanup remains pending");
+    }
+
+    match first_error {
+        Some(reason) => Err(reason),
+        None => Ok(()),
+    }
 }
 
 /// Checks that the window and both guard pages are absent.

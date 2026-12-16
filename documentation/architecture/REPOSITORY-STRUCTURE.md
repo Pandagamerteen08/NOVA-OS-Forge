@@ -1,8 +1,8 @@
 # NOVA OS Repository Structure
 
 **Status:** Evaluation and recommendation for owner review.
-**Baseline inspected:** `main` at `2d5f92233f7c537217d8d2e14afa5db7c8901f87`.
-**Last updated:** 2026-12-15
+**Baseline inspected:** `main` at `55b5b81b534d506b7238d4c0c26b27cc16f8b142` with the current working-tree changes.
+**Last updated:** 2026-12-16
 
 This document compares the tracked repository structure with the architecture
 that actually exists today. It proposes a future layout based on subsystem
@@ -11,38 +11,41 @@ directories. No empty directory is reserved by this proposal.
 
 ## 1. Verified current structure
 
-The baseline has 746 tracked files. Of those, 445 are `.gitkeep` markers.
-Implementation and documentation are concentrated in a small number of real
-trees. Most other top-level directories contain only `.gitkeep` files.
+The working tree has removed redundant `.gitkeep` markers from populated
+tracked subtrees using the rule: remove a `.gitkeep` only when its tracked
+subtree has another meaningful tracked file other than `.gitkeep` or
+`.gitignore`; ignored files do not count, and `.gitignore` is never removed.
+Empty placeholder categories keep their `.gitkeep`. Many speculative top-level
+directories still contain only placeholders. The architecture diagram document
+was removed and has no replacement diagram; architecture text documents remain
+authoritative.
 
 | Path | Tracked content at baseline | State |
 | --- | --- | --- |
 | `kernel/` | `kernel/src/main.rs`, `lib.rs`, `arch/x86_64/` modules, `src/drivers/` (`ata`, `edu`, `keyboard`, `pci`), scheduler, user scheduler, user images, heap, logging, `kernel/linker.ld`, feature flags for test kernels | Implemented, QEMU-tested |
 | `crates/` | 22 workspace libraries (23 workspace members with `kernel/`): 17 with real implementations (`acpi`, `apic`, `boot-protocol`, `cpu`, `drivers`, `elf`, `filesystem`, `graphics`, `input`, `irq`, `logging`, `memory`, `process`, `sched`, `storage`, `syscall`, `time`) and 5 four-line scaffolds (`audio`, `networking`, `hal`, `device-manager`, `security`) | Mixed: real libraries and scaffolds |
-| `core/` | 13 Python modules (`build.py`, `test_boot.py`, `verify.py`, `languages.py`, `project.py`, ...), `boot_markers.json` and `README.md` | Implemented host tooling |
+| `core/` | 19 Python modules and tests (`build.py`, `test_boot.py`, `verify.py`, `links.py`, `languages.py`, `line_counts.py`, `capture_evidence.py`, shared-tooling tests, ...), `boot_markers.json` and `README.md` | Implemented host tooling |
 | `scripts/` | `unix/` POSIX launchers and `windows/` PowerShell launchers; both delegate to `core/cli.py` | Implemented |
 | `boot/limine/` | `limine.conf` | Implemented |
 | `tools/` | Protected tracked Limine and OVMF payloads plus notes; other category folders contain only `.gitkeep` files | Payloads real; tool categories empty |
-| `documentation/` | Current architecture, subsystem, development, testing and report documents | Implemented |
+| `documentation/` | Architecture, subsystem, development, testing and report documents, including `reports/KERNEL-ARCHITECTURE-SCOPE.md`; no architecture diagram document | Implemented |
 | `assets/` | Temporary branding mark, badges, category notes; cursor, font, icon, sound, theme and wallpaper folders contain only `.gitkeep` files | Branding/badges real; runtime asset categories empty |
-| `media/` | `.gitkeep` files only | Empty scaffold |
+| `media/` | Genuine QEMU boot screenshot `media/screenshots/boot/boot-normal.png`; other categories remain `.gitkeep` placeholders | Partial evidence tree |
 | `licenses/` | Canonical licence texts and notes | Implemented |
 | `third-party/` | `INVENTORY.md`; `licenses/` contains `.gitkeep` only | Implemented inventory |
 | `.github/` | Validation workflow, issue templates, pull request template, CODEOWNERS | Implemented |
 | `.vscode/` | Tasks, settings and extension recommendations | Implemented |
 | `build/`, `target/` | Local build artifacts and reports | Untracked and ignored |
-| `tests/` | `.gitkeep` files only | Empty scaffold; tests are colocated in crates and `core/test_boot.py` |
+| `tests/` | `.gitkeep` files only | Empty scaffold; tests are colocated in crates and `core/test_*.py` |
 
-Twenty-two top-level directories contain no implementation files: they hold
-only `.gitkeep` markers. These are `applications/`, `architecture/`, `audio/`,
-`benchmarks/`, `compatibility/`, `configuration/`, `desktop/`, `drivers/`,
-`engines/`, `examples/`, `formats/`, `graphics/`, `input/`, `installer/`,
-`media/`, `networking/`, `recovery/`, `runtime/`, `sdk/`, `storage/`,
-`system/` and `tests/`. `third-party/` has one real file and otherwise markers.
-The engineering standards say empty directories are not tracked and `.gitkeep`
-is allowed only for a documented asset or media category; these non-asset
-placeholder trees keep `.gitkeep` files despite that rule. They contain no
-implementation.
+Many top-level directories still contain only placeholder `.gitkeep` files,
+for example `applications/`, `architecture/`, `audio/`, `benchmarks/`,
+`compatibility/`, `configuration/`, `desktop/`, `drivers/`, `engines/`,
+`examples/`, `formats/`, `graphics/`, `input/`, `installer/`, `networking/`,
+`recovery/`, `runtime/`, `sdk/`, `storage/`, `system/` and `tests/`. `media/`
+now holds one genuine boot screenshot and retains placeholders for other
+categories. They contain no implementation. The repository still has many
+placeholders; the cleanup did not remove meaningful files.
 
 ### What is sound today
 
@@ -53,16 +56,17 @@ implementation.
   platform launchers.
 - Boot payloads (`tools/limine/`, `tools/ovmf/`) and `boot/limine/limine.conf`
   are tracked inputs, so a clean clone can build and boot-test.
-- Unit tests live next to Rust code, and the six-entry QEMU harness lives in
-  `core/test_boot.py` with one marker manifest.
+- Unit tests live next to Rust code. Shared Python tests live in
+  `core/test_*.py`, and the six-test QEMU harness lives in `core/test_boot.py`
+  with one marker manifest.
 - `build/` and `target/` are untracked, while local ISOs and reports are
   preserved outside Git.
 
 ### Problems found
 
-1. **Placeholder inflation.** 445 `.gitkeep` files create a large speculative
-   tree that does not match implemented boundaries. Empty folders can make the
-   project look more complete than it is.
+1. **Placeholder inflation.** Redundant `.gitkeep` markers in populated
+   subtrees were removed, but many speculative placeholder-only directories
+   remain. Empty folders can make the project look more complete than it is.
 2. **Duplicated subsystem names.** Root `drivers/`, `graphics/`, `storage/`,
    `input/`, `networking/`, `audio/` and `architecture/` overlap real
    `crates/*`, `kernel/src/arch/` and `kernel/src/drivers/` locations. There is
@@ -185,14 +189,18 @@ IPC) and never imports service policy.
 - Keep this document as the target structure and dependency rule.
 - Stop adding placeholder directories or `.gitkeep` markers for future
   subsystems. Create a directory with its first real file.
+- Remove redundant `.gitkeep` markers when a tracked subtree gains meaningful
+  content; never count ignored files and never remove `.gitignore`.
 - Keep all real code where it is. No path moves are needed to finish Kernel v1
   closeout.
 - Point new documents at this structure instead of inventing another layout.
+- Keep the architecture diagram removed unless a real diagram update is
+  requested and reviewed; do not add a replacement placeholder.
 
 ### Not done here: requires owner approval and a move map
 
-- Removing the 22 placeholder-only top-level trees and nested `.gitkeep`
-  structures.
+- Removing the remaining placeholder-only top-level trees and nested
+  `.gitkeep` structures.
 - Retiring or relocating scaffold-only workspace crates (`audio`,
   `networking`, `hal`, `device-manager`, `security`) when their first real
   implementations or interfaces are designed.

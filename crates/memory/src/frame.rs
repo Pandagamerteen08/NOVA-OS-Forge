@@ -70,6 +70,52 @@ impl FrameAllocatorError {
     }
 }
 
+/// Releases tracked frames while preserving retryable failure state.
+///
+/// The range `frames[first..*count]` is released in swap-remove order. A frame
+/// leaves the tracked range only after `release` succeeds. If a release fails,
+/// the frame stays recorded and the remaining frames are still attempted; the
+/// first error is returned after the pass. Calling this function again with
+/// the updated `count` retries only the frames that remain tracked, so a failed
+/// pass never leaks an untracked frame and never releases a frame twice.
+///
+/// `first` lets a caller keep a distinguished frame (such as a page-table
+/// root at index 0) out of the sweep. Values above `count` are treated as an
+/// empty range.
+pub fn release_tracked_frames<E>(
+    frames: &mut [u64],
+    count: &mut usize,
+    first: usize,
+    mut release: impl FnMut(u64) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut first_error = None;
+    let mut index = first.min(*count);
+
+    while index < *count {
+        let frame = frames[index];
+
+        match release(frame) {
+            Ok(()) => {
+                *count -= 1;
+                frames[index] = frames[*count];
+                frames[*count] = 0;
+            }
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+
+                index += 1;
+            }
+        }
+    }
+
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
 /// Manages 4 KiB physical frames across discontiguous usable memory regions.
 ///
 /// The caller supplies all metadata storage. The allocator never allocates

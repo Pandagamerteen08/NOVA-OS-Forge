@@ -30,8 +30,8 @@ use nova_memory::range::PhysicalRangeSet;
 use super::capabilities::PagingSnapshot;
 use super::reader::HhdmPageTableReader;
 use super::store::{
-    MAX_OWNED_TABLES, MAX_RESERVED_RANGES, PageTableFrameStore, build_reservations,
-    describe_table_error,
+    MAX_OWNED_TABLES, MAX_PENDING_RELEASES, MAX_RESERVED_RANGES, PageTableFrameStore,
+    build_reservations, describe_table_error,
 };
 
 /// Ownership registry for the tree that the kernel runs on.
@@ -40,6 +40,14 @@ use super::store::{
 /// before the tree is built and keeps the frames after the switch, because the
 /// tree stays active for the rest of the boot.
 static mut ACTIVE_OWNERSHIP: PageTableOwnership<MAX_OWNED_TABLES> = PageTableOwnership::empty();
+
+/// Deferred table releases for the active tree.
+///
+/// Short-lived adopted-table handles share this list. If an allocator release
+/// fails while a window is unmapped, a later handle can retry it instead of
+/// losing the frame when the earlier handle drops.
+static mut ACTIVE_PENDING_RELEASES: [Option<PhysicalAddress>; MAX_PENDING_RELEASES] =
+    [None; MAX_PENDING_RELEASES];
 
 /// Physical address of the active NOVA-owned root, or zero before the switch.
 static mut ACTIVE_ROOT: u64 = 0;
@@ -53,9 +61,40 @@ static mut ACTIVE_HHDM: u64 = 0;
 /// device window. The kernel is single-core at this point.
 static mut ACTIVE_RESERVATIONS: PhysicalRangeSet<MAX_RESERVED_RANGES> = PhysicalRangeSet::empty();
 
+/// Physical address width recorded for the active NOVA-owned tree.
+static mut ACTIVE_PHYSICAL_BITS: u8 = 0;
+
 /// Returns the active NOVA-owned root physical address.
 pub fn active_root_physical() -> u64 {
     unsafe { ACTIVE_ROOT }
+}
+
+/// Returns true when a frame belongs to the active NOVA-owned page-table tree.
+///
+/// Shared kernel subtrees copied into a process root must be validated only
+/// through frames that the kernel itself owns as page tables. This check
+/// prevents a corrupted copied entry from making validation read an unrelated
+/// physical frame through the HHDM.
+pub fn owns_active_table(frame: u64) -> bool {
+    if frame == 0 || !frame.is_multiple_of(PAGE_BYTES) {
+        return false;
+    }
+
+    // Safety: early boot and the single-core process path use this read-only
+    // registry without concurrent mutation.
+    unsafe {
+        let bits = ACTIVE_PHYSICAL_BITS;
+
+        if bits == 0 {
+            return false;
+        }
+
+        let Ok(address) = PhysicalAddress::new(frame, bits) else {
+            return false;
+        };
+
+        (*ptr::addr_of!(ACTIVE_OWNERSHIP)).contains(address)
+    }
 }
 
 /// Returns the HHDM offset of the active tree.
@@ -97,6 +136,11 @@ pub fn open_active<'a>(
     let reservations: &'static PhysicalRangeSet<MAX_RESERVED_RANGES> =
         unsafe { &*ptr::addr_of!(ACTIVE_RESERVATIONS) };
 
+    // Safety: early boot is single-core with interrupts disabled, like the
+    // ownership registry above. The pending list is shared across handles so
+    // a cleanup deferred by one active-window probe survives handle drop.
+    let pending_release: &'static mut [Option<PhysicalAddress>; MAX_PENDING_RELEASES] =
+        unsafe { &mut *ptr::addr_of_mut!(ACTIVE_PENDING_RELEASES) };
     let store = PageTableFrameStore::new(
         allocator,
         ownership,
@@ -104,11 +148,20 @@ pub fn open_active<'a>(
         hhdm.offset,
         paging.capabilities,
         width,
+        pending_release,
     )
     .map_err(|error| error.description())?;
 
-    OwnedPageTable::adopt(store, paging.capabilities, paging.state.levels(), root)
-        .map_err(|error| describe_table_error(&error))
+    let mut table = OwnedPageTable::adopt(store, paging.capabilities, paging.state.levels(), root)
+        .map_err(|error| describe_table_error(&error))?;
+
+    // Sweep any cleanup left by an earlier adopted-table handle before this
+    // handle is allowed to change the active tree.
+    table
+        .retry_adopted_cleanup()
+        .map_err(|error| describe_table_error(&error))?;
+
+    Ok(table)
 }
 
 /// CR3 value that Limine installed, kept for diagnostics and for recovery.
@@ -417,7 +470,12 @@ pub fn activate(
     // Safety: early boot is single-core with interrupts disabled.
     let ownership = unsafe { &mut *ptr::addr_of_mut!(ACTIVE_OWNERSHIP) };
     *ownership = PageTableOwnership::empty();
+    // Safety: single-core early boot; no active-tree handle exists yet.
+    unsafe {
+        *ptr::addr_of_mut!(ACTIVE_PENDING_RELEASES) = [None; MAX_PENDING_RELEASES];
+    }
 
+    let mut pending_release = [None; MAX_PENDING_RELEASES];
     let store = match PageTableFrameStore::new(
         allocator,
         ownership,
@@ -425,6 +483,7 @@ pub fn activate(
         hhdm.offset,
         paging.capabilities,
         width,
+        &mut pending_release,
     ) {
         Ok(store) => store,
         Err(error) => return fail(error.description()),
@@ -471,6 +530,7 @@ pub fn activate(
         && let Err(reason) = super::apic_mmio::install(
             &mut destination,
             topology,
+            memory_map,
             width,
             paging.capabilities,
             paging.state,
@@ -800,6 +860,7 @@ pub fn activate(
     unsafe {
         ACTIVE_ROOT = destination_root.get();
         ACTIVE_HHDM = hhdm.offset;
+        ACTIVE_PHYSICAL_BITS = paging.capabilities.physical_address_bits;
     }
 
     // The tree is the active address space, so it must not be destroyed and

@@ -66,6 +66,25 @@ pub struct MsiCapability {
     pub control: u16,
 }
 
+impl MsiCapability {
+    /// Validates the capability bounds before any configuration-space access.
+    fn validate(self) -> Result<(), &'static str> {
+        if self.offset < 0x40 || !self.offset.is_multiple_of(4) {
+            return Err("the MSI capability offset is invalid");
+        }
+
+        // The helpers read the 16-bit message data field through a 32-bit
+        // configuration read, so the complete aligned span must stay inside
+        // the 256-byte legacy configuration space.
+        let span = if self.is_64bit { 16usize } else { 12usize };
+        if usize::from(self.offset) + span > 256 {
+            return Err("the MSI capability exceeds configuration space");
+        }
+
+        Ok(())
+    }
+}
+
 /// Saved MSI state used to restore a device.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MsiState {
@@ -104,11 +123,10 @@ pub fn find_msi_capability<C: ConfigAccess>(
         if id == 0x05 {
             let control = (header >> 16) as u16;
             let is_64bit = control & (1 << 7) != 0;
-            let length = if is_64bit { 14usize } else { 10usize };
-
-            // Reject a capability whose address or data field would leave the
-            // 256-byte configuration space.
-            if usize::from(offset) + length > 256 {
+            // Reject a capability whose aligned reads could leave the 256-byte
+            // configuration space.
+            let span = if is_64bit { 16usize } else { 12usize };
+            if usize::from(offset) + span > 256 {
                 return None;
             }
 
@@ -190,6 +208,8 @@ pub unsafe fn enable_msi<C: ConfigWrite>(
     capability: MsiCapability,
     vector: u8,
 ) -> Result<MsiState, &'static str> {
+    capability.validate()?;
+
     let state = MsiState {
         capability,
         address: (u64::from(msi_address_high(config, address, capability)) << 32)
@@ -288,6 +308,8 @@ pub unsafe fn disable_msi<C: ConfigWrite>(
     address: PciAddress,
     capability: MsiCapability,
 ) -> Result<(), &'static str> {
+    capability.validate()?;
+
     let header = config.read_u32(
         address.bus,
         address.device,
@@ -332,6 +354,7 @@ pub unsafe fn restore_msi<C: ConfigWrite>(
     state: MsiState,
 ) -> Result<(), &'static str> {
     let capability = state.capability;
+    capability.validate()?;
 
     // Safety: the caller supplied the state from this device.
     unsafe {
@@ -1772,6 +1795,45 @@ mod tests {
         unsafe { disable_msi(&config, ADDRESS, capability) }.expect("MSI masks");
 
         assert_eq!(config.word(0x50) >> 16 & 0x1, 0);
+    }
+
+    #[test]
+    fn rejects_an_out_of_range_msi_capability() {
+        let config = MsiMock::new(0);
+        let too_high = MsiCapability {
+            offset: 0xf4,
+            is_64bit: true,
+            control: 1 << 7,
+        };
+        let unaligned = MsiCapability {
+            offset: 0x51,
+            is_64bit: false,
+            control: 0,
+        };
+
+        assert_eq!(
+            unsafe { enable_msi(&config, ADDRESS, too_high, 0x60) },
+            Err("the MSI capability exceeds configuration space")
+        );
+        assert_eq!(
+            unsafe { disable_msi(&config, ADDRESS, unaligned) },
+            Err("the MSI capability offset is invalid")
+        );
+        assert_eq!(
+            unsafe {
+                restore_msi(
+                    &config,
+                    ADDRESS,
+                    MsiState {
+                        capability: too_high,
+                        address: 0,
+                        data: 0,
+                    },
+                )
+            },
+            Err("the MSI capability exceeds configuration space")
+        );
+        assert!(find_msi_capability(&config, ADDRESS).is_some());
     }
 
     #[test]

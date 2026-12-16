@@ -323,7 +323,7 @@ pub enum DirectoryEntryError {
         /// The file size found in the slot.
         size: u32,
     },
-    /// A directory entry other than `.` or `..` stores cluster zero.
+    /// A directory entry requires a first cluster but stores cluster zero.
     DirectoryWithoutCluster,
     /// The stored base name has no non-space byte.
     EmptyShortName,
@@ -355,9 +355,7 @@ impl DirectoryEntryError {
             Self::FileSizeWithoutCluster { .. } => {
                 "a file entry has a non-zero size but no first cluster"
             }
-            Self::DirectoryWithoutCluster => {
-                "a directory entry other than dot names has no first cluster"
-            }
+            Self::DirectoryWithoutCluster => "a required directory entry has no first cluster",
             Self::EmptyShortName => "the short name base is empty",
             Self::InvalidShortNameCharacter { .. } => {
                 "the short name contains a forbidden character"
@@ -715,6 +713,15 @@ impl DirectoryParser {
             };
         }
 
+        // Reserved bits are invalid even on a volume-label slot; check them
+        // before skipping volume labels so malformed metadata is never hidden.
+        if attributes & ATTR_RESERVED != 0 {
+            return Err(DirectoryError::Entry {
+                entry: entry_index,
+                error: DirectoryEntryError::InvalidAttributes { attributes },
+            });
+        }
+
         if attributes & ATTR_VOLUME_ID != 0 {
             self.summary.skipped += 1;
 
@@ -725,13 +732,6 @@ impl DirectoryParser {
             }
 
             return Ok(SlotOutcome::Continue);
-        }
-
-        if attributes & ATTR_RESERVED != 0 {
-            return Err(DirectoryError::Entry {
-                entry: entry_index,
-                error: DirectoryEntryError::InvalidAttributes { attributes },
-            });
         }
 
         let mut stored_name = [0u8; 11];
@@ -787,7 +787,9 @@ impl DirectoryParser {
             });
         }
 
-        if attributes & ATTR_DIRECTORY != 0 && first_cluster.is_none() && !is_dot_name(&stored_name)
+        if attributes & ATTR_DIRECTORY != 0
+            && first_cluster.is_none()
+            && !is_parent_dot_name(&stored_name)
         {
             return Err(DirectoryError::Entry {
                 entry: entry_index,
@@ -1548,6 +1550,10 @@ fn is_dot_name(name: &[u8; 11]) -> bool {
     let dots = if name[1] == b'.' { 2 } else { 1 };
 
     name[dots..].iter().all(|byte| *byte == b' ')
+}
+
+fn is_parent_dot_name(name: &[u8; 11]) -> bool {
+    name[0] == b'.' && name[1] == b'.' && name[2..].iter().all(|byte| *byte == b' ')
 }
 
 fn trim_trailing_spaces(bytes: &[u8]) -> &[u8] {

@@ -13,6 +13,7 @@ use nova_apic::{
     MAX_IO_APIC_WINDOWS, MMIO_GUARD_HIGH, MMIO_GUARD_LOW, io_window, local_window,
     validate_mmio_window,
 };
+use nova_boot_protocol::MemoryMapResponse;
 use nova_memory::address::{PhysicalAddress, VirtualAddress, VirtualAddressWidth};
 use nova_memory::page::PageSize;
 use nova_memory::paging::capabilities::{ActivePagingState, PagingCapabilities};
@@ -30,6 +31,7 @@ use super::store::{PageTableFrameStore, describe_table_error};
 pub fn install(
     table: &mut OwnedPageTable<PageTableFrameStore<'_>>,
     topology: &Madt,
+    memory_map: *mut MemoryMapResponse,
     width: VirtualAddressWidth,
     capabilities: PagingCapabilities,
     state: ActivePagingState,
@@ -42,6 +44,7 @@ pub fn install(
         table,
         topology.local_apic_address(),
         local_window(),
+        memory_map,
         width,
         capabilities,
     )?;
@@ -54,6 +57,7 @@ pub fn install(
             table,
             io_apic.address as u64,
             virtual_address,
+            memory_map,
             width,
             capabilities,
         )?;
@@ -93,11 +97,22 @@ fn map_window(
     table: &mut OwnedPageTable<PageTableFrameStore<'_>>,
     physical: u64,
     virtual_address: u64,
+    memory_map: *mut MemoryMapResponse,
     width: VirtualAddressWidth,
     capabilities: PagingCapabilities,
 ) -> Result<(), &'static str> {
     validate_mmio_window(physical, capabilities.physical_address_bits)
         .map_err(|error| error.description())?;
+
+    // An APIC MMIO address is often outside every memory-map entry, like a
+    // PCI MMIO hole. Reject any overlap with RAM or firmware-owned state,
+    // including a partial entry that intersects the page; a malformed map
+    // pointer or overflowing entry is still an error.
+    if crate::arch::x86_64::acpi::page_overlaps_protected_memory(memory_map, physical)
+        .map_err(|_| "an APIC window memory-map check failed")?
+    {
+        return Err("an APIC window overlaps RAM or firmware-owned memory");
+    }
 
     let virtual_address = VirtualAddress::new(virtual_address, width)
         .map_err(|_| "an APIC window is not canonical")?;

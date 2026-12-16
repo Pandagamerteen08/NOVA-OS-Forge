@@ -94,9 +94,12 @@ preemption test and confirms that the timer still works with preemption off.
   idle task.
 - At K4.8: no user mode, floating-point state or guard pages. K4.9 later adds
   syscall entry ([SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md)) and the bounded
-  concurrent user test adds ring-3 timer preemption
-  ([CONCURRENT-USER-PREEMPTION](CONCURRENT-USER-PREEMPTION.md)); FPU/SIMD state
-  is still not context-switched.
+  concurrent user test adds ring-3 timer preemption with per-task `FXSAVE`/
+  `FXRSTOR` x87/SSE state
+  ([CONCURRENT-USER-PREEMPTION](CONCURRENT-USER-PREEMPTION.md)).
+  `CR4.OSXSAVE` stays clear, so AVX and wider state are not switched or enabled.
+  This kernel-task switch itself still follows the normal function-call
+  convention and does not save FPU/SIMD state.
 - The final switch leaves the last interrupt frame on the task stack. The test
   then stops using those stacks.
 - Physical hardware was not tested.

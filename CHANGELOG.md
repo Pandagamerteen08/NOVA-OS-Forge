@@ -7,101 +7,100 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
-## Current state (2026-12-15)
+## Current state (2026-12-16)
 
 NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
-usable general-purpose OS and is **not** complete. Kernel v1 is implemented for
-its declared single-processor, QEMU-supported profile. Physical-hardware
-verification is outstanding.
+usable general-purpose OS. Kernel v1 targets its declared single-processor,
+QEMU-supported profile. Physical-hardware verification is outstanding.
 
-### Kernel foundation work (2026-12-15)
+### Memory, lifecycle and documentation hardening (2026-12-16)
 
-- Per-task x87/SSE context switching with eager `FXSAVE`/`FXRSTOR`, `CR4.OSFXSR`/
-  `OSXMMEXCPT` setup after CPUID checks, and QEMU isolation checks for XMM0,
-  MXCSR and x87 control word across preemption.
+- Page-table ownership: `AddressSpace` traverses only owned table frames and
+  owned leaf frames, rejects corrupted non-present leaf entries, and gates raw
+  shared-table reads through active owned-tree membership, alignment, HHDM and
+  canonical checks.
+- Adopted page tables: unmap always reports the unmapped page and records
+  pending cleanup; adopted tables can retry descendant release and surface
+  remaining pending cleanup as an error. The active tree shares one static
+deferred-release list across handles, `retry_adopted_cleanup` sweeps leftover
+cleanup when `open_active` returns a new handle, and ECAM/EDU retry pending
+cleanup before their handle drops.
+- Process cleanup: failed address-space teardown is queued and retried;
+  scheduler task slots are released through the cleanup path; missing PIDs are
+  not queued; parent exit/fault reaps the descendant subtree.
+- Scheduler containment: failed abort paths no longer leave a task `Running`;
+  yield and wait paths with no runnable task contain the fault; the saved-slot
+  resume-frame test uses a corrupted saved RIP and a dedicated rejection
+  marker.
+- APIC and BAR MMIO validation rejects any page that overlaps RAM or
+  firmware-owned memory, including partial or non-page-aligned map entries,
+  while accepting windows outside the firmware memory map like a PCI MMIO hole.
+- Test harness: saved-slot start, rejection, reclaimed and passed markers;
+  normal marker count is 129; the harness counts every
+  `[SCHED] Concurrent user fault:` line and requires exactly two contained
+  concurrent-user fault records.
+- Tooling and docs: added `core/links.py` internal Markdown link and anchor
+  checker integrated into `verify`, shared-tooling tests, and
+  `core/capture_evidence.py` for genuine QEMU framebuffer captures. Added a
+  genuine boot screenshot at `media/screenshots/boot/boot-normal.png` plus
+  labeled verbatim log-excerpt images under `media/screenshots/evidence/`,
+  indexed in `documentation/reports/EVIDENCE-INDEX.md`.
+- Removed the architecture diagram document and its active references, with
+  no replacement diagram. Removed redundant `.gitkeep` markers from populated
+  tracked subtrees (including the media directories that now hold tracked
+  screenshots) and kept `.gitignore` files unchanged. Empty placeholder trees
+  retain `.gitkeep`.
+- Recorded the
+  [kernel architecture scope report](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md)
+  as the approved uniprocessor reference scope with advanced features deferred.
+
+### Earlier kernel foundation work
+
+- Per-task x87/SSE context switching with eager `FXSAVE`/`FXRSTOR`, `CR4.OSFXSR`
+  and `CR4.OSXMMEXCPT` setup after CPUID checks, and QEMU isolation checks for
+  `XMM0`, `MXCSR` and the x87 control word across preemption.
 - Bounded `SYS_SPAWN`, `SYS_WAIT`, `SYS_YIELD` and `SYS_GETPPID` process
-  lifecycle with parent/child tracking, `Blocked` scheduler state, child
+  lifecycle with parent/child tracking, a `Blocked` scheduler state, child
   reaping and ABI version `0x040e`.
 - Syscall and scheduler return-frame validation: exact user selectors,
-  canonical RIP/RSP, RFLAGS sanitization (NT/TF cleared) on syscall, resume and
-  live timer returns. The QEMU user test attempts `RFLAGS.NT` and verifies the
-  kernel survives.
+  canonical RIP/RSP and RFLAGS sanitization on syscall, resume and live timer
+  returns. The QEMU user test attempts `RFLAGS.NT` and verifies survival.
 - Memory hardening: cross-type memory-map overlap rejection, order-independent
   physical page-zero reservation, cloned page-table leaf validation, page-table
   store error cleanup, retryable address-space teardown and running-process
   destroy rejection.
-- Test harness checks spawn/wait/yield markers and counters, FPU/SSE isolation,
-  and requires all six QEMU entries for promotion evidence. Line-count reports
-  no longer embed commit/dirty metadata.
-- Current classification remains **C. Kernel foundation incomplete**; see the
-  [kernel completion report](documentation/reports/KERNEL-COMPLETION-REPORT.md).
+- Kernel v1 baseline: concurrent ring-3 timer preemption, isolated user address
+  spaces, locked kernel heap, read-only ATA/GPT/partition/FAT stack and mount
+  boundary, PS/2 keyboard input, bounded boot logging, PCI/ACPI resources, and
+  QEMU `edu` MSI/DMA tests.
 
-### Kernel v1 closeout
-
-- Concurrent ring-3 timer preemption with separate address spaces, saved
-  interrupt frames, CR3 switching, exit-code collection and frame reclamation.
-- Checked syscall entry and user-pointer validation. The syscall stub clears
-  `DF` before Rust; saved user frames are validated before restore.
-- Locked kernel heap with duplicate-initialization rejection and marker-bitmap
-  validation.
-- Read-only ATA/GPT/partition/FAT stack with a mount boundary and eight
-  generation-checked file handles.
-- PS/2 keyboard driver with bounded IRQ handling, a key queue and clean
-  teardown; bounded boot logging over a COM1 sink.
-- Duplicate IRQ vector claims are rejected before the IDT or I/O APIC route is
-  changed. The QEMU suite checks the regression marker in every entry.
-- Keyboard initialization restores the saved controller state after
-  post-configuration failures.
-- Candidate manifests and boot evidence record `source_commit` and
-  `source_dirty`; promotion requires a clean matching `HEAD`.
-- The language-summary generator now normalizes line endings, so a Windows
-  CRLF checkout produces the same page as a Linux checkout.
-- A permanent line-count tool generates
-  [`documentation/reports/PROJECT-LINE-COUNTS.md`](documentation/reports/PROJECT-LINE-COUNTS.md)
-  from Git-tracked files and verifies it in CI.
-- Concise ISO inventory, kernel-image analysis and reproducibility notes cover
-  the actual development ISO tree.
-
-### Development foundation
-
-- Root [`AGENTS.md`](AGENTS.md) and the
-  [AI-assisted engineering policy](documentation/development/AI-ASSISTED-ENGINEERING.md).
-- Repository-structure, Dev Container and ISO artifact-management evaluations.
-- Markdown lint configuration and a CI Markdown lint step.
-- README icon alignment and documentation links reconciled with the closeout
-  evidence.
-
-## Validation
+## Validation observed for the current working tree
 
 | Check | Result |
 | --- | --- |
-| Host workspace | **PASS** — 1,018 tests, 0 failed (`--exclude nova-kernel`). |
+| Host workspace | **PASS** — 1,087 tests, 0 failed (`cargo test --workspace --exclude nova-kernel`). |
 | Formatting | **PASS** — `cargo fmt --all -- --check`. |
-| Host, freestanding and block-test Clippy | **PASS** — `-D warnings`. |
+| Host and freestanding checks | **PASS** — host and `x86_64-unknown-none` checks. |
+| Host, freestanding and test-kernel Clippy | **PASS** — host, freestanding, `block-test`, `exception-test` and `page-fault-test`, all with `-D warnings`. |
 | Repository verification | **PASS** — `python core/cli.py verify`. |
-| Language summary | **PASS** — `python core/cli.py languages --check`. |
-| Markdown lint | **PASS** — all Markdown files, 0 issues. |
-| Relative links | **NOT RUN** — no repository link/anchor checker exists. |
-| Line-count report | **PASS** — `python core/cli.py line-counts --check`. |
-| Shared tooling tests | **PASS** — `python -m unittest discover -s core`. |
-| QEMU six-entry suite | **PASS** — normal, exception, page-fault, block, driver and DMA entries. |
-| CI | Earlier closeout run `49605510010` at `fa12b84` passed all six jobs. The current kernel-foundation commit is checked by the same workflow; its run ID is recorded in the completion handoff. |
+| Internal links and anchors | **PASS** — `python core/cli.py links`. |
+| Shared tooling tests | **PASS** — 47 Python tests passed (`python -m unittest discover -s core -p 'test_*.py'`). |
+| Language summary | **PASS** — regenerated after staging; `python core/cli.py languages --check`. |
+| Line-count report | **PASS** — regenerated after staging; `python core/cli.py line-counts --check`. |
+| Markdown lint | **PASS** — `npx --yes markdownlint-cli2@0.24.2`. |
+| QEMU six-entry suite | **PASS** — normal, exception, page_fault, block, driver and dma passed on 2026-12-16; the clean final-commit candidate is rebuilt and rerun, with logs in `build/reports/qemu/` and the final handoff. |
+| CI | The six-job GitHub Actions run for the final pushed commit is recorded in GitHub Actions and the final handoff. |
 | Physical hardware | **NOT RUN** — no physical-hardware validation. |
-
-The QEMU suite reports FPU/SSE isolation across preemption, bounded
-spawn/wait/yield with frame reclamation, at least six timer preemptions per
-entry, exit codes 24/25, two `DF=1` `SYS_WRITE` outputs, keyboard and logging
-evidence, the duplicate-vector-claim regression and FAT12/FAT16/FAT32 mount
-checks. Exact preemption counts vary per run; the boot evidence records them.
 
 ## Artifacts
 
 - Candidate ISO: `build/candidate/nova-os-uefi-candidate.iso`
-  - Current size, SHA-256, `source_commit` and `source_dirty` are recorded
-    in `build/candidate/nova-os-uefi-candidate.json` and the matching
-    `.sha256` file.
-  - State: built from the clean final closeout commit, six-entry QEMU-tested,
-    **not promoted**.
+  - Exact size, SHA-256, `source_commit` and `source_dirty` are recorded in
+    `build/candidate/nova-os-uefi-candidate.json` and the matching `.sha256`
+    file.
+  - State: the clean final-commit candidate is built from the clean final
+    commit after this change set is committed; the manifest and boot logs are
+    recorded in the handoff. The candidate has **not** been promoted.
 - Known-good ISO: `build/known-good/nova-os-uefi-working.iso`
   - Size: 18,962,432 bytes.
   - SHA-256: `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
@@ -112,15 +111,19 @@ authoritative source association. Promotion needs explicit owner approval.
 
 ## Limits and next steps
 
-- No physical-hardware validation.
+- No physical-hardware validation; see the
+  [hardware validation checklist](documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md).
 - No SMP, IOMMU, KPTI, demand paging, copy-on-write, writable filesystem,
   general VFS, file syscalls, disk-backed ELF loading, signals or threads.
-- FPU/SIMD state is not context-switched; ring-3 SSE is not supported.
 - Keyboard support is PS/2 scan-code set 1 only.
+- NMI, double-fault and machine-check delivery remain unverified.
 - The candidate remains unpromoted.
 
-The next milestone is physical-hardware validation with the existing checklist,
-followed by the general VFS and read-only file syscalls. See
-[KERNEL-V1-READINESS.md](documentation/reports/KERNEL-V1-READINESS.md),
+**Classification:** Kernel foundation complete for the approved uniprocessor
+reference scope, physical hardware validation outstanding.
+
+The current readiness record and approved scope are in
+[KERNEL-COMPLETION-REPORT.md](documentation/reports/KERNEL-COMPLETION-REPORT.md),
+[KERNEL-ARCHITECTURE-SCOPE.md](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md),
 [TESTING-STRATEGY.md](documentation/testing/TESTING-STRATEGY.md) and
-[HARDWARE-VALIDATION-CHECKLIST.md](documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md).
+[EVIDENCE-INDEX.md](documentation/reports/EVIDENCE-INDEX.md).

@@ -13,6 +13,13 @@
 
 use core::ptr;
 
+use nova_memory::address::{PhysicalAddress, VirtualAddress, VirtualAddressWidth};
+use nova_memory::frame::release_tracked_frames;
+use nova_memory::paging::capabilities::PagingCapabilities;
+use nova_memory::paging::levels::PageTableLevel;
+use nova_memory::paging::reader::{PageTableIndex, PageTableReader};
+use nova_memory::paging::supervisor::{SupervisorMappingError, validate_supervisor_subtree};
+
 use super::paging::layout::USER_CODE_BASE;
 use super::paging::switch;
 
@@ -60,6 +67,17 @@ const NO_EXECUTE: u64 = 1 << 63;
 
 /// Mask for the physical address in a page-table entry.
 const ADDRESS_MASK: u64 = 0x000f_ffff_ffff_f000;
+
+/// Bits that must be clear in an intermediate user page-table entry.
+///
+/// Bits 52..63 include the protection-key and no-execute range; NOVA never
+/// sets them on intermediate entries. Rejecting them prevents a corrupted
+/// entry from being treated as a table pointer or silently ignored.
+const INTERMEDIATE_RESERVED_MASK: u64 = 0xfff0_0000_0000_0000;
+
+/// Bits that must be clear in a user leaf entry. Bit 63 (NX) is valid on a
+/// leaf, so only bits 52..62 are reserved here.
+const LEAF_RESERVED_MASK: u64 = 0x7ff0_0000_0000_0000;
 
 /// One permission request for a user page.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,8 +142,14 @@ pub enum SpaceError {
     ReleaseFailed,
     /// The shared tree verification failed.
     VerifyFailed,
+    /// A page-table entry has invalid reserved bits or a zero table address.
+    CorruptedEntry,
     /// Five-level paging is active and process address spaces assume four.
     FiveLevelPaging,
+    /// The space is being destroyed and cannot be mapped or executed again.
+    Destroying,
+    /// A shared kernel mapping is reachable from ring 3.
+    SharedUserAccess,
 }
 
 impl SpaceError {
@@ -151,7 +175,10 @@ impl SpaceError {
             Self::SpaceActive => "the address space is still active",
             Self::ReleaseFailed => "a process frame could not be released",
             Self::VerifyFailed => "the process address space did not verify",
+            Self::CorruptedEntry => "a user page-table entry is corrupted",
             Self::FiveLevelPaging => "five-level paging is not supported for process spaces",
+            Self::Destroying => "the address space is being destroyed",
+            Self::SharedUserAccess => "a shared kernel mapping is accessible from ring 3",
         }
     }
 }
@@ -164,6 +191,7 @@ pub struct AddressSpace {
     table_count: usize,
     user_frames: [u64; MAX_USER_FRAMES],
     user_count: usize,
+    destroying: bool,
 }
 
 impl AddressSpace {
@@ -175,6 +203,7 @@ impl AddressSpace {
         table_count: 0,
         user_frames: [0; MAX_USER_FRAMES],
         user_count: 0,
+        destroying: false,
     };
 
     /// Returns the physical root address.
@@ -284,6 +313,90 @@ pub fn release_frame(frame: u64) -> Result<(), SpaceError> {
         .map_err(|_| SpaceError::ReleaseFailed)
 }
 
+/// Reads shared page tables directly through the HHDM for validation.
+struct SharedTableReader {
+    hhdm: u64,
+}
+
+impl PageTableReader for SharedTableReader {
+    type Error = ();
+
+    fn read_entry(
+        &mut self,
+        table: PhysicalAddress,
+        index: PageTableIndex,
+    ) -> Result<u64, Self::Error> {
+        let frame = table.get();
+
+        if frame == 0 || !frame.is_multiple_of(PAGE_BYTES) {
+            return Err(());
+        }
+
+        // Only frames owned by the active NOVA-owned kernel tree may be read.
+        // A corrupted copied entry that points at an arbitrary physical page
+        // must not turn validation into an HHDM read of unrelated memory.
+        if !switch::owns_active_table(frame) {
+            return Err(());
+        }
+
+        let alias = self.hhdm.checked_add(frame).ok_or(())?;
+
+        if VirtualAddress::new(alias, VirtualAddressWidth::FourLevel).is_err() {
+            return Err(());
+        }
+
+        // Safety: the frame is aligned, owned by the active page-table tree and
+        // mapped by the HHDM. Shared tables are live kernel tables and are not
+        // concurrently modified.
+        Ok(unsafe { read_entry(self.hhdm, frame, index.get()) })
+    }
+}
+
+/// Capabilities used to validate shared kernel tables.
+///
+/// Architecture-structural validation is deliberately independent of optional
+/// CPU features: NX and both large-page sizes are allowed, and the physical
+/// mask uses the architectural maximum. Any address that the active CPU
+/// cannot use is still rejected by the boot paging checks.
+const fn shared_validation_capabilities() -> PagingCapabilities {
+    PagingCapabilities {
+        physical_address_bits: 52,
+        nx_supported: true,
+        page_2m_supported: true,
+        page_1g_supported: true,
+        five_level_supported: false,
+        pcid_supported: false,
+    }
+}
+
+fn shared_mapping_error(error: SupervisorMappingError<()>) -> SpaceError {
+    match error {
+        SupervisorMappingError::MissingEntry => SpaceError::MissingSharedMapping,
+        SupervisorMappingError::UserAccessible { .. } => SpaceError::SharedUserAccess,
+        SupervisorMappingError::Entry(_)
+        | SupervisorMappingError::Read(())
+        | SupervisorMappingError::InvalidTableAddress
+        | SupervisorMappingError::TableBudgetExceeded => SpaceError::CorruptedEntry,
+    }
+}
+
+/// Validates that one copied shared root entry is well-formed and entirely
+/// supervisor-only in effect.
+fn validate_shared_root_entry(hhdm: u64, raw_entry: u64) -> Result<(), SpaceError> {
+    if raw_entry == 0 {
+        return Err(SpaceError::MissingSharedMapping);
+    }
+
+    let mut reader = SharedTableReader { hhdm };
+    validate_supervisor_subtree(
+        raw_entry,
+        PageTableLevel::Pml4,
+        shared_validation_capabilities(),
+        &mut reader,
+    )
+    .map_err(shared_mapping_error)
+}
+
 /// Creates one empty address space with the shared kernel entries.
 pub fn create() -> Result<AddressSpace, SpaceError> {
     if five_level_paging_enabled() {
@@ -298,7 +411,7 @@ pub fn create() -> Result<AddressSpace, SpaceError> {
 
     let active_root = switch::active_root_physical();
 
-    if active_root == 0 {
+    if active_root == 0 || !switch::owns_active_table(active_root) {
         return Err(SpaceError::NoKernelRoot);
     }
 
@@ -317,11 +430,13 @@ pub fn create() -> Result<AddressSpace, SpaceError> {
         )
     };
 
-    // The APIC window is supervisor-only and every interrupt handler needs it
-    // to send end-of-interrupt, including when ring 3 is interrupted.
-    if kernel_entry == 0 || hhdm_entry == 0 || apic_entry == 0 {
-        return Err(SpaceError::MissingSharedMapping);
-    }
+    // The kernel, HHDM and APIC windows must be present, structurally valid
+    // and supervisor-only in effect before they are copied into every process
+    // address space. The APIC window is needed by interrupt handlers even
+    // while ring 3 is interrupted, but ring 3 must never reach it.
+    validate_shared_root_entry(hhdm, kernel_entry)?;
+    validate_shared_root_entry(hhdm, hhdm_entry)?;
+    validate_shared_root_entry(hhdm, apic_entry)?;
 
     let root = allocate_frame()?;
 
@@ -337,11 +452,22 @@ pub fn create() -> Result<AddressSpace, SpaceError> {
     space.hhdm = hhdm;
     space.table_frames[0] = root;
     space.table_count = 1;
+    space.destroying = false;
 
     Ok(space)
 }
 
 impl AddressSpace {
+    /// Returns true when a frame is one of this space's owned table frames.
+    fn owns_table_frame(&self, frame: u64) -> bool {
+        frame != 0 && self.table_frames[..self.table_count].contains(&frame)
+    }
+
+    /// Returns true when a frame is one of this space's owned user frames.
+    fn owns_user_frame(&self, frame: u64) -> bool {
+        frame != 0 && self.user_frames[..self.user_count].contains(&frame)
+    }
+
     /// Allocates and tracks one zeroed table frame.
     fn allocate_table(&mut self) -> Result<u64, SpaceError> {
         if self.table_count == MAX_TABLE_FRAMES {
@@ -368,6 +494,24 @@ impl AddressSpace {
         Ok(frame)
     }
 
+    /// Stops tracking one child table frame after it has been released.
+    ///
+    /// The root stays at index 0. A frame that could not be released stays
+    /// tracked so `destroy` can retry it later.
+    fn untrack_table_frame(&mut self, frame: u64) {
+        let Some(position) = self.table_frames[1..self.table_count]
+            .iter()
+            .position(|owned| *owned == frame)
+        else {
+            return;
+        };
+        let position = position + 1;
+
+        self.table_count -= 1;
+        self.table_frames[position] = self.table_frames[self.table_count];
+        self.table_frames[self.table_count] = 0;
+    }
+
     /// Checks that an address is aligned and inside the user window.
     pub fn check_range(&self, address: u64, bytes: u64) -> Result<(), SpaceError> {
         if bytes == 0 {
@@ -391,8 +535,11 @@ impl AddressSpace {
 
     /// Maps one new user page and returns its physical frame.
     ///
-    /// The frame is zeroed and owned by the space. If the mapping fails after
-    /// the allocation, the frame stays tracked and `destroy` releases it.
+    /// The frame is zeroed and owned by the space. If allocation fails after
+    /// intermediate tables were created, those tables are detached and
+    /// released immediately. A table whose release fails stays tracked, so
+    /// `destroy` releases it exactly once later; a failed map never leaks an
+    /// untracked frame and never double-releases a tracked frame.
     pub fn map_new_page(
         &mut self,
         address: u64,
@@ -400,6 +547,18 @@ impl AddressSpace {
     ) -> Result<u64, SpaceError> {
         if permissions.violates_wxorx() {
             return Err(SpaceError::WritableExecutable);
+        }
+
+        if self.destroying {
+            return Err(SpaceError::Destroying);
+        }
+
+        if self.root == 0 {
+            return Err(SpaceError::NoKernelRoot);
+        }
+
+        if self.hhdm == 0 {
+            return Err(SpaceError::NoHhdm);
         }
 
         self.check_range(address, PAGE_BYTES)?;
@@ -411,56 +570,104 @@ impl AddressSpace {
 
         let hhdm = self.hhdm;
         let root = self.root;
+        let mut created = [(0u64, 0usize, 0u64); 3];
+        let mut created_count = 0usize;
 
         // Safety: every table below is owned by this space and every index is
         // below 512. Missing tables are allocated and linked with user access,
         // so the leaf walk is legal from ring 3.
-        unsafe {
-            let mut table = root;
+        let mapped = (|| -> Result<u64, SpaceError> {
+            unsafe {
+                let mut table = root;
 
-            for index in [root_index, pdpt_index, pd_index] {
-                let entry = read_entry(hhdm, table, index);
+                for index in [root_index, pdpt_index, pd_index] {
+                    let entry = read_entry(hhdm, table, index);
 
-                if entry == 0 {
-                    let child = self.allocate_table()?;
-                    write_entry(hhdm, table, index, child | PRESENT | WRITABLE | USER);
-                    table = child;
-                } else {
-                    if entry & PRESENT == 0 {
-                        return Err(SpaceError::NotMapped);
+                    if entry == 0 {
+                        let parent = table;
+                        let child = self.allocate_table()?;
+
+                        if created_count < created.len() {
+                            created[created_count] = (parent, index, child);
+                            created_count += 1;
+                        }
+
+                        write_entry(hhdm, parent, index, child | PRESENT | WRITABLE | USER);
+                        table = child;
+                    } else {
+                        if entry & PRESENT == 0 {
+                            return Err(SpaceError::NotMapped);
+                        }
+
+                        if entry & (1 << 7) != 0 {
+                            return Err(SpaceError::HugePageInPath);
+                        }
+
+                        if entry & INTERMEDIATE_RESERVED_MASK != 0 {
+                            return Err(SpaceError::CorruptedEntry);
+                        }
+
+                        if entry & USER == 0 || (permissions.writable && entry & WRITABLE == 0) {
+                            return Err(SpaceError::PermissionDenied);
+                        }
+
+                        let next = entry & ADDRESS_MASK;
+
+                        if !self.owns_table_frame(next) {
+                            return Err(SpaceError::CorruptedEntry);
+                        }
+
+                        table = next;
+                    }
+                }
+
+                let existing = read_entry(hhdm, table, pt_index);
+
+                if existing != 0 {
+                    if existing & PRESENT != 0 {
+                        return Err(SpaceError::AlreadyMapped);
                     }
 
-                    if entry & (1 << 7) != 0 {
-                        return Err(SpaceError::HugePageInPath);
-                    }
+                    return Err(SpaceError::CorruptedEntry);
+                }
 
-                    if entry & USER == 0 || (permissions.writable && entry & WRITABLE == 0) {
-                        return Err(SpaceError::PermissionDenied);
-                    }
+                let frame = self.allocate_user_frame()?;
+                let mut flags = PRESENT | USER;
 
-                    table = entry & ADDRESS_MASK;
+                if permissions.writable {
+                    flags |= WRITABLE;
+                }
+
+                if !permissions.executable {
+                    flags |= NO_EXECUTE;
+                }
+
+                write_entry(hhdm, table, pt_index, frame | flags);
+
+                Ok(frame)
+            }
+        })();
+
+        if let Err(error) = mapped {
+            // Detach and release the newly created chain from the leaf upward.
+            // A release failure leaves the frame in the ownership array for
+            // destroy, so retrying cleanup cannot release it twice.
+            for &(parent, index, child) in created[..created_count].iter().rev() {
+                // Safety: the parent and child were created by this call and
+                // the index is a root or intermediate index below 512.
+                unsafe {
+                    write_entry(hhdm, parent, index, 0);
+                }
+
+                if release_frame(child).is_ok() {
+                    self.untrack_table_frame(child);
                 }
             }
 
-            if read_entry(hhdm, table, pt_index) & PRESENT != 0 {
-                return Err(SpaceError::AlreadyMapped);
-            }
-
-            let frame = self.allocate_user_frame()?;
-            let mut flags = PRESENT | USER;
-
-            if permissions.writable {
-                flags |= WRITABLE;
-            }
-
-            if !permissions.executable {
-                flags |= NO_EXECUTE;
-            }
-
-            write_entry(hhdm, table, pt_index, frame | flags);
-
-            Ok(frame)
+            return Err(error);
         }
+
+        mapped
     }
 
     /// Walks one mapped user page and validates every level of the path.
@@ -473,6 +680,10 @@ impl AddressSpace {
         address: u64,
         require_writable: bool,
     ) -> Result<(u64, usize, u64), SpaceError> {
+        if self.destroying {
+            return Err(SpaceError::Destroying);
+        }
+
         self.check_range(address, PAGE_BYTES)?;
 
         if self.root == 0 {
@@ -500,6 +711,10 @@ impl AddressSpace {
                     return Err(SpaceError::HugePageInPath);
                 }
 
+                if entry & INTERMEDIATE_RESERVED_MASK != 0 {
+                    return Err(SpaceError::CorruptedEntry);
+                }
+
                 if entry & USER == 0 {
                     return Err(SpaceError::PermissionDenied);
                 }
@@ -508,7 +723,13 @@ impl AddressSpace {
                     return Err(SpaceError::PermissionDenied);
                 }
 
-                table = entry & ADDRESS_MASK;
+                let next = entry & ADDRESS_MASK;
+
+                if !self.owns_table_frame(next) {
+                    return Err(SpaceError::CorruptedEntry);
+                }
+
+                table = next;
             }
 
             let index = index_at(address, 12);
@@ -516,6 +737,10 @@ impl AddressSpace {
 
             if entry & PRESENT == 0 {
                 return Err(SpaceError::NotMapped);
+            }
+
+            if entry & LEAF_RESERVED_MASK != 0 || !self.owns_user_frame(entry & ADDRESS_MASK) {
+                return Err(SpaceError::CorruptedEntry);
             }
 
             if entry & USER == 0 {
@@ -640,6 +865,14 @@ impl AddressSpace {
     /// The caller must have allocated `frame` from this space and must keep
     /// the write inside one page.
     pub fn write_frame(&self, frame: u64, offset: usize, bytes: &[u8]) -> Result<(), SpaceError> {
+        if self.destroying {
+            return Err(SpaceError::Destroying);
+        }
+
+        if self.hhdm == 0 {
+            return Err(SpaceError::NoHhdm);
+        }
+
         if offset
             .checked_add(bytes.len())
             .is_none_or(|end| end > PAGE_BYTES as usize)
@@ -666,7 +899,7 @@ impl AddressSpace {
 
     /// Returns true when this root is the current CR3 root.
     pub fn is_active(&self) -> bool {
-        if self.root == 0 {
+        if self.root == 0 || self.destroying {
             return false;
         }
 
@@ -770,7 +1003,7 @@ impl AddressSpace {
             return Err(SpaceError::FiveLevelPaging);
         }
 
-        if self.root == 0 || self.root == switch::active_root_physical() {
+        if self.destroying || self.root == 0 || self.root == switch::active_root_physical() {
             return Err(SpaceError::VerifyFailed);
         }
 
@@ -781,18 +1014,35 @@ impl AddressSpace {
             return Err(SpaceError::VerifyFailed);
         }
 
+        if !self.owns_table_frame(self.root) || !switch::owns_active_table(active) {
+            return Err(SpaceError::VerifyFailed);
+        }
+
         let kernel_index = index_at(crate::_start as *const () as u64, 39);
         let hhdm_index = index_at(hhdm, 39);
         let apic_index = index_at(nova_apic::MMIO_VIRTUAL_BASE, 39);
 
         // Safety: both roots are table frames and the indices are below 512.
-        unsafe {
-            if read_entry(hhdm, self.root, kernel_index) != read_entry(hhdm, active, kernel_index)
-                || read_entry(hhdm, self.root, hhdm_index) != read_entry(hhdm, active, hhdm_index)
-                || read_entry(hhdm, self.root, apic_index) != read_entry(hhdm, active, apic_index)
-            {
-                return Err(SpaceError::VerifyFailed);
-            }
+        let entries = unsafe {
+            [
+                read_entry(hhdm, self.root, kernel_index),
+                read_entry(hhdm, self.root, hhdm_index),
+                read_entry(hhdm, self.root, apic_index),
+                read_entry(hhdm, active, kernel_index),
+                read_entry(hhdm, active, hhdm_index),
+                read_entry(hhdm, active, apic_index),
+            ]
+        };
+
+        if entries[0] != entries[3] || entries[1] != entries[4] || entries[2] != entries[5] {
+            return Err(SpaceError::VerifyFailed);
+        }
+
+        // Revalidate the copied subtrees themselves: a malformed or
+        // user-accessible shared mapping must fail verification even when the
+        // active tree holds the same bad entry.
+        for raw_entry in [entries[0], entries[1], entries[2]] {
+            validate_shared_root_entry(hhdm, raw_entry).map_err(|_| SpaceError::VerifyFailed)?;
         }
 
         Ok(())
@@ -804,6 +1054,11 @@ impl AddressSpace {
     /// after the allocator confirms the release. If any release fails, the
     /// remaining frames and the root stay recorded for a later retry. Child
     /// tables are released before the root, and user frames before tables.
+    ///
+    /// Once destruction starts the space is marked unusable for mapping,
+    /// execution, translation and user copies. A failed teardown therefore
+    /// leaves a quarantined, retryable space instead of a live space whose
+    /// page tables can point at freed or recycled frames.
     pub fn destroy(&mut self) -> Result<(), SpaceError> {
         if self.root == 0 {
             return Ok(());
@@ -813,47 +1068,24 @@ impl AddressSpace {
             return Err(SpaceError::SpaceActive);
         }
 
-        let mut first_error = None;
-        let mut index = 0;
+        self.destroying = true;
 
-        while index < self.user_count {
-            let frame = self.user_frames[index];
-
-            match release_frame(frame) {
-                Ok(()) => {
-                    self.user_count -= 1;
-                    self.user_frames[index] = self.user_frames[self.user_count];
-                    self.user_frames[self.user_count] = 0;
-                }
-                Err(error) => {
-                    first_error = first_error.or(Some(error));
-                    index += 1;
-                }
-            }
-        }
+        // Release user frames first. If one fails, keep the page tables and
+        // root intact so the space is still consistent for a later retry.
+        release_tracked_frames(
+            &mut self.user_frames,
+            &mut self.user_count,
+            0,
+            release_frame,
+        )?;
 
         // Keep the root at index 0 and release every child table first.
-        let mut index = 1;
-
-        while index < self.table_count {
-            let frame = self.table_frames[index];
-
-            match release_frame(frame) {
-                Ok(()) => {
-                    self.table_count -= 1;
-                    self.table_frames[index] = self.table_frames[self.table_count];
-                    self.table_frames[self.table_count] = 0;
-                }
-                Err(error) => {
-                    first_error = first_error.or(Some(error));
-                    index += 1;
-                }
-            }
-        }
-
-        if first_error.is_some() {
-            return Err(first_error.unwrap_or(SpaceError::ReleaseFailed));
-        }
+        release_tracked_frames(
+            &mut self.table_frames,
+            &mut self.table_count,
+            1,
+            release_frame,
+        )?;
 
         let root = self.table_frames[0];
         release_frame(root)?;
@@ -861,6 +1093,7 @@ impl AddressSpace {
         self.table_count = 0;
         self.user_count = 0;
         self.root = 0;
+        self.destroying = false;
 
         Ok(())
     }

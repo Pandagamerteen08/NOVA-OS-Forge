@@ -32,6 +32,7 @@ build       build the kernel and a validated ISO candidate
 boot-test   boot the ISO in QEMU and check the serial markers
 vm          open the graphical virtual machine
 verify      check repository structure and references
+links       validate internal Markdown links and heading anchors
 languages   write or check the language summary (--check)
 line-counts write or check the line-count report (--check)
 report      report installed host toolchains
@@ -48,11 +49,19 @@ shared implementation is in `core/`.
 3. Check formatting: `sh scripts/unix/nova.sh format`.
 4. Check both workspaces: `sh scripts/unix/nova.sh check`.
 5. Run the tests: `sh scripts/unix/nova.sh test`.
-6. Build and boot: `sh scripts/unix/nova.sh build`, then `sh scripts/unix/nova.sh boot-test`.
-7. Inspect generated artifacts before committing.
-8. Record architectural changes in documentation.
-9. Lint Markdown when Node.js/npx is available: `npx --yes markdownlint-cli2@0.24.2`.
-10. Test boot changes in QEMU before physical hardware.
+6. Build and boot: `sh scripts/unix/nova.sh build`, then
+   `sh scripts/unix/nova.sh boot-test --all`.
+7. Verify structure and links: `sh scripts/unix/nova.sh verify` and
+   `sh scripts/unix/nova.sh links`.
+8. Run the Python shared-tooling tests:
+   `python -m unittest discover -s core -p 'test_*.py'`.
+9. Regenerate and check language and line-count reports after staging tracked
+   file changes: `languages` / `languages --check` and `line-counts` /
+   `line-counts --check`.
+10. Lint Markdown when Node.js/npx is available: `npx --yes markdownlint-cli2@0.24.2`.
+11. Check the diff with `git diff --check` and record architectural changes in
+    documentation.
+12. Test boot changes in QEMU before physical hardware.
 
 ```mermaid
 flowchart TD

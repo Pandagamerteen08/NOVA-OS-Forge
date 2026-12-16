@@ -7,6 +7,9 @@ route is programmed through I/O APIC GSI1 (or the MADT override), unmasked only
 after its gate and handler are registered, and released after the boot test;
 see [PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md). The timer handler acknowledges
 before a preemption switch so the timer cannot stay in service on another task.
+Invalid live timer frames and corrupt saved-slot user frames are contained as
+user faults instead of returning through `iretq`; see
+[CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md).
 
 K4.5 turns the hard-coded K4.4 interrupt handlers into a general device-vector
 registry. The kernel registers a handler for a vector, the shared entry frame

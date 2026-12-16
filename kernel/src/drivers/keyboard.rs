@@ -301,14 +301,22 @@ fn fail_initialization(config: u8, reason: &'static str) -> Result<u8, &'static 
     Err(reason)
 }
 
-/// Disables the keyboard port and restores the saved controller configuration.
+/// Restores the saved controller configuration and port clock state.
 ///
-/// Best effort teardown: the interrupt route is already masked and the gate is
-/// clear, so the keyboard cannot assert an active interrupt line afterwards.
+/// The caller holds interrupts disabled and has already masked the route. Both
+/// ports are held disabled while the configuration byte is restored; the port
+/// clock enables are then restored from the saved configuration bits (bit 4
+/// inhibits the keyboard clock, bit 5 inhibits the auxiliary clock).
 fn teardown_controller(saved_config: u8) {
     let _ = write_command(0xAD);
+    let _ = write_command(0xA7);
     let _ = write_command(0x60);
-    let _ = write_data(saved_config & !0x01);
+    let _ = write_data(saved_config);
+
+    let keyboard_port = if saved_config & 0x10 == 0 { 0xAE } else { 0xAD };
+    let auxiliary_port = if saved_config & 0x20 == 0 { 0xA8 } else { 0xA7 };
+    let _ = write_command(keyboard_port);
+    let _ = write_command(auxiliary_port);
 
     for _ in 0..32 {
         // Safety: the status port always accepts an 8-bit read.

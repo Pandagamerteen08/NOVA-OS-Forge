@@ -25,7 +25,8 @@ use nova_memory::paging::walker::translate;
 use super::capabilities::PagingSnapshot;
 use super::reader::HhdmPageTableReader;
 use super::store::{
-    MAX_OWNED_TABLES, PageTableFrameStore, build_reservations, describe_table_error,
+    MAX_OWNED_TABLES, MAX_PENDING_RELEASES, PageTableFrameStore, build_reservations,
+    describe_table_error,
 };
 
 /// Ownership registry for the boot-time clone test.
@@ -105,6 +106,7 @@ pub fn self_test(
     let available_before = allocator.available_frames();
 
     let (owned_frames, kernel_summary, hhdm_summary, checked) = {
+        let mut pending_release = [None; MAX_PENDING_RELEASES];
         let store = match PageTableFrameStore::new(
             allocator,
             ownership,
@@ -112,6 +114,7 @@ pub fn self_test(
             hhdm.offset,
             paging.capabilities,
             width,
+            &mut pending_release,
         ) {
             Ok(store) => store,
             Err(error) => return fail(error.description()),

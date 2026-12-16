@@ -48,6 +48,12 @@ pub const MAX_OWNED_TABLES: usize = 256;
 /// Maximum number of reserved physical ranges.
 pub const MAX_RESERVED_RANGES: usize = 128;
 
+/// Maximum number of frames retained for a deferred release retry.
+///
+/// The active-tree store shares one static pending list across short-lived
+/// handles, so a failed release survives when an adopted-table handle drops.
+pub(crate) const MAX_PENDING_RELEASES: usize = 8;
+
 /// Number of 64-bit entries in one page-table page.
 const PAGE_TABLE_ENTRY_COUNT: usize = 512;
 
@@ -137,6 +143,8 @@ pub enum KernelStoreError {
     OutOfFrames,
     /// The allocator refused to release a page-table frame.
     FrameReleaseFailed(FrameAllocatorError),
+    /// The pending-release list is full.
+    PendingReleaseCapacity,
 }
 
 impl KernelStoreError {
@@ -166,6 +174,7 @@ impl KernelStoreError {
             Self::InvalidEntryPointer { .. } => "a page-table entry pointer is invalid",
             Self::OutOfFrames => "no free physical frames are available",
             Self::FrameReleaseFailed(error) => error.description(),
+            Self::PendingReleaseCapacity => "the pending page-table release list is full",
         }
     }
 }
@@ -178,10 +187,16 @@ pub struct PageTableFrameStore<'a> {
     hhdm_offset: u64,
     physical_bits: u8,
     virtual_width: VirtualAddressWidth,
+    pending_release: &'a mut [Option<PhysicalAddress>; MAX_PENDING_RELEASES],
 }
 
 impl<'a> PageTableFrameStore<'a> {
     /// Creates a store after validating the HHDM offset and physical width.
+    ///
+    /// `pending_release` supplies the deferred-release slots. Active-tree
+    /// handles pass one shared static list so a failed release is still
+    /// retried by a later handle; temporary boot stores pass a local list.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         allocator: &'a mut FrameAllocator<'static>,
         ownership: &'a mut PageTableOwnership<MAX_OWNED_TABLES>,
@@ -189,6 +204,7 @@ impl<'a> PageTableFrameStore<'a> {
         hhdm_offset: u64,
         capabilities: PagingCapabilities,
         virtual_width: VirtualAddressWidth,
+        pending_release: &'a mut [Option<PhysicalAddress>; MAX_PENDING_RELEASES],
     ) -> Result<Self, KernelStoreError> {
         if hhdm_offset == 0 || !hhdm_offset.is_multiple_of(PAGE_SIZE) {
             return Err(KernelStoreError::InvalidHhdmOffset);
@@ -207,7 +223,65 @@ impl<'a> PageTableFrameStore<'a> {
             hhdm_offset,
             physical_bits,
             virtual_width,
+            pending_release,
         })
+    }
+
+    fn pending_release_slot_available(&self) -> bool {
+        self.pending_release.iter().any(Option::is_none)
+    }
+
+    fn pending_release_index(&self, table: PhysicalAddress) -> Option<usize> {
+        self.pending_release
+            .iter()
+            .position(|slot| *slot == Some(table))
+    }
+
+    /// Records one frame for a later release retry.
+    ///
+    /// A duplicate request keeps the existing slot so a frame can never be
+    /// listed twice and released twice. Returns false only when the list is
+    /// full and the frame is not already recorded.
+    fn hold_pending_release(&mut self, table: PhysicalAddress) -> bool {
+        if self.pending_release_index(table).is_some() {
+            return true;
+        }
+
+        if let Some(slot) = self.pending_release.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(table);
+            return true;
+        }
+
+        false
+    }
+
+    /// Retries releases that could not complete during an allocation failure.
+    ///
+    /// A frame stays in the pending list until the allocator confirms the
+    /// release, so a failed retry never frees the same frame twice and never
+    /// loses ownership of the frame.
+    fn retry_pending_table_releases(&mut self) -> Result<(), KernelStoreError> {
+        let mut first_error = None;
+
+        for index in 0..MAX_PENDING_RELEASES {
+            let Some(table) = self.pending_release[index] else {
+                continue;
+            };
+
+            match <Self as PageTableStore>::release_table(self, table) {
+                Ok(()) => self.pending_release[index] = None,
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
+        }
+
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     /// Number of page-table frames that this store currently owns.
@@ -334,6 +408,12 @@ impl PageTableStore for PageTableFrameStore<'_> {
     }
 
     fn allocate_table(&mut self) -> Result<PhysicalAddress, Self::Error> {
+        self.retry_pending_table_releases()?;
+
+        if !self.pending_release_slot_available() {
+            return Err(KernelStoreError::PendingReleaseCapacity);
+        }
+
         let frame = self
             .allocator
             .allocate_frame()
@@ -374,10 +454,20 @@ impl PageTableStore for PageTableFrameStore<'_> {
         }
 
         if let Err(error) = self.zero_table(address) {
-            // Keep the ownership record unless the frame really returned to the
-            // allocator, so a failed cleanup never creates an untracked frame.
-            if self.allocator.free_frame(frame).is_ok() {
-                let _ = self.ownership.remove(address);
+            // Use the ownership-aware release path. If the allocator refuses
+            // the release, the frame is either restored to the ownership
+            // registry or retained in the pending-release list. When it is
+            // restored to the registry only, add it to the pending list so
+            // `retry_pending_releases` retries it. The slot was checked free
+            // before allocation, and the release path never consumes more
+            // than one slot, so a checked failure here preserves ownership in
+            // the registry and reports the capacity error explicitly.
+            if <Self as PageTableStore>::release_table(self, address).is_err()
+                && self.ownership.contains(address)
+                && self.pending_release_index(address).is_none()
+                && !self.hold_pending_release(address)
+            {
+                return Err(KernelStoreError::PendingReleaseCapacity);
             }
 
             return Err(error);
@@ -386,24 +476,66 @@ impl PageTableStore for PageTableFrameStore<'_> {
         Ok(address)
     }
 
+    fn retry_pending_releases(&mut self) -> Result<(), Self::Error> {
+        self.retry_pending_table_releases()
+    }
+
     fn release_table(&mut self, table: PhysicalAddress) -> Result<(), Self::Error> {
-        if !self.ownership.contains(table) {
+        let owned = self.ownership.contains(table);
+        let pending_index = self.pending_release_index(table);
+
+        if !owned && pending_index.is_none() {
             return Err(KernelStoreError::TableNotOwned {
                 address: table.get(),
             });
         }
 
-        self.allocator
-            .free_frame(table.get())
-            .map_err(KernelStoreError::FrameReleaseFailed)?;
+        // Reserve a pending-release slot before removing ownership. If the
+        // allocator refuses the release and restoring ownership also fails,
+        // this slot is guaranteed to exist so the still-allocated frame stays
+        // tracked for retry instead of being leaked or freed twice.
+        let keep_index = if let Some(index) = pending_index {
+            index
+        } else {
+            match self.pending_release.iter().position(Option::is_none) {
+                Some(index) => index,
+                None => return Err(KernelStoreError::PendingReleaseCapacity),
+            }
+        };
 
-        self.ownership
-            .remove(table)
-            .map_err(|_| KernelStoreError::TableNotOwned {
-                address: table.get(),
-            })?;
+        // Remove ownership before freeing so a successful free cannot leave a
+        // stale ownership entry behind. A frame already in the pending list
+        // may have lost its ownership entry on an earlier failed release.
+        if owned {
+            self.ownership
+                .remove(table)
+                .map_err(|_| KernelStoreError::TableNotOwned {
+                    address: table.get(),
+                })?;
+        }
 
-        Ok(())
+        match self.allocator.free_frame(table.get()) {
+            Ok(()) => {
+                // Release succeeded: clear every pending copy of this frame so
+                // later retries can never free the same frame again.
+                for slot in self.pending_release.iter_mut() {
+                    if *slot == Some(table) {
+                        *slot = None;
+                    }
+                }
+
+                Ok(())
+            }
+            Err(error) => {
+                if owned && self.ownership.insert(table).is_err() {
+                    // Restoring ownership failed. Keep the still-allocated
+                    // frame in the reserved pending slot for a later retry.
+                    self.pending_release[keep_index] = Some(table);
+                }
+
+                Err(KernelStoreError::FrameReleaseFailed(error))
+            }
+        }
     }
 }
 
@@ -521,6 +653,7 @@ pub fn self_test(
     let available_before = allocator.available_frames();
 
     let (owned_frames, levels) = {
+        let mut pending_release = [None; MAX_PENDING_RELEASES];
         let store = match PageTableFrameStore::new(
             allocator,
             ownership,
@@ -528,6 +661,7 @@ pub fn self_test(
             hhdm.offset,
             capabilities,
             width,
+            &mut pending_release,
         ) {
             Ok(store) => store,
             Err(error) => return fail(error.description()),

@@ -1,9 +1,11 @@
 # Concurrent Preemptive User Processes
 
-**Status:** Implemented and locally QEMU-verified on 2026-12-15. Two ring-3
-processes run concurrently on one processor in separate address spaces and are
-switched by the timer interrupt. This is a bounded kernel self-test path, not
-a general multitasking process service.
+**Status:** Implemented and locally QEMU-verified. Two ring-3 processes run
+concurrently on one processor in separate address spaces and are switched by
+the timer interrupt. This is a bounded kernel self-test path, not a general
+multitasking process service. Local evidence was recorded on 2026-12-15/16
+before the final clean candidate; final commit, ISO hash and CI records are
+kept separately.
 
 ## 1. Purpose and ownership
 
@@ -50,9 +52,19 @@ kernel preemption and no second ring-0 stack per task.
 `SYS_EXIT` and a contained user fault mark the calling task finished. If
 another user task is ready, the kernel switches CR3 and resumes its saved
 frame; otherwise it restores the kernel root and returns to the boot context
-through `context::switch`. Before returning, the test checks that the kernel
-root is active and then destroys both processes, releasing all user and table
-frames.
+through `context::switch`. `finish_to_boot` terminates and detaches a still-
+`Running` active user task before returning to boot. Before returning, the test
+checks that the kernel root is active and destroys both processes, releasing all
+user and table frames.
+
+Parent exit or fault reaps the descendant subtree, and `ProcessTable::destroy`
+rejects a process that still has children (`HasChildren`). Finished-child
+cleanup uses `destroy_for_cleanup`. If address-space destroy fails, the process
+record and slot stay intact and the PID is queued for cleanup retry; a missing
+PID is not queued. `try_destroy_cleanup` releases the scheduler task slot
+through `user_sched::release_task_for_cleanup` before calling `destroy` again.
+`user_sched::run` attempts cleanup of both test processes even if one destroy
+fails.
 
 ## 4. Test programs and evidence
 
@@ -66,19 +78,28 @@ keep the PID stable in a callee-saved register, loop 500,000 times calling
 exit with `PID + 10`. A failed check exits with `0xff`.
 
 The test requires at least six timer preemptions, both tasks `Exited` with the
-expected exit codes, all scheduler tasks finished, zero user faults, the kernel
-root active, and exact frame reclamation back to the baseline allocation count.
-The host harness independently reads the two process creation lines (entries
-`0x6003a00000` and `0x6003b00000`), parses `[SCHED] User preemptions`, checks
-at least six, verifies each exit code equals its PID plus 10, and requires
-exactly two `[USER] DF=1 test` outputs.
+expected exit codes, all scheduler tasks finished, zero user faults in the
+normal concurrent test, the kernel root active, and exact frame reclamation
+back to the baseline allocation count. The host harness independently reads the
+two process creation lines (entries `0x6003a00000` and `0x6003b00000`), parses
+`[SCHED] User preemptions`, checks at least six, verifies each exit code equals
+its PID plus 10, and requires exactly two `[USER] DF=1 test` outputs.
 
-Observed local QEMU normal boot on 2026-12-15 after the final fixes:
+A separate bounded saved-slot test uses image index 18 (`PROGRAM_Z_BASE` and
+`IMAGE_Z` in `kernel/src/user_images.rs`). A `CORRUPT_SAVED_FRAME` hook in
+`yield_current` corrupts its saved resume frame. `resume_slot` rejects the frame
+before restoring it, marks a contained user fault, logs
+`[SCHED] Saved slot frame rejected before resume.`, and reclaims the frames. The
+normal boot observes two contained concurrent-user faults in total: the invalid
+live timer-frame stack pointer and the invalid saved-slot resume frame.
+
+One observed local QEMU normal boot on 2026-12-15/16 after the lifecycle and
+memory fixes (the preemption count varies per run):
 
 ```text
 [SCHED] Concurrent user process test started.
 [SCHED] Concurrent user processes: 2
-[SCHED] User preemptions: 74
+[SCHED] User preemptions: 107
 [SCHED] User process exit codes: 24, 25
 [SCHED] Kernel root active: yes
 [SCHED] Concurrent process frames reclaimed: yes
@@ -104,24 +125,47 @@ preemption, syscall and tick tests still run before this test.
   selectors, canonical RIP/RSP) before saving it, terminates only the offending
   task via a contained fault if invalid, and sanitizes RFLAGS before any
   `iretq` (including the no-switch path). It saves/restores a per-task
-  `FxSaveArea` with `FXSAVE`/`FXRSTOR`; `resume_slot` keeps a final invariant
-  check before restoring a frame.
-- `process::destroy` rejects a running process, retries address-space release
-  with the slot intact, clears the slot only after frame release succeeds and
-  removes the process-table record last; `user_sched::run` attempts cleanup of
-  both processes even if one destroy fails.
+  `FxSaveArea` with `FXSAVE`/`FXRSTOR`. `resume_slot` rejects a corrupt saved
+  resume frame before restore; the saved-slot image proves termination and
+  frame reclamation. `finish_to_boot` terminates and detaches a still-`Running`
+  active user task, and no-runnable yield/wait paths contain the fault through
+  `fault_current`.
+- `process::destroy` rejects a running process or one with children,
+  `ProcessTable::destroy` rejects `HasChildren`, and failed address-space
+  cleanup is queued for retry with the process record and slot intact.
+  `try_destroy_cleanup` releases the scheduler task slot with
+  `release_task_for_cleanup` before reattempting `destroy`; missing PIDs are not
+  queued. `user_sched::run` attempts cleanup of both processes even if one
+  destroy fails.
 - Syscall frames are checked for exact selectors, canonical RIP/RSP and
   sanitized RFLAGS. The user programs set `RFLAGS.NT` before a syscall and
-  verify the kernel clears it.
+  verify the kernel clears it. A ring-3 `SYS_WRITE` with `DF=1` proves the stub
+  executes `cld` before kernel string operations.
 - `map_new_page` checks the USER bit and, for writable leaves, the WRITABLE bit
-  on existing intermediate entries, matching the walk validation.
+  on existing intermediate entries, matching the walk validation. Address-space
+  traversal touches only owned table frames and owned leaf user frames, and
+  rejects a non-present leaf with nonzero address bits.
+- Shared-table reads validate membership in the active owned tree, alignment
+  and canonical HHDM coverage. Shared mappings are capped at 8,192 entries.
+  Unmap always reports `UnmappedPage` and records `cleanup_pending` when frame
+  release fails; adopted table cleanup is retried through
+  `OwnedPageTable::retry_pending_cleanup` and `retry_adopted_cleanup`. The active
+  tree shares one static deferred-release list across handles, `open_active`
+  sweeps leftover cleanup before reuse, and ECAM and EDU retry pending cleanup
+  before their handle drops. Cloned tables reject zero or misaligned sources
+  and strip USER from copied leaves. The kernel page-table store reserves its
+  pending-release slot before removing ownership and fails closed.
+- APIC MMIO windows are validated with optional memory-map coverage: an APIC
+  window in an uncovered MMIO hole is allowed, while explicit RAM or
+  firmware-owned overlap and malformed memory maps are rejected.
 - Only user-fault vectors from ring 3 are contained; NMI, double fault,
   machine check and ring-0 faults remain fatal kernel paths.
 - `AddressSpace` validates intermediate entries (USER/WRITABLE policy), rejects
   five-level paging, and flushes TLB entries after user mapping changes.
 - `SYS_ADD` uses checked addition and returns `ERROR_ARGUMENT` on overflow or
   when the sum falls in the reserved error range.
-- Process IDs are capped below the syscall error range.
+- Process IDs are capped below the syscall error range; `SYS_GETPPID` returns
+  the exact parent PID or zero for a root process.
 
 ## 6. Limits
 
@@ -147,15 +191,16 @@ preemption, syscall and tick tests still run before this test.
 ## 7. Code and tests
 
 - `kernel/src/user_sched.rs`: concurrent scheduler slots, frame save/restore,
-  `nova_resume_user_frame`, exit/fault handling and test.
+  `nova_resume_user_frame`, exit/fault handling, cleanup retry, task-slot
+  release and tests, including the corrupt saved-slot image.
 - `kernel/src/arch/x86_64/{idt.rs,interrupts.rs}`: frame pointer, timer delegate
   and `dispatch_with_frame`.
 - `kernel/src/arch/x86_64/process.rs`: kernel/HHDM/APIC shared root entries.
 - `kernel/src/arch/x86_64/user.rs`: `nova_enter_user` entry trampoline.
-- `kernel/src/user_images.rs`: concurrent test ELF images P and Q.
+- `kernel/src/user_images.rs`: concurrent test ELF images P and Q, plus saved-slot image Z.
 - `kernel/src/sched.rs`: delegation between sequential and concurrent paths.
-- `core/boot_markers.json`, `core/test_boot.py`: concurrent markers required on
-  all six boot entries.
+- `core/boot_markers.json`, `core/test_boot.py`: concurrent, spawn, orphan and
+  saved-slot rejection markers checked by the normal boot harness.
 - Host tests for the syscall and process crates cover checked `SYS_ADD`, PID
   limits, address-space checks and lifecycle rules.
 

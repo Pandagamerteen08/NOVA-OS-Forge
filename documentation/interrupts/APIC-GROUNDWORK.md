@@ -3,6 +3,10 @@
 **Status:** Complete and QEMU-verified on 2026-12-12. This is the K4.2 milestone
 record. [PAT-APIC-MMIO](PAT-APIC-MMIO.md) adds register access in K4.3, and
 [APIC-TIMER-IRQ](APIC-TIMER-IRQ.md) adds the timer and one route in K4.4.
+**Current state (2026-12-16):** Later milestones map these windows as
+uncacheable pages, read APIC registers, route timer and device interrupts, and
+validate APIC MMIO windows against the memory map. The limits below describe the
+K4.2 milestone only.
 
 K4.2 adds the host-tested APIC model and checks the controller windows that the
 MADT reports. It reads no controller register and changes no interrupt state.

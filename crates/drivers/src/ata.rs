@@ -48,6 +48,8 @@ pub enum BlockError {
     NotAta,
     /// The IDENTIFY block reports no sectors.
     NoCapacity,
+    /// The device uses a logical sector size other than 512 bytes.
+    UnsupportedSectorSize,
     /// The request has no sectors.
     ZeroLength,
     /// The request exceeds the transfer limit.
@@ -64,6 +66,7 @@ impl BlockError {
         match self {
             Self::NotAta => "the device is not an ATA drive",
             Self::NoCapacity => "the device reports no capacity",
+            Self::UnsupportedSectorSize => "the device does not use 512-byte logical sectors",
             Self::ZeroLength => "the block request is empty",
             Self::TooManySectors => "the block request exceeds the transfer limit",
             Self::OutOfRange => "the block request is outside the device",
@@ -76,6 +79,15 @@ impl BlockError {
 pub fn parse_identify(words: &[u16; SECTOR_WORDS]) -> Result<Identify, BlockError> {
     if words[0] != 0x0040 {
         return Err(BlockError::NotAta);
+    }
+
+    // Word 106 bits 15:14 must be 01 when the field is valid. Bit 12 marks a
+    // logical sector longer than 256 words (more than 512 bytes). This bounded
+    // PIO path only supports 512-byte logical sectors, including 512e drives
+    // such as the QEMU test disk whose word 106 is 0x6003.
+    let sector_info = words[106];
+    if sector_info & 0xc000 == 0x4000 && sector_info & (1 << 12) != 0 {
+        return Err(BlockError::UnsupportedSectorSize);
     }
 
     let lba48 = words[83] & (1 << 10) != 0;
@@ -193,6 +205,25 @@ mod tests {
         assert_eq!(
             parse_identify(&identify(false, 0)),
             Err(BlockError::NoCapacity)
+        );
+    }
+
+    #[test]
+    fn accepts_a_512e_identify_block() {
+        let mut words = identify(false, 2048);
+        words[106] = 0x6003;
+
+        assert!(parse_identify(&words).is_ok());
+    }
+
+    #[test]
+    fn rejects_a_4kn_identify_block() {
+        let mut words = identify(false, 2048);
+        words[106] = 0x5000;
+
+        assert_eq!(
+            parse_identify(&words),
+            Err(BlockError::UnsupportedSectorSize)
         );
     }
 

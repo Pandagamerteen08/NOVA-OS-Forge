@@ -38,5 +38,8 @@ fi
 echo '== Python tooling syntax =='
 "$python_command" -m compileall -q core
 
+echo '== Python tooling tests =='
+"$python_command" -m unittest discover -s core -p 'test_*.py'
+
 echo '== Whitespace =='
 git diff --check

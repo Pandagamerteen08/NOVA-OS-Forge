@@ -452,6 +452,23 @@ SPAWN_COUNTERS = re.compile(
 SPAWNED_CHILD = re.compile(r"\[PROCESS\] Spawned PID (\d+) from PID (\d+)")
 SPAWN_PARENT_CREATED = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003d00000,")
 SPAWN_CHILD_CREATED = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003c00000,")
+ORPHAN_PARENT_T_CREATED = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003e00000,")
+ORPHAN_PARENT_U_CREATED = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003f00000,")
+ORPHAN_CLEANUP = re.compile(
+    r"\[PROCESS\] Orphan cleanup: reaped=(\d+), failed=(\d+), parent PID (\d+)"
+)
+ORPHAN_COUNTERS = re.compile(
+    r"\[PROCESS\] Orphan lifecycle test counters: cycles=(\d+), reaped=(\d+), failed=(\d+)"
+)
+CONCURRENT_USER_FAULT = re.compile(r"\[SCHED\] Concurrent user fault:")
+INVALID_USER_FRAME_FAULT = re.compile(
+    r"\[SCHED\] Concurrent user fault: vector 0xd, error 0x0, address 0x0, RIP 0x([0-9a-f]+)"
+)
+
+SPAWN_TEST_CHILDREN = 7
+ORPHAN_TEST_CYCLES = 4
+SPAWNED_TOTAL = SPAWN_TEST_CHILDREN + ORPHAN_TEST_CYCLES
+SPAWNED_CHILD_RUNS = SPAWN_TEST_CHILDREN + ORPHAN_TEST_CYCLES // 2
 
 KEYBOARD_EXPECTED_EVENTS = [
     ("A", "yes", "no"),
@@ -564,9 +581,8 @@ def _wait_for_menu(serial_path, label, deadline):
 
 def _select_menu_entry(monitor, serial_path, entry_index, deadline):
     entry = p.BOOT_ENTRIES[entry_index - 1]
-    menu_deadline = min(deadline, time.monotonic() + 10.0)
 
-    if not _wait_for_menu(serial_path, entry["label"], menu_deadline):
+    if not _wait_for_menu(serial_path, entry["label"], deadline):
         raise p.ToolError(
             "The Limine serial menu did not show the target entry '"
             + entry["label"]
@@ -783,36 +799,173 @@ def _check_concurrent_user(text, missing):
     spawned = SPAWNED_CHILD.findall(text)
     parent = SPAWN_PARENT_CREATED.findall(text)
     child = SPAWN_CHILD_CREATED.findall(text)
+    orphan_t = ORPHAN_PARENT_T_CREATED.findall(text)
+    orphan_u = ORPHAN_PARENT_U_CREATED.findall(text)
+    orphan_cleanups = ORPHAN_CLEANUP.findall(text)
+    orphan_counters = ORPHAN_COUNTERS.findall(text)
     spawn_passes = text.count("[PROCESS] Spawn test passed.")
     spawn_reclaimed = text.count("[PROCESS] Spawn test frames reclaimed: yes")
+    orphan_passes = text.count("[PROCESS] Orphan lifecycle test passed.")
+    orphan_reclaimed = text.count("[PROCESS] Orphan lifecycle test frames reclaimed: yes")
+    ppid_exact = text.count("[USER] ppid exact")
+    child_runs = text.count("[USER] spawn child")
 
-    if len(counters) != 1 or len(spawned) != 1:
-        p.failed("The spawn test did not print exactly one counter line and child record.")
+    if len(counters) != 1 or len(parent) != 1:
+        p.failed("The spawn test did not print one counter line and one spawn parent.")
         missing.append("spawn test evidence")
-    elif len(parent) != 1 or len(child) != 1:
-        p.failed("The spawn test did not create exactly one parent and child image.")
-        missing.append("spawn process creation records")
-    elif counters[0] != ("1", "1", counters[0][2]) or int(counters[0][2]) < 1:
-        p.failed("The spawn counters did not record one spawn, one wait and at least one yield.")
+    elif counters[0][0] != str(SPAWN_TEST_CHILDREN) or counters[0][1] != str(
+        SPAWN_TEST_CHILDREN
+    ) or int(counters[0][2]) < 1:
+        p.failed(
+            "The spawn counters did not record "
+            + str(SPAWN_TEST_CHILDREN)
+            + " spawns, "
+            + str(SPAWN_TEST_CHILDREN)
+            + " waits and at least one yield."
+        )
         missing.append("spawn test counters")
-    elif spawned[0][0] != child[0] or spawned[0][1] != parent[0]:
-        p.failed("The spawned child PID or parent PID does not match the creation records.")
-        missing.append("spawn parent/child relationship")
+    elif len(child) != SPAWNED_TOTAL or len(spawned) != SPAWNED_TOTAL:
+        p.failed(
+            "The spawn/orphan tests did not create and spawn exactly "
+            + str(SPAWNED_TOTAL)
+            + " child images."
+        )
+        missing.append("spawn process creation records")
+    elif len(orphan_t) != ORPHAN_TEST_CYCLES // 2 or len(orphan_u) != ORPHAN_TEST_CYCLES // 2:
+        p.failed("The orphan lifecycle test did not create its four parent images.")
+        missing.append("orphan parent creation records")
     elif spawn_passes != 1 or spawn_reclaimed != 1:
         p.failed("The spawn test did not pass or did not reclaim its child frames.")
         missing.append("spawn test completion")
-    elif text.count("[USER] spawn child") != 1:
-        p.failed("The spawned child program did not run exactly once.")
-        missing.append("spawned child execution")
+    elif orphan_passes != 1 or orphan_reclaimed != 1:
+        p.failed(
+            "The orphan lifecycle test did not pass or did not reclaim frames."
+        )
+        missing.append("orphan lifecycle test completion")
+    elif orphan_counters != [
+        (str(ORPHAN_TEST_CYCLES), str(ORPHAN_TEST_CYCLES), "0")
+    ]:
+        p.failed("The orphan lifecycle counters did not report four clean reaps.")
+        missing.append("orphan lifecycle counters")
+    else:
+        spawn_parent = parent[0]
+        orphan_parents = list(orphan_t) + list(orphan_u)
+        expected_parents = set(orphan_parents) | {spawn_parent}
+        spawned_children = [entry[0] for entry in spawned]
+        spawned_parents = [entry[1] for entry in spawned]
+        child_set = set(child)
+
+        spawn_counts = {
+            pid: sum(1 for child_pid, parent_pid in spawned if parent_pid == pid)
+            for pid in expected_parents
+        }
+        cleanup_parents = [entry[2] for entry in orphan_cleanups]
+
+        if (
+            len(set(spawned_children)) != SPAWNED_TOTAL
+            or set(spawned_children) != child_set
+            or len(spawned_parents) != SPAWNED_TOTAL
+            or set(spawned_parents) != expected_parents
+        ):
+            p.failed(
+                "The spawned child PIDs do not match the child creation records and parent roots."
+            )
+            missing.append("spawn parent/child relationship")
+        elif any(int(child_pid) <= int(parent_pid) for child_pid, parent_pid in spawned):
+            p.failed("A spawned child PID was not greater than its parent PID.")
+            missing.append("spawn PID ordering")
+        elif spawn_counts.get(spawn_parent) != SPAWN_TEST_CHILDREN or any(
+            spawn_counts.get(pid) != 1 for pid in orphan_parents
+        ):
+            p.failed("The spawn and orphan parent child counts do not match the tests.")
+            missing.append("spawn per-parent child counts")
+        elif len(orphan_cleanups) != ORPHAN_TEST_CYCLES or any(
+            reaped != "1" or failed != "0" for reaped, failed, _pid in orphan_cleanups
+        ):
+            p.failed("Every orphan parent exit did not reap exactly one descendant cleanly.")
+            missing.append("orphan cleanup records")
+        elif set(cleanup_parents) != set(orphan_parents) or len(set(cleanup_parents)) != len(
+            orphan_parents
+        ):
+            p.failed("Orphan cleanup parent PIDs do not match the two parent images.")
+            missing.append("orphan cleanup ownership")
+        elif child_runs != SPAWNED_CHILD_RUNS or ppid_exact != SPAWNED_CHILD_RUNS:
+            p.failed(
+                "The exact-PPID child marker did not appear once for each scheduled child."
+            )
+            missing.append("exact SYS_GETPPID child verification")
+        else:
+            p.ok(
+                "Spawn/wait/yield verified: parent PID "
+                + spawn_parent
+                + ", "
+                + str(SPAWN_TEST_CHILDREN)
+                + " sequential children, yields "
+                + counters[0][2]
+                + ", frames reclaimed"
+            )
+            p.ok(
+                "Orphan cleanup verified: "
+                + str(ORPHAN_TEST_CYCLES)
+                + " parent exits reaped "
+                + str(ORPHAN_TEST_CYCLES)
+                + " descendants, "
+                + str(SPAWNED_CHILD_RUNS)
+                + " scheduled children checked exact parent PIDs"
+            )
+
+    all_fault_lines = CONCURRENT_USER_FAULT.findall(text)
+    all_faults = INVALID_USER_FRAME_FAULT.findall(text)
+    invalid_frame_errors = [
+        rip for rip in all_faults if 0x6003D80000 <= int(rip, 16) < 0x6003D81000
+    ]
+    saved_frame_errors = [rip for rip in all_faults if int(rip, 16) == 0x0000800000000000]
+    invalid_start = text.count("[PROCESS] Invalid user frame test started.")
+    invalid_passes = text.count("[PROCESS] Invalid user frame test passed.")
+    invalid_reclaimed = text.count(
+        "[PROCESS] Invalid user frame test frames reclaimed: yes"
+    )
+
+    if len(invalid_frame_errors) != 1:
+        p.failed(
+            "The invalid live timer-frame user stack pointer did not cause exactly one contained vector 0xd user fault."
+        )
+        missing.append("invalid user frame containment")
+    elif invalid_start != 1 or invalid_passes != 1 or invalid_reclaimed != 1:
+        p.failed("The invalid user frame test did not pass or reclaim its frames.")
+        missing.append("invalid user frame test completion")
     else:
         p.ok(
-            "Spawn/wait/yield verified: parent PID "
-            + parent[0]
-            + ", child PID "
-            + child[0]
-            + ", yields "
-            + counters[0][2]
-            + ", frames reclaimed"
+            "Invalid live timer-frame user stack pointer contained: vector 0xd at RIP 0x"
+            + invalid_frame_errors[0]
+            + ", offending task terminated, frames reclaimed"
+        )
+
+    saved_start = text.count("[PROCESS] Invalid saved slot frame test started.")
+    saved_passes = text.count("[PROCESS] Invalid saved slot frame test passed.")
+    saved_reclaimed = text.count(
+        "[PROCESS] Invalid saved slot frame test frames reclaimed: yes"
+    )
+
+    saved_rejections = text.count("[SCHED] Saved slot frame rejected before resume.")
+
+    if (
+        len(all_fault_lines) != 2
+        or len(all_faults) != 2
+        or len(saved_frame_errors) != 1
+    ):
+        p.failed(
+            "The corrupted saved-slot resume frame did not cause exactly one contained vector 0xd user fault, or an unexpected concurrent-user fault occurred."
+        )
+        missing.append("invalid saved-slot frame containment")
+    elif saved_start != 1 or saved_passes != 1 or saved_reclaimed != 1 or saved_rejections != 1:
+        p.failed("The invalid saved-slot frame test did not pass or reclaim its frames.")
+        missing.append("invalid saved-slot frame test completion")
+    else:
+        p.ok(
+            "Corrupted saved-slot resume frame contained: vector 0xd at RIP 0x"
+            + saved_frame_errors[0]
+            + ", offending task terminated, frames reclaimed"
         )
 
 
@@ -2246,11 +2399,15 @@ def _run_one(argv=None):
                 raise p.ToolError("QEMU did not provide a monitor pipe.")
 
             try:
+                # Limine prints the serial menu before its own 15-second
+                # countdown starts. Wait for the label until this deadline and
+                # select immediately when it appears; do not cut the wait short
+                # with a hidden shorter menu deadline.
                 _select_menu_entry(
                     monitor_pipe,
                     serial_path,
                     entry_index,
-                    time.monotonic() + 12.0,
+                    time.monotonic() + 20.0,
                 )
             except p.ToolError as error:
                 selection_error = str(error)

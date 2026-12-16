@@ -103,6 +103,8 @@ pub enum ProcessError {
     InvalidParent,
     /// The requested process is not a child of the given parent.
     NotAChild,
+    /// The process still has live children that must be reaped first.
+    HasChildren,
 }
 
 impl ProcessError {
@@ -116,6 +118,7 @@ impl ProcessError {
             Self::IdExhausted => "the process identifier space is exhausted",
             Self::InvalidParent => "the parent process is not live",
             Self::NotAChild => "the process is not a child of this parent",
+            Self::HasChildren => "the process still has live children",
         }
     }
 }
@@ -247,27 +250,76 @@ impl ProcessTable {
     ///
     /// A running process cannot be destroyed. The caller must first stop the
     /// CPU on that process, record the exit or fault, and switch back to the
-    /// kernel address space.
+    /// kernel address space. A parent with live children is also rejected so
+    /// a destroy can never detach an orphan child that still owns a table
+    /// slot, an address space and a scheduler task. The kernel must reap the
+    /// whole descendant subtree before it destroys the parent.
     pub fn destroy(&mut self, pid: u64) -> Result<(), ProcessError> {
-        let entry = self.entry_mut(pid)?;
+        let state = self.get(pid).ok_or(ProcessError::MissingProcess)?.state;
 
-        if !entry.state.can_destroy() {
+        if !state.can_destroy() {
             return Err(ProcessError::InvalidState);
         }
 
-        let removed_pid = entry.pid;
+        if self.has_live_children(pid) {
+            return Err(ProcessError::HasChildren);
+        }
+
+        let entry = self.entry_mut(pid)?;
         *entry = ProcessEntry::EMPTY;
         self.live -= 1;
 
-        // A destroyed parent must not leave live children attached to a
-        // reused identifier. They become root processes.
-        for child in &mut self.entries {
-            if child.state.is_live() && child.parent_pid == removed_pid {
-                child.parent_pid = 0;
-            }
+        Ok(())
+    }
+
+    /// Returns true when a live process still has a live child.
+    pub fn has_live_children(&self, pid: u64) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.state.is_live() && entry.parent_pid == pid)
+    }
+
+    /// Collects every live descendant of `ancestor_pid` in post-order.
+    ///
+    /// Every descendant appears before its parent, so a caller can destroy
+    /// the returned identifiers from first to last without violating the
+    /// live-children rule. The returned count is the number of identifiers
+    /// written. A missing ancestor, a root identifier, or a leaf returns
+    /// zero. The recursion is bounded by the table capacity, so a corrupted
+    /// parent chain cannot make the lookup loop forever.
+    pub fn collect_descendants(&self, ancestor_pid: u64, output: &mut [u64]) -> usize {
+        if ancestor_pid == 0 || output.is_empty() || self.get(ancestor_pid).is_none() {
+            return 0;
         }
 
-        Ok(())
+        let mut count = 0;
+        self.collect_descendants_from(ancestor_pid, 0, output, &mut count);
+        count
+    }
+
+    fn collect_descendants_from(
+        &self,
+        parent_pid: u64,
+        depth: usize,
+        output: &mut [u64],
+        count: &mut usize,
+    ) {
+        if depth > MAX_PROCESSES {
+            return;
+        }
+
+        for entry in &self.entries {
+            if !entry.state.is_live() || entry.parent_pid != parent_pid {
+                continue;
+            }
+
+            self.collect_descendants_from(entry.pid, depth + 1, output, count);
+
+            if *count < output.len() {
+                output[*count] = entry.pid;
+                *count += 1;
+            }
+        }
     }
 
     /// Returns the parent identifier, or zero for a root process.
@@ -334,6 +386,24 @@ impl ProcessTable {
         self.get(pid)
             .map(|entry| entry.task_id)
             .filter(|task| *task != 0)
+    }
+
+    /// Detaches a finished or not-yet-started process from its scheduler task.
+    ///
+    /// The kernel releases the scheduler task slot when a task exits or
+    /// faults, before the process record is reaped. Clearing the stale task
+    /// identifier keeps a later reused scheduler slot from being mistaken for
+    /// this zombie's slot. A running process cannot detach its task; clear the
+    /// live execution state first by recording the exit or fault.
+    pub fn detach_task(&mut self, pid: u64) -> Result<(), ProcessError> {
+        let entry = self.entry_mut(pid)?;
+
+        if entry.state == ProcessState::Running {
+            return Err(ProcessError::InvalidState);
+        }
+
+        entry.task_id = 0;
+        Ok(())
     }
 
     /// Returns the number of live process records.
@@ -558,6 +628,80 @@ mod tests {
         assert_eq!(table.task_id(handle.pid), None);
         table.mark_ready(handle.pid, 4).unwrap();
         assert_eq!(table.task_id(handle.pid), Some(4));
+        table.detach_task(handle.pid).unwrap();
+        assert_eq!(table.task_id(handle.pid), None);
+    }
+
+    #[test]
+    fn detaches_only_non_running_tasks_and_preserves_wait_status() {
+        let mut table = ProcessTable::new();
+        let parent = table.create().unwrap();
+        let child = table.create_child(parent.pid).unwrap();
+        table.mark_ready(child.pid, 3).unwrap();
+        table.start(child.pid).unwrap();
+
+        assert_eq!(
+            table.detach_task(child.pid),
+            Err(ProcessError::InvalidState)
+        );
+        assert_eq!(table.task_id(child.pid), Some(3));
+
+        table.exit(child.pid, 55).unwrap();
+        assert_eq!(table.task_id(child.pid), Some(3));
+        table.detach_task(child.pid).unwrap();
+        assert_eq!(table.task_id(child.pid), None);
+        assert_eq!(table.wait_status(parent.pid, child.pid), Ok(Some(55)));
+
+        table.destroy(child.pid).unwrap();
+        let reused = table.create_child(parent.pid).unwrap();
+        assert_eq!(reused.slot, child.slot);
+        assert_eq!(table.task_id(reused.pid), None);
+        table.mark_ready(reused.pid, 3).unwrap();
+        assert_eq!(table.task_id(reused.pid), Some(3));
+        table.destroy(reused.pid).unwrap();
+        table.destroy(parent.pid).unwrap();
+        assert_eq!(table.live_count(), 0);
+    }
+
+    #[test]
+    fn repeated_cycles_with_detached_tasks_do_not_exhaust_slots() {
+        let mut table = ProcessTable::new();
+
+        for round in 0..64u64 {
+            let parent = table.create().unwrap();
+            let child = table.create_child(parent.pid).unwrap();
+            let grandchild = table.create_child(child.pid).unwrap();
+
+            table.mark_ready(parent.pid, 1).unwrap();
+            table.start(parent.pid).unwrap();
+            table.mark_ready(child.pid, 2).unwrap();
+            table.start(child.pid).unwrap();
+            table.mark_ready(grandchild.pid, 3).unwrap();
+            table.start(grandchild.pid).unwrap();
+
+            table.exit(parent.pid, 88).unwrap();
+            table.exit(child.pid, 0).unwrap();
+            table.exit(grandchild.pid, 0).unwrap();
+
+            let mut descendants = [0u64; MAX_PROCESSES];
+            let count = table.collect_descendants(parent.pid, &mut descendants);
+            assert_eq!(count, 2);
+
+            for pid in descendants.iter().take(count).copied() {
+                table.detach_task(pid).unwrap();
+                assert_eq!(table.task_id(pid), None);
+                table.destroy(pid).unwrap();
+            }
+
+            table.detach_task(parent.pid).unwrap();
+            assert_eq!(table.task_id(parent.pid), None);
+            table.destroy(parent.pid).unwrap();
+            assert_eq!(table.live_count(), 0);
+            assert_eq!(table.get_slot(0), None);
+            assert_eq!(table.get_slot(1), None);
+            assert_eq!(table.get_slot(2), None);
+            assert!(parent.pid > round);
+        }
     }
 
     #[test]
@@ -600,14 +744,196 @@ mod tests {
     }
 
     #[test]
-    fn destroying_a_parent_detaches_live_children() {
+    fn destroying_a_parent_with_live_children_is_rejected() {
         let mut table = ProcessTable::new();
         let parent = table.create().unwrap();
         let child = table.create_child(parent.pid).unwrap();
 
-        table.destroy(parent.pid).unwrap();
+        assert_eq!(table.destroy(parent.pid), Err(ProcessError::HasChildren));
+        assert_eq!(table.state(parent.pid), ProcessState::Created);
+        assert_eq!(table.parent_pid(child.pid), Some(parent.pid));
 
-        assert_eq!(table.parent_pid(child.pid), Some(0));
+        table.destroy(child.pid).unwrap();
+        table.destroy(parent.pid).unwrap();
+        assert_eq!(table.live_count(), 0);
+    }
+
+    #[test]
+    fn collects_descendants_including_grandchildren() {
+        let mut table = ProcessTable::new();
+        let parent = table.create().unwrap();
+        let child = table.create_child(parent.pid).unwrap();
+        let grandchild = table.create_child(child.pid).unwrap();
+        let sibling = table.create_child(parent.pid).unwrap();
+        let mut output = [0u64; MAX_PROCESSES];
+
+        let count = table.collect_descendants(parent.pid, &mut output);
+
+        assert_eq!(count, 3);
+        assert!(output[..count].contains(&child.pid));
+        assert!(output[..count].contains(&grandchild.pid));
+        assert!(output[..count].contains(&sibling.pid));
+        let grandchild_index = output[..count]
+            .iter()
+            .position(|pid| *pid == grandchild.pid)
+            .unwrap();
+        let child_index = output[..count]
+            .iter()
+            .position(|pid| *pid == child.pid)
+            .unwrap();
+        assert!(grandchild_index < child_index);
+        assert_eq!(table.collect_descendants(child.pid, &mut output), 1);
+        assert_eq!(output[0], grandchild.pid);
+        assert_eq!(table.collect_descendants(grandchild.pid, &mut output), 0);
+        assert_eq!(table.collect_descendants(99, &mut output), 0);
+        assert_eq!(table.collect_descendants(0, &mut output), 0);
+        assert_eq!(table.collect_descendants(parent.pid, &mut []), 0);
+    }
+
+    #[test]
+    fn returns_exact_parent_pid_for_live_and_reused_slots() {
+        let mut table = ProcessTable::new();
+        let parent = table.create().unwrap();
+        let first = table.create_child(parent.pid).unwrap();
+
+        assert_eq!(table.parent_pid(parent.pid), Some(0));
+        assert_eq!(table.parent_pid(first.pid), Some(parent.pid));
+        assert_eq!(table.parent_pid(first.pid + 1000), None);
+
+        table.mark_ready(first.pid, 2).unwrap();
+        table.start(first.pid).unwrap();
+        table.exit(first.pid, 31).unwrap();
+        assert_eq!(table.parent_pid(first.pid), Some(parent.pid));
+        assert_eq!(table.wait_status(parent.pid, first.pid), Ok(Some(31)));
+        table.destroy(first.pid).unwrap();
+
+        assert_eq!(table.parent_pid(first.pid), None);
+        assert_eq!(table.task_id(first.pid), None);
+        assert_eq!(
+            table.wait_status(parent.pid, first.pid),
+            Err(ProcessError::MissingProcess)
+        );
+
+        let second = table.create_child(parent.pid).unwrap();
+
+        assert_eq!(second.slot, first.slot);
+        assert_ne!(second.pid, first.pid);
+        assert_eq!(table.parent_pid(second.pid), Some(parent.pid));
+        assert_eq!(
+            table.wait_status(parent.pid, first.pid),
+            Err(ProcessError::MissingProcess)
+        );
+        assert_eq!(table.wait_status(parent.pid, second.pid), Ok(None));
+
+        table.mark_ready(second.pid, 2).unwrap();
+        assert_eq!(table.task_id(second.pid), Some(2));
+        table.destroy(second.pid).unwrap();
+        table.destroy(parent.pid).unwrap();
+        assert_eq!(table.live_count(), 0);
+
+        let replacement = table.create().unwrap();
+        assert_eq!(replacement.slot, parent.slot);
+        assert_ne!(replacement.pid, parent.pid);
+        assert_eq!(table.parent_pid(replacement.pid), Some(0));
+        assert_eq!(table.parent_pid(parent.pid), None);
+    }
+
+    #[test]
+    fn wait_status_rejects_invalid_exited_and_missing_records() {
+        let mut table = ProcessTable::new();
+        let parent = table.create().unwrap();
+        let child = table.create_child(parent.pid).unwrap();
+
+        assert_eq!(
+            table.wait_status(0, child.pid),
+            Err(ProcessError::InvalidParent)
+        );
+        assert_eq!(
+            table.wait_status(99, child.pid),
+            Err(ProcessError::InvalidParent)
+        );
+        assert_eq!(
+            table.wait_status(parent.pid, 99),
+            Err(ProcessError::MissingProcess)
+        );
+        assert_eq!(
+            table.wait_status(parent.pid, parent.pid),
+            Err(ProcessError::NotAChild)
+        );
+        assert_eq!(table.wait_status(parent.pid, child.pid), Ok(None));
+
+        table.mark_ready(child.pid, 2).unwrap();
+        table.start(child.pid).unwrap();
+        table.fault(child.pid, 14).unwrap();
+        assert_eq!(
+            table.wait_status(parent.pid, child.pid),
+            Ok(Some(FAULT_EXIT_BASE | 14))
+        );
+
+        table.mark_ready(parent.pid, 1).unwrap();
+        table.start(parent.pid).unwrap();
+        table.exit(parent.pid, 88).unwrap();
+        assert_eq!(
+            table.wait_status(parent.pid, child.pid),
+            Err(ProcessError::InvalidParent)
+        );
+        assert_eq!(table.parent_pid(child.pid), Some(parent.pid));
+        assert_eq!(
+            table.create_child(parent.pid),
+            Err(ProcessError::InvalidParent)
+        );
+        assert_eq!(table.destroy(parent.pid), Err(ProcessError::HasChildren));
+        assert_eq!(
+            table.collect_descendants(parent.pid, &mut [0; MAX_PROCESSES]),
+            1
+        );
+
+        table.destroy(child.pid).unwrap();
+        table.destroy(parent.pid).unwrap();
+        assert_eq!(table.live_count(), 0);
+    }
+
+    #[test]
+    fn repeated_parent_child_lifecycle_reuses_slots_without_exhaustion() {
+        let mut table = ProcessTable::new();
+        let mut previous_parent = 0;
+
+        for _round in 0..32u64 {
+            let parent = table.create().unwrap();
+            let child = table.create_child(parent.pid).unwrap();
+            let grandchild = table.create_child(child.pid).unwrap();
+
+            assert!(parent.pid > previous_parent);
+            assert_eq!(parent.slot, 0);
+            assert_eq!(child.slot, 1);
+            assert_eq!(grandchild.slot, 2);
+            assert_eq!(table.parent_pid(child.pid), Some(parent.pid));
+
+            table.mark_ready(parent.pid, 1).unwrap();
+            table.start(parent.pid).unwrap();
+            table.mark_ready(child.pid, 2).unwrap();
+            table.start(child.pid).unwrap();
+            table.mark_ready(grandchild.pid, 3).unwrap();
+            table.start(grandchild.pid).unwrap();
+
+            // The kernel marks a blocked descendant exited before teardown.
+            table.exit(parent.pid, 88).unwrap();
+            table.exit(child.pid, 0).unwrap();
+            table.exit(grandchild.pid, 0).unwrap();
+
+            let mut descendants = [0u64; MAX_PROCESSES];
+            let count = table.collect_descendants(parent.pid, &mut descendants);
+            assert_eq!(count, 2);
+
+            for pid in descendants.iter().take(count).copied() {
+                table.destroy(pid).unwrap();
+            }
+            table.destroy(parent.pid).unwrap();
+            assert_eq!(table.live_count(), 0);
+            assert_eq!(table.task_id(child.pid), None);
+            assert_eq!(table.task_id(grandchild.pid), None);
+            previous_parent = parent.pid;
+        }
     }
 
     #[test]
@@ -620,6 +946,7 @@ mod tests {
             ProcessError::IdExhausted,
             ProcessError::InvalidParent,
             ProcessError::NotAChild,
+            ProcessError::HasChildren,
         ] {
             assert!(!error.description().is_empty());
         }

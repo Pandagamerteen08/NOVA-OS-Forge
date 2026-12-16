@@ -151,7 +151,7 @@ impl Scheduler {
             return Err(SchedError::InvalidId);
         }
 
-        if stack_top == 0 || !stack_top.is_multiple_of(STACK_ALIGNMENT) {
+        if stack_top <= CONTEXT_FRAME_BYTES || !stack_top.is_multiple_of(STACK_ALIGNMENT) {
             return Err(SchedError::InvalidStack);
         }
 
@@ -238,7 +238,10 @@ impl Scheduler {
         None
     }
 
-    /// Marks one running or ready task finished.
+    /// Marks one existing task finished.
+    ///
+    /// This is also the teardown path for a ready or blocked task that will
+    /// never run again. Finishing the current task clears the current slot.
     pub fn finish(&mut self, id: TaskId) -> Result<(), SchedError> {
         let slot = self.task_mut(id)?;
 
@@ -366,10 +369,7 @@ impl Default for Scheduler {
 /// The pointer is 16-byte aligned and leaves [`CONTEXT_FRAME_BYTES`] for the
 /// initial register frame and the entry address.
 pub fn initial_stack_pointer(stack_top: u64) -> Result<u64, SchedError> {
-    if stack_top == 0
-        || !stack_top.is_multiple_of(STACK_ALIGNMENT)
-        || stack_top < CONTEXT_FRAME_BYTES
-    {
+    if stack_top <= CONTEXT_FRAME_BYTES || !stack_top.is_multiple_of(STACK_ALIGNMENT) {
         return Err(SchedError::InvalidStack);
     }
 
@@ -660,6 +660,286 @@ mod tests {
         assert_eq!(
             initial_stack_pointer(0x1_0008),
             Err(SchedError::InvalidStack)
+        );
+    }
+
+    fn snapshot(
+        scheduler: &Scheduler,
+    ) -> ([TaskState; MAX_TASKS], Option<TaskId>, usize, usize, u64) {
+        let mut states = [TaskState::Empty; MAX_TASKS];
+
+        for (id, state) in states.iter_mut().enumerate() {
+            *state = task_state(scheduler, id as TaskId);
+        }
+
+        (
+            states,
+            scheduler.current(),
+            scheduler.task_count(),
+            scheduler.ready_count(),
+            scheduler.ticks(),
+        )
+    }
+
+    fn assert_consistent(scheduler: &Scheduler) {
+        let mut task_count = 0;
+        let mut ready_count = 0;
+        let mut running_count = 0;
+
+        for id in 0..MAX_TASKS {
+            match task_state(scheduler, id as TaskId) {
+                TaskState::Empty => {}
+                TaskState::Ready => {
+                    task_count += 1;
+                    ready_count += 1;
+                }
+                TaskState::Running => {
+                    task_count += 1;
+                    ready_count += 1;
+                    running_count += 1;
+                }
+                TaskState::Blocked | TaskState::Finished => {
+                    task_count += 1;
+                }
+            }
+        }
+
+        assert_eq!(scheduler.task_count(), task_count);
+        assert_eq!(scheduler.ready_count(), ready_count);
+
+        match scheduler.current() {
+            Some(current) => {
+                assert_eq!(running_count, 1);
+                assert_eq!(task_state(scheduler, current), TaskState::Running);
+            }
+            None => assert_eq!(running_count, 0),
+        }
+    }
+
+    #[test]
+    fn three_hundred_ticks_keep_round_robin_order_and_accounting() {
+        let mut scheduler = three_tasks();
+
+        assert_eq!(scheduler.start(1), Ok(()));
+        assert_consistent(&scheduler);
+
+        for tick in 0u64..300 {
+            let expected = (((tick + 1) % 3) + 1) as TaskId;
+
+            assert_eq!(scheduler.tick(), Some(expected));
+            assert_consistent(&scheduler);
+        }
+
+        assert_eq!(scheduler.ticks(), 300);
+        assert_eq!(scheduler.task_count(), 3);
+        assert_eq!(scheduler.ready_count(), 3);
+        assert_eq!(scheduler.current(), Some(1));
+        assert_eq!(scheduler.slices(1), 100);
+        assert_eq!(scheduler.slices(2), 100);
+        assert_eq!(scheduler.slices(3), 100);
+    }
+
+    #[test]
+    fn block_tick_wake_and_remove_leave_no_slot_leak() {
+        let mut scheduler = three_tasks();
+
+        assert_eq!(scheduler.start(1), Ok(()));
+        assert_eq!(scheduler.block(1), Ok(()));
+        assert_consistent(&scheduler);
+
+        assert_eq!(scheduler.tick(), Some(2));
+        assert_eq!(scheduler.tick(), Some(3));
+        assert_eq!(scheduler.tick(), Some(2));
+        assert_eq!(scheduler.wake(1), Ok(()));
+        assert_eq!(scheduler.tick(), Some(3));
+        assert_eq!(scheduler.tick(), Some(1));
+        assert_consistent(&scheduler);
+
+        for id in 1..=3 {
+            assert_eq!(scheduler.finish(id), Ok(()));
+        }
+
+        assert_eq!(scheduler.current(), None);
+        assert_eq!(scheduler.ready_count(), 0);
+        assert_eq!(scheduler.task_count(), 3);
+
+        for id in 1..=3 {
+            assert_eq!(scheduler.remove_finished(id), Ok(()));
+        }
+
+        assert_eq!(scheduler.task_count(), 0);
+        assert_eq!(scheduler.ready_count(), 0);
+        assert_eq!(scheduler.current(), None);
+        assert_consistent(&scheduler);
+    }
+
+    #[test]
+    fn failed_transitions_leave_scheduler_state_unchanged() {
+        let mut scheduler = three_tasks();
+
+        assert_eq!(scheduler.start(1), Ok(()));
+        let before = snapshot(&scheduler);
+
+        assert_eq!(scheduler.add(1, STACK_B), Err(SchedError::DuplicateId));
+        assert_eq!(scheduler.add(0, STACK_A), Err(SchedError::ReservedId));
+        assert_eq!(
+            scheduler.add(MAX_TASKS as TaskId, STACK_A),
+            Err(SchedError::InvalidId)
+        );
+        assert_eq!(scheduler.add(4, 0), Err(SchedError::InvalidStack));
+        assert_eq!(scheduler.start(2), Err(SchedError::AlreadyRunning));
+        assert_eq!(scheduler.start(4), Err(SchedError::AlreadyRunning));
+        assert_eq!(scheduler.block(2), Err(SchedError::InvalidTransition));
+        assert_eq!(scheduler.wake(1), Err(SchedError::InvalidTransition));
+        assert_eq!(
+            scheduler.remove_finished(1),
+            Err(SchedError::InvalidTransition)
+        );
+        assert_eq!(scheduler.finish(4), Err(SchedError::MissingTask));
+        assert_eq!(scheduler.finish(0), Err(SchedError::InvalidId));
+        assert_eq!(scheduler.block(0), Err(SchedError::InvalidId));
+        assert_eq!(scheduler.wake(0), Err(SchedError::InvalidId));
+        assert_eq!(scheduler.remove_finished(0), Err(SchedError::InvalidId));
+
+        assert_eq!(snapshot(&scheduler), before);
+        assert_consistent(&scheduler);
+    }
+
+    #[test]
+    fn invalid_ids_and_stacks_do_not_mutate_an_empty_scheduler() {
+        let mut scheduler = Scheduler::new();
+        let before = snapshot(&scheduler);
+
+        assert_eq!(scheduler.add(0, STACK_A), Err(SchedError::ReservedId));
+        assert_eq!(
+            scheduler.add(MAX_TASKS as TaskId, STACK_A),
+            Err(SchedError::InvalidId)
+        );
+        assert_eq!(scheduler.add(1, 0), Err(SchedError::InvalidStack));
+        assert_eq!(scheduler.add(1, STACK_A + 8), Err(SchedError::InvalidStack));
+        assert_eq!(
+            scheduler.add(1, CONTEXT_FRAME_BYTES),
+            Err(SchedError::InvalidStack)
+        );
+        assert_eq!(
+            scheduler.add(1, CONTEXT_FRAME_BYTES - STACK_ALIGNMENT),
+            Err(SchedError::InvalidStack)
+        );
+
+        assert_eq!(snapshot(&scheduler), before);
+
+        assert_eq!(scheduler.start(0), Err(SchedError::InvalidId));
+        assert_eq!(
+            scheduler.start(MAX_TASKS as TaskId),
+            Err(SchedError::InvalidId)
+        );
+        assert_eq!(scheduler.block(0), Err(SchedError::InvalidId));
+        assert_eq!(scheduler.wake(0), Err(SchedError::InvalidId));
+        assert_eq!(scheduler.finish(0), Err(SchedError::InvalidId));
+        assert_eq!(scheduler.remove_finished(0), Err(SchedError::InvalidId));
+
+        assert_eq!(snapshot(&scheduler), before);
+        assert_consistent(&scheduler);
+    }
+
+    #[test]
+    fn every_slot_can_be_finished_removed_and_reused() {
+        let mut scheduler = Scheduler::new();
+
+        for id in 1..MAX_TASKS {
+            let id = id as TaskId;
+            let stack = STACK_A + u64::from(id) * 0x1000;
+
+            assert_eq!(scheduler.add(id, stack), Ok(()));
+            assert_eq!(scheduler.start(id), Ok(()));
+            assert_eq!(scheduler.finish(id), Ok(()));
+            assert_eq!(scheduler.current(), None);
+            assert_eq!(scheduler.remove_finished(id), Ok(()));
+            assert_eq!(scheduler.task_count(), 0);
+            assert_eq!(scheduler.ready_count(), 0);
+            assert_consistent(&scheduler);
+
+            assert_eq!(scheduler.add_user(id, stack), Ok(()));
+            assert_eq!(scheduler.kind(id), Some(TaskKind::User));
+            assert_eq!(scheduler.slices(id), 0);
+            assert_eq!(scheduler.finish(id), Ok(()));
+            assert_eq!(scheduler.remove_finished(id), Ok(()));
+
+            assert_eq!(scheduler.add(id, stack), Ok(()));
+            assert_eq!(scheduler.kind(id), Some(TaskKind::Kernel));
+            assert_eq!(scheduler.finish(id), Ok(()));
+            assert_eq!(scheduler.remove_finished(id), Ok(()));
+            assert_eq!(scheduler.task_count(), 0);
+            assert_consistent(&scheduler);
+        }
+    }
+
+    #[test]
+    fn finish_releases_ready_and_blocked_tasks_for_teardown() {
+        let mut scheduler = three_tasks();
+
+        assert_eq!(scheduler.start(1), Ok(()));
+        assert_eq!(scheduler.block(1), Ok(()));
+        assert_eq!(scheduler.finish(1), Ok(()));
+        assert_eq!(task_state(&scheduler, 1), TaskState::Finished);
+        assert_eq!(scheduler.current(), None);
+
+        assert_eq!(scheduler.finish(2), Ok(()));
+        assert_eq!(scheduler.finish(3), Ok(()));
+        assert_eq!(scheduler.ready_count(), 0);
+        assert_eq!(scheduler.task_count(), 3);
+        assert_consistent(&scheduler);
+
+        for id in 1..=3 {
+            assert_eq!(scheduler.remove_finished(id), Ok(()));
+        }
+
+        assert_eq!(scheduler.task_count(), 0);
+        assert_consistent(&scheduler);
+    }
+
+    #[test]
+    fn tick_without_ready_tasks_clears_current_and_wake_restores_it() {
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(scheduler.add(1, STACK_A), Ok(()));
+        assert_eq!(scheduler.start(1), Ok(()));
+        assert_eq!(scheduler.block(1), Ok(()));
+
+        assert_eq!(scheduler.tick(), None);
+        assert_eq!(scheduler.current(), None);
+        assert_eq!(scheduler.ticks(), 1);
+        assert_eq!(scheduler.task_count(), 1);
+        assert_eq!(scheduler.ready_count(), 0);
+        assert_consistent(&scheduler);
+
+        assert_eq!(scheduler.wake(1), Ok(()));
+        assert_eq!(scheduler.tick(), Some(1));
+        assert_eq!(scheduler.current(), Some(1));
+        assert_eq!(scheduler.slices(1), 1);
+        assert_consistent(&scheduler);
+    }
+
+    #[test]
+    fn rejects_a_stack_top_that_leaves_no_room_for_the_context_frame() {
+        assert_eq!(
+            initial_stack_pointer(CONTEXT_FRAME_BYTES),
+            Err(SchedError::InvalidStack)
+        );
+        assert_eq!(
+            initial_stack_pointer(CONTEXT_FRAME_BYTES + STACK_ALIGNMENT),
+            Ok(STACK_ALIGNMENT)
+        );
+
+        let mut scheduler = Scheduler::new();
+
+        assert_eq!(
+            scheduler.add(1, CONTEXT_FRAME_BYTES),
+            Err(SchedError::InvalidStack)
+        );
+        assert_eq!(
+            scheduler.add(1, CONTEXT_FRAME_BYTES + STACK_ALIGNMENT),
+            Ok(())
         );
     }
 }

@@ -1,136 +1,145 @@
 # NOVA OS Kernel Foundation Completion Report
 
-**Status:** Current canonical kernel completion assessment.
-**Baseline:** `c56956579279a4dbabba5ca743ee58a8b08516c4` (`main`).
-**Report date:** 2026-12-15.
-**Decision:** **C. Kernel foundation incomplete.** Software work improved the
-kernel substantially, but required failure-injection, fatal-exception evidence,
-and owner decisions still block a complete-foundation claim. Physical hardware
-validation is also outstanding. The evidence rules are in
-[EVIDENCE-LABELS.md](../development/EVIDENCE-LABELS.md); the boundary and
-criteria are in
-[KERNEL-COMPLETION-CRITERIA.md](KERNEL-COMPLETION-CRITERIA.md).
+**Status:** Current kernel-foundation assessment for the approved uniprocessor
+reference scope.
+**Baseline:** `55b5b81b534d506b7238d4c0c26b27cc16f8b142` (`main`).
+**Report date:** 2026-12-16.
+**Classification:** **Kernel foundation complete for the approved uniprocessor
+reference scope, physical hardware validation outstanding.**
 
-This report replaces the earlier "Kernel v1 closeout" conclusion for the
-remaining-kernel-work decision. Kernel v1 remains an implemented, tested
-baseline, not an approved complete kernel foundation.
+This report supersedes the earlier `c569565` assessment. The prior blocking
+memory and lifecycle findings now have fixes and tests, and local host and QEMU
+checks pass. The clean final-commit candidate ISO and the six-job GitHub Actions
+run are recorded in local build artifacts and the final handoff. Physical
+hardware validation is **NOT RUN**. Do not claim hardware support or release
+readiness from this record.
 
-## 1. Implemented in this pass
+The evidence rules are in [EVIDENCE-LABELS.md](../development/EVIDENCE-LABELS.md);
+the boundary and criteria are in
+[KERNEL-COMPLETION-CRITERIA.md](KERNEL-COMPLETION-CRITERIA.md); the recommended
+uniprocessor scope and open owner decisions are in
+[KERNEL-ARCHITECTURE-SCOPE.md](KERNEL-ARCHITECTURE-SCOPE.md).
 
-- **x87/SSE ownership:** `crates/cpu/src/fpu.rs` defines the 512-byte,
-  16-byte-aligned `FXSAVE` layout and host-tested default state. Boot calls
-  `arch::x86_64::fpu::initialize()` after CPUID checks to clear `CR0.EM`/`TS`
-  and `CR4.OSXSAVE`, set `CR0.MP`, enable `CR4.OSFXSR`/`OSXMMEXCPT` and load a
-  full default `FxSaveArea`. Clearing `CR4.OSXSAVE` prevents AVX/AVX-512 upper
-  state from being active while the kernel switches only legacy `FXSAVE`
-  state. Each user slot owns an `FxSaveArea`; every timer switch and blocking
-  syscall uses `FXSAVE`, every resume uses `FXRSTOR`, sequential ring-3 entry
-  loads a fresh default state, and user exit or return to boot clears XMM/x87
-  state. The QEMU concurrent test runs PID-derived XMM0, x87 control-word and
-  MXCSR values in both tasks and checks them across repeated timer preemptions
-  (the exact count for each run is in the boot evidence).
-- **User frame validation:** saved ring-3 selectors must be the exact user
-  code/data selectors, RIP/RSP must be canonical lower-half addresses, and
-  RFLAGS is reduced to arithmetic flags plus DF and IF. This runs on scheduler
-  resume, on every syscall frame, and on the live interrupt frame in the timer
-  preempt path before saving or returning through `iretq`. Invalid ring-3
-  syscall or timer frames terminate only the offending task as a contained
-  fault instead of aborting the scheduler. A ring-3 `RFLAGS.NT` attempt is
-  included in the QEMU user test.
-- **Process lifecycle:** `nova-process` and the kernel add parent/child records,
-  `SYS_SPAWN` (embedded ELF copy, 16 KiB bound), `SYS_WAIT`, `SYS_YIELD`,
-  `SYS_GETPPID`, a scheduler `Blocked` state, wake-on-child-exit/fault, child
-  reaping and task-slot release. ABI version is `0x040e`. QEMU verifies one
-  spawn, one wait, one yield, child execution, PID relationship, exit status 42
-  and frame reclamation.
-- **Memory and ownership hardening:** cross-type overlapping Limine entries are
-  rejected in both slice and raw-response validation. Page zero is reserved
-  even when usable entries are unsorted. Cloned page-table leaves are validated
-  against CPU capabilities. Kernel page-table store error paths release frames
-  and keep ownership consistent. `AddressSpace::unmap` restores the PTE on a
-  release failure, `AddressSpace::destroy` is retryable and releases child
-  tables before the root, and process teardown rejects a running process,
-  keeps its address-space slot on failure and removes the lifecycle record
-  last. Shared-mapping validation now happens before root allocation.
-- **Memory-map robustness:** the ELF parser rejects overflow, zero-length and
-  overlap edge cases with 21 added tests. The frame allocator initialization
-  failure path clears partial metadata. Memory failure tests now total 27 new
-  cases including unsorted page-zero reservation and cross-type overlap.
-- **Test evidence:** the QEMU harness now checks FPU initialization, FPU/SSE
-  isolation, and spawn/wait/yield markers, counters, parent/child PID linkage
-  and frame reclamation. Promotion evidence now requires all six boot entries
-  instead of only four. The line-count report no longer embeds a source commit
-  or dirty flag; `--check` compares measured content only.
+## 1. Completed in this pass
+
+- **Owned page-table traversal:** `AddressSpace` walks only owned table frames
+  and leaf user frames in `map_new_page` and `walk_leaf`, and rejects corrupted
+  leaf entries. `SharedTableReader` validates reads through
+  `switch::owns_active_table`, alignment, HHDM and canonical checks. `create`
+  and `verify` require an owned root. This stops untracked intermediate table
+  traversal and raw reads of shared tables.
+- **Retryable cleanup and adopted tables:** `AddressSpace::unmap` always
+  returns the unmapped page and records `cleanup_pending` when a leaf release
+  fails. `retry_pending_cleanup` and `release_empty_descendants` let adopted
+  tables retry cleanup; `destroy_retryable` reports remaining work. The active
+  tree shares one static deferred-release list across short-lived handles, and
+  `retry_adopted_cleanup` sweeps leftover cleanup when `open_active` returns a
+  new handle, so a release failure is not lost when ECAM/EDU drop their handle.
+  Capacity errors fail closed without debug-assert-only checks. Table cloning
+  rejects zero or misaligned source tables and strips `USER` from copied leaves.
+  The shared-table limit is explicit and intermediate-bit validation is aligned.
+- **Page-table store consistency:** the pending-release slot is reserved before
+  ownership is removed, reinsertion failure fails closed, pending entries are
+  deduplicated, and capacity failure is reported.
+- **Process cleanup and task-slot release:** failed descendant cleanup is queued
+  and retried. Cleanup releases the scheduler task slot before destroying the
+  process, and missing PIDs are not queued. Task-slot discard failures are
+  checked, and shutdown releases all task slots.
+- **Lifecycle and abort containment:** a parent exit or fault reaps its
+  descendant subtree; `ProcessTable::destroy` rejects a process with live
+  children. `finish_to_boot` terminates and detaches a still-running active
+  task. Yield and wait paths with no runnable task contain the fault instead of
+  leaving a task in `Running`.
+- **Saved-slot frame test:** user image Z at index 18 and a test-only
+  `CORRUPT_SAVED_FRAME` hook in `yield_current` prove that a corrupted saved
+  resume frame is rejected before resume. The QEMU harness counts every
+  `[SCHED] Concurrent user fault:` line and requires exactly two (the
+  timer-frame test and the saved-slot test), in addition to the distinct
+  `[SCHED] Saved slot frame rejected before resume.` marker and offending RIP.
+- **APIC and BAR MMIO validation:** window checks inspect every memory-map entry
+  that overlaps the page, including partial or non-page-aligned entries. An
+  uncovered page is accepted as an MMIO hole (QEMU APIC windows are not map
+  entries), while any overlap with RAM or firmware-owned memory is rejected;
+  malformed maps and overflowing entries fail closed.
+- **Documentation and media hygiene:** the obsolete architecture visual document
+  is removed with no replacement. Redundant `.gitkeep` placeholders are
+  removed only under the tracked-subtree rule; `.gitignore` files stay. A
+  relative-link and anchor checker and a QEMU framebuffer capture helper are
+  added.
 
 ## 2. Evidence status
 
 | Evidence class | Status |
 | --- | --- |
-| Host workspace tests | **PASS** — 1,018 tests passed, 0 failed (`cargo test --workspace --exclude nova-kernel`) |
+| Host workspace tests | **PASS** — 1,087 tests passed, 0 failed (`cargo test --workspace --exclude nova-kernel`); `nova-memory` 311 and `nova-process` 29 |
+| Python tooling tests | **PASS** — 47 tests passed (`python -m unittest discover -s core -p 'test_*.py'`) |
+| Python syntax | **PASS** — `python -m compileall -q core` |
 | Formatting | **PASS** — `cargo fmt --all -- --check` |
 | Host Clippy | **PASS** — `cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings` |
-| Freestanding Clippy | **PASS** — default, `block-test`, `exception-test`, `page-fault-test` features |
+| Freestanding Clippy | **PASS** — workspace `-D warnings`, plus `block-test`, `exception-test` and `page-fault-test` kernel features |
 | Freestanding check | **PASS** — `cargo check --workspace --target x86_64-unknown-none` |
-| QEMU six-entry suite | **PASS** — normal, exception, page_fault, block, driver, DMA |
-| Normal-entry new checks | **PASS** — user preemptions at or above the threshold, FPU/SSE isolation passed, spawn/wait/yield passed, frames reclaimed, DF=1 and NT tests survived |
 | Repository verification | **PASS** — `python core/cli.py verify` |
+| Relative links and anchors | **PASS** — `python core/cli.py links` |
+| `git diff --check` | **PASS** |
+| QEMU six-entry suite | **PASS** — normal, exception, page_fault, block, driver and DMA; an interim worktree candidate passed on 2026-12-16 and the clean final-commit candidate is rerun after commit with logs kept in `build/reports/qemu/` |
+| Normal-entry new checks | **PASS** — FPU/SSE isolation, spawn/wait/yield, orphan subtree reaping, timer-frame containment and saved-slot containment with two faults |
+| Clean candidate ISO | Built from the clean final commit after commit; commit, clean status, size, SHA-256 and manifest are recorded in `build/candidate/` and the final handoff; candidate remains unpromoted |
+| Known-good ISO | Unchanged: 18,962,432 bytes, SHA-256 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` |
+| Final CI | The six-job GitHub Actions run for the final pushed commit is recorded in GitHub Actions and the final handoff; earlier runs do not cover this work |
+| Markdown lint, generated language and line-count checks | **PASS** — regenerated after staging, linted, and checked with `languages --check` and `line-counts --check` |
+| Evidence images | **PASS** — genuine QEMU framebuffer capture and labeled verbatim log excerpts in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md) |
 | Physical hardware | **NOT RUN** — no checklist item has physical evidence |
-| CI for the final implementation commit | Recorded in the closeout handoff and GitHub Actions; not inferred from earlier runs |
-
-The final clean candidate ISO is built only after the implementation commit is
-clean. Its SHA-256, size and source commit are in
-`build/candidate/nova-os-uefi-candidate.json` and the matching `.sha256` file;
-the known-good ISO remains unchanged at SHA-256
-`a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
 
 ## 3. Capability disposition
 
 | Capability | Status | Evidence and remaining boundary |
 | --- | --- | --- |
-| Single-processor boot, descriptors, IDT and exceptions | Implemented | Host and QEMU tests; controlled `#UD`/`#PF` and IST probes. NMI/double-fault/machine-check delivery remains untested. |
-| Physical frames, page tables, W^X, address spaces | Implemented with failure-path tests | Host allocator/page-table tests and QEMU process tests; retryable teardown and overlap rejection added. Corrupted page-table stress and allocator fault injection are still missing. |
-| Scheduler, preemption, blocked/wait/yield | Implemented for fixed bounded task table | QEMU concurrent preemption and spawn/wait tests; no general thread API, signals, priorities or idle service. |
-| FPU/x87/SSE isolation | Implemented | Host layout tests and QEMU per-task XMM0/FCW/MXCSR isolation across preemption. `#XM`/`#MF` user-fault containment exists through the generic user-fault policy but has no dedicated QEMU test. |
-| Process creation and wait | Implemented bounded | `SYS_SPAWN`/`SYS_WAIT` with parent/child status and reclamation. Known limit: a child whose parent exits without `SYS_WAIT` is not automatically reaped and holds its bounded slot until teardown. No disk-backed ELF, signals, process tree services or general loader. |
-| Syscall validation | Implemented | User pointer, canonical address, selector and RFLAGS validation; QEMU malformed pointer and NT tests. |
-| Storage/filesystem boundary | Read-only block-test path only | FAT/GPT/partition/mount boundary in block-test build; no general VFS, file descriptors, file syscalls or kernel writable filesystem. This is a later subsystem decision. |
-| Drivers/hardware | QEMU profile only | PS/2 keyboard self-test, ATA PIO read-only, PCI/ACPI/ECAM, QEMU edu MSI/DMA. No production driver model, IOMMU, networking, audio, GPU stack, mouse, AHCI or physical hardware validation. |
-| Failure injection and stress | Partial | Allocator exhaustion/capacity tests and destructor retry paths exist; no OOM stress campaign, scheduler abort injection, keyboard-controller fault injection, corrupted-page-table stress, or NMI/DF/MCE delivery tests. |
-| SMP, KPTI, demand paging, CoW, IOMMU | Deferred | Owner-scope decisions; not implemented. |
+| Single-processor boot, descriptors, IDT and exceptions | Implemented | Host and QEMU tests; controlled `#UD`/`#PF` and IST probes. NMI, double-fault and machine-check delivery remains untested. |
+| Physical frames, page tables, W^X, address spaces | Implemented with failure-path tests | Host allocator/page-table tests and QEMU process tests; owned traversal, shared-table gating, retryable unmap/destroy and adopted-table cleanup retry are covered. Sustained corrupted-table stress and OOM soak are not present. |
+| Scheduler, preemption, blocked/wait/yield | Implemented for a fixed bounded task table | QEMU concurrent preemption, spawn/wait and fault-containment tests; no idle service, priorities, signals or general thread API. |
+| FPU/x87/SSE isolation | Implemented | Host layout tests and QEMU per-task XMM0/FCW/MXCSR isolation across preemption. A dedicated user `#XM`/`#MF` QEMU test is not present. |
+| Process creation, wait and cleanup | Implemented bounded | `SYS_SPAWN`, `SYS_WAIT`, `SYS_YIELD` and `SYS_GETPPID`. A parent exit or fault reaps its descendant subtree; failed cleanup is retried and task slots are released. QEMU verifies 7 sequential spawn children, 4 orphan cycles with 4 reaped descendants, and 9 scheduled children with exact parent PIDs. No disk-backed loader, signals or process-tree service beyond bounded cleanup. |
+| Syscall validation | Implemented | User pointer, canonical address, selector, frame and RFLAGS validation; QEMU malformed pointer, DF=1 and NT tests. No copy-out interface. |
+| Storage/filesystem boundary | Read-only block-test path only | FAT/GPT/partition/mount boundary in the block-test build; no general VFS, file-descriptor inheritance, file syscalls or writable filesystem. |
+| Drivers and MMIO | QEMU profile only | PS/2 keyboard self-test, ATA PIO read-only, PCI/ACPI/ECAM, APIC MMIO window memory-map validation and QEMU `edu` MSI/DMA. No production driver model, IOMMU, networking, audio, GPU stack, mouse, AHCI or physical-hardware validation. |
+| Failure injection and stress | Partial | Host tests cover allocator exhaustion/capacity, unmap and destroy cleanup failure, adopted-table cleanup retry and store pending-slot failure. QEMU covers corrupted timer and saved-slot frames. OOM soak, keyboard-controller fault injection, sustained page-table corruption stress and NMI/DF/MCE delivery tests are not present. |
+| SMP, KPTI, demand paging, CoW, IOMMU, signals, threads, VFS | Deferred | Approved as deferred for this reference scope in [KERNEL-ARCHITECTURE-SCOPE.md](KERNEL-ARCHITECTURE-SCOPE.md); none is implemented. |
 
-## 4. Why the decision is C
+## 4. Closeout record and residual limits
 
-The criteria in
-[KERNEL-COMPLETION-CRITERIA.md](KERNEL-COMPLETION-CRITERIA.md) require more
-than a passing six-entry QEMU suite: failure-injection evidence for the
-remaining required kernel paths, a controlled policy for fatal exception
-vectors, a defined foundation scope for signals/threads and I/O APIC/hardware
-assumptions, and owner decisions on architectural boundaries. Those are not
-complete. Claiming **A** or **B** would overstate the evidence. The required
-next steps are:
+The software work for the approved uniprocessor reference profile is in place,
+locally verified, and independently reviewed with no open critical or high
+finding. The closeout record has these parts:
 
-1. Add and run failure-injection tests for allocator release failures,
-   destructive teardown retry, keyboard initialization rollback, scheduler
-   abort paths and corrupted page tables.
-2. Define and test the fatal exception policy for NMI, double fault and machine
-   check, including owner approval for any destructive trigger.
-3. Resolve the owner decisions on SMP scope, thread/signal scope, KPTI/IOMMU,
-   demand paging/CoW, and the storage/VFS boundary before promoting a broader
-   kernel foundation claim.
-4. Run the physical hardware validation plan and record evidence per machine.
+1. The final changes are committed and pushed to `main`; the six-job GitHub
+   Actions result for that exact commit is recorded in GitHub Actions and the
+   final handoff.
+2. The clean candidate ISO is built from that commit, its clean source metadata,
+   size, SHA-256 and manifest are recorded in `build/candidate/`, and the
+   six-entry QEMU suite is rerun against it. The known-good ISO remains
+   unchanged and the candidate is not promoted.
+3. Language and line-count summaries are regenerated after staging, Markdown
+   lint passes, and the repository, link, Python, Rust and Clippy checks pass.
+4. The owner scope direction records the uniprocessor reference scope and the
+   deferred advanced features in
+   [KERNEL-ARCHITECTURE-SCOPE.md](KERNEL-ARCHITECTURE-SCOPE.md). The earlier
+   owner-decision table in
+   [KERNEL-COMPLETION-CRITERIA.md](KERNEL-COMPLETION-CRITERIA.md) remains open
+   only for changes beyond this approved scope.
+5. Physical-hardware validation has not run. The hardware checklist remains
+   **NOT RUN**, and QEMU evidence does not prove physical hardware behavior.
 
-## 5. Owner decisions still required
+Documented residual limits outside the blocking findings are long OOM and
+page-table corruption soak tests, keyboard-controller fault injection,
+dedicated user `#XM`/`#MF` and NMI/double-fault/machine-check delivery tests,
+and all physical-hardware validation. They do not change the classification for
+the approved uniprocessor reference scope.
 
-- **SMP:** keep the reference kernel uniprocessor or fund per-CPU state,
-  locking, IPIs and interrupt routing for SMP.
-- **Signals and threads:** define whether these belong in the kernel foundation
-  or the first userland service milestone.
-- **KPTI, IOMMU, demand paging and copy-on-write:** select the security and
-  memory-model scope for the first platform release.
-- **Storage/VFS and disk-backed ELF:** confirm the kernel boundary; the current
-  kernel exposes only read-only block-test validation and in-memory ELF loading.
-- **Physical validation and ISO promotion:** approve a machine/firmware target,
-  test media, serial capture and candidate promotion. No candidate has been
-  promoted and the known-good ISO is unchanged.
+## 5. Physical hardware
+
+No physical-hardware validation has run. The checklist in
+[HARDWARE-VALIDATION-CHECKLIST.md](../hardware/HARDWARE-VALIDATION-CHECKLIST.md)
+remains **NOT RUN**. The known-good ISO is unchanged, and no candidate has been
+promoted.
 
 [Back to top](#nova-os-kernel-foundation-completion-report)

@@ -87,8 +87,17 @@ impl LoadSegment {
     };
 
     /// Returns the first byte after the memory image.
+    ///
+    /// Parsed segments always satisfy this addition. Callers that construct a
+    /// segment directly should use [`Self::checked_memory_end`] so an
+    /// overflowing range cannot wrap into a valid-looking address.
     pub const fn memory_end(&self) -> u64 {
         self.virtual_address + self.memory_size
+    }
+
+    /// Returns the first byte after the memory image, or `None` on overflow.
+    pub const fn checked_memory_end(&self) -> Option<u64> {
+        self.virtual_address.checked_add(self.memory_size)
     }
 
     /// Returns true when the segment requests a write-xor-execute violation.
@@ -139,7 +148,15 @@ impl LoadPlan {
 
         self.segments().iter().any(|segment| {
             let segment_start = segment.virtual_address & !0xfff;
-            let segment_end = segment.memory_end().saturating_add(0xfff) & !0xfff;
+            let Some(segment_memory_end) = segment.checked_memory_end() else {
+                // A malformed segment must fail closed: treat it as overlapping
+                // so a caller cannot bypass the stack/reserved-range check.
+                return true;
+            };
+            let Some(segment_end) = segment_memory_end.checked_add(0xfff) else {
+                return true;
+            };
+            let segment_end = segment_end & !0xfff;
 
             page_start < segment_end && segment_start < page_end
         })
@@ -379,7 +396,9 @@ pub fn parse(bytes: &[u8], range: UserRange) -> Result<LoadPlan, ElfError> {
         return Err(ElfError::AddressOutsideUserRange);
     }
 
-    let range_end = range.base + range.bytes;
+    let Some(range_end) = range.base.checked_add(range.bytes) else {
+        return Err(ElfError::AddressOutsideUserRange);
+    };
 
     if !is_canonical(entry) || !range.contains(entry, 1) {
         return Err(ElfError::InvalidEntryPoint);
@@ -472,7 +491,10 @@ pub fn parse(bytes: &[u8], range: UserRange) -> Result<LoadPlan, ElfError> {
 
         for previous in plan.segments() {
             let previous_start_page = previous.virtual_address & !0xfff;
-            let previous_end_page = match previous.memory_end().checked_add(0xfff) {
+            let previous_end_page = match previous
+                .checked_memory_end()
+                .and_then(|end| end.checked_add(0xfff))
+            {
                 Some(value) => value & !0xfff,
                 None => return Err(ElfError::AddressOutsideUserRange),
             };
@@ -1158,6 +1180,78 @@ mod tests {
         assert!(plan.overlaps(start, 1));
         assert!(!plan.overlaps(start + 0x1000, 0x1000));
         assert!(plan.overlaps(start + 0x0fff, 1));
+    }
+
+    #[test]
+    fn checked_memory_end_rejects_overflow() {
+        let segment = LoadSegment {
+            virtual_address: u64::MAX - 0x10,
+            memory_size: 0x20,
+            ..LoadSegment::EMPTY
+        };
+
+        assert_eq!(segment.checked_memory_end(), None);
+    }
+
+    #[test]
+    fn overlaps_fails_closed_for_an_overflowing_segment_range() {
+        let plan = LoadPlan {
+            entry: BASE,
+            segments: [
+                LoadSegment {
+                    virtual_address: u64::MAX - 0x10,
+                    memory_size: 0x20,
+                    ..LoadSegment::EMPTY
+                },
+                LoadSegment::EMPTY,
+                LoadSegment::EMPTY,
+                LoadSegment::EMPTY,
+                LoadSegment::EMPTY,
+                LoadSegment::EMPTY,
+                LoadSegment::EMPTY,
+                LoadSegment::EMPTY,
+            ],
+            count: 1,
+        };
+
+        assert!(plan.overlaps(BASE, 1));
+        assert!(!plan.overlaps(BASE, 0));
+    }
+
+    #[test]
+    fn overlaps_fails_closed_when_page_rounding_overflows() {
+        let plan = LoadPlan {
+            entry: BASE,
+            segments: [
+                LoadSegment {
+                    virtual_address: u64::MAX - 0xfff,
+                    memory_size: 1,
+                    ..LoadSegment::EMPTY
+                },
+                LoadSegment::EMPTY,
+                LoadSegment::EMPTY,
+                LoadSegment::EMPTY,
+                LoadSegment::EMPTY,
+                LoadSegment::EMPTY,
+                LoadSegment::EMPTY,
+                LoadSegment::EMPTY,
+            ],
+            count: 1,
+        };
+
+        assert!(plan.overlaps(BASE, 1));
+    }
+
+    #[test]
+    fn accepts_a_segment_ending_exactly_at_a_page_boundary() {
+        let mut image = Image::new();
+        image.set_u64(104, 0x1000);
+
+        let plan = parse(image.as_slice(), range()).expect("exact page boundary");
+        let segment = plan.segments()[0];
+
+        assert_eq!(segment.memory_end() & 0xfff, 0);
+        assert_eq!(segment.memory_end(), BASE + CODE_OFFSET + 0x1000);
     }
 
     #[test]

@@ -134,10 +134,17 @@ fn validate_segment_state(gdtr: &DescriptorTablePointer) -> bool {
         return false;
     }
 
+    if !gdt::static_entries_valid() {
+        fail("A static GDT descriptor does not match the NOVA configuration.");
+        return false;
+    }
+
     let cs = read_segment!("cs");
     let ds = read_segment!("ds");
     let es = read_segment!("es");
     let ss = read_segment!("ss");
+    let fs = read_segment!("fs");
+    let gs = read_segment!("gs");
 
     unsafe {
         crate::serial::write_string("[CPU] CS: ");
@@ -170,6 +177,11 @@ fn validate_segment_state(gdtr: &DescriptorTablePointer) -> bool {
 
     if ds != KERNEL_DATA_SELECTOR || es != KERNEL_DATA_SELECTOR || ss != KERNEL_DATA_SELECTOR {
         fail("DS, ES or SS is not the NOVA kernel data selector.");
+        return false;
+    }
+
+    if fs != 0 || gs != 0 {
+        fail("FS or GS does not hold the cleared zero selector.");
         return false;
     }
 
@@ -243,6 +255,11 @@ fn validate_tss() -> bool {
         return false;
     }
 
+    if descriptor.access != 0x8b {
+        fail("TSS descriptor access byte is not a busy ring-0 TSS.");
+        return false;
+    }
+
     // The TSS contents must match the configured stacks.
     let rsp0 = unsafe { tss::read_rsp0() };
     let (kernel_base, _kernel_top) = tss::stack_bounds(StackId::Kernel);
@@ -300,6 +317,20 @@ fn validate_tss() -> bool {
             fail("An unused IST entry is not zero.");
             return false;
         }
+    }
+
+    for index in 1..=2 {
+        if unsafe { tss::read_rsp(index) } != 0 {
+            fail("An unused TSS RSP slot is not zero.");
+            return false;
+        }
+    }
+
+    let iomap_base = unsafe { tss::read_iomap_base() };
+
+    if usize::from(iomap_base) != TaskStateSegment::size() {
+        fail("The TSS I/O map base does not disable the I/O permission bitmap.");
+        return false;
     }
 
     true
@@ -362,6 +393,11 @@ fn validate_idt() -> bool {
             return false;
         }
 
+        if Some(gate.handler()) != idt::exception_stub_address(vector) {
+            fail("An exception gate points at the wrong handler stub.");
+            return false;
+        }
+
         if gate.ist_index() != idt::exception_ist_index(vector as u64) {
             fail("An exception gate has the wrong IST index.");
             return false;
@@ -381,8 +417,15 @@ fn validate_idt() -> bool {
             let gate = idt::gate(vector);
             let index = vector as u8 - idt::IST_PROBE_FIRST_VECTOR + 1;
 
-            if !gate.is_present() || gate.ist_index() != index {
-                fail("An IST probe gate is missing or has the wrong IST index.");
+            if !gate.is_present()
+                || !gate.is_interrupt_gate()
+                || gate.selector() != KERNEL_CODE_SELECTOR
+                || gate.attributes() != 0x8e
+                || gate.reserved() != 0
+                || gate.ist_index() != index
+                || Some(gate.handler()) != idt::ist_probe_stub_address(index)
+            {
+                fail("An IST probe gate is missing or does not match its configured stub.");
                 return false;
             }
 
@@ -408,6 +451,60 @@ fn validate_idt() -> bool {
     true
 }
 
+/// CR4 bit 6 enables machine-check exception delivery.
+const CR4_MCE: u64 = 1 << 6;
+
+/// CPUID leaf 1 EDX bit 7 reports machine-check exception support.
+const CPUID_EDX_MCE: u32 = 1 << 7;
+
+/// Reads CR4 at CPL0.
+fn read_cr4() -> u64 {
+    let value: u64;
+
+    // Safety: reading CR4 at CPL0 has no side effects.
+    unsafe {
+        asm!("mov {}, cr4", out(reg) value, options(nomem, nostack, preserves_flags));
+    }
+
+    value
+}
+
+/// Validates the machine-check control bit against CPUID and reports policy.
+///
+/// Machine checks are enabled only when CPUID reports support. Delivery of a
+/// real NMI, double fault or machine check is not tested by the software IST
+/// probes, so this function only verifies the programmed control state.
+fn validate_machine_check_delivery() -> bool {
+    let supported = core::arch::x86_64::__cpuid(1).edx & CPUID_EDX_MCE != 0;
+    let cr4 = read_cr4();
+
+    if supported {
+        if cr4 & CR4_MCE == 0 {
+            fail("CR4.MCE is clear even though CPUID reports machine-check support.");
+            return false;
+        }
+
+        unsafe {
+            crate::serial::write_line(
+                "[CPU] Machine-check delivery: enabled (CR4.MCE=1); delivery is not tested by IST probes.",
+            );
+        }
+    } else {
+        if cr4 & CR4_MCE != 0 {
+            fail("CR4.MCE is set although CPUID does not report machine-check support.");
+            return false;
+        }
+
+        unsafe {
+            crate::serial::write_line(
+                "[CPU] Machine-check delivery: not supported by CPU (CR4.MCE=0); platform policy applies.",
+            );
+        }
+    }
+
+    true
+}
+
 /// Validates the descriptor state that the processor reports.
 ///
 /// Returns `true` when every check passes. On failure the reason is printed
@@ -427,8 +524,15 @@ pub fn validate_descriptors() -> bool {
         return false;
     }
 
+    if !validate_machine_check_delivery() {
+        return false;
+    }
+
     unsafe {
         crate::serial::write_line("[CPU] Runtime descriptor validation passed.");
+        crate::serial::write_line(
+            "[CPU] Exception policy: eligible ring-3 faults contained; kernel faults, NMI, double fault, machine check and system vectors are fatal.",
+        );
     }
 
     true

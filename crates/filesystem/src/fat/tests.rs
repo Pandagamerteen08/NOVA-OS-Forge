@@ -1769,6 +1769,42 @@ fn rejects_a_directory_without_a_cluster() {
 }
 
 #[test]
+fn rejects_a_reserved_attribute_volume_label_slot() {
+    let slots = vec![make_entry(b"BADVOL     ", ATTR_VOLUME_ID | 0x40, 0, 0)];
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::Entry {
+            entry: 0,
+            error: DirectoryEntryError::InvalidAttributes { attributes: 0x48 },
+        }
+    );
+}
+
+#[test]
+fn rejects_a_dot_entry_with_cluster_zero() {
+    let slots = vec![make_entry(b".          ", ATTR_DIRECTORY, 0, 0)];
+
+    assert_eq!(
+        root_error(&slots),
+        DirectoryError::Entry {
+            entry: 0,
+            error: DirectoryEntryError::DirectoryWithoutCluster,
+        }
+    );
+}
+
+#[test]
+fn accepts_a_dot_dot_entry_with_cluster_zero() {
+    let slots = vec![make_entry(b"..         ", ATTR_DIRECTORY, 0, 0)];
+    let entries = root_entries(&slots);
+
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name().base(), b"..");
+    assert_eq!(entries[0].first_cluster(), None);
+}
+
+#[test]
 fn the_short_name_api_rejects_malformed_long_names() {
     let mut slots = lfn_slots(b"HELLO   TXT", "Name.txt");
     slots.push(make_entry(b"OTHER   TXT", ATTR_ARCHIVE, 0, 0));
@@ -1947,7 +1983,7 @@ fn reports_directory_error_descriptions() {
     );
     assert_eq!(
         DirectoryEntryError::DirectoryWithoutCluster.description(),
-        "a directory entry other than dot names has no first cluster"
+        "a required directory entry has no first cluster"
     );
     assert_eq!(
         DirectoryError::<TestError>::RootUnavailable {

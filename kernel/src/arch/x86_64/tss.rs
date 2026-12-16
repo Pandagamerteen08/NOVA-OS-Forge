@@ -1,6 +1,6 @@
 // NOVA OS x86-64 Task State Segment.
 
-use core::mem::size_of;
+use core::mem::{align_of, size_of};
 use core::ptr::addr_of;
 
 /// Number of Interrupt Stack Table entries.
@@ -83,6 +83,19 @@ pub static mut DOUBLE_FAULT_STACK: KernelStack = KernelStack::new();
 /// Dedicated Machine Check stack (IST 3).
 pub static mut MACHINE_CHECK_STACK: KernelStack = KernelStack::new();
 
+// Architectural invariants for the 64-bit TSS layout and the dedicated
+// stacks. A change to the packed layout or stack alignment must fail the
+// build before the processor can load a malformed TSS or IST entry.
+const _: () = assert!(size_of::<TaskStateSegment>() == 104);
+const _: () = assert!(size_of::<TaskStateSegment>().is_multiple_of(4));
+const _: () = assert!(KERNEL_STACK_SIZE >= 4096);
+const _: () = assert!(KERNEL_STACK_SIZE.is_multiple_of(16));
+const _: () = assert!(align_of::<KernelStack>() >= 16);
+const _: () = assert!(NMI_IST_INDEX == 1);
+const _: () = assert!(DOUBLE_FAULT_IST_INDEX == 2);
+const _: () = assert!(MACHINE_CHECK_IST_INDEX == 3);
+const _: () = assert!(IST_ENTRY_COUNT == 7);
+
 /// Identifies one of the four kernel stacks that the TSS describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StackId {
@@ -143,6 +156,22 @@ pub fn expected_ist(index: u8) -> Option<u64> {
     Some(stack_bounds(id).1)
 }
 
+/// Reads one RSP field from the live TSS.
+///
+/// Index 0 is the ring-0 privilege-transition stack (`RSP0`). Indices 1 and 2
+/// are unused because NOVA has no ring-1 or ring-2 execution, but validation
+/// still requires them to stay zero.
+///
+/// # Safety
+///
+/// The TSS struct is packed, so the field is read unaligned. The caller must
+/// run after TSS initialization and pass an index in 0..3.
+pub unsafe fn read_rsp(index: usize) -> u64 {
+    debug_assert!(index < 3);
+
+    unsafe { core::ptr::read_unaligned(addr_of!(KERNEL_TSS.rsp[index])) }
+}
+
 /// Reads the `RSP0` field from the live TSS.
 ///
 /// # Safety
@@ -150,7 +179,7 @@ pub fn expected_ist(index: u8) -> Option<u64> {
 /// The TSS struct is packed, so the field is read unaligned. The caller must
 /// run after TSS initialization.
 pub unsafe fn read_rsp0() -> u64 {
-    unsafe { core::ptr::read_unaligned(addr_of!(KERNEL_TSS.rsp[0])) }
+    unsafe { read_rsp(0) }
 }
 
 /// Reads one IST field from the live TSS.
@@ -166,4 +195,17 @@ pub unsafe fn read_ist(index: u8) -> u64 {
     debug_assert!((1..=7).contains(&index));
 
     unsafe { core::ptr::read_unaligned(addr_of!(KERNEL_TSS.ist[(index - 1) as usize])) }
+}
+
+/// Reads the I/O permission map base from the live TSS.
+///
+/// A value equal to the TSS size places the map one byte past the TSS limit and
+/// therefore denies every port access from ring 3.
+///
+/// # Safety
+///
+/// The TSS struct is packed, so the field is read unaligned. The caller must
+/// run after TSS initialization.
+pub unsafe fn read_iomap_base() -> u16 {
+    unsafe { core::ptr::read_unaligned(addr_of!(KERNEL_TSS.iomap_base)) }
 }

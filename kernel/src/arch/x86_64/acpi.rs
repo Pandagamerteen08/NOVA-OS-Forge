@@ -915,6 +915,77 @@ pub(crate) fn page_kind_optional(
     Ok(None)
 }
 
+/// Returns true when any part of the page overlaps RAM or firmware-owned
+/// memory-map state rather than a reserved MMIO range.
+///
+/// Unlike [`page_kind_optional`], this checks every overlapping entry, so a
+/// non-page-aligned or partial RAM entry that intersects the page cannot be
+/// mistaken for an uncovered MMIO hole. Unknown types and overflowing entries
+/// fail closed. Pages completely outside the map are valid MMIO holes.
+pub(crate) fn page_overlaps_protected_memory(
+    memory_map: *mut MemoryMapResponse,
+    page: u64,
+) -> Result<bool, &'static str> {
+    if memory_map.is_null() {
+        return Err("the memory-map response is null");
+    }
+
+    if !page.is_multiple_of(PAGE_SIZE) {
+        return Err("a memory-map page check is not 4 KiB aligned");
+    }
+
+    let page_end = page
+        .checked_add(PAGE_SIZE)
+        .ok_or("a memory-map page range overflows")?;
+
+    // Safety: the memory map was validated before this call.
+    let count = unsafe { ptr::read_volatile(ptr::addr_of!((*memory_map).entry_count)) };
+
+    if count == 0 || count > MAX_MEMORY_MAP_ENTRIES as u64 {
+        return Err("the memory-map entry count is invalid");
+    }
+
+    // Safety: same guarantee as above.
+    let entries = unsafe { ptr::read_volatile(ptr::addr_of!((*memory_map).entries)) };
+
+    if entries.is_null() {
+        return Err("the memory-map entry array is null");
+    }
+
+    for index in 0..count as usize {
+        // Safety: the array holds `count` readable entry pointers.
+        let entry: *mut MemoryMapEntry = unsafe { ptr::read_volatile(entries.add(index)) };
+
+        if entry.is_null() {
+            return Err("a memory-map entry is null");
+        }
+
+        // Safety: the entry pointer is non-null and readable.
+        let base = unsafe { ptr::read_volatile(ptr::addr_of!((*entry).base)) };
+        let length = unsafe { ptr::read_volatile(ptr::addr_of!((*entry).length)) };
+        let raw_type = unsafe { ptr::read_volatile(ptr::addr_of!((*entry).entry_type)) };
+
+        if length == 0 {
+            continue;
+        }
+
+        let end = base
+            .checked_add(length)
+            .ok_or("a memory-map entry range overflows")?;
+
+        if base < page_end && page < end {
+            let memory_type =
+                MemoryType::from_raw(raw_type).ok_or("a memory-map entry has an unknown type")?;
+
+            if !is_mmio_memory(memory_type) {
+                return Ok(true);
+            }
+        }
+    }
+
+    Ok(false)
+}
+
 /// Returns the memory-map type of the page that contains the address.
 ///
 /// An address outside every memory-map entry is an error. Callers that accept

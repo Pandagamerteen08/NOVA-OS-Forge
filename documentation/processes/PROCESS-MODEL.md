@@ -1,9 +1,12 @@
 # User process model (K4.11 to K4.15)
 
 **Status:** K4.11 through K4.15 complete and QEMU-verified on 2026-12-12.
-**Current state (2026-12-15):** A bounded two-process timer-preemptive test was
-added on top of this foundation (see
-[CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md)). The
+**Current state (2026-12-16):** A bounded two-process timer-preemptive test runs
+on top of this foundation (see
+[CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md)).
+Parent exit or fault reaps the descendant subtree, `ProcessTable::destroy`
+rejects a process that still has children, failed cleanup is queued and
+retried, and the scheduler task slot is released before process destroy. The
 K4 close-out evidence and limits below are preserved as the original milestone
 record.
 
@@ -20,8 +23,11 @@ The sequential process tests still execute one process at a time on one
 processor. A separate bounded concurrent test runs two ring-3 processes with
 timer-driven preemption, separate CR3 roots, per-task eager `FXSAVE`/`FXRSTOR`
 x87/SSE state and frame reclamation. Bounded `SYS_SPAWN`, `SYS_WAIT`,
-`SYS_YIELD` and `SYS_GETPPID` support child creation and reaping. NOVA does not
-claim a general multitasking process service, signals, threads or SMP.
+`SYS_YIELD` and `SYS_GETPPID` support child creation and reaping with exact
+parent records. Parent exit or fault reaps its descendant subtree, and a failed
+address-space teardown is queued for retry instead of leaving a task or slot
+stuck. NOVA does not claim a general multitasking process service, signals,
+threads or SMP.
 
 ## Ownership boundary
 
@@ -31,10 +37,10 @@ claim a general multitasking process service, signals, threads or SMP.
 | `nova-elf` | Host-testable parser | ELF64 header, segment, permission and address validation |
 | `kernel::arch::x86_64::process` | Kernel | Address-space roots, user mappings, pointer checks and frame release |
 | `kernel::arch::x86_64::loader` | Kernel | Maps a validated plan, copies bytes and creates the stack |
-| `kernel::process` | Kernel | Joins a process record, an ELF image and one address space |
+| `kernel::process` | Kernel | Joins a process record, an ELF image and one address space; owns descendant cleanup and retry queue |
 | `nova-sched` | Host-tested policy | Task kind, state and round-robin selection |
 | `kernel::sched` | Kernel | User task entry, sequential path, exit/fault routing and delegation to the concurrent path |
-| `kernel::user_sched` | Kernel | Bounded two-process concurrent scheduler: own task slots, saved user frames, CR3 switch, timer preemption and test |
+| `kernel::user_sched` | Kernel | Bounded two-process concurrent scheduler: own task slots, saved user frames, CR3 switch, timer preemption, cleanup retry and frame validation |
 
 A scheduler task is not a process. The task record controls selection. The
 process record controls lifecycle, PID and memory ownership. One user task is
@@ -63,7 +69,10 @@ switch. The kernel image remains supervisor-only in every user space.
 
 The root also owns every page-table frame below the user window. A destroyed
 space releases those tables and its data frames. Shared kernel table frames are
-never in the owned list and are never released.
+never in the owned list and are never released. Address-space traversal touches
+only owned table frames and owned user leaf frames, and rejects a non-present
+leaf with nonzero address bits. Reads of shared tables require membership in
+the active owned tree, alignment and canonical HHDM coverage.
 
 ## ELF64 loader
 
@@ -111,19 +120,28 @@ in-memory test support.
 | `Empty` | Slot is free | `Created` |
 
 `nova-process` implements and host-tests these rules. It rejects a duplicate
-destroy, a second start and destruction of a running process. PIDs increase
-monotonically and are not reused; a destroyed slot can hold a new PID.
+destroy, a second start, destruction of a running process and destruction while
+children remain (`HasChildren`). Parent exit or fault reaps the descendant
+subtree before destroying the parent. PIDs increase monotonically and are not
+reused; a destroyed slot can hold a new PID.
 
 The kernel returns to the kernel root before it calls `destroy`. A tree that is
-still active is rejected. Every user frame and table frame is released, then
-the record is cleared. The allocator's `allocated_frames` count is checked
+still active is rejected. Every user frame and table frame must be released
+before the record is cleared. When release fails, the record and address-space
+slot stay intact, the PID is queued for cleanup retry, and the scheduler releases
+its task slot through `release_task_for_cleanup` before `destroy` is attempted.
+`try_destroy_cleanup` retries queued cleanup; a missing PID is not queued or
+treated as a new error. The allocator's `allocated_frames` count is checked
 before and after the tests.
 
 ## Syscall boundary
 
 The ABI and call table are in
 [SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md). The process-relevant calls are
-`SYS_EXIT`, `SYS_GETPID` and `SYS_WRITE`.
+`SYS_EXIT`, `SYS_GETPID`, `SYS_GETPPID`, `SYS_SPAWN`, `SYS_WAIT`, `SYS_YIELD`
+and `SYS_WRITE`. `SYS_GETPPID` returns the exact parent PID recorded at spawn,
+or `0` for a root process, with the error ABI unchanged. A no-runnable yield or
+wait path is contained as a user fault instead of leaving the task `Running`.
 
 A user pointer is never used directly. `AddressSpace::validate_user_range`
 walks every page in the range and requires the user bit and, for a write, the
@@ -144,7 +162,12 @@ A fault from ring 3 with a live loaded process is contained:
 3. In the sequential path the kernel root returns and the saved boot context
    resumes. In the concurrent path the task is finished and the next ready task
    or the boot context resumes after CR3 is restored.
-4. The boot test checks the fault and destroys the process.
+4. A corrupt saved resume frame is rejected before `FXRSTOR`/`iretq` and is
+   contained as a user fault. The QEMU saved-slot test logs
+   `[SCHED] Saved slot frame rejected before resume.` and verifies that its
+   frames are reclaimed. `finish_to_boot` terminates and detaches a still-
+   `Running` active user task before returning to boot.
+5. The boot test checks the fault and destroys the process.
 
 A fault from ring 0 keeps the fatal kernel path. The handler prints the full
 exception and halts. Kernel corruption is never reported as an ordinary user
@@ -245,25 +268,28 @@ four further fault-only images, the malformed image and the oversized image all
 returned the allocator to 279 allocated frames. Three further create/run/destroy
 cycles did the same.
 
-Later concurrent evidence on 2026-12-15: the normal QEMU boot printed two
-processes, 18 user preemptions, exit codes 24 and 25, kernel root active and all
-concurrent process frames reclaimed, followed by
-`[SCHED] Concurrent user process test passed.`
+Later local concurrent evidence before the final clean candidate: one normal
+QEMU boot printed two processes, 107 user preemptions, exit codes 24 and 25,
+kernel root active and all concurrent process frames reclaimed, followed by
+`[SCHED] Concurrent user process test passed.` The same normal boot recorded
+spawn counters `spawned=7, waited=7, yielded=1`, orphan counters `cycles=4,
+reaped=4, failed=0`, the invalid live timer-frame test and the invalid saved-slot
+test, with two contained concurrent-user faults and reclaimed frames. Exact
+preemption counts vary per run.
 
 ## Tests
 
 | Check | Result |
 | --- | --- |
-| K4 close-out `cargo test --workspace` (at that milestone) | 522 passed, 0 failed |
-| `nova-elf` | 32 tests |
-| `nova-process` | 20 tests |
-| `nova-sched` | 22 tests |
-| `nova-syscall` | 12 tests now (9 at K4 close-out) |
+| Current host workspace tests (2026-12-16 local run) | 1,087 passed, 0 failed |
+| `nova-process` | 29 tests |
+| K4 close-out `cargo test --workspace` (historical) | 522 passed, 0 failed |
 | Host Clippy, all targets except the kernel, `-D warnings` | Pass |
 | Freestanding Clippy, `-D warnings` | Pass |
 | Normal QEMU boot | Pass |
 | Exception QEMU boot | Pass |
 | Page-fault QEMU boot | Pass |
+| Block, driver and DMA QEMU boots | Pass |
 
 ## Limits
 
@@ -280,13 +306,15 @@ concurrent process frames reclaimed, followed by
   [FAT-MOUNT](../filesystems/FAT-MOUNT.md)); there is no file syscall or
   filesystem-backed ELF loader.
 - No dynamic linking, shared libraries, ASLR, demand paging or copy-on-write.
-- Bounded `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD` exist for the current user task table; there are no signals, threads, priorities or a general application process service. Per-task x87/SSE state is saved/restored eagerly.
+- Bounded `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD`/`SYS_GETPPID` exist for the current user task table; there are no signals, threads, priorities or a general application process service. Per-task x87/SSE state is saved/restored eagerly; AVX and wider state remain disabled.
 - The kernel is mapped in every user space. KPTI is not implemented.
 - The heap is not used for process records.
 - Frame ownership is an owned list, not a reference count. User pages are not
-  shared between processes.
-- No out-of-memory injection. Capacity exhaustion during a partial load is
-  tested and cleaned up.
+  shared between processes. Shared mappings are bounded, and failed unmap
+  cleanup is recorded and retried before success is reported.
+- Allocator exhaustion, capacity and release-failure paths have failure-injection
+  host tests, and failed process cleanup is queued and retried. There is no full
+  out-of-memory stress campaign.
 - TLB invalidation flushes all contexts after every user/kernel root change.
   This is safe but slower than a per-space flush.
 - One processor. Physical hardware was not tested.

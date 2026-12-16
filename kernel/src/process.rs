@@ -28,6 +28,14 @@ static mut SPACES: [AddressSpace; MAX_PROCESSES] = [const { AddressSpace::EMPTY 
 /// Process that is currently in ring 3, or zero.
 static ACTIVE_PID: AtomicU64 = AtomicU64::new(0);
 
+/// Process identifiers whose failed-creation cleanup must be retried.
+///
+/// An entry is recorded only when the lifecycle record and address space are
+/// still live after cleanup failed. New processes are not served while an
+/// entry remains, so a retryable teardown can never be lost or bypassed by
+/// slot reuse.
+static mut PENDING_CLEANUP: [u64; MAX_PROCESSES] = [0; MAX_PROCESSES];
+
 /// Last fault vector recorded for a user process.
 static LAST_FAULT_VECTOR: AtomicU64 = AtomicU64::new(0);
 
@@ -48,6 +56,8 @@ pub enum CreateError {
     Load(LoadError),
     /// The space did not keep its shared kernel mappings.
     Verify(SpaceError),
+    /// Loading failed and its process/space cleanup is retained for retry.
+    Cleanup(SpaceError),
 }
 
 impl CreateError {
@@ -58,6 +68,7 @@ impl CreateError {
             Self::Space(error) => error.description(),
             Self::Load(error) => error.description(),
             Self::Verify(error) => error.description(),
+            Self::Cleanup(_) => "process cleanup failed and remains pending",
         }
     }
 }
@@ -65,6 +76,103 @@ impl CreateError {
 /// Returns the process table.
 fn table() -> *mut ProcessTable {
     core::ptr::addr_of_mut!(PROCESS_TABLE)
+}
+
+/// Returns the pending-cleanup list pointer.
+fn pending_cleanups() -> *mut [u64; MAX_PROCESSES] {
+    core::ptr::addr_of_mut!(PENDING_CLEANUP)
+}
+
+/// Records one PID whose teardown must be retried.
+fn remember_pending_cleanup(pid: u64) {
+    if pid == 0 {
+        return;
+    }
+
+    // Safety: the boot path is single-core and interrupts are disabled around
+    // process table mutations.
+    unsafe {
+        let list = &mut *pending_cleanups();
+
+        if list.contains(&pid) {
+            return;
+        }
+
+        if let Some(slot) = list.iter_mut().find(|slot| **slot == 0) {
+            *slot = pid;
+        } else {
+            crate::serial::write_line("[PROCESS] Pending cleanup table is full.");
+        }
+    }
+}
+
+/// Removes one PID from the pending-cleanup list.
+fn forget_pending_cleanup(pid: u64) {
+    if pid == 0 {
+        return;
+    }
+
+    // Safety: the boot path is single-core and owns the pending list.
+    unsafe {
+        let list = &mut *pending_cleanups();
+
+        for slot in list.iter_mut() {
+            if *slot == pid {
+                *slot = 0;
+            }
+        }
+    }
+}
+
+/// Returns true when any failed creation still needs teardown.
+fn has_pending_cleanups() -> bool {
+    // Safety: the boot path is single-core and only reads the static list.
+    unsafe { (*pending_cleanups()).iter().any(|pid| *pid != 0) }
+}
+
+/// Retries every retained failed-creation teardown.
+///
+/// Returns true only when no pending process remains. A caller must not serve
+/// a new process slot while cleanup is still pending; keeping the failed PID
+/// retained is what makes the teardown retryable without losing ownership.
+pub fn retry_pending_cleanups() -> bool {
+    // Safety: the array is Copy and the boot path owns both statics.
+    let pending = unsafe { *pending_cleanups() };
+
+    for pid in pending {
+        if pid == 0 {
+            continue;
+        }
+
+        if try_destroy_cleanup(pid).is_ok() {
+            forget_pending_cleanup(pid);
+        }
+    }
+
+    !has_pending_cleanups()
+}
+
+/// Releases any scheduler task state for a finished process, detaches the
+/// task identifier and destroys the process and address space.
+///
+/// This is the shared retry body for failed creation, wait reaping and
+/// failed-cleanup retries. A scheduler slot is always cleared before the
+/// address space is released, so a later reused task identifier cannot point
+/// at a freed process or page table.
+fn try_destroy_cleanup(pid: u64) -> Result<(), SpaceError> {
+    if unsafe { (*table()).get(pid) }.is_none() {
+        return Err(SpaceError::NotMapped);
+    }
+
+    if state(pid) == ProcessState::Running {
+        return Err(SpaceError::SpaceActive);
+    }
+
+    if !crate::user_sched::release_task_for_cleanup(pid) {
+        return Err(SpaceError::ReleaseFailed);
+    }
+
+    destroy(pid)
 }
 
 /// Creates and loads one root process from an in-memory ELF64 image.
@@ -81,14 +189,20 @@ pub fn create_child(
     image: &[u8],
     parent_pid: u64,
 ) -> Result<(ProcessHandle, LoadedProgram), CreateError> {
+    if !retry_pending_cleanups() {
+        return Err(CreateError::Cleanup(SpaceError::ReleaseFailed));
+    }
+
     let handle = unsafe { (*table()).create_child(parent_pid) }.map_err(CreateError::Table)?;
     let slot = handle.slot;
 
     let space = match process::create() {
         Ok(space) => space,
         Err(error) => {
-            let _ = unsafe { (*table()).destroy(handle.pid) };
-            return Err(CreateError::Space(error));
+            return match destroy_for_cleanup(handle.pid) {
+                Ok(()) => Err(CreateError::Space(error)),
+                Err(cleanup) => Err(CreateError::Cleanup(cleanup)),
+            };
         }
     };
 
@@ -106,14 +220,18 @@ pub fn create_child(
     let loaded = match loader::load(space, image) {
         Ok(loaded) => loaded,
         Err(error) => {
-            let _ = destroy(handle.pid);
-            return Err(CreateError::Load(error));
+            return match destroy_for_cleanup(handle.pid) {
+                Ok(()) => Err(CreateError::Load(error)),
+                Err(cleanup) => Err(CreateError::Cleanup(cleanup)),
+            };
         }
     };
 
     if let Err(error) = space.verify() {
-        let _ = destroy(handle.pid);
-        return Err(CreateError::Verify(error));
+        return match destroy_for_cleanup(handle.pid) {
+            Ok(()) => Err(CreateError::Verify(error)),
+            Err(cleanup) => Err(CreateError::Cleanup(cleanup)),
+        };
     }
 
     unsafe {
@@ -251,21 +369,73 @@ pub fn task_id(pid: u64) -> Option<u8> {
     unsafe { (*table()).task_id(pid) }
 }
 
+/// Clears a finished process's scheduler task identifier.
+///
+/// The scheduler slot is released before this call; clearing the record's
+/// stale identifier prevents a reused task slot from being associated with
+/// an already-finished zombie.
+pub fn detach_task(pid: u64) -> Result<(), ProcessError> {
+    unsafe { (*table()).detach_task(pid) }
+}
+
 /// Returns a finished child's status, or `None` while the child is live.
 pub fn wait_status(parent_pid: u64, child_pid: u64) -> Result<Option<u64>, ProcessError> {
     unsafe { (*table()).wait_status(parent_pid, child_pid) }
 }
 
+/// Collects every live descendant of `ancestor_pid` in post-order.
+///
+/// The output is ordered so descendants appear before their parents. The
+/// kernel's parent-exit cleanup destroys the returned processes in that order.
+pub fn descendants(ancestor_pid: u64, output: &mut [u64; MAX_PROCESSES]) -> usize {
+    unsafe { (*table()).collect_descendants(ancestor_pid, output) }
+}
+
+/// Makes one descendant destroyable after its parent exits or faults.
+///
+/// A child blocked in `SYS_WAIT` keeps `ProcessState::Running` in the process
+/// table even though its scheduler task is `Blocked`. Because this single-core
+/// kernel is running the exiting parent, a descendant is never the active
+/// ring-3 task. The helper records such a descendant as exited; already
+/// destroyable states are left unchanged. Returns false for a missing or
+/// running active record so the caller never treats an unknown task as reaped.
+pub fn terminate_orphan(pid: u64) -> bool {
+    let state = unsafe { (*table()).get(pid).map(|entry| entry.state) };
+
+    match state {
+        Some(ProcessState::Running) => unsafe { (*table()).exit(pid, 0) }.is_ok(),
+        Some(state) => state.can_destroy(),
+        None => false,
+    }
+}
+
+/// Returns true when a live process still has a live child.
+pub fn has_live_children(pid: u64) -> bool {
+    unsafe { (*table()).has_live_children(pid) }
+}
+
 /// Releases the address space and the process record.
 ///
 /// The caller must first leave ring 3 and return to the kernel root. A running
-/// process is rejected: callers must record its exit or fault first. The
+/// process is rejected: callers must record its exit or fault first. A parent
+/// with live children is also rejected before its address space is touched;
+/// the parent-exit path must reap the whole descendant subtree first. The
 /// address-space slot stays live when a frame release fails, so a later call
 /// can retry the teardown. The lifecycle record is removed only after every
 /// frame has been released.
 pub fn destroy(pid: u64) -> Result<(), SpaceError> {
     if state(pid) == ProcessState::Running {
         return Err(SpaceError::SpaceActive);
+    }
+
+    if has_live_children(pid) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Destroy refused: live children remain for PID ");
+            crate::write_number(pid);
+            crate::serial::write_line("");
+        }
+
+        return Err(SpaceError::ReleaseFailed);
     }
 
     let slot = unsafe { (*table()).slot_of(pid) }.ok_or(SpaceError::NotMapped)?;
@@ -287,6 +457,7 @@ pub fn destroy(pid: u64) -> Result<(), SpaceError> {
     // The lifecycle record was checked above and the address space is gone, so
     // this removal is the final step and cannot fail for a live record.
     unsafe { (*table()).destroy(pid) }.map_err(|_| SpaceError::ReleaseFailed)?;
+    forget_pending_cleanup(pid);
 
     unsafe {
         crate::serial::write_string("[PROCESS] Destroyed PID ");
@@ -298,6 +469,24 @@ pub fn destroy(pid: u64) -> Result<(), SpaceError> {
     }
 
     Ok(())
+}
+
+/// Destroys a process after a failed creation or registration attempt.
+///
+/// If release fails, the PID stays in the pending cleanup list and new
+/// creations are refused until a later retry releases every owned frame and
+/// removes the lifecycle record.
+pub fn destroy_for_cleanup(pid: u64) -> Result<(), SpaceError> {
+    match try_destroy_cleanup(pid) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            if error != SpaceError::NotMapped {
+                remember_pending_cleanup(pid);
+            }
+
+            Err(error)
+        }
+    }
 }
 
 /// Returns the number of allocated physical frames.
