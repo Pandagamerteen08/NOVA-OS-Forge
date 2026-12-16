@@ -7,6 +7,9 @@ read-only `SYS_MEMORY_INFO` call (ABI `0x0410`), with an availability flag that
 distinguishes unavailable statistics from a real zero. This is still a
 bootstrap allocator, not a general-purpose kernel allocator.
 
+[![NOVA OS kernel: Rust no_std](../../assets/badges/static/kernel-rust.svg)](../development/LANGUAGE-AND-TOOLCHAIN-PLAN.md)
+[![NOVA OS validation status](../../assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+
 ![Conceptual memory information flow from the frame allocator and kernel heap to the MemoryInfo record and Terminal memory command](../../media/diagrams/memory/memory-info-flow.svg)
 
 *Conceptual diagram of the read-only memory information path added in ABI `0x0410`. It shows aggregate `FrameAllocator` counts and locked kernel heap totals copied through `SYS_MEMORY_INFO` (14); availability flags distinguish unavailable heap statistics from a real zero. It is conceptual, not a runtime capture.*

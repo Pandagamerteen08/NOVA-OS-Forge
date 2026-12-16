@@ -10,6 +10,10 @@ retried, and the scheduler task slot is released before process destroy. The
 K4 close-out evidence and limits below are preserved as the original milestone
 record.
 
+[![NOVA OS kernel: Rust no_std](../../assets/badges/static/kernel-rust.svg)](../development/LANGUAGE-AND-TOOLCHAIN-PLAN.md)
+[![NOVA OS security: validated syscall boundary](../../assets/badges/static/security-boundary.svg)](../syscalls/SYSCALL-ENTRY.md)
+[![NOVA OS validation status](../../assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+
 NOVA moved from one hand-built ring-3 program to a tested user-process
 foundation:
 

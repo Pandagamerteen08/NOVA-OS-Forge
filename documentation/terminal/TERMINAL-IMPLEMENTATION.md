@@ -16,6 +16,10 @@ compositor, window manager, mouse support, external command loading, or
 physical-hardware validation. The owner-approved product decisions are recorded
 in [TERMINAL-DESIGN.md](TERMINAL-DESIGN.md).
 
+[![NOVA Terminal: 10 native commands](../../assets/badges/static/terminal-native.svg)](TERMINAL-IMPLEMENTATION.md)
+[![NOVA OS security: validated syscall boundary](../../assets/badges/static/security-boundary.svg)](../syscalls/SYSCALL-ENTRY.md)
+[![NOVA OS validation status](../../assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+
 ## 1. Architecture
 
 The Terminal is one persistent full-screen ring-3 process loaded from a static
@@ -783,23 +787,31 @@ emulation evidence.
 
 ### 11.1 Genuine screenshot evidence
 
-The canonical Terminal startup screenshot is
-`media/screenshots/terminal/terminal-qemu-ovmf.png`. It is a genuine QEMU
-framebuffer capture obtained with `core/capture_evidence.py` after the
-`[TERMINAL] Prompt ready.` marker on the normal entry under QEMU/OVMF. It was
-moved from the generic boot category and recaptured from the final candidate
-ISO. The new command coverage is recorded by
-`media/screenshots/terminal/terminal-help-qemu-ovmf.png` and
-`media/screenshots/terminal/terminal-commands-qemu-ovmf.png`, captured from the
-same candidate with the monitor-driven command input added to
-`core/capture_evidence.py`. All are labeled **QEMU/OVMF evidence**, not physical
-hardware evidence. The earlier kernel boot-screen capture remains at
-`media/screenshots/boot/boot-normal.png`. Serial logs from boot tests and
-capture runs are written under `build/reports/qemu/` by the existing harness
-and are separate evidence from the framebuffer PNG. Exact image hashes, sizes
-and source commit/candidate ISO provenance are recorded in
+The canonical Terminal screenshots are genuine QEMU framebuffer captures made
+with `core/capture_evidence.py` and the QEMU monitor `screendump` command from
+the clean candidate ISO built from `1af5432` (23,191,552 bytes, SHA-256
+`48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). The old
+ABI `0x040f` Terminal image in the boot category was removed after the new
+capture replaced it. All three Terminal images are labeled **QEMU/OVMF
+evidence**, not physical-hardware evidence. The earlier kernel boot-screen
+capture remains at `media/screenshots/boot/boot-normal.png`. Serial logs from
+boot tests and capture runs are written under `build/reports/qemu/` by the
+existing harness and are separate evidence from the framebuffer PNG. Exact
+image hashes, sizes, capture commands and provenance are recorded in
 [`media/README.md`](../../media/README.md) and
 [`EVIDENCE-INDEX.md`](../reports/EVIDENCE-INDEX.md).
+
+![Terminal startup screenshot under QEMU/OVMF](../../media/screenshots/terminal/terminal-qemu-ovmf.png)
+
+*Genuine QEMU/OVMF framebuffer capture of the NOVA Terminal startup screen with its `nova>` prompt, vertical caret and ABI `0x0410`.*
+
+![Terminal help output screenshot under QEMU/OVMF](../../media/screenshots/terminal/terminal-help-qemu-ovmf.png)
+
+*Genuine QEMU/OVMF capture of `help` listing all ten registered commands. The harness asserts the same registry, summaries and usage entries.*
+
+![Terminal information command screenshots under QEMU/OVMF](../../media/screenshots/terminal/terminal-commands-qemu-ovmf.png)
+
+*Genuine QEMU/OVMF capture of the four read-only information commands (`system`, `memory`, `processes`, `uptime`) exercised by the normal-entry harness.*
 
 ## 12. Storage convention and deferred path presentation
 

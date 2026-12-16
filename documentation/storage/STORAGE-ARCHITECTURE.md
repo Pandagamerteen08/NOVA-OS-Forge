@@ -16,6 +16,10 @@ boundary is in [FAT-MOUNT](../filesystems/FAT-MOUNT.md), and the QEMU evidence
 is in [hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
 **Last reviewed:** 2026-12-15
 
+[![NOVA OS storage: read-only ATA and FAT](../../assets/badges/static/storage-read-only.svg)](STORAGE-ARCHITECTURE.md)
+[![NOVA OS filesystem: FAT12, FAT16 and FAT32](../../assets/badges/static/filesystem-fat.svg)](../filesystems/FAT-DIRECTORIES.md)
+[![NOVA OS validation status](../../assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+
 NOVA OS should use storage efficiently and explain where every meaningful
 category of space goes. It must not hide arbitrary or unexplained fixed
 reservations. This page includes the former capacity reporting specification.

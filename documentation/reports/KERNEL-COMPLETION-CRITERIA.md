@@ -1,16 +1,27 @@
 # NOVA OS Kernel Completion Criteria
 
-**Status:** Current boundary and capability assessment for the approved
-uniprocessor reference scope.
+> **Historical snapshot note:** Candidate ISO and CI values in this report
+describe the kernel-foundation completion pass at `6bc1900`. They are not the
+current `build/candidate/` artifact; see [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md)
+for current candidate and validation evidence.
+
+**Status:** Kernel-foundation boundary and capability record for the approved
+uniprocessor reference scope. Later Terminal, badge, language-documentation and
+media work at `1af5432` does not change the kernel-foundation classification;
+current evidence is in [PROJECT-STATUS.md](../../PROJECT-STATUS.md) and
+[EVIDENCE-INDEX.md](EVIDENCE-INDEX.md).
 **Baseline assessed:** `55b5b81b534d506b7238d4c0c26b27cc16f8b142` (`main`).
-**Final code commit:** `6bc19008116324b8854e82af48b2cd521c7b78e5` (`main`).
+**Kernel-foundation code commit recorded:** `6bc19008116324b8854e82af48b2cd521c7b78e5` (`main`).
 **Report date:** 2026-12-16.
 **Current status:** All seven blocking memory/lifecycle findings from the prior
-review have fixes and tests. Local host checks and the six-entry QEMU suite pass;
-the clean candidate ISO was built from `6bc1900` (22,550,528 bytes, SHA-256
-`b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`) and all six
-entries passed. All six GitHub Actions jobs passed for `6bc1900` in run
-`49692611748`. Physical hardware validation is **NOT RUN**.
+review have fixes and tests. At the historical kernel-foundation completion pass
+at `6bc1900`, local host checks and the six-entry QEMU suite passed, the clean
+candidate ISO built from that commit had size 22,550,528 bytes and SHA-256
+`b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`, and all six
+GitHub Actions jobs passed in run `49692611748`. Those candidate and CI values
+are historical records for `6bc1900`; current candidate and validation evidence
+are in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md). Physical hardware validation is
+**NOT RUN**.
 The earlier `C. Kernel foundation incomplete` decision from baseline `c569565`
 is superseded by this pass. The uniprocessor scope direction in
 [KERNEL-ARCHITECTURE-SCOPE.md](KERNEL-ARCHITECTURE-SCOPE.md) is recorded as the
@@ -20,8 +31,8 @@ physical hardware validation outstanding.** The summary record is
 [KERNEL-COMPLETION-REPORT.md](KERNEL-COMPLETION-REPORT.md).
 
 Status entries in this report reflect the 2026-12-16 pass. Rows that say
-CI-verified refer to recorded evidence for the named commit; the final code
-commit `6bc1900` passed run `49692611748`. Any later change must update the affected row
+CI-verified refer to recorded evidence for the named commit; the historical
+final code commit `6bc1900` passed run `49692611748`. Any later change must update the affected row
 and add matching test evidence. This report does not replace the evidence rules in
 [EVIDENCE-LABELS.md](../development/EVIDENCE-LABELS.md) or the historical
 Kernel v1 record in [KERNEL-V1-READINESS.md](KERNEL-V1-READINESS.md).
@@ -57,16 +68,16 @@ A kernel is not complete because it boots, because the current six-entry QEMU
 suite passes, or because a document lists a design. Physical hardware evidence
 is never inferred from QEMU.
 
-## 2. Baseline evidence summary
+## 2. Kernel-foundation completion-pass evidence summary
 
-| Check | Current local evidence |
+| Check | Recorded completion-pass evidence (historical; current evidence in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md)) |
 | --- | --- |
 | Full host workspace | **PASS** — 1,087 tests passed, 0 failed; `nova-memory` 311, `nova-process` 29 |
 | Python tooling | **PASS** — 50 tests passed; `compileall` clean |
 | Clippy, formatting and freestanding check | **PASS** — host all-targets and freestanding workspace Clippy, `block-test`/`exception-test`/`page-fault-test` Clippy, `cargo check`, and `cargo fmt --check` |
 | Repository verification and links | **PASS** — `nova verify`, `nova links`, `git diff --check` |
-| QEMU six-entry suite | **PASS** — normal, exception, page_fault, block, driver and DMA passed on 2026-12-16 against the clean candidate ISO from `6bc1900`; logs in `build/reports/qemu/` |
-| Final-commit CI workflow | **PASS** — run `49692611748` at `6bc1900`: all six jobs successful; earlier run `49619006725` at `c569565` covered the prior baseline only |
+| QEMU six-entry suite (historical completion pass) | **PASS** — normal, exception, page_fault, block, driver and DMA passed on 2026-12-16 against the historical clean candidate ISO from `6bc1900`; current evidence is in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md) |
+| Final-commit CI workflow (historical completion pass) | **PASS** — run `49692611748` at `6bc1900`: all six jobs successful; earlier run `49619006725` at `c569565` covered the prior baseline only |
 | Physical hardware | **NOT RUN** — no checklist item has physical evidence |
 | Independent completion review | Review passes found the blocking memory/lifecycle gaps; fixes are applied and tested. Final audit found no open critical or high finding; the adopted-handle cleanup persistence, total fault-line count and partial memory-map overlap findings were fixed with a new `nova-memory` test |
 
@@ -250,19 +261,20 @@ until the declared physical hardware profile has evidence.
 ## 11. Current status and review triggers
 
 **Current status: Kernel foundation complete for the approved uniprocessor
-reference scope, physical hardware validation outstanding.** The 2026-12-16
-pass fixed all seven blocking memory/lifecycle findings and added the matching
-tests. Local host checks pass (1,087 workspace tests, 311 `nova-memory` tests,
-29 `nova-process` tests, 50 Python tests, all Clippy variants, formatting,
-repository verification, links, Markdown lint and Python tooling checks), and
-the six-entry QEMU suite passed against the clean candidate ISO built from
-`6bc1900` (22,550,528 bytes, SHA-256
-`b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`); the
-manifest and logs are in `build/candidate/` and `build/reports/qemu/`. The
-six-job CI result for `6bc1900` is run `49692611748`, all six jobs successful. The uniprocessor scope and deferred advanced features
-in [KERNEL-ARCHITECTURE-SCOPE.md](KERNEL-ARCHITECTURE-SCOPE.md) are recorded as
-the approved reference scope. Physical hardware validation has not run and is
-not claimed. Documented residual limits (long OOM and page-table corruption
+reference scope, physical hardware validation outstanding.** The historical
+2026-12-16 completion pass at `6bc1900` fixed all seven blocking
+memory/lifecycle findings and added the matching tests. That pass recorded
+1,087 workspace tests, 311 `nova-memory` tests, 29 `nova-process` tests, 50
+Python tests, all Clippy variants, formatting, repository verification, links,
+Markdown lint and Python tooling checks; its six-entry QEMU suite passed against
+the historical candidate ISO built from `6bc1900` (22,550,528 bytes, SHA-256
+`b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`), and all six
+CI jobs passed for `6bc1900` in run `49692611748`. Those figures are historical
+records for that pass; current candidate, checks and validation evidence are in
+[EVIDENCE-INDEX.md](EVIDENCE-INDEX.md) and [PROJECT-STATUS.md](../../PROJECT-STATUS.md).
+The uniprocessor scope and deferred advanced features in
+[KERNEL-ARCHITECTURE-SCOPE.md](KERNEL-ARCHITECTURE-SCOPE.md) are the approved
+reference scope. Physical hardware validation has not run and is not claimed. Documented residual limits (long OOM and page-table corruption
 soaks, keyboard-controller fault injection, user `#XM`/`#MF` and NMI/DF/MCE
 delivery tests) remain outside the blocking findings.
 

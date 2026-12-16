@@ -41,6 +41,10 @@ Terminal and its kernel mechanisms.
 
 *Conceptual diagram of the current Terminal application and kernel mechanisms. It is not a screenshot.*
 
+![NOVA Terminal startup screenshot under QEMU/OVMF](../../media/screenshots/terminal/terminal-qemu-ovmf.png)
+
+*Genuine QEMU/OVMF framebuffer capture of the current full-screen Terminal startup screen (ABI `0x0410`). The screen is a single full-screen application, not a desktop or compositor.*
+
 ## 2. Layering
 
 Dependencies point down. A layer does not reach past the next layer.

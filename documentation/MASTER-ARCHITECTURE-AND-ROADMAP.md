@@ -195,12 +195,12 @@ caller-owned bounded storage, and a transport error is never reported as a
 malformed table. A validated read-only FAT mount boundary and file-handle layer exist in `nova-filesystem`; a general VFS, application filesystem ABI and all writes do not exist yet.
 
 The first user-facing application is the NOVA-native Terminal: a full-screen
-ring-3 process with its own command language, registry, six built-in MVP
-commands, kernel-owned surface/present display boundary, persistent keyboard
+ring-3 process with its own command language, registry, ten built-in commands
+(including read-only `system`, `memory`, `processes` and `uptime` through ABI
+`0x0410`), kernel-owned surface/present display boundary, persistent keyboard
 service and Ctrl+Alt+T focus shortcut. It is implemented, host-tested and
-QEMU/OVMF-verified; system-information commands (`system`, `memory`,
-`processes`, `uptime`), `date`, `reboot` and `shutdown` remain future work.
-See [terminal/TERMINAL-IMPLEMENTATION.md](terminal/TERMINAL-IMPLEMENTATION.md)
+QEMU/OVMF-verified; `date`, `reboot` and `shutdown` remain future work. See
+[terminal/TERMINAL-IMPLEMENTATION.md](terminal/TERMINAL-IMPLEMENTATION.md)
 and [terminal/TERMINAL-DESIGN.md](terminal/TERMINAL-DESIGN.md). Kernel code
 provides mechanisms only, never ordinary terminal command logic.
 

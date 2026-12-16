@@ -9,6 +9,8 @@ Ctrl+Alt+T focuses the single Terminal instance. No desktop input router or
 pointer/mouse support exists. See
 [TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md).
 
+[![NOVA OS validation status](../../assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+
 ![Conceptual keyboard ownership and event flow diagram](../../media/diagrams/kernel/keyboard-ownership.svg)
 
 *Conceptual diagram of the implemented i8042 IRQ1 to `SYS_KEY_READ` path and its single-owner check. It is a conceptual illustration, not a runtime screenshot; the limitation note in the diagram reflects the current single-task wait behavior described below.*

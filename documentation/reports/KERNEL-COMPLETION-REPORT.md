@@ -1,21 +1,29 @@
 # NOVA OS Kernel Foundation Completion Report
 
-**Status:** Current kernel-foundation assessment for the approved uniprocessor
-reference scope.
+> **Historical snapshot note:** Candidate ISO and CI values in this report
+describe the kernel-foundation completion pass at `6bc1900`. They are not the
+current `build/candidate/` artifact; see [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md)
+for the current candidate and validation evidence.
+
+**Status:** Kernel-foundation completion record for the approved uniprocessor
+reference scope. The classification is unchanged by later Terminal, badge,
+language-documentation and media work at `1af5432`; current candidate and
+validation evidence are in [PROJECT-STATUS.md](../../PROJECT-STATUS.md) and
+[EVIDENCE-INDEX.md](EVIDENCE-INDEX.md).
 **Baseline assessed:** `55b5b81b534d506b7238d4c0c26b27cc16f8b142` (`main`).
-**Final code commit:** `6bc19008116324b8854e82af48b2cd521c7b78e5` (`main`).
+**Kernel-foundation code commit recorded:** `6bc19008116324b8854e82af48b2cd521c7b78e5` (`main`).
 **Report date:** 2026-12-16.
 **Classification:** **Kernel foundation complete for the approved uniprocessor
 reference scope, physical hardware validation outstanding.**
 
 This report supersedes the earlier `c569565` assessment. The prior blocking
 memory and lifecycle findings now have fixes and tests, and local host and QEMU
-checks pass. The clean candidate ISO was built from `6bc1900` (22,550,528
-bytes, SHA-256 `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`),
-and all six QEMU entries passed against it on 2026-12-16. All six GitHub Actions
-jobs passed for `6bc1900` in run `49692611748`. Physical hardware validation is
-**NOT RUN**. Do not claim hardware support or release readiness from this
-record.
+checks pass. At that historical pass, the clean candidate ISO was built from
+`6bc1900` (22,550,528 bytes, SHA-256
+`b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`), all six QEMU
+entries passed against it on 2026-12-16, and all six GitHub Actions jobs passed
+for `6bc1900` in run `49692611748`. Physical hardware validation is **NOT RUN**.
+Do not claim hardware support or release readiness from this record.
 
 The evidence rules are in [EVIDENCE-LABELS.md](../development/EVIDENCE-LABELS.md);
 the boundary and criteria are in
@@ -84,12 +92,12 @@ uniprocessor scope and open owner decisions are in
 | Repository verification | **PASS** — `python core/cli.py verify` |
 | Relative links and anchors | **PASS** — `python core/cli.py links` |
 | `git diff --check` | **PASS** |
-| QEMU six-entry suite | **PASS** — normal, exception, page_fault, block, driver and DMA passed on 2026-12-16 against the clean candidate ISO from `6bc1900`; logs in `build/reports/qemu/`, consolidated evidence in `build/reports/qemu/consolidated-validation.json` |
+| QEMU six-entry suite (historical completion pass) | **PASS** — normal, exception, page_fault, block, driver and DMA passed on 2026-12-16 against the historical clean candidate ISO from `6bc1900`; current logs and evidence are in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md) |
 | Normal-entry new checks | **PASS** — FPU/SSE isolation, spawn/wait/yield, orphan subtree reaping, timer-frame containment and saved-slot containment with two faults |
-| Clean candidate ISO | Built from clean commit `6bc1900` (`source_dirty: false`), 22,550,528 bytes, SHA-256 `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`; manifest in `build/candidate/nova-os-uefi-candidate.json`; candidate remains unpromoted |
+| Clean candidate ISO (historical completion pass) | Built from clean commit `6bc1900` (`source_dirty: false`), 22,550,528 bytes, SHA-256 `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`; the current manifest and candidate are recorded in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md); no candidate is promoted |
 | Known-good ISO | Unchanged: 18,962,432 bytes, SHA-256 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` |
-| Final CI | **PASS** — run `49692611748` at `6bc1900`: all six jobs completed with `success` (Host checks Windows/Linux/macOS, Consolidated QEMU boot validation Windows/Linux, advisory FreeBSD tooling); earlier runs do not cover this code |
-| Markdown lint, generated language and line-count checks | **PASS** — regenerated after staging, linted, and checked with `languages --check` and `line-counts --check` |
+| Final CI (historical completion pass) | **PASS** — run `49692611748` at `6bc1900`: all six jobs completed with `success` (Host checks Windows/Linux/macOS, Consolidated QEMU boot validation Windows/Linux, advisory FreeBSD tooling); this record covers `6bc1900`, not later commits |
+| Markdown lint and line-count checks | **PASS** — regenerated after staging and linted; the later pass removed the generated language summary and added per-language documentation and the media-integrity check |
 | Evidence images | **PASS** — genuine QEMU framebuffer capture and labeled verbatim log excerpts under `media/evidence/`, indexed in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md) |
 | Physical hardware | **NOT RUN** — no checklist item has physical evidence |
 
@@ -115,12 +123,14 @@ locally verified, and independently reviewed with no open critical or high
 finding. The closeout record has these parts (code commit `6bc1900`; later
 documentation and media changes do not alter the kernel code):
 
-1. The final code changes are committed and pushed to `main` at `6bc1900`; all
-   six GitHub Actions jobs passed for that exact commit in run `49692611748`.
-2. The clean candidate ISO is built from `6bc1900`, its clean source metadata,
-   size, SHA-256 and manifest are recorded in `build/candidate/`, and the
+1. At that closeout, the final code changes were committed and pushed to
+   `main` at `6bc1900`; all six GitHub Actions jobs passed for that exact commit
+   in run `49692611748`.
+2. At that closeout, the clean candidate ISO was built from `6bc1900`, its
+   clean source metadata, size, SHA-256 and manifest were recorded, and the
    six-entry QEMU suite passed against it on 2026-12-16. The known-good ISO
-   remains unchanged and the candidate is not promoted.
+   remains unchanged and no candidate is promoted; current candidate evidence
+   is in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md).
 3. Language and line-count summaries are regenerated after staging, Markdown
    lint passes, and the repository, link, Python, Rust and Clippy checks pass.
 4. The owner scope direction records the uniprocessor reference scope and the

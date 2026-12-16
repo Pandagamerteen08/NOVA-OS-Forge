@@ -2,7 +2,8 @@
 
 **Status:** Evaluation and recommendation for owner review.
 **Assessment:** Current working tree on 2026-12-16, starting from `main` at
-`226c51588f43672831fbe01a607f1df631f31af7`.
+`1af5432f6aa6b4a5372efe6d13533295a985ce08` (`226c515` was the previous verified
+baseline).
 **Last updated:** 2026-12-16
 
 This document compares the tracked repository structure with the architecture

@@ -1,0 +1,1477 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.65s
+     Running unittests src\lib.rs (target\debug\build\nova-acpi/c3f641cadedea65d\out\nova_acpi-c3f641cadedea65d.exe)
+
+running 47 tests
+test tests::computes_offsets_across_two_segments ... ok
+test tests::describes_the_new_errors ... ok
+test tests::falls_back_to_the_32_bit_fadt_dsdt_address ... ok
+test tests::parses_a_valid_acpi_2_rsdp ... ok
+test tests::parses_a_dsdt ... ok
+test tests::parses_an_rsdt_address_list ... ok
+test tests::parses_an_x2apic_entry ... ok
+test tests::parses_an_xsdt_address_list ... ok
+test tests::parses_a_madt_topology ... ok
+test tests::parses_a_revision_1_fadt ... ok
+test tests::prefers_the_extended_fadt_dsdt_address ... ok
+test tests::reads_checked_fields_from_a_validated_table ... ok
+test tests::applies_a_local_apic_address_override ... ok
+test tests::applies_the_mcfg_starting_bus_offset ... ok
+test tests::parses_a_valid_acpi_1_rsdp ... ok
+test tests::parses_a_single_ecam_region ... ok
+test tests::rejects_a_bad_extended_rsdp_checksum ... ok
+test tests::rejects_a_bad_rsdp_checksum ... ok
+test tests::rejects_a_bad_rsdp_signature ... ok
+test tests::rejects_a_dsdt_header_with_a_wrong_signature ... ok
+test tests::rejects_a_dsdt_with_a_bad_checksum ... ok
+test tests::rejects_a_fadt_shorter_than_acpi_1_0 ... ok
+test tests::rejects_a_fadt_without_a_dsdt ... ok
+test tests::rejects_a_madt_entry_that_runs_past_the_table ... ok
+test tests::rejects_a_madt_entry_with_a_zero_length ... ok
+test tests::rejects_a_madt_with_a_bad_checksum ... ok
+test tests::rejects_a_madt_without_a_local_apic_address ... ok
+test tests::rejects_a_nonzero_mcfg_reserved_field ... ok
+test tests::rejects_a_partial_mcfg_entry ... ok
+test tests::rejects_a_reversed_ecam_bus_range ... ok
+test tests::rejects_a_root_table_with_a_bad_checksum ... ok
+test tests::rejects_a_root_table_with_a_partial_entry ... ok
+test tests::rejects_a_short_known_entry ... ok
+test tests::rejects_a_table_length_beyond_the_buffer ... ok
+test tests::rejects_a_truncated_acpi_2_rsdp ... ok
+test tests::rejects_a_truncated_dsdt_copy ... ok
+test tests::rejects_a_truncated_extended_fadt ... ok
+test tests::rejects_a_wrapping_ecam_window ... ok
+test tests::rejects_a_wrong_table_signature ... ok
+test tests::rejects_a_zero_ecam_base ... ok
+test tests::rejects_an_mcfg_without_a_region ... ok
+test tests::rejects_an_unaligned_ecam_base ... ok
+test tests::rejects_overlapping_ecam_windows ... ok
+test tests::rejects_too_many_local_apics ... ok
+test tests::skips_an_unknown_entry ... ok
+test tests::validates_a_dsdt_header_without_the_aml_body ... ok
+test tests::validates_ecam_device_function_and_register_boundaries ... ok
+
+test result: ok. 47 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\build\nova-apic/34ace6b29f405a85\out\nova_apic-34ace6b29f405a85.exe)
+
+running 16 tests
+test tests::accepts_a_page_aligned_window ... ok
+test tests::decodes_an_io_apic_version ... ok
+test tests::decodes_local_apic_identification_registers ... ok
+test tests::decodes_an_x2apic_base ... ok
+test tests::rejects_a_window_above_the_physical_width ... ok
+test tests::rejects_a_zero_window ... ok
+test tests::rejects_an_unaligned_window ... ok
+test tests::encodes_the_local_apic_timer_lvt ... ok
+test tests::register_offsets_are_inside_the_window ... ok
+test tests::decodes_a_default_apic_base ... ok
+test tests::rejects_a_zero_apic_base ... ok
+test tests::decodes_a_local_apic_version ... ok
+test tests::rejects_an_invalid_physical_width ... ok
+test tests::rejects_reserved_apic_base_bits ... ok
+test tests::encodes_an_io_apic_redirection_entry ... ok
+test tests::virtual_windows_are_distinct_and_guarded ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\nova-audio/b27e2cbd9be4722c\out\nova_audio-b27e2cbd9be4722c.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\nova-boot-protocol/939c66f1140c9df3\out\nova_boot_protocol-939c66f1140c9df3.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\nova-cpu/8c46a05de452933c\out\nova_cpu-8c46a05de452933c.exe)
+
+running 49 tests
+test cpuid::tests::extended_family_folds_into_family_fifteen ... ok
+test cpuid::tests::extended_leaf_bits_decode ... ok
+test cpuid::tests::leaf_one_edx_bits_decode ... ok
+test cpuid::tests::family_six_model_is_extended_for_modern_intel ... ok
+test cpuid::tests::known_vendor_strings_decode ... ok
+test descriptor::tests::ist_index_is_limited_to_three_bits ... ok
+test cpuid::tests::extended_model_folds_into_family_six ... ok
+test cpuid::tests::no_feature_bits_means_an_empty_set ... ok
+test cpuid::tests::vendor_names_match_the_known_strings ... ok
+test descriptor::tests::busy_tss_descriptor_is_detected ... ok
+test descriptor::tests::gate_is_sixteen_bytes ... ok
+test descriptor::tests::interrupt_gate_round_trips_its_fields ... ok
+test cpuid::tests::leaf_one_ecx_bits_decode ... ok
+test descriptor::tests::tss_descriptor_round_trips_base_and_limit ... ok
+test fpu::tests::default_implementation_uses_the_default_state ... ok
+test descriptor::tests::user_gate_allows_ring_three_calls ... ok
+test fpu::tests::a_mutated_area_can_be_replaced_by_a_fresh_default_state ... ok
+test descriptor::tests::tss_descriptor_round_trips_a_high_base ... ok
+test descriptor::tests::absent_gate_has_no_present_bit ... ok
+test fpu::tests::a_zeroed_area_has_zero_fields ... ok
+test fpu::tests::every_low_mxcsr_bit_is_valid_and_every_reserved_bit_is_rejected ... ok
+test fpu::tests::fields_round_trip_through_the_layout ... ok
+test fpu::tests::hardware::fxrstor_of_the_default_state_resets_live_task_state ... ok
+test fpu::tests::hardware::fxsave_and_fxrstor_isolate_controls_and_xmm_state ... ok
+test fpu::tests::reserved_mxcsr_bits_are_rejected ... ok
+test fpu::tests::the_area_has_the_architectural_size_and_alignment ... ok
+test fpu::tests::the_default_control_words_match_the_architectural_reset_values ... ok
+test fpu::tests::the_default_state_has_masked_controls ... ok
+test fpu::tests::the_default_state_has_the_exact_byte_layout ... ok
+test fpu::tests::the_default_state_has_zero_registers_and_reserved_bytes ... ok
+test fpu::tests::the_layout_offsets_match_the_fxsave_table ... ok
+test fpu::tests::the_raw_byte_view_covers_the_whole_area ... ok
+test fpu::tests::writing_one_field_does_not_disturb_neighboring_fields ... ok
+test page_fault::tests::decodes_a_not_present_read ... ok
+test page_fault::tests::decodes_a_present_write ... ok
+test page_fault::tests::decodes_a_user_instruction_fetch ... ok
+test page_fault::tests::decodes_reserved_bit_protection_key_and_shadow_stack ... ok
+test page_fault::tests::keeps_the_raw_value ... ok
+test pat::tests::decodes_the_default_pat_entries ... ok
+test pat::tests::rejects_an_entry_index_above_seven ... ok
+test pat::tests::rejects_reserved_entry_bits ... ok
+test pat::tests::rejects_reserved_memory_types ... ok
+test pat::tests::replaces_only_the_selected_entry ... ok
+test pat::tests::replaces_the_highest_entry ... ok
+test pat::tests::round_trips_every_supported_memory_type ... ok
+test stack::tests::alignment_checks_powers_of_two ... ok
+test stack::tests::empty_range_contains_nothing ... ok
+test stack::tests::range_accepts_both_end_points ... ok
+test stack::tests::range_rejects_addresses_outside_it ... ok
+
+test result: ok. 49 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\build\nova-device-manager/76b35be1769c99bc\out\nova_device_manager-76b35be1769c99bc.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\nova-drivers/8600255b3320b658\out\nova_drivers-8600255b3320b658.exe)
+
+running 63 tests
+test ata::tests::accepts_a_512e_identify_block ... ok
+test ata::tests::rejects_a_4kn_identify_block ... ok
+test ata::tests::parses_a_28bit_drive ... ok
+test ata::tests::parses_a_48bit_drive ... ok
+test ata::tests::rejects_an_oversized_request ... ok
+test ata::tests::rejects_a_non_ata_signature ... ok
+test ata::tests::rejects_a_request_that_crosses_the_capacity ... ok
+test dma::tests::rejects_a_misaligned_length ... ok
+test ata::tests::rejects_an_empty_request ... ok
+test ata::tests::rejects_an_end_address_overflow ... ok
+test ata::tests::accepts_the_first_middle_and_last_sector ... ok
+test ata::tests::rejects_zero_capacity ... ok
+test ata::tests::reports_clear_descriptions ... ok
+test dma::tests::accepts_a_page_aligned_32bit_buffer ... ok
+test dma::tests::rejects_a_misaligned_address ... ok
+test dma::tests::rejects_a_null_address ... ok
+test ata::tests::rejects_a_sector_at_the_capacity ... ok
+test dma::tests::rejects_a_range_above_the_address_limit ... ok
+test dma::tests::rejects_a_transfer_above_the_device_limit ... ok
+test dma::tests::rejects_a_zero_length ... ok
+test dma::tests::rejects_an_end_address_overflow ... ok
+test dma::tests::rejects_repeated_state_transitions ... ok
+test dma::tests::releases_a_buffer_only_after_completion ... ok
+test dma::tests::reports_clear_descriptions ... ok
+test framework::tests::matches_class_only ... ok
+test framework::tests::matches_exact_vendor_and_device ... ok
+test framework::tests::matches_vendor_only ... ok
+test framework::tests::rejects_a_descriptor_that_matches_everything ... ok
+test framework::tests::rejects_a_different_device ... ok
+test framework::tests::rejects_a_duplicate_name ... ok
+test framework::tests::rejects_a_full_registry ... ok
+test framework::tests::rejects_an_empty_name ... ok
+test pci::tests::claims_distinct_resources ... ok
+test pci::tests::clears_a_size_that_does_not_match_the_base_alignment ... ok
+test pci::tests::decodes_a_32bit_memory_bar ... ok
+test pci::tests::decodes_a_64bit_bar_pair_once ... ok
+test pci::tests::decodes_an_io_bar ... ok
+test pci::tests::fills_the_fixed_resource_table ... ok
+test pci::tests::finds_a_32bit_msi_capability ... ok
+test pci::tests::finds_a_msi_capability_behind_another_capability ... ok
+test pci::tests::leaves_an_invalid_mask_unknown ... ok
+test pci::tests::masks_msi_after_enable ... ok
+test pci::tests::probes_a_32bit_memory_bar_and_restores_it ... ok
+test pci::tests::probes_a_64bit_bar_pair_without_treating_the_upper_half_as_a_bar ... ok
+test pci::tests::probes_an_io_bar ... ok
+test pci::tests::programs_and_restores_a_32bit_msi_vector ... ok
+test pci::tests::programs_and_restores_a_64bit_msi_vector ... ok
+test pci::tests::rejects_a_64bit_bar_without_an_upper_half ... ok
+test pci::tests::rejects_a_capability_loop ... ok
+test pci::tests::rejects_a_misaligned_resource ... ok
+test pci::tests::rejects_a_non_type_zero_header ... ok
+test pci::tests::rejects_a_resource_range_that_overflows ... ok
+test pci::tests::rejects_an_absent_msi_capability ... ok
+test pci::tests::rejects_an_out_of_range_msi_capability ... ok
+test pci::tests::rejects_an_overlapping_resource ... ok
+test pci::tests::rejects_an_unknown_resource_inside_a_known_range ... ok
+test pci::tests::rejects_an_unknown_size_without_modifying_the_table ... ok
+test pci::tests::rejects_reserved_bar_types ... ok
+test pci::tests::rejects_zero_and_non_power_of_two_sizes ... ok
+test pci::tests::reports_a_failed_bar_restore ... ok
+test pci::tests::resources_start_unmapped ... ok
+test pci::tests::separates_io_and_memory_space ... ok
+test pci::tests::treats_a_zero_bar_as_absent ... ok
+
+test result: ok. 63 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\build\nova-elf/28ee62af2fa6bfed\out\nova_elf-28ee62af2fa6bfed.exe)
+
+running 57 tests
+test tests::accepts_a_bss_segment_offset_at_end_of_file ... ok
+test tests::accepts_a_minimal_executable ... ok
+test tests::accepts_a_segment_ending_at_the_user_range_limit ... ok
+test tests::accepts_a_segment_ending_exactly_at_a_page_boundary ... ok
+test tests::accepts_a_zero_file_size_bss_segment ... ok
+test tests::accepts_the_maximum_number_of_load_segments ... ok
+test tests::all_rejected_images_have_a_description ... ok
+test tests::checked_memory_end_rejects_overflow ... ok
+test tests::detects_a_reserved_range_overlap ... ok
+test tests::entry_point_is_exclusive_at_the_segment_end ... ok
+test tests::overlaps_fails_closed_for_an_overflowing_segment_range ... ok
+test tests::overlaps_fails_closed_when_page_rounding_overflows ... ok
+test tests::overlaps_rejects_empty_ranges_and_guards_overflow ... ok
+test tests::rejects_a_32_bit_object ... ok
+test tests::rejects_a_file_offset_overflow ... ok
+test tests::accepts_matching_large_alignment_and_rejects_mismatched_file_offset ... ok
+test tests::rejects_a_file_with_only_non_load_program_headers ... ok
+test tests::rejects_a_kernel_range_segment ... ok
+test tests::rejects_a_memory_size_smaller_than_the_file_size ... ok
+test tests::rejects_a_misaligned_segment ... ok
+test tests::rejects_a_missing_program_header_table ... ok
+test tests::rejects_a_non_executable_entry_segment ... ok
+test tests::rejects_a_non_power_of_two_alignment ... ok
+test tests::rejects_a_noncanonical_entry ... ok
+test tests::rejects_a_noncanonical_segment ... ok
+test tests::rejects_a_program_header_table_end_overflow ... ok
+test tests::rejects_a_program_header_table_offset_overflow ... ok
+test tests::rejects_a_program_header_table_outside_the_file ... ok
+test tests::rejects_a_program_interpreter ... ok
+test tests::rejects_a_segment_above_the_user_range ... ok
+test tests::rejects_a_segment_below_the_user_range ... ok
+test tests::rejects_a_segment_crossing_the_low_canonical_boundary ... ok
+test tests::rejects_a_segment_memory_end_overflow ... ok
+test tests::rejects_a_segment_outside_the_file ... ok
+test tests::rejects_a_segment_whose_file_end_crosses_the_file ... ok
+test tests::rejects_a_truncated_header ... ok
+test tests::rejects_a_truncated_program_header_table ... ok
+test tests::rejects_a_writable_executable_segment ... ok
+test tests::rejects_a_wrong_header_size ... ok
+test tests::rejects_a_wrong_header_version ... ok
+test tests::rejects_a_wrong_ident_version ... ok
+test tests::rejects_a_wrong_machine ... ok
+test tests::rejects_a_wrong_program_header_size ... ok
+test tests::rejects_a_zero_memory_segment ... ok
+test tests::rejects_an_entry_outside_an_executable_segment ... ok
+test tests::rejects_an_object_file ... ok
+test tests::rejects_an_unaligned_program_header_table ... ok
+test tests::rejects_bad_magic ... ok
+test tests::rejects_big_endian_encoding ... ok
+test tests::rejects_dynamic_and_interpreter_headers_after_a_load_segment ... ok
+test tests::rejects_dynamic_linking ... ok
+test tests::rejects_invalid_or_overflowing_user_ranges ... ok
+test tests::rejects_overlapping_segments ... ok
+test tests::rejects_short_or_partial_headers ... ok
+test tests::rejects_too_many_program_headers ... ok
+test tests::reports_zero_fill_beyond_the_file_bytes ... ok
+test tests::user_range_contains_rejects_empty_overflowing_and_outside_ranges ... ok
+
+test result: ok. 57 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\build\nova-filesystem/e31977b18c3ce3f4\out\nova_filesystem-e31977b18c3ce3f4.exe)
+
+running 124 tests
+test fat::tests::checked_cluster_count_rejects_zero_and_overflow ... ok
+test fat::tests::fat12_reads_adjacent_packed_entries ... ok
+test fat::tests::enumerates_a_single_cluster_directory_and_stops_at_the_terminator ... ok
+test fat::tests::accepts_dot_entries_with_directory_attribute ... ok
+test fat::tests::enumerates_the_fat32_root_across_its_chain ... ok
+test fat::tests::fat12_entry_crosses_a_sector_boundary ... ok
+test fat::tests::accepts_valid_short_name_padding_symbols_oem_bytes_and_escape ... ok
+test fat::tests::fat12_reads_even_and_odd_entries ... ok
+test fat::tests::fat12_classifies_markers_and_invalid_next ... ok
+test fat::tests::long_name_checksum_matches_the_fat_algorithm ... ok
+test fat::tests::failed_lookups_never_read_file_content_or_unrelated_directories ... ok
+test fat::tests::accepts_a_dot_dot_entry_with_cluster_zero ... ok
+test fat::tests::fat32_classifies_markers_and_boundaries ... ok
+test fat::tests::fat12_reads_first_and_last_data_clusters ... ok
+test fat::tests::fat16_reads_and_classifies_entries ... ok
+test fat::tests::fat32_decodes_only_the_lower_28_bits ... ok
+test fat::tests::fat12_reads_the_reserved_table_entries_internally ... ok
+test fat::tests::fat32_selects_the_active_fat_copy_when_mirroring_is_disabled ... ok
+test fat::tests::file_skip_advances_position_and_stops_at_eof ... ok
+test fat::tests::long_name_views_borrow_the_accumulator ... ok
+test fat::tests::enumerates_the_fixed_root_and_skips_special_slots ... ok
+test fat::tests::long_names_use_the_stored_escaped_short_name_checksum ... ok
+test fat::tests::enforces_path_and_component_length_limits ... ok
+test fat::tests::enumerates_valid_long_names_in_the_fixed_roots ... ok
+test fat::tests::enumerates_long_names_in_subdirectories ... ok
+test fat::tests::enumerates_a_multi_cluster_subdirectory ... ok
+test fat::tests::mount_failed_lookup_reads_no_file_content ... ok
+test fat::tests::mount_handle_table_full_and_failed_open_keep_slots_unchanged ... ok
+test fat::tests::mount_interleaves_handles_with_independent_offsets ... ok
+test fat::tests::mount_read_revalidates_the_chain_on_every_call ... ok
+test fat::tests::mount_read_failure_preserves_context_and_offset ... ok
+test fat::tests::mount_rejects_directories_missing_and_invalid_paths_without_changes ... ok
+test fat::tests::mount_rejects_invalid_and_stale_handles ... ok
+test fat::tests::mirrored_fat12_and_fat16_use_the_first_copy ... ok
+test fat::tests::mount_reports_descriptions_and_bounds ... ok
+test fat::tests::reads_a_fat12_file_through_entries_that_cross_a_fat_sector_boundary ... ok
+test fat::tests::reads_files_ending_at_the_volume_and_partition_boundary ... ok
+test fat::tests::reconstructs_a_long_name_across_a_sector_boundary ... ok
+test fat::tests::reads_files_ending_exactly_on_a_sector_and_cluster_boundary ... ok
+test fat::tests::reconstructs_a_maximum_length_name ... ok
+test fat::tests::reconstructs_a_name_with_a_surrogate_pair ... ok
+test fat::tests::mount_open_rejects_bad_chains_before_data_reads_or_handles ... ok
+test fat::tests::mount_opens_reads_and_closes_files_in_all_variants ... ok
+test fat::tests::rejects_a_character_after_the_terminator ... ok
+test fat::tests::opens_an_empty_file_with_cluster_zero ... ok
+test fat::tests::mount_reads_fragmented_files_in_sector_bounded_calls ... ok
+test fat::tests::rejects_a_checksum_change_inside_a_sequence ... ok
+test fat::tests::mount_resolves_nested_long_and_utf16_paths ... ok
+test fat::tests::mount_reads_zero_length_files_and_empty_output ... ok
+test fat::tests::reads_fragmented_files_with_extra_clusters_through_resolved_paths ... ok
+test fat::tests::rejects_a_directory_without_a_cluster ... ok
+test fat::tests::reads_small_and_partial_final_sector_files_exactly ... ok
+test fat::tests::rejects_a_cluster_from_another_volume ... ok
+test fat::tests::rejects_a_dot_entry_with_cluster_zero ... ok
+test fat::tests::compares_names_with_documented_ascii_only_policy ... ok
+test fat::tests::rejects_a_directory_cluster_from_another_volume ... ok
+test fat::tests::rejects_a_duplicate_last_entry_flag ... ok
+test fat::tests::rejects_a_lone_low_surrogate ... ok
+test fat::tests::rejects_a_long_name_above_the_fat_limit ... ok
+test fat::tests::rejects_a_malformed_utf16_surrogate ... ok
+test fat::tests::rejects_a_missing_last_entry_flag ... ok
+test fat::tests::reads_fragmented_multi_cluster_files_and_ignores_extra_clusters ... ok
+test fat::tests::rejects_a_file_cluster_from_another_volume ... ok
+test fat::tests::rejects_a_missing_ordinal ... ok
+test fat::tests::rejects_a_reserved_attribute_volume_label_slot ... ok
+test fat::tests::rejects_a_sequence_at_the_end_of_a_chain ... ok
+test fat::tests::rejects_a_repeated_ordinal ... ok
+test fat::tests::rejects_a_chain_shorter_than_the_declared_size_before_data_reads ... ok
+test fat::tests::rejects_a_non_zero_long_name_cluster ... ok
+test fat::tests::rejects_a_non_zero_long_name_type ... ok
+test fat::tests::rejects_a_malformed_directory_chain_before_reading_data ... ok
+test fat::tests::rejects_a_sequence_followed_by_a_malformed_entry ... ok
+test fat::tests::rejects_a_sequence_interrupted_by_a_volume_label ... ok
+test fat::tests::rejects_a_sequence_followed_by_the_end_marker ... ok
+test fat::tests::rejects_a_zero_ordinal ... ok
+test fat::tests::rejects_an_entry_outside_the_fat_region_without_reading ... ok
+test fat::tests::rejects_a_sequence_interrupted_by_a_deleted_slot ... ok
+test fat::tests::rejects_an_empty_file_with_an_invalid_allocated_chain ... ok
+test fat::tests::rejects_an_empty_long_name ... ok
+test fat::tests::rejects_an_extra_long_name_entry ... ok
+test fat::tests::rejects_an_incomplete_starting_ordinal ... ok
+test fat::tests::rejects_an_invalid_long_name_attribute ... ok
+test fat::tests::rejects_an_increasing_ordinal ... ok
+test fat::tests::rejects_an_ordinal_above_the_supported_maximum ... ok
+test fat::tests::lookup_stops_at_first_match_without_reading_later_directory_sectors ... ok
+test fat::tests::rejects_an_unrelated_short_entry_checksum ... ok
+test fat::tests::rejects_clusters_below_and_above_the_data_region ... ok
+test fat::tests::rejects_file_entries_with_clusters_beyond_the_volume ... ok
+test fat::tests::rejects_dot_components_empty_relative_nul_and_utf16_surrogates ... ok
+test fat::tests::rejects_invalid_next_cluster ... ok
+test fat::tests::rejects_directory_entries_when_a_regular_file_is_required ... ok
+test fat::tests::rejects_padding_without_a_terminator ... ok
+test fat::tests::reports_descriptions_for_new_errors ... ok
+test fat::tests::rejects_empty_short_name_base_with_typed_error ... ok
+test fat::tests::rejects_dot_entries_without_the_directory_attribute ... ok
+test fat::tests::reports_directory_error_descriptions ... ok
+test fat::tests::reports_file_error_descriptions ... ok
+test fat::tests::path_open_preserves_file_chain_errors_and_validates_before_data_reads ... ok
+test fat::tests::reports_path_error_descriptions ... ok
+test fat::tests::reports_a_transport_failure_in_the_middle_of_a_chain ... ok
+test fat::tests::reports_a_file_data_read_failure_with_sector_context ... ok
+test fat::tests::rejects_free_reserved_and_bad_mid_chain ... ok
+test fat::tests::rejects_self_reference_and_multi_cluster_cycle_at_the_bound ... ok
+test fat::tests::rejects_dots_outside_dot_entries ... ok
+test fat::tests::resolves_deep_paths_iteratively_and_enforces_component_limit ... ok
+test fat::tests::rejects_reserved_lfn_ordinal_bits_in_a_later_slot ... ok
+test fat::tests::reports_directory_and_file_read_failures_with_lba_context ... ok
+test fat::tests::rejects_reserved_lfn_ordinal_bits_in_the_first_slot ... ok
+test fat::tests::reserved_lfn_ordinal_check_keeps_valid_sequences_working ... ok
+test fat::tests::skips_deleted_and_volume_label_slots_before_short_name_validation ... ok
+test fat::tests::the_short_name_api_rejects_malformed_long_names ... ok
+test fat::tests::validates_a_chain_ending_at_the_final_cluster ... ok
+test fat::tests::validates_a_fat32_chain ... ok
+test fat::tests::validates_a_short_chain ... ok
+test fat::tests::rejects_malformed_directory_entries ... ok
+test fat::tests::validates_a_single_cluster_chain ... ok
+test fat::tests::rejects_short_name_padding_errors ... ok
+test fat::tests::resolves_nested_short_and_long_names_across_fat_variants ... ok
+test fat::tests::resolves_root_and_root_level_entries_and_root_paths ... ok
+test fat::tests::resolves_entries_in_a_multi_cluster_fat32_root_and_stops_early ... ok
+test fat::tests::rejects_invalid_file_chains_before_data_reads ... ok
+test fat::tests::validates_but_does_not_read_an_empty_file_with_an_allocated_cluster ... ok
+test fat::tests::rejects_invalid_directory_chains_during_resolution ... ok
+test fat::tests::rejects_forbidden_short_name_characters ... ok
+
+test result: ok. 124 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running unittests src\lib.rs (target\debug\build\nova-graphics/be0db56f52f95512\out\nova_graphics-be0db56f52f95512.exe)
+
+running 106 tests
+test tests::accepts_five_and_six_bit_masks ... ok
+test tests::centred_text_centres_multiline_blocks ... ok
+test tests::accepts_standard_rgb_masks ... ok
+test tests::clear_covers_every_visible_pixel ... ok
+test tests::centred_text_aligns_block_on_display ... ok
+test tests::accepts_padded_pitch_and_keeps_rows_separate ... ok
+test tests::centred_text_reports_measured_size ... ok
+test tests::centred_text_starts_at_zero_when_block_is_too_wide ... ok
+test tests::character_primitive_clips_at_edges ... ok
+test tests::character_primitive_ignores_glyph_outside_display ... ok
+test tests::character_primitive_treats_zero_scale_as_one ... ok
+test tests::clears_visible_pixels_without_overwriting_pitch_padding ... ok
+test tests::clips_circle_partially_outside_display ... ok
+test tests::clips_line_crossing_boundaries ... ok
+test tests::clips_span_at_right_edge ... ok
+test tests::clips_rectangle_at_screen_boundaries ... ok
+test tests::clips_text_at_right_edge ... ok
+test tests::carriage_return_is_ignored ... ok
+test tests::clips_text_at_bottom_edge ... ok
+test tests::color_constants_have_expected_values ... ok
+test tests::draws_character_with_scale ... ok
+test tests::draws_diagonal_line ... ok
+test tests::draws_horizontal_line_by_endpoints ... ok
+test tests::draws_horizontal_line_span ... ok
+test tests::draws_larger_circle_outline_without_filling_center ... ok
+test tests::draws_pixel_at_correct_location ... ok
+test tests::draws_pixels_at_display_corners ... ok
+test tests::draws_rectangle_outline_without_filling_interior ... ok
+test tests::draws_single_character_primitive ... ok
+test tests::draws_single_character_with_expected_pixels ... ok
+test tests::draws_single_pixel_rectangle ... ok
+test tests::draws_single_point_line ... ok
+test tests::draws_small_circle_outline ... ok
+test tests::draws_steep_line_with_one_pixel_per_row ... ok
+test tests::draws_two_characters_with_one_pixel_gap ... ok
+test tests::draws_vertical_line_by_endpoints ... ok
+test tests::draws_vertical_line_span ... ok
+test tests::draws_zero_radius_circle_as_one_pixel ... ok
+test tests::every_glyph_fits_the_glyph_cell ... ok
+test tests::fills_circle_touching_display_edge ... ok
+test tests::fills_circle_with_expected_rows ... ok
+test tests::fills_partially_visible_rectangle ... ok
+test tests::fills_rectangle_correctly ... ok
+test tests::handles_extreme_line_coordinates ... ok
+test tests::ignores_circle_entirely_outside_display ... ok
+test tests::ignores_line_entirely_outside_display ... ok
+test tests::ignores_out_of_bounds_pixels ... ok
+test tests::ignores_rectangle_outside_screen ... ok
+test tests::ignores_text_entirely_outside_display ... ok
+test tests::ignores_zero_length_spans ... ok
+test tests::ignores_zero_sized_rectangle_outline ... ok
+test tests::ignores_zero_sized_rectangles ... ok
+test tests::initializes_display_from_valid_limine_response ... ok
+test tests::keeps_true_edges_of_partially_visible_outline ... ok
+test tests::lowercase_text_uses_uppercase_glyphs ... ok
+test tests::measures_empty_text_as_zero ... ok
+test tests::measures_multiline_text ... ok
+test tests::measures_scaled_text ... ok
+test tests::measures_single_line_text ... ok
+test tests::measures_text_ignoring_carriage_returns ... ok
+test tests::measures_text_that_ends_with_newline ... ok
+test tests::newline_moves_cursor_to_next_line ... ok
+test tests::newline_returns_cursor_to_start_column ... ok
+test tests::overwrites_pixel_with_latest_color ... ok
+test tests::packs_color_through_channel_masks ... ok
+test tests::packs_full_intensity_blue_channel ... ok
+test tests::packs_full_intensity_green_channel ... ok
+test tests::packs_full_intensity_red_channel ... ok
+test tests::packs_half_intensity_channel ... ok
+test tests::packs_lowest_channel_step ... ok
+test tests::packs_zero_intensity_channel ... ok
+test tests::rejects_color_masks_larger_than_eight_bits ... ok
+test tests::rejects_color_masks_outside_pixel ... ok
+test tests::rejects_color_masks_that_end_outside_pixel ... ok
+test tests::rejects_dimension_beyond_supported_range ... ok
+test tests::rejects_empty_limine_framebuffer_response ... ok
+test tests::rejects_framebuffer_size_overflow ... ok
+test tests::rejects_insufficient_framebuffer_pitch ... ok
+test tests::rejects_invalid_framebuffer_color_masks ... ok
+test tests::rejects_misaligned_framebuffer_address ... ok
+test tests::rejects_missing_limine_response ... ok
+test tests::rejects_null_framebuffer_address ... ok
+test tests::rejects_null_framebuffer_pointer ... ok
+test tests::rejects_offsets_that_overflow_the_address_space ... ok
+test tests::rejects_overlapping_color_masks ... ok
+test tests::rejects_overlapping_framebuffer_color_masks ... ok
+test tests::rejects_partially_overlapping_color_masks ... ok
+test tests::rejects_pitch_that_is_not_pixel_aligned ... ok
+test tests::rejects_response_without_framebuffer_array ... ok
+test tests::rejects_sixteen_bit_framebuffer ... ok
+test tests::rejects_unsupported_bits_per_pixel ... ok
+test tests::rejects_unsupported_memory_model ... ok
+test tests::rejects_zero_framebuffer_pitch ... ok
+test tests::rejects_zero_height_framebuffer ... ok
+test tests::rejects_zero_sized_color_masks ... ok
+test tests::rejects_zero_width_framebuffer ... ok
+test tests::row_fill_rejects_span_overflow_without_writing ... ok
+test tests::scale_multiplies_glyph_pixels ... ok
+test tests::scales_full_intensity_into_short_channels ... ok
+test tests::skips_circle_with_excessive_radius ... ok
+test tests::space_advances_cursor_without_drawing ... ok
+test tests::space_glyph_contains_no_pixels ... ok
+test tests::unsupported_character_uses_fallback_glyph ... ok
+test tests::uppercase_and_lowercase_glyphs_match ... ok
+test tests::uses_only_the_first_reported_framebuffer ... ok
+test tests::zero_scale_is_treated_as_one ... ok
+
+test result: ok. 106 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\build\nova-hal/5ed5b6c932a66276\out\nova_hal-5ed5b6c932a66276.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\nova-input/d7a87e65fdc3b1b8\out\nova_input-d7a87e65fdc3b1b8.exe)
+
+running 31 tests
+test tests::extended_prefix_keeps_pending_until_the_next_byte ... ok
+test tests::decoded_events_can_fill_and_drain_a_queue ... ok
+test tests::all_letter_keys_are_mapped ... ok
+test tests::digit_keys_are_mapped ... ok
+test tests::default_queue_has_documented_capacity ... ok
+test tests::extended_right_control_and_alt_are_decoded ... ok
+test tests::extended_keypad_enter_maps_to_enter ... ok
+test tests::caps_lock_toggles_on_make_only ... ok
+test tests::arrow_keys_use_the_extended_prefix ... ok
+test tests::control_keys_are_mapped ... ok
+test tests::both_shift_keys_are_tracked_independently ... ok
+test tests::arbitrary_byte_stream_never_panics ... ok
+test tests::full_queue_drops_newest_and_counts_overflow ... ok
+test tests::function_keys_are_mapped ... ok
+test tests::key_event_press_helpers ... ok
+test tests::left_control_and_alt_are_tracked ... ok
+test tests::left_shift_tracks_press_and_release ... ok
+test tests::letter_make_and_break ... ok
+test tests::malformed_pause_sequence_resets_the_decoder ... ok
+test tests::modifiers_start_inactive ... ok
+test tests::outcome_helpers_extract_events ... ok
+test tests::pause_sequence_decodes_to_pause ... ok
+test tests::punctuation_keys_are_mapped ... ok
+test tests::queue_clear_empties_events_but_keeps_overflow_count ... ok
+test tests::queue_is_fifo ... ok
+test tests::queue_wraps_around_without_reordering ... ok
+test tests::repeated_extended_prefix_is_rejected_and_resets ... ok
+test tests::unknown_base_scancodes_are_preserved ... ok
+test tests::unknown_extended_scancodes_keep_the_extended_flag ... ok
+test tests::zero_capacity_queue_accepts_nothing ... ok
+test tests::zero_scan_code_is_ignored ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\nova-irq/670da4fe1d18c7fb\out\nova_irq-670da4fe1d18c7fb.exe)
+
+running 13 tests
+test tests::a_new_registry_is_empty ... ok
+test tests::clears_dispatch_counts ... ok
+test tests::allows_registration_after_removal ... ok
+test tests::registers_a_device_vector_and_dispatches_it ... ok
+test tests::rejects_a_duplicate_registration ... ok
+test tests::rejects_exception_vectors ... ok
+test tests::unregisters_a_handler ... ok
+test tests::rejects_removing_an_absent_handler ... ok
+test tests::an_unregistered_dispatch_runs_no_handler ... ok
+test tests::rejects_the_spurious_vector ... ok
+test tests::reports_clear_error_descriptions ... ok
+test tests::the_default_registry_is_empty ... ok
+test tests::accepts_the_first_and_last_device_vectors ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\build\nova-logging/a11a34c174324e93\out\nova_logging-a11a34c174324e93.exe)
+
+running 23 tests
+test tests::ascii_truncation_keeps_the_prefix ... ok
+test tests::clear_resets_the_buffer_and_the_flag ... ok
+test tests::empty_message_still_has_a_tag ... ok
+test tests::exact_capacity_is_not_truncated ... ok
+test tests::filter_enables_the_configured_level_and_more_severe ... ok
+test tests::filtered_record_is_not_sent_when_disabled ... ok
+test tests::filtered_record_is_sent_when_enabled ... ok
+test tests::formats_a_level_tag_and_message ... ok
+test tests::formats_debug_values ... ok
+test tests::formats_strings_and_numbers ... ok
+test tests::level_filter_wraps_the_enabled_rule ... ok
+test tests::level_labels_are_short_and_uppercase ... ok
+test tests::level_order_places_error_first ... ok
+test tests::multi_byte_character_fits_at_the_boundary ... ok
+test tests::multi_byte_character_is_not_split ... ok
+test tests::mutable_reference_sink_forwards_to_the_inner_sink ... ok
+test tests::oversized_message_is_truncated_without_panic ... ok
+test tests::sink_error_is_propagated ... ok
+test tests::sink_receives_an_empty_slice_for_a_zero_capacity_buffer ... ok
+test tests::sink_receives_the_record_in_one_call ... ok
+test tests::truncation_stops_before_a_partial_character ... ok
+test tests::very_small_buffers_never_panic ... ok
+test tests::zero_capacity_buffer_is_safe ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\nova-memory/ccc7ec8ce739f2a4\out\nova_memory-ccc7ec8ce739f2a4.exe)
+
+running 311 tests
+test address::tests::checked_address_arithmetic_detects_overflow ... ok
+test address::tests::physical_frame_requires_alignment ... ok
+test address::tests::physical_address_respects_width ... ok
+test address::tests::five_level_canonical_boundaries ... ok
+test address::tests::four_level_canonical_boundaries ... ok
+test address::tests::virtual_address_arithmetic_rejects_non_canonical_results ... ok
+test failure_tests::hhdm_validation_rejects_overflow_and_misalignment ... ok
+test failure_tests::physical_address_rejects_invalid_widths_and_saturation ... ok
+test failure_tests::heap_rejects_unaligned_and_zero_size_operations_without_mutation ... ok
+test failure_tests::region_page_containment_rejects_partial_and_wrapping_ranges ... ok
+test failure_tests::failed_heap_allocation_does_not_change_accounting_or_markers ... ok
+test failure_tests::physical_range_rejects_top_of_address_space_overflow ... ok
+test failure_tests::accepts_adjacent_entries_of_different_types ... ok
+test failure_tests::rejects_a_sub_page_cross_type_overlap ... ok
+test failure_tests::adjacent_usable_regions_are_not_treated_as_overlapping ... ok
+test failure_tests::raw_intermediate_outside_reported_physical_width_is_rejected ... ok
+test failure_tests::raw_non_present_entries_are_rejected_at_every_level ... ok
+test failure_tests::raw_reserved_and_malformed_page_size_bits_are_rejected ... ok
+test failure_tests::constructing_intermediate_entries_rejects_pat_and_leaf_levels ... ok
+test failure_tests::virtual_address_checked_add_rejects_canonical_holes_and_wrap ... ok
+test failure_tests::walker_rejects_corrupted_reserved_page_size_bit_in_root ... ok
+test failure_tests::walker_reports_absent_entry_instead_of_inventing_a_mapping ... ok
+test failure_tests::wrong_size_heap_free_is_rejected_without_corrupting_neighbors ... ok
+test failure_tests::zero_capacity_range_set_is_safe ... ok
+test failure_tests::heap_can_be_exhausted_and_reused_without_losing_blocks ... ok
+test failure_tests::tracked_frame_release_keeps_every_failed_frame_for_a_second_pass ... ok
+test failure_tests::tracked_frame_release_failure_is_retried_without_duplicates ... ok
+test failure_tests::failed_overlap_initialization_clears_metadata ... ok
+test failure_tests::reserved_page_zero_is_never_returned_under_exhaustion ... ok
+test failure_tests::page_zero_stays_reserved_when_usable_entries_are_unsorted ... ok
+test failure_tests::failed_region_capacity_initialization_clears_metadata ... ok
+test failure_tests::failed_bitmap_capacity_initialization_clears_metadata ... ok
+test failure_tests::rejects_overlapping_usable_and_reserved_entries_in_both_orders ... ok
+test frame::tests::allocates_sequential_frames ... ok
+test frame::tests::allocates_across_discontiguous_regions ... ok
+test failure_tests::frame_exhaustion_across_regions_is_reported_and_reversible ... ok
+test failure_tests::invalid_free_after_exhaustion_keeps_accounting_intact ... ok
+test frame::tests::accepts_a_map_that_exactly_fills_the_bitmap ... ok
+test frame::tests::ignores_partial_unaligned_pages ... ok
+test frame::tests::initializes_from_a_valid_limine_response ... ok
+test frame::tests::initializes_from_usable_regions_only ... ok
+test frame::tests::never_allocates_reserved_or_bad_memory ... ok
+test frame::tests::rejects_a_map_one_frame_over_bitmap_capacity ... ok
+test frame::tests::rejects_a_null_entry_array_in_a_limine_response ... ok
+test frame::tests::rejects_a_null_entry_pointer_in_a_limine_response ... ok
+test frame::tests::rejects_a_null_limine_response ... ok
+test frame::tests::rejects_a_zero_length_entry_in_a_limine_response ... ok
+test frame::tests::rejects_an_invalid_entry_in_a_limine_response ... ok
+test frame::tests::rejects_double_free ... ok
+test frame::tests::rejects_insufficient_bitmap_capacity ... ok
+test frame::tests::rejects_insufficient_region_metadata ... ok
+test frame::tests::rejects_overlapping_usable_regions ... ok
+test frame::tests::rejects_unaligned_addresses ... ok
+test frame::tests::rejects_unmanaged_addresses ... ok
+test frame::tests::releases_and_reuses_a_frame ... ok
+test frame::tests::reports_out_of_memory ... ok
+test frame::tests::reserves_physical_page_zero ... ok
+test heap::tests::allocates_and_frees_blocks ... ok
+test heap::tests::rejects_bad_allocations ... ok
+test frame::tests::supports_more_than_four_gibibytes_of_usable_memory ... ok
+test heap::tests::rejects_bad_geometry ... ok
+test heap::tests::rejects_double_free ... ok
+test heap::tests::rejects_invalid_free_arguments ... ok
+test heap::tests::reports_out_of_memory_without_corrupting_the_heap ... ok
+test heap::tests::reuses_the_first_free_run ... ok
+test heap::tests::rounds_allocations_up_to_whole_blocks ... ok
+test page::tests::page_alignment_is_checked ... ok
+test page::tests::page_sizes_have_expected_values ... ok
+test paging::capabilities::tests::accepts_a_consistent_four_level_state ... ok
+test paging::capabilities::tests::accepts_five_level_paging_when_supported ... ok
+test paging::capabilities::tests::accepts_nxe_disabled_without_nx_support ... ok
+test paging::capabilities::tests::accepts_pcide_when_supported ... ok
+test paging::capabilities::tests::cr3_root_drops_control_bits_when_pcide_is_disabled ... ok
+test paging::capabilities::tests::cr3_root_drops_the_pcid ... ok
+test paging::capabilities::tests::cr3_root_rejects_a_null_address ... ok
+test paging::capabilities::tests::cr3_root_rejects_an_address_above_the_physical_width ... ok
+test paging::capabilities::tests::cr3_root_requires_a_valid_physical_width ... ok
+test heap::tests::tracks_the_largest_window ... ok
+test paging::capabilities::tests::decodes_absent_optional_capabilities ... ok
+test paging::capabilities::tests::decodes_control_register_state ... ok
+test paging::capabilities::tests::decodes_every_reported_capability ... ok
+test paging::capabilities::tests::every_root_table_error_has_a_description ... ok
+test paging::capabilities::tests::every_state_error_has_a_description ... ok
+test paging::capabilities::tests::missing_extended_leaves_report_no_features ... ok
+test paging::capabilities::tests::missing_leaf_seven_reports_no_la57 ... ok
+test paging::capabilities::tests::physical_width_validation_accepts_architectural_range ... ok
+test paging::capabilities::tests::rejects_a_processor_that_is_not_in_long_mode ... ok
+test paging::capabilities::tests::rejects_an_unusable_physical_address_width ... ok
+test paging::capabilities::tests::rejects_five_level_paging_when_unsupported ... ok
+test paging::capabilities::tests::rejects_missing_pae ... ok
+test paging::capabilities::tests::rejects_nxe_without_nx_support ... ok
+test paging::capabilities::tests::rejects_paging_that_is_not_active ... ok
+test paging::capabilities::tests::rejects_pcide_without_pcid_support ... ok
+test paging::entry::intermediate_tests::accepts_nx_when_supported ... ok
+test paging::entry::intermediate_tests::accepts_the_highest_address_below_the_width_limit ... ok
+test paging::entry::intermediate_tests::accepts_valid_intermediate_encodings_at_every_table_level ... ok
+test paging::entry::intermediate_tests::allows_ignored_and_available_low_bits ... ok
+test paging::entry::intermediate_tests::allows_ignored_high_bits_in_intermediate_entries ... ok
+test paging::entry::intermediate_tests::bit_12_is_an_address_bit_in_an_intermediate_entry ... ok
+test paging::entry::intermediate_tests::every_entry_error_has_a_description ... ok
+test paging::entry::intermediate_tests::huge_page_leaves_remain_valid_as_leaves ... ok
+test paging::entry::intermediate_tests::rejects_a_misaligned_table_address ... ok
+test paging::entry::intermediate_tests::rejects_a_missing_present_bit ... ok
+test paging::entry::intermediate_tests::rejects_a_pat_request_on_an_intermediate_entry ... ok
+test paging::entry::intermediate_tests::rejects_an_address_above_the_physical_width ... ok
+test paging::entry::intermediate_tests::rejects_an_intermediate_entry_at_the_page_table_level ... ok
+test paging::entry::intermediate_tests::rejects_an_invalid_physical_address_width ... ok
+test paging::entry::intermediate_tests::rejects_nx_without_support ... ok
+test paging::entry::intermediate_tests::rejects_pml5_without_five_level_support ... ok
+test paging::entry::intermediate_tests::rejects_the_page_size_bit_at_pml5_and_pml4 ... ok
+test paging::entry::intermediate_tests::rejects_the_page_size_flag_when_constructing_an_intermediate_entry ... ok
+test paging::entry::intermediate_tests::reports_huge_page_leaves_at_pdpt_and_pd ... ok
+test paging::entry::intermediate_tests::table_address_excludes_flags_and_nx ... ok
+test paging::entry::tests::a_4k_pat_bit_is_not_a_page_size_indicator ... ok
+test paging::entry::tests::accepts_nx_when_the_cpu_supports_it ... ok
+test paging::entry::tests::accepts_the_highest_address_below_the_width_limit ... ok
+test paging::entry::tests::creates_and_decodes_a_1g_entry ... ok
+test paging::entry::tests::creates_and_decodes_a_2m_entry ... ok
+test paging::entry::tests::creates_and_decodes_a_4k_entry ... ok
+test paging::entry::tests::encodes_1g_pat_at_bit_12_and_excludes_it_from_the_address ... ok
+test paging::entry::tests::encodes_2m_pat_at_bit_12_and_excludes_it_from_the_address ... ok
+test paging::entry::tests::encodes_4k_pat_at_bit_7 ... ok
+test paging::entry::tests::rejects_1g_when_the_cpu_does_not_support_it ... ok
+test paging::entry::tests::rejects_a_2m_entry_without_the_page_size_bit ... ok
+test paging::entry::tests::rejects_a_4k_page_size_request_bit ... ok
+test paging::entry::tests::rejects_address_bits_above_the_physical_width_on_validation ... ok
+test paging::entry::tests::rejects_an_address_above_the_physical_width_on_creation ... ok
+test paging::entry::tests::rejects_an_entry_without_the_present_bit ... ok
+test paging::entry::tests::rejects_an_invalid_physical_address_width ... ok
+test paging::entry::tests::rejects_an_unaligned_1g_address ... ok
+test paging::entry::tests::rejects_an_unaligned_2m_address ... ok
+test paging::entry::tests::rejects_an_unaligned_4k_address ... ok
+test paging::entry::tests::rejects_invalid_page_size_and_level_combinations ... ok
+test paging::entry::tests::rejects_nx_when_the_cpu_does_not_support_it ... ok
+test paging::entry::tests::rejects_reserved_address_holes_and_high_bits ... ok
+test paging::entry::tests::rejects_reserved_bits_in_a_1g_entry ... ok
+test paging::entry::tests::rejects_reserved_lower_bits_in_a_2m_entry ... ok
+test paging::entry::tests::rejects_unknown_flag_bits_on_creation ... ok
+test paging::flags::tests::cache_modes_select_the_expected_extra_flags ... ok
+test paging::flags::tests::executable_permissions_do_not_set_nx ... ok
+test paging::flags::tests::executable_permissions_work_without_nx ... ok
+test paging::flags::tests::flag_error_has_a_description ... ok
+test paging::flags::tests::flags_can_be_combined ... ok
+test paging::flags::tests::flags_can_be_removed ... ok
+test paging::flags::tests::non_executable_permissions_fail_without_nx ... ok
+test paging::flags::tests::permissions_translate_to_hardware_flags ... ok
+test paging::flags::tests::raw_bits_are_preserved ... ok
+test paging::layout::tests::builds_the_six_regions_in_order ... ok
+test paging::layout::tests::counts_pages_by_region ... ok
+test paging::layout::tests::finds_the_region_at_each_boundary ... ok
+test paging::layout::tests::permissions_follow_the_protection_policy ... ok
+test paging::layout::tests::rejects_a_heap_inside_the_image ... ok
+test paging::layout::tests::rejects_a_non_canonical_heap ... ok
+test paging::layout::tests::rejects_an_empty_region ... ok
+test paging::layout::tests::rejects_an_invalid_heap_size ... ok
+test paging::layout::tests::rejects_out_of_order_sections ... ok
+test paging::layout::tests::rejects_unaligned_boundaries ... ok
+test paging::layout::tests::reports_the_image_range ... ok
+test paging::levels::tests::every_level_indexes_512_entries ... ok
+test paging::levels::tests::index_shifts_follow_the_architectural_layout ... ok
+test paging::levels::tests::only_levels_above_the_page_table_are_intermediate ... ok
+test paging::levels::tests::page_sizes_are_assigned_to_correct_levels ... ok
+test paging::levels::tests::paging_modes_have_correct_roots_and_widths ... ok
+test paging::ownership::tests::can_reinsert_a_removed_frame ... ok
+test paging::ownership::tests::records_and_finds_a_frame ... ok
+test paging::ownership::tests::rejects_a_duplicate_frame ... ok
+test paging::ownership::tests::rejects_a_frame_at_capacity ... ok
+test paging::ownership::tests::rejects_an_unowned_frame ... ok
+test paging::ownership::tests::removes_a_frame_and_keeps_the_others ... ok
+test paging::reader::tests::does_not_change_the_synthetic_table ... ok
+test paging::reader::tests::index_rejects_values_at_or_above_512 ... ok
+test paging::reader::tests::propagates_a_missing_synthetic_table ... ok
+test paging::reader::tests::propagates_a_reader_error ... ok
+test paging::reader::tests::reads_the_first_and_last_entry ... ok
+test paging::reader::tests::rejects_an_index_beyond_512 ... ok
+test paging::reader::tests::rejects_an_unaligned_table_address ... ok
+test paging::reader::tests::rejects_index_512 ... ok
+test paging::supervisor::tests::rejects_a_user_accessible_leaf_reachable_from_user_ancestors ... ok
+test paging::supervisor::tests::accepts_user_intermediate_flags_when_the_leaf_is_supervisor_only ... ok
+test paging::supervisor::tests::rejects_missing_and_out_of_width_root_entries ... ok
+test paging::supervisor::tests::rejects_zero_child_table_address ... ok
+test paging::supervisor::tests::accepts_hardware_ignored_intermediate_bits ... ok
+test paging::supervisor::tests::accepts_a_supervisor_only_huge_leaf ... ok
+test paging::supervisor::tests::rejects_user_leaf_in_a_three_level_subtree ... ok
+test paging::table::tests::clone_rejects_a_zero_source_root_table_address ... ok
+test paging::table::tests::clone_rejects_an_absent_root_entry ... ok
+test paging::table::tests::clone_rejects_an_index_above_511 ... ok
+test paging::table::tests::an_intermediate_write_failure_releases_the_child ... ok
+test paging::table::tests::a_failed_rollback_keeps_the_child_reachable ... ok
+test paging::table::tests::a_failed_leaf_write_rolls_back_created_tables ... ok
+test paging::table::tests::clone_rolls_back_when_the_destination_runs_out ... ok
+test paging::table::tests::adopts_an_existing_root_and_keeps_its_mappings ... ok
+test paging::table::tests::clone_rejects_an_already_mapped_root_entry ... ok
+test paging::table::tests::clone_rejects_a_zero_nested_source_table_address_and_rolls_back ... ok
+test paging::table::tests::a_failed_cleanup_keeps_the_table_allocated ... ok
+test paging::table::tests::clone_rejects_source_leaf_wider_than_destination_physical_width ... ok
+test paging::table::tests::create_zeroes_the_root ... ok
+test paging::table::tests::clone_strips_user_access_from_cloned_intermediates ... ok
+test paging::table::tests::clone_rollback_release_failure_keeps_the_partial_tree_reachable ... ok
+test paging::table::tests::adopted_table_retries_pending_unmap_cleanup_without_releasing_root ... ok
+test paging::table::tests::adopted_sweep_recovers_cleanup_after_a_replacement_handle_loses_the_flag ... ok
+test paging::table::tests::clones_a_root_entry_into_owned_tables ... ok
+test paging::table::tests::destroy_rejects_corrupted_intermediate_entry_without_following_it ... ok
+test paging::table::tests::destroy_reports_a_release_failure ... ok
+test paging::table::tests::destroy_releases_every_owned_table ... ok
+test paging::table::tests::fails_cleanly_when_the_root_cannot_be_allocated ... ok
+test paging::table::tests::destroy_in_place_retries_partial_release_without_double_free ... ok
+test paging::table::tests::fails_cleanly_when_an_intermediate_cannot_be_allocated ... ok
+test paging::table::tests::destroy_retryable_returns_the_table_after_release_failure ... ok
+test paging::table::tests::clone_rollback_release_failure_at_each_attempt_is_retryable ... ok
+test paging::table::tests::link_write_failure_with_release_failure_tracks_unlinked_child ... ok
+test paging::table::tests::map_failure_at_every_allocation_depth_leaves_only_the_root ... ok
+test paging::table::tests::map_failure_at_every_write_rolls_back_to_the_root ... ok
+test paging::table::tests::map_rollback_restore_failure_tracks_detached_table ... ok
+test paging::table::tests::map_rollback_release_failure_keeps_frames_conserved ... ok
+test paging::table::tests::maps_a_2m_page ... ok
+test paging::table::tests::maps_an_uncacheable_4k_page ... ok
+test paging::table::tests::maps_and_translates_a_4k_page ... ok
+test paging::table::tests::maps_and_translates_a_five_level_page ... ok
+test paging::table::tests::protect_changes_permissions_and_keeps_the_address ... ok
+test paging::table::tests::protect_rejects_an_unmapped_page ... ok
+test paging::table::tests::rejects_a_misaligned_adopted_root ... ok
+test paging::table::tests::rejects_a_duplicate_mapping ... ok
+test paging::table::tests::rejects_a_non_executable_mapping_without_nx ... ok
+test paging::table::tests::rejects_a_remap_of_an_unmapped_page ... ok
+test paging::table::tests::rejects_a_smaller_mapping_inside_a_large_page ... ok
+test paging::table::tests::rejects_an_unsupported_large_page ... ok
+test paging::table::tests::rejects_unaligned_and_out_of_width_addresses ... ok
+test paging::table::tests::remaps_a_4k_leaf_and_changes_its_attributes ... ok
+test paging::table::tests::store_zero_table_release_failure_retries_pending_release ... ok
+test paging::table::tests::the_store_rejects_releasing_an_unowned_table ... ok
+test paging::table::tests::unmap_cleanup_failure_reports_leaf_frame_and_retries_without_double_release ... ok
+test paging::table::tests::unmap_rejects_a_corrupted_leaf_without_mutating_the_tree ... ok
+test paging::tlb::tests::a_different_root_needs_a_full_invalidation ... ok
+test paging::table::tests::unmap_release_failure_restores_reachability_and_allows_retry_by_destroy ... ok
+test paging::tlb::tests::a_full_flush_with_pcid_uses_invpcid ... ok
+test paging::table::tests::unmap_restore_failure_tracks_detached_empty_table ... ok
+test paging::tlb::tests::a_full_flush_without_pcid_reloads_cr3 ... ok
+test paging::table::tests::unmap_with_full_detached_list_keeps_tables_linked_and_reports_pending ... ok
+test paging::table::tests::unmaps_and_releases_empty_tables ... ok
+test paging::tlb::tests::a_new_mapping_needs_no_invalidation ... ok
+test paging::tlb::tests::pcid_without_invpcid_is_refused ... ok
+test paging::tlb::tests::protecting_a_present_mapping_invalidates_its_page ... ok
+test paging::tlb::tests::replacing_a_present_mapping_invalidates_its_page ... ok
+test paging::walker::tests::ancestor_permissions_restrict_leaf_permissions ... ok
+test paging::walker::tests::every_walk_error_has_a_description ... ok
+test paging::walker::tests::four_level_walk_uses_exactly_four_entries ... ok
+test paging::walker::tests::nx_is_accumulated_from_intermediate_entries ... ok
+test paging::walker::tests::page_table_entry_count_remains_512 ... ok
+test paging::walker::tests::propagates_a_reader_failure ... ok
+test paging::walker::tests::rejects_a_five_level_address_when_four_level_paging_is_active ... ok
+test paging::walker::tests::rejects_a_non_present_entry ... ok
+test paging::walker::tests::rejects_a_reserved_leaf_entry_bit ... ok
+test paging::walker::tests::rejects_a_root_address_width_mismatch ... ok
+test paging::walker::tests::rejects_an_unaligned_root_table ... ok
+test paging::walker::tests::rejects_nx_when_nxe_is_disabled ... ok
+test paging::walker::tests::translates_a_1g_page ... ok
+test paging::walker::tests::translates_a_2m_page ... ok
+test paging::walker::tests::translates_a_five_level_4k_page ... ok
+test paging::walker::tests::translates_a_four_level_4k_page ... ok
+test range::tests::range_contains_the_start_but_not_the_end ... ok
+test range::tests::range_rejects_overflow ... ok
+test range::tests::range_rejects_zero_length ... ok
+test range::tests::ranges_overlap_only_when_they_share_an_address ... ok
+test range::tests::set_reports_when_full ... ok
+test range::tests::set_stores_and_finds_ranges ... ok
+test tests::accepts_a_map_without_usable_regions ... ok
+test tests::accepts_a_region_that_reaches_the_top_of_the_address_space ... ok
+test tests::accepts_a_valid_memory_map ... ok
+test tests::accepts_an_aligned_hhdm_offset ... ok
+test tests::allows_a_map_that_uses_the_top_of_memory ... ok
+test tests::entry_layout_matches_the_limine_protocol ... ok
+test tests::every_error_has_a_description ... ok
+test tests::every_known_entry_type_is_classified ... ok
+test tests::heap_safety::handles_exhaustion_and_full_recovery ... ok
+test tests::heap_safety::handles_last_block_and_window_boundaries ... ok
+test tests::heap_safety::rejects_a_rounded_size_that_does_not_match_one_allocation ... ok
+test tests::heap_safety::rejects_a_window_that_overflows_the_address_space ... ok
+test tests::heap_safety::rejects_double_free_and_interior_pointer ... ok
+test tests::heap_safety::rejects_zero_foreign_and_boundary_deallocations ... ok
+test tests::heap_safety::handles_repeated_allocate_and_release_cycles ... ok
+test tests::heap_safety::returns_block_aligned_addresses_for_every_supported_alignment ... ok
+test tests::inspects_a_valid_hhdm_response ... ok
+test tests::inspects_an_hhdm_response_with_an_invalid_offset ... ok
+test tests::page_size_is_the_x86_64_base_page ... ok
+test tests::region_contains_a_complete_page ... ok
+test tests::region_rejects_a_partial_or_outside_page ... ok
+test tests::region_rejects_invalid_pages_and_wrapping_ranges ... ok
+test tests::rejects_a_misaligned_hhdm_offset ... ok
+test tests::heap_safety::handles_near_maximum_and_rejects_huge_sizes ... ok
+test tests::rejects_a_null_entry_array ... ok
+test tests::rejects_a_null_entry_pointer ... ok
+test tests::rejects_a_null_hhdm_response ... ok
+test tests::rejects_a_null_memory_map_response ... ok
+test tests::rejects_a_region_that_wraps_the_address_space ... ok
+test tests::rejects_a_response_with_no_entries ... ok
+test tests::rejects_a_usable_total_that_overflows ... ok
+test tests::rejects_a_zero_hhdm_offset ... ok
+test tests::rejects_a_zero_length_region ... ok
+test tests::rejects_an_empty_memory_map ... ok
+test tests::rejects_an_excessive_entry_count_without_reading_the_array ... ok
+test tests::rejects_an_hhdm_offset_that_cannot_cover_the_map ... ok
+test tests::rejects_an_unknown_entry_type ... ok
+test tests::rejects_overlapping_cross_type_entries_in_a_raw_response ... ok
+test tests::reports_the_index_of_a_null_entry_after_valid_entries ... ok
+test tests::reports_the_index_of_an_invalid_entry ... ok
+test tests::request_identifiers_match_the_limine_protocol ... ok
+test tests::response_layouts_match_the_limine_protocol ... ok
+test tests::sums_every_usable_region ... ok
+test tests::walks_a_valid_response_array ... ok
+test paging::supervisor::tests::accepts_a_large_sparse_shared_subtree ... ok
+
+test result: ok. 311 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running unittests src\lib.rs (target\debug\build\nova-networking/b2ea2d98f07db12c\out\nova_networking-b2ea2d98f07db12c.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\nova-process/4087afdcb446651e\out\nova_process-4087afdcb446651e.exe)
+
+running 29 tests
+test tests::cannot_restart_a_finished_process ... ok
+test tests::a_faulted_process_can_be_destroyed ... ok
+test tests::cannot_fault_before_running ... ok
+test tests::cannot_start_before_ready ... ok
+test tests::assigns_monotonic_identifiers ... ok
+test tests::detaches_only_non_running_tasks_and_preserves_wait_status ... ok
+test tests::collects_descendants_including_grandchildren ... ok
+test tests::cannot_destroy_a_running_process ... ok
+test tests::an_unstarted_process_can_be_destroyed ... ok
+test tests::a_new_table_is_empty ... ok
+test tests::cannot_mark_ready_twice ... ok
+test tests::destroying_a_parent_with_live_children_is_rejected ... ok
+test tests::cannot_destroy_a_process_twice ... ok
+test tests::cannot_exit_before_running ... ok
+test tests::fills_the_table_then_rejects_more ... ok
+test tests::follows_the_normal_lifecycle ... ok
+test tests::records_a_fault_status ... ok
+test tests::rejects_a_missing_or_finished_parent ... ok
+test tests::rejects_a_missing_process ... ok
+test tests::rejects_a_zero_task_identifier ... ok
+test tests::repeated_cycles_with_detached_tasks_do_not_exhaust_slots ... ok
+test tests::repeated_parent_child_lifecycle_reuses_slots_without_exhaustion ... ok
+test tests::reports_clear_errors ... ok
+test tests::returns_exact_parent_pid_for_live_and_reused_slots ... ok
+test tests::returns_task_identifiers ... ok
+test tests::reuses_a_free_slot_but_not_a_pid ... ok
+test tests::the_default_table_is_empty ... ok
+test tests::tracks_parent_and_wait_status ... ok
+test tests::wait_status_rejects_invalid_exited_and_missing_records ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\build\nova-sched/34cb523785e37fda\out\nova_sched-34cb523785e37fda.exe)
+
+running 32 tests
+test tests::a_kernel_task_has_the_kernel_kind ... ok
+test tests::a_new_scheduler_is_empty ... ok
+test tests::a_single_task_keeps_the_processor ... ok
+test tests::adds_a_user_task ... ok
+test tests::adds_ready_tasks ... ok
+test tests::block_tick_wake_and_remove_leave_no_slot_leak ... ok
+test tests::blocks_and_wakes_a_task ... ok
+test tests::every_slot_can_be_finished_removed_and_reused ... ok
+test tests::computes_an_aligned_initial_stack_pointer ... ok
+test tests::failed_transitions_leave_scheduler_state_unchanged ... ok
+test tests::finish_releases_ready_and_blocked_tasks_for_teardown ... ok
+test tests::rejects_a_misaligned_frame_stack ... ok
+test tests::rejects_a_duplicate_id ... ok
+test tests::rejects_a_stack_too_small_for_the_frame ... ok
+test tests::rejects_a_stack_top_that_leaves_no_room_for_the_context_frame ... ok
+test tests::invalid_ids_and_stacks_do_not_mutate_an_empty_scheduler ... ok
+test tests::rejects_finishing_a_missing_task ... ok
+test tests::rejects_an_id_outside_the_table ... ok
+test tests::rejects_an_invalid_stack_top ... ok
+test tests::rejects_invalid_block_wake_and_remove ... ok
+test tests::rejects_starting_a_missing_task ... ok
+test tests::rejects_starting_twice ... ok
+test tests::rejects_the_reserved_id ... ok
+test tests::reports_clear_error_descriptions ... ok
+test tests::returns_none_when_no_task_is_ready ... ok
+test tests::selects_tasks_in_round_robin_order ... ok
+test tests::skips_a_finished_task ... ok
+test tests::starts_a_ready_task ... ok
+test tests::the_default_scheduler_is_empty ... ok
+test tests::tick_without_ready_tasks_clears_current_and_wake_restores_it ... ok
+test tests::three_hundred_ticks_keep_round_robin_order_and_accounting ... ok
+test tests::user_tasks_follow_the_same_add_rules ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\nova-security/ea48f4645b091df9\out\nova_security-ea48f4645b091df9.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\nova-storage/28bc1711a0be1ab0\out\nova_storage-28bc1711a0be1ab0.exe)
+
+running 156 tests
+test fat::tests::accepts_fat32_root_cluster_at_upper_boundary ... ok
+test fat::tests::accepts_fat16_and_reports_geometry ... ok
+test fat::tests::accepts_fat12_and_reports_geometry ... ok
+test fat::tests::accepts_every_legal_media_descriptor ... ok
+test fat::tests::accepts_fat32_fsinfo_and_backup_inside_high_reserved_sector ... ok
+test fat::tests::accepts_fat12_at_exact_upper_threshold ... ok
+test fat::tests::accepts_fat32_with_absent_backup_sentinel ... ok
+test fat::tests::accepts_fat12_with_one_fat_copy ... ok
+test fat::tests::accepts_fat16_with_one_fat_copy ... ok
+test fat::tests::accepts_fat32_at_exact_lower_threshold ... ok
+test fat::tests::accepts_fat16_at_exact_upper_threshold ... ok
+test fat::tests::accepts_fat16_at_lower_threshold ... ok
+test fat::tests::accepts_fat16_with_total_sectors_in_the_32_bit_field ... ok
+test fat::tests::accepts_fat32_fsinfo_sentinels_and_boundaries ... ok
+test fat::tests::accepts_fat12_with_one_data_cluster ... ok
+test fat::tests::accepts_fat32_with_fsinfo_and_backup_boot_sector ... ok
+test fat::tests::accepts_fat32_with_mirroring_disabled_and_valid_active_fat ... ok
+test fat::tests::accepts_fat32_with_mirroring_enabled_and_ignores_active_fat_bits ... ok
+test fat::tests::accepts_fat32_without_backup_boot_sector ... ok
+test fat::tests::accepts_fat32_without_fsinfo ... ok
+test fat::tests::accepts_larger_logical_sectors ... ok
+test fat::tests::accepts_maximum_cluster_size_of_32_kib ... ok
+test fat::tests::accepts_non_structural_differences_in_backup_boot_sector ... ok
+test fat::tests::accepts_volume_smaller_than_its_partition ... ok
+test fat::tests::describes_every_error_and_region ... ok
+test fat::tests::geometry_calculation_reports_arithmetic_overflow ... ok
+test fat::tests::partition_view_rejects_requests_at_and_past_the_partition_end ... ok
+test fat::tests::reads_each_metadata_sector_once_and_stays_inside_the_partition ... ok
+test fat::tests::rejects_16_bit_layout_with_fat32_cluster_count ... ok
+test fat::tests::rejects_backup_boot_sector_that_overlaps_fsinfo ... ok
+test fat::tests::rejects_bytes_per_sector_that_differs_from_the_device ... ok
+test fat::tests::rejects_cluster_size_above_32_kib ... ok
+test fat::tests::rejects_contradictory_fat_size_fields ... ok
+test fat::tests::rejects_contradictory_total_sector_fields ... ok
+test fat::tests::rejects_data_region_smaller_than_one_cluster ... ok
+test fat::tests::rejects_fat32_cluster_count_above_the_28_bit_limit ... ok
+test fat::tests::rejects_fat32_layout_with_fat12_cluster_count ... ok
+test fat::tests::rejects_fat32_layout_with_fat16_cluster_count ... ok
+test fat::tests::rejects_fat32_layout_with_nonzero_total16 ... ok
+test fat::tests::rejects_fat32_volume_larger_than_partition_before_optional_reads ... ok
+test fat::tests::rejects_incorrect_bytes_per_sector ... ok
+test fat::tests::rejects_insufficient_fat_capacity_for_each_variant ... ok
+test fat::tests::rejects_invalid_active_fat_selection ... ok
+test fat::tests::rejects_invalid_backup_boot_sector_location ... ok
+test fat::tests::rejects_invalid_backup_boot_sector_signature_and_bpb ... ok
+test fat::tests::rejects_invalid_fat32_root_cluster ... ok
+test fat::tests::rejects_invalid_fsinfo_cluster_values ... ok
+test fat::tests::rejects_invalid_fsinfo_location ... ok
+test fat::tests::rejects_invalid_fsinfo_signatures ... ok
+test fat::tests::rejects_invalid_media_descriptor ... ok
+test fat::tests::rejects_invalid_root_entry_count ... ok
+test fat::tests::rejects_metadata_that_consumes_the_whole_volume ... ok
+test fat::tests::rejects_metadata_that_exceeds_the_volume ... ok
+test fat::tests::rejects_missing_boot_sector_signature ... ok
+test fat::tests::rejects_non_power_of_two_sectors_per_cluster ... ok
+test fat::tests::rejects_nonzero_fat32_reserved_bytes ... ok
+test fat::tests::rejects_unsupported_fat32_version_and_extended_flags ... ok
+test fat::tests::rejects_unsupported_fat_count ... ok
+test fat::tests::rejects_volume_one_sector_larger_than_its_partition ... ok
+test fat::tests::rejects_zero_fat_count ... ok
+test fat::tests::rejects_zero_fat_size ... ok
+test fat::tests::rejects_zero_reserved_sector_count ... ok
+test fat::tests::rejects_zero_sectors_per_cluster ... ok
+test fat::tests::rejects_zero_total_sectors ... ok
+test fat::tests::reports_transport_error_reading_backup_boot_sector ... ok
+test fat::tests::reports_transport_error_reading_boot_sector ... ok
+test fat::tests::reports_transport_error_reading_fsinfo ... ok
+test gpt::tests::converts_bounded_names_to_utf8 ... ok
+test gpt::tests::crc32_matches_the_standard_test_vector ... ok
+test gpt::tests::describes_every_error ... ok
+test gpt::tests::keeps_both_transport_errors_when_both_copies_fail_to_read ... ok
+test gpt::tests::keeps_the_transport_error_from_a_failed_entry_array_read ... ok
+test gpt::tests::accepts_only_the_primary_copy_when_backup_is_damaged ... ok
+test gpt::tests::accepts_only_the_backup_copy_when_primary_is_damaged ... ok
+test gpt::tests::publishes_nothing_when_the_copies_disagree ... ok
+test gpt::tests::accepts_4096_byte_logical_blocks ... ok
+test gpt::tests::parses_a_valid_primary_and_backup_copy ... ok
+test gpt::tests::accepts_an_empty_partition_array ... ok
+test gpt::tests::publishes_nothing_when_a_late_unused_entry_is_malformed ... ok
+test gpt::tests::keeps_the_transport_error_when_the_backup_is_malformed ... ok
+test gpt::tests::keeps_a_valid_list_across_repeated_parses ... ok
+test gpt::tests::crc_covers_only_the_declared_array_bytes ... ok
+test gpt::tests::rejects_a_bad_protective_start_or_size ... ok
+test gpt::tests::rejects_a_hybrid_mbr ... ok
+test gpt::tests::builds_a_partition_view_from_a_validated_entry ... ok
+test gpt::tests::rejects_a_corrupt_entry_array_crc ... ok
+test gpt::tests::publishes_nothing_when_the_last_entry_is_malformed ... ok
+test gpt::tests::rejects_a_missing_mbr_signature_or_protective_entry ... ok
+test gpt::tests::rejects_bad_header_crc ... ok
+test gpt::tests::rejects_a_read_failure_during_the_collection_pass ... ok
+test gpt::tests::rejects_both_invalid_copies ... ok
+test gpt::tests::accepts_entry_sizes_above_128_bytes ... ok
+test gpt::tests::rejects_a_forged_entry_that_overlaps_gpt_metadata ... ok
+test gpt::tests::rejects_a_zero_unique_guid ... ok
+test gpt::tests::rejects_bad_usable_range_and_zero_disk_guid ... ok
+test gpt::tests::rejects_an_early_entry_that_changes_after_the_first_validation ... ok
+test gpt::tests::rejects_a_bad_partition_range_and_outside_usable_range ... ok
+test gpt::tests::accepts_nonzero_extension_bytes_in_a_populated_entry ... ok
+test partition::tests::accepts_a_range_that_ends_at_the_last_device_block ... ok
+test partition::tests::accepts_the_largest_representable_block_count ... ok
+test partition::tests::builds_a_view_over_a_validated_entry ... ok
+test partition::tests::describes_construction_and_read_errors ... ok
+test partition::tests::keeps_alignment_and_transfer_limit ... ok
+test partition::tests::propagates_a_transport_error_with_both_addresses ... ok
+test partition::tests::reads_do_not_change_the_device ... ok
+test gpt::tests::rejects_a_read_failure_while_reading_the_last_array_block ... ok
+test partition::tests::rejects_a_forged_entry_that_leaves_the_device ... ok
+test partition::tests::reads_first_middle_and_last_block ... ok
+test partition::tests::rejects_a_mis_sized_block_buffer ... ok
+test gpt::tests::rejects_a_late_entry_that_changes_after_the_first_validation ... ok
+test partition::tests::rejects_a_reader_request_that_starts_at_the_end ... ok
+test partition::tests::rejects_a_reader_request_that_crosses_the_end ... ok
+test partition::tests::rejects_an_entry_that_starts_in_gpt_metadata ... ok
+test partition::tests::rejects_an_inverted_range ... ok
+test partition::tests::rejects_reads_at_or_past_the_partition_end ... ok
+test partition::tests::reports_a_wrapped_transport_error_with_both_addresses ... ok
+test gpt::tests::rejects_bad_entry_size_and_array_placement ... ok
+test partition::tests::a_partition_view_never_reaches_the_entry_array ... ok
+test gpt::tests::rejects_zero_and_large_entry_counts ... ok
+test gpt::tests::rejects_mismatched_copies ... ok
+test gpt::tests::extension_bytes_are_covered_by_the_array_crc ... ok
+test partition::tests::keeps_neighbouring_partitions_isolated ... ok
+test gpt::tests::rejects_more_populated_partitions_than_the_list_holds ... ok
+test gpt::tests::rejects_header_fields_with_specific_errors ... ok
+test gpt::tests::reports_a_degraded_copy_when_only_one_copy_reads ... ok
+test partition::tests::reports_the_device_capacity_minus_the_metadata_for_a_covering_partition ... ok
+test partition::tests::reports_the_partition_capacity_not_the_device_capacity ... ok
+test partition::tests::translates_relative_lbas ... ok
+test range::tests::accepts_a_range_over_the_primary_gpt_metadata ... ok
+test range::tests::accepts_a_range_that_starts_at_lba_zero ... ok
+test range::tests::accepts_the_largest_representable_block_count ... ok
+test range::tests::describes_every_error ... ok
+test range::tests::exposes_the_range_geometry_and_capacity ... ok
+test range::tests::propagates_a_transport_error_with_both_addresses ... ok
+test range::tests::rejects_a_mis_sized_block_buffer ... ok
+test range::tests::rejects_a_range_outside_the_device ... ok
+test range::tests::rejects_an_inverted_range ... ok
+test range::tests::rejects_reads_outside_the_range ... ok
+test range::tests::returns_the_wrapped_device ... ok
+test range::tests::wrapped_reader_rejects_a_request_that_crosses_the_end ... ok
+test tests::accepts_supported_block_sizes ... ok
+test tests::accepts_valid_geometry ... ok
+test tests::exposes_capacity_and_description ... ok
+test tests::reads_first_middle_and_last_block ... ok
+test tests::reads_multiple_blocks_exactly ... ok
+test tests::rejects_capacity_overflow ... ok
+test tests::rejects_empty_request ... ok
+test tests::rejects_invalid_geometry ... ok
+test tests::rejects_partial_block_buffers ... ok
+test tests::rejects_requests_outside_capacity ... ok
+test tests::rejects_transfer_limit_and_alignment ... ok
+test tests::reports_transport_error_with_lba ... ok
+test tests::returns_the_wrapped_device ... ok
+test gpt::tests::rejects_malformed_names_and_nonzero_unused_entries ... ok
+test gpt::tests::rejects_overlapping_partitions_and_duplicate_guids ... ok
+test gpt::tests::rejects_nonzero_extension_bytes_in_an_unused_entry ... ok
+
+test result: ok. 156 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src\lib.rs (target\debug\build\nova-syscall/41ccabb4fe1a5732\out\nova_syscall-41ccabb4fe1a5732.exe)
+
+running 20 tests
+test tests::add_accepts_the_largest_non_error_sum ... ok
+test tests::new_service_calls_need_the_kernel_dispatch ... ok
+test tests::information_calls_need_the_kernel_dispatch ... ok
+test tests::information_constants_match_the_abi ... ok
+test tests::exit_returns_zero_from_the_table ... ok
+test tests::information_record_layouts_match_the_abi ... ok
+test tests::add_returns_the_sum ... ok
+test tests::normal_results_are_not_errors ... ok
+test tests::add_rejects_overflow ... ok
+test tests::process_calls_need_the_kernel_dispatch ... ok
+test tests::add_rejects_a_sum_in_the_error_range ... ok
+test tests::every_successful_table_result_is_not_an_error ... ok
+test tests::an_unknown_number_returns_the_error_value ... ok
+test tests::exit_statuses_cannot_collide_with_error_values ... ok
+test tests::error_values_are_distinct_and_ordered ... ok
+test tests::ping_returns_the_marker ... ok
+test tests::service_record_layouts_match_the_abi ... ok
+test tests::the_call_numbers_are_distinct ... ok
+test tests::unknown_numbers_include_out_of_range_and_error_values ... ok
+test tests::version_returns_the_current_abi ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src\lib.rs (target\debug\build\nova-terminal/d48ca37b8f5e70e5\out\nova_terminal-d48ca37b8f5e70e5.exe)
+
+running 108 tests
+test editor::tests::backspace_removes_character_before_cursor ... ok
+test editor::tests::insert_char_appends_and_advances_cursor ... ok
+test editor::tests::delete_removes_character_at_cursor ... ok
+test editor::tests::left_right_home_end_move_within_bounds ... ok
+test font::tests::ascii_glyphs_are_all_addressable_and_distinct_enough ... ok
+test editor::tests::newline_and_tab_are_rejected ... ok
+test editor::tests::set_text_truncates_at_a_character_boundary ... ok
+test editor::tests::set_text_with_cursor_clamps_and_aligns ... ok
+test editor::tests::insert_char_at_middle_shifts_text ... ok
+test font::tests::digits_quotes_brackets_and_symbols_exist ... ok
+test font::tests::dimensions_match_spleen_8x16 ... ok
+test font::tests::non_printable_bytes_fall_back_to_question_mark ... ok
+test font::tests::lowercase_and_uppercase_are_distinct ... ok
+test editor::tests::line_length_is_bounded ... ok
+test editor::tests::new_editor_is_empty ... ok
+test editor::tests::utf8_editing_stays_on_character_boundaries ... ok
+test font::tests::space_is_blank ... ok
+test history::tests::clear_empties_storage_and_numbering ... ok
+test history::tests::duplicates_are_kept ... ok
+test history::tests::empty_and_whitespace_lines_are_ignored ... ok
+test history::tests::many_rotations_preserve_order ... ok
+test history::tests::new_history_is_empty ... ok
+test history::tests::non_empty_lines_are_numbered_from_one ... ok
+test history::tests::over_long_lines_are_truncated_safely ... ok
+test history::tests::ring_drops_oldest_and_keeps_numbering ... ok
+test parser::tests::adjacent_quoted_and_unquoted_text_forms_one_token ... ok
+test parser::tests::backslash_escapes_outside_quotes ... ok
+test parser::tests::double_quotes_preserve_spaces_and_support_escapes ... ok
+test parser::tests::empty_and_whitespace_input_has_no_tokens ... ok
+test parser::tests::empty_quoted_argument_is_preserved ... ok
+test parser::tests::escaped_n_outside_quotes_is_a_literal_n ... ok
+test parser::tests::line_length_limit_is_enforced ... ok
+test parser::tests::quote_escape_expansion_counts_toward_the_token_limit ... ok
+test parser::tests::single_quotes_preserve_spaces_and_backslashes ... ok
+test parser::tests::splits_unquoted_arguments_on_whitespace ... ok
+test parser::tests::token_count_limit_is_enforced ... ok
+test parser::tests::token_length_limit_is_enforced ... ok
+test parser::tests::trailing_backslash_inside_double_quotes_is_rejected ... ok
+test parser::tests::trailing_backslash_is_rejected_outside_quotes ... ok
+test parser::tests::unknown_double_quote_escape_keeps_both_characters ... ok
+test parser::tests::unterminated_double_quote_is_rejected ... ok
+test parser::tests::unterminated_single_quote_is_rejected ... ok
+test registry::tests::about_describes_nova_accurately ... ok
+test registry::tests::clear_signals_the_clear_action ... ok
+test registry::tests::completion_entries_all_name_registered_commands ... ok
+test registry::tests::completion_uses_the_same_registry ... ok
+test registry::tests::echo_joins_arguments_with_single_spaces ... ok
+test registry::tests::echo_uses_parser_quoting_and_escaping ... ok
+test registry::tests::echo_with_no_arguments_prints_an_empty_line ... ok
+test registry::tests::empty_input_does_nothing ... ok
+test registry::tests::find_matches_exact_names_only ... ok
+test registry::tests::help_lists_every_registered_command_with_summary_and_usage ... ok
+test registry::tests::history_prints_entries_numbered_from_one ... ok
+test registry::tests::memory_command_reports_real_statistics ... ok
+test registry::tests::memory_command_reports_zero_values_and_optional_heap ... ok
+test registry::tests::memory_command_unavailable_is_explicit ... ok
+test registry::tests::new_commands_are_in_help_and_completion ... ok
+test registry::tests::parse_errors_are_rendered_as_error_lines ... ok
+test registry::tests::processes_command_handles_zero_records_and_capacity ... ok
+test registry::tests::processes_command_lists_bounded_records ... ok
+test registry::tests::processes_command_unavailable_is_explicit ... ok
+test registry::tests::registry_entries_have_unique_names_and_non_empty_text ... ok
+test registry::tests::registry_has_exactly_the_ten_commands ... ok
+test registry::tests::system_command_reports_identity_and_platform ... ok
+test registry::tests::system_command_reports_zero_fields_as_data_not_unavailable ... ok
+test registry::tests::system_command_unavailable_is_explicit ... ok
+test registry::tests::unavailable_new_commands_never_print_zero ... ok
+test registry::tests::unknown_command_has_a_consistent_error ... ok
+test registry::tests::uptime_command_reports_real_zero_and_pads_milliseconds ... ok
+test registry::tests::uptime_command_reports_seconds_and_milliseconds ... ok
+test registry::tests::uptime_command_unavailable_is_explicit ... ok
+test registry::tests::version_context_can_override_the_line ... ok
+test registry::tests::version_prints_the_version_line ... ok
+test registry::tests::wrong_argument_count_reports_usage ... ok
+test screen::tests::append_empty_line_advances_one_row ... ok
+test screen::tests::append_line_adds_a_newline ... ok
+test screen::tests::clear_blanks_the_screen_but_keeps_scrollback ... ok
+test screen::tests::clear_rows_from_blanks_lower_rows_only ... ok
+test screen::tests::embedded_newlines_are_preserved ... ok
+test screen::tests::long_line_wraps_to_following_row ... ok
+test screen::tests::long_lines_wrap_and_exact_width_does_not_add_blank_line ... ok
+test screen::tests::new_screen_is_blank_with_cursor_at_origin ... ok
+test screen::tests::non_ascii_characters_become_question_marks ... ok
+test screen::tests::put_char_and_newline_build_lines ... ok
+test screen::tests::scrolling_at_bottom_retains_scrollback ... ok
+test screen::tests::tabs_advance_to_four_column_stops ... ok
+test screen::tests::scrollback_ring_is_bounded_and_keeps_chronological_order ... ok
+test session::tests::cursor_redraw_moves_the_caret_marker_in_the_grid ... ok
+test session::tests::editing_does_not_leave_stale_characters ... ok
+test session::tests::editing_keys_move_cursor_and_modify_text ... ok
+test session::tests::empty_input_shows_a_fresh_prompt_without_history ... ok
+test session::tests::history_recall_can_be_submitted ... ok
+test session::tests::help_command_lists_complete_registry ... ok
+test session::tests::clear_command_clears_screen_and_keeps_history ... ok
+test session::tests::tab_completes_new_commands ... ok
+test session::tests::start_prints_banner_and_prompt_with_accent ... ok
+test session::tests::set_info_supplies_snapshot_to_next_command ... ok
+test session::tests::tab_with_whitespace_or_unknown_prefix_does_nothing ... ok
+test session::tests::tab_completes_a_unique_command ... ok
+test session::tests::tab_lists_multiple_matches_and_keeps_the_line ... ok
+test session::tests::sessions_are_independent ... ok
+test session::tests::up_and_down_navigate_history_and_restore_draft ... ok
+test session::tests::unavailable_info_prints_explicit_message_in_session ... ok
+test session::tests::typing_echo_quotes_and_enter_prints_output ... ok
+test session::tests::wrong_argument_count_prints_error_and_usage ... ok
+test session::tests::history_command_numbering_and_bounds ... ok
+test session::tests::unknown_command_and_parse_error_are_safe ... ok
+test session::tests::long_input_wraps_and_scrolls_without_losing_the_prompt ... ok
+
+test result: ok. 108 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src\lib.rs (target\debug\build\nova-time/bda4d819687edd8b\out\nova_time-bda4d819687edd8b.exe)
+
+running 13 tests
+test tests::computes_a_frequency_from_ticks ... ok
+test tests::computes_the_100_hz_divisor ... ok
+test tests::rejects_a_frequency_below_the_minimum ... ok
+test tests::computes_the_calibration_divisor ... ok
+test tests::rejects_bad_frequency_inputs ... ok
+test tests::computes_the_1000_hz_divisor ... ok
+test tests::reports_clear_error_descriptions ... ok
+test tests::computes_counts_for_one_tick ... ok
+test tests::rejects_a_zero_frequency ... ok
+test tests::rejects_bad_calibration_windows ... ok
+test tests::rejects_a_frequency_above_the_maximum ... ok
+test tests::rejects_bad_tick_inputs ... ok
+test tests::uses_the_rate_generator_command ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_acpi
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_apic
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_audio
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_boot_protocol
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_cpu
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_device_manager
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_drivers
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_elf
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_filesystem
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_graphics
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_hal
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_input
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_irq
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_logging
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_memory
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_networking
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_process
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_sched
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_security
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_storage
+
+running 3 tests
+test crates\storage\src\gpt.rs - gpt::PartitionEntry (line 223) - compile fail ... ok
+test crates\storage\src\fat.rs - fat::FatVolume (line 417) - compile fail ... ok
+test crates\storage\src\partition.rs - partition::PartitionView (line 62) - compile fail ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+   Doc-tests nova_syscall
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_terminal
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests nova_time
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

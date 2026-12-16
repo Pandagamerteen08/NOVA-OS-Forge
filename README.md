@@ -14,6 +14,10 @@ UEFI + Limine · read-only FAT mount boundary · pre-1.0
 
 The current mark is temporary; a logo designer will create the final mark.
 
+![NOVA Terminal startup screen under QEMU/OVMF](media/screenshots/terminal/terminal-qemu-ovmf.png)
+
+*Genuine QEMU/OVMF framebuffer capture of the native NOVA Terminal startup screen (ABI `0x0410`, 1024x768). It shows the real `nova>` prompt and vertical caret; it is QEMU evidence, not physical-hardware validation.*
+
 ## Badge collection
 
 Every badge is a custom NOVA SVG design. Repository and validation badges are
@@ -215,13 +219,14 @@ The detailed capability table, evidence and limits are in
   storage paths are read-only.
 - The six-entry QEMU suite (normal, exception, page-fault, block, driver and
   DMA) and the six-job GitHub Actions workflow define the required validation.
-  The verified baseline candidate was built from `226c515` (23,042,048 bytes,
-  SHA-256 `9df663db858239817127f1536fad118ca136c130450ca31e4e70644439ee156d`);
-  all six GitHub Actions jobs passed in run `49840335323`. The current
-  assignment's candidate evidence and run are recorded in
-  [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). The candidate is
-  never promoted automatically, and the known-good ISO is unchanged. Physical
-  hardware has not been tested.
+  The current clean candidate ISO was built from `1af5432` (23,191,552 bytes,
+  SHA-256 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`);
+  all six QEMU entries passed on 2026-12-16. The candidate is unpromoted and
+  the known-good ISO is unchanged. The pushed commit's CI result is tracked by
+  the validation badges and GitHub Actions; the previous baseline `226c515`
+  passed run `49840335323`. Current evidence is in
+  [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). Physical hardware
+  has not been tested.
 
 [Back to top](#nova-os)
 

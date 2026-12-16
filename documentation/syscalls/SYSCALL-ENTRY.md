@@ -18,6 +18,9 @@ Bounded `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD`/`SYS_GETPPID` calls use exact parent
 records; parent exit or fault reaps descendants, failed cleanup is queued and
 retried, and invalid live or saved resume frames are contained user faults.
 
+[![NOVA OS security: validated syscall boundary](../../assets/badges/static/security-boundary.svg)](SYSCALL-ENTRY.md)
+[![NOVA OS validation status](../../assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+
 ## ABI
 
 | Item | Definition |

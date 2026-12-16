@@ -14,9 +14,9 @@ hardware support. The current software classification and evidence are in
 
 | Evidence category | Current state |
 | --- | --- |
-| Implemented and host-tested | **PASS** — 1,087 workspace tests, formatting, host and freestanding checks, Clippy variants, 50 Python tests, `nova verify` and `nova links` passed. Language, line-count and Markdown lint checks pass. |
-| Implemented and QEMU-tested | **PASS** — the six-entry suite passed on 2026-12-16 against the clean candidate ISO from `6bc1900` (22,550,528 bytes, SHA-256 `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`). |
-| CI-verified | **PASS** — GitHub Actions run `49692611748` at `6bc1900`: all six jobs successful. Any later commit needs its own run. |
+| Implemented and host-tested | **PASS** — 1,201 workspace tests, formatting, host and freestanding checks, Clippy variants, 112 Python tests, `nova verify` (including media integrity), `nova links`, badge check, line-count check and Markdown lint passed. |
+| Implemented and QEMU-tested | **PASS** — the six-entry suite passed on 2026-12-16 against the clean candidate ISO from `1af5432` (23,191,552 bytes, SHA-256 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). |
+| CI-verified | **NOT RUN (local)** — the current pushed commit's GitHub Actions result is tracked by the validation badges and Actions. Historical baseline `226c515` passed run `49840335323`; any later commit needs its own run. |
 | Physically hardware-tested | **NOT RUN** — every checklist item below is open. |
 | Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration/desktop, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, disk-backed ELF, signals and threads. |
 
@@ -43,9 +43,11 @@ Record these fields once per machine and boot run before any result is accepted:
 Start from the current unpromoted candidate ISO and record its exact size,
 SHA-256, `source_commit` and `source_dirty` from
 `build/candidate/nova-os-uefi-candidate.json` and the matching `.sha256` file
-before testing. The current candidate comes from clean commit `6bc1900` with
-`source_dirty: false`. Keep the known-good ISO unchanged at 18,962,432 bytes,
-SHA-256 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+before testing. The current candidate comes from clean commit `1af5432` with
+`source_dirty: false` (23,191,552 bytes, SHA-256
+`48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). Keep the
+known-good ISO unchanged at 18,962,432 bytes, SHA-256
+`a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
 If the ISO is rebuilt, update the artifact fields before testing; never record
 a result against an unrecorded binary.
 

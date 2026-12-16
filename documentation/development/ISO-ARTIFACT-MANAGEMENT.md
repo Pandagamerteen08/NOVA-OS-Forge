@@ -19,7 +19,7 @@ delete any ISO.
 
 | Role | Path | Size (bytes) | SHA-256 | State |
 | --- | --- | ---: | --- | --- |
-| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | 22,550,528 | `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff` | Clean candidate built from `6bc1900` (`source_dirty: false`); six-entry QEMU suite passed; **not promoted** |
+| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | 23,191,552 | `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a` | Clean candidate built from `1af5432` (`source_dirty: false`); six-entry QEMU suite passed; **not promoted** |
 | Previous known-good UEFI ISO | `build/known-good/nova-os-uefi-working.iso` | 18,962,432 | `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` | Retained, unchanged |
 | Previous candidate backup | `build/candidate/nova-os-uefi-previous.iso` | Local intermediate backup | See local build report | Kept for development history; not promoted |
 | Previous known-good backup | `build/known-good/nova-os-uefi-previous.iso` | 4,675,584 | `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676` | Preserved legacy backup; not the current known-good |
@@ -29,10 +29,13 @@ Known-good hashes above were measured with `sha256sum` on 2026-12-15 and
 remain valid. The current candidate's exact size, SHA-256, `source_commit` and
 `source_dirty` are in `build/candidate/nova-os-uefi-candidate.json` and
 `build/candidate/nova-os-uefi-candidate.iso.sha256`, which must match the ISO.
-The current candidate was built from clean commit `6bc1900`; the manifest,
+The current candidate was built from clean commit `1af5432`; the manifest,
 `.sha256` and ISO match, and the six-entry QEMU suite passed against it. The
-known-good checksum file matches the known-good ISO. Earlier candidate hashes
-in prior reports belong to their recorded commits and were not promoted.
+known-good checksum file matches the known-good ISO. Tracked copies of the
+manifest, six-entry validation JSON and normal serial log are under
+`media/evidence/` and are indexed in `documentation/reports/EVIDENCE-INDEX.md`.
+Earlier candidate hashes in prior reports belong to their recorded commits and
+were not promoted.
 
 ISO builds are not byte-for-byte reproducible by default. Closeout builds from
 different commits produced different hashes (`8bd30acd...` from `74d425a`,
@@ -84,8 +87,9 @@ tree, and requires both the manifest and the boot-test evidence to carry that
 same commit with `source_dirty: false`. The earlier baseline candidate `5a7e7c95...` was built before this metadata
 was added, so it has no commit fields and cannot be promoted by the hardened
 check. An earlier interim candidate recorded `source_dirty: true` and was not
-promotable. The current candidate records `source_commit` `6bc1900` and
-`source_dirty: false` in its manifest and boot evidence.
+promotable. The current candidate records `source_commit`
+`1af5432f6aa6b4a5372efe6d13533295a985ce08` and `source_dirty: false` in its
+manifest and boot evidence.
 
 That enforces local Git correspondence only. A Git commit is not a signature
 bound inside the ISO; reviewers must still confirm the commit passed the
@@ -266,11 +270,12 @@ Do not promote or roll back by hand-editing the manifest or evidence files.
 
 ## Current state and owner decisions
 
-- The clean candidate built from `6bc1900` (22,550,528 bytes, SHA-256
-  `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`) passed
-  the local six-entry QEMU suite on 2026-12-16. CI run `49692611748` passed
-  all six jobs for `6bc1900`. No candidate has been promoted. The known-good
-  ISO remains `a90508b4...`.
+- The clean candidate built from `1af5432` (23,191,552 bytes, SHA-256
+  `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`) passed
+  the local six-entry QEMU suite on 2026-12-16. The current pushed commit's CI
+  result is tracked by the validation badges and GitHub Actions; earlier
+  baseline `226c515` passed run `49840335323`. No candidate has been promoted.
+  The known-good ISO remains `a90508b4...`.
 - Promotion of the candidate requires explicit owner approval before running
   `promote-known-good`.
 - Legacy/untracked files (`build/nova-os-uefi.iso`, the legacy files under

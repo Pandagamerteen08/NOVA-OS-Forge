@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import re
 import sys
 import tempfile
@@ -223,7 +225,10 @@ class ReportTests(unittest.TestCase):
                 self.assertEqual(line_counts.main(["--check"]), 0)
 
                 report.write_text("stale\n", encoding="utf-8")
-                self.assertEqual(line_counts.main(["--check"]), 1)
+                with contextlib.redirect_stdout(
+                    io.StringIO()
+                ), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(line_counts.main(["--check"]), 1)
 
     def test_collect_real_repository(self):
         entries, binaries, placeholders = line_counts.collect()

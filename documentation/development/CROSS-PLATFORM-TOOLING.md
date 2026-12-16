@@ -169,8 +169,13 @@ trigger, so it cannot loop. The custom badge guide is
 - The FreeBSD path is not confirmed on native hardware.
 - CI evidence applies only to the commit that the run tested. Check the six
   job results for the exact commit under test; no earlier run proves a later
-  change. The verified baseline is commit `226c515` (run `49840335323`); final
-  evidence is tracked in [EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md).
+  change. The current clean candidate ISO was built from `1af5432`
+  (23,191,552 bytes, SHA-256
+  `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`) and
+  passed the local six-entry QEMU suite; the pushed commit's CI result is
+  tracked by the validation badges and Actions. Historical baseline `226c515`
+  passed run `49840335323`. Evidence is tracked in
+  [EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md).
 - macOS is validated for host checks only. A macOS QEMU boot job was not
   added, because nested virtualisation on macOS runners is less reliable.
 - The PowerShell scripts and the shared tooling are two implementations on

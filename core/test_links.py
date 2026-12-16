@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
@@ -307,6 +309,8 @@ class CommandTests(unittest.TestCase):
         )
         with mock.patch.object(
             links, "check_repository", return_value=(3, [issue])
+        ), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
+            io.StringIO()
         ):
             self.assertEqual(links.main([]), 1)
 

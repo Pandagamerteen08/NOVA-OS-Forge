@@ -335,7 +335,3 @@ def check_repository(root=None):
     except (OSError, p.ToolError):
         tracked = _walk_files(base)
     return check_tree(base, tracked)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

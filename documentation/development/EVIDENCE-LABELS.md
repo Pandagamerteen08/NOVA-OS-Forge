@@ -32,27 +32,35 @@ CI result.
 - Keep current evidence separate from history and plans. A design document does
   not make a subsystem implemented.
 
-## Current kernel-foundation state (2026-12-16)
+## Current state (2026-12-16)
 
 Local host verification is **host-tested** for the declared single-processor
-x86-64 QEMU profile: 1,087 workspace tests, host/freestanding/feature Clippy,
-formatting, repository verification, links, Markdown lint and Python tooling
-checks passed. The six-entry QEMU suite passed on 2026-12-16 against the clean
-candidate ISO built from `6bc1900` (22,550,528 bytes, SHA-256
-`b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`); its
-manifest and logs are in `build/candidate/` and `build/reports/qemu/`. All six
-GitHub Actions jobs passed for `6bc1900` in run `49692611748`; earlier runs do
-not cover it.
+x86-64 QEMU profile: 1,201 workspace tests, 112 Python tooling tests,
+host/freestanding/feature Clippy, formatting, repository verification (including
+the offline media-integrity check), links, badge check, line-count check and
+Markdown lint passed for commit `1af5432`. The six-entry QEMU suite passed on
+2026-12-16 against the clean candidate ISO built from `1af5432` (23,191,552
+bytes, SHA-256
+`48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). Its
+manifest, validation JSON, normal serial log and host/Python test output are
+in `build/` and in tracked copies under `media/evidence/`.
 
-The classification for the approved uniprocessor reference scope is **Kernel
-foundation complete for the approved uniprocessor reference scope, physical
-hardware validation outstanding**. Physical hardware is **NOT RUN** and **not
-physically hardware-tested**; the kernel is **not release-ready**. The approved
-scope and deferred features are in the
+CI status for the current pushed commit is tracked by the validation badges and
+GitHub Actions. Earlier baseline `226c515` passed all six jobs in run
+`49840335323`; that result is historical and does not cover later commits.
+
+**CI-verified** applies only when a specific pushed commit has a recorded run
+with all required jobs successful. **Physically hardware-tested** remains NOT
+RUN; QEMU/OVMF evidence does not prove physical hardware. The classification
+for the approved uniprocessor reference scope is **Kernel foundation complete
+for the approved uniprocessor reference scope, physical hardware validation
+outstanding**; the kernel is **not release-ready**.
+
+The approved scope and deferred features are in the
 [architecture scope report](../reports/KERNEL-ARCHITECTURE-SCOPE.md). Genuine
-QEMU and host-output evidence images live under `media/evidence/` and the QEMU
-boot capture under `media/screenshots/boot/`; all are indexed in
-[EVIDENCE-INDEX.md](../reports/EVIDENCE-INDEX.md).
+QEMU screenshots live under `media/screenshots/`, conceptual diagrams under
+`media/diagrams/`, and logs/test results under `media/evidence/`; all are
+indexed in [EVIDENCE-INDEX.md](../reports/EVIDENCE-INDEX.md).
 
 See the [Kernel completion report](../reports/KERNEL-COMPLETION-REPORT.md), the
 [Kernel v1 readiness report](../reports/KERNEL-V1-READINESS.md), the
