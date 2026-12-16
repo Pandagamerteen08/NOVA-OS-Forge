@@ -1,3 +1,12 @@
+#![cfg_attr(
+    any(
+        feature = "exception-test",
+        feature = "page-fault-test",
+        feature = "block-test"
+    ),
+    allow(dead_code)
+)]
+
 //! PS/2 keyboard driver over the i8042 controller.
 //!
 //! The driver initializes the controller ports and configuration byte, claims
@@ -15,7 +24,8 @@
 use core::arch::asm;
 use core::cell::UnsafeCell;
 
-use nova_input::{DecodeOutcome, KeyCode, KeyEvent, KeyQueue, ScancodeDecoder};
+use nova_input::{DecodeOutcome, KeyCode, KeyEvent, KeyQueue, Modifiers, ScancodeDecoder};
+use nova_syscall::key as abi_key;
 
 use crate::arch::x86_64::interrupts;
 
@@ -627,4 +637,315 @@ pub fn run() -> bool {
     }
 
     passed
+}
+
+// ============================================================
+// PERSISTENT KEYBOARD SERVICE
+// ============================================================
+// Dedicated exception/page-fault/block-test kernels keep only the bounded boot
+// self-test and never launch Terminal, so these service helpers are unused
+// there. The normal kernel build still enforces dead-code checks on them.
+
+/// Capacity of the persistent keyboard service queue.
+const SERVICE_QUEUE_CAPACITY: usize = 64;
+
+/// One ordered event queued for a user-space reader.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ServiceEvent {
+    /// Stable ABI key code.
+    pub code: u16,
+    /// True for a key press.
+    pub pressed: bool,
+    /// Modifier snapshot after the event.
+    pub modifiers: u8,
+}
+
+const EMPTY_SERVICE_EVENT: ServiceEvent = ServiceEvent {
+    code: 0,
+    pressed: false,
+    modifiers: 0,
+};
+
+/// Kernel-only persistent keyboard state.
+struct ServiceState {
+    decoder: ScancodeDecoder,
+    queue: [ServiceEvent; SERVICE_QUEUE_CAPACITY],
+    head: usize,
+    tail: usize,
+    len: usize,
+    overflow: u64,
+    shortcut_latched: bool,
+    shortcut_count: u64,
+    irq_count: u64,
+    bytes: u64,
+    unsupported: u64,
+}
+
+impl ServiceState {
+    const fn new() -> Self {
+        Self {
+            decoder: ScancodeDecoder::new(),
+            queue: [EMPTY_SERVICE_EVENT; SERVICE_QUEUE_CAPACITY],
+            head: 0,
+            tail: 0,
+            len: 0,
+            overflow: 0,
+            shortcut_latched: false,
+            shortcut_count: 0,
+            irq_count: 0,
+            bytes: 0,
+            unsupported: 0,
+        }
+    }
+
+    fn push(&mut self, event: ServiceEvent) {
+        if self.len == SERVICE_QUEUE_CAPACITY {
+            self.overflow = self.overflow.saturating_add(1);
+            return;
+        }
+
+        self.queue[self.tail] = event;
+        self.tail = (self.tail + 1) % SERVICE_QUEUE_CAPACITY;
+        self.len += 1;
+    }
+
+    fn pop(&mut self) -> Option<ServiceEvent> {
+        if self.len == 0 {
+            return None;
+        }
+
+        let event = self.queue[self.head];
+        self.head = (self.head + 1) % SERVICE_QUEUE_CAPACITY;
+        self.len -= 1;
+        Some(event)
+    }
+}
+
+struct ServiceCell(UnsafeCell<ServiceState>);
+
+// Safety: the kernel is single-core. The service state is accessed only from
+// the keyboard interrupt handler and from functions that keep IF clear or wrap
+// the access in `without_interrupts`.
+unsafe impl Sync for ServiceCell {}
+
+static SERVICE_STATE: ServiceCell = ServiceCell(UnsafeCell::new(ServiceState::new()));
+
+fn with_service<R>(f: impl FnOnce(&mut ServiceState) -> R) -> R {
+    // Safety: callers either run in the keyboard interrupt handler (IF clear)
+    // or hold IF clear through `without_interrupts`.
+    unsafe { f(&mut *SERVICE_STATE.0.get()) }
+}
+
+/// Encodes one physical key into the stable keyboard ABI code.
+pub fn encode_key(code: KeyCode) -> u16 {
+    match code {
+        KeyCode::A => abi_key::A,
+        KeyCode::B => abi_key::A + 1,
+        KeyCode::C => abi_key::A + 2,
+        KeyCode::D => abi_key::A + 3,
+        KeyCode::E => abi_key::A + 4,
+        KeyCode::F => abi_key::A + 5,
+        KeyCode::G => abi_key::A + 6,
+        KeyCode::H => abi_key::A + 7,
+        KeyCode::I => abi_key::A + 8,
+        KeyCode::J => abi_key::A + 9,
+        KeyCode::K => abi_key::A + 10,
+        KeyCode::L => abi_key::A + 11,
+        KeyCode::M => abi_key::A + 12,
+        KeyCode::N => abi_key::A + 13,
+        KeyCode::O => abi_key::A + 14,
+        KeyCode::P => abi_key::A + 15,
+        KeyCode::Q => abi_key::A + 16,
+        KeyCode::R => abi_key::A + 17,
+        KeyCode::S => abi_key::A + 18,
+        KeyCode::T => abi_key::A + 19,
+        KeyCode::U => abi_key::A + 20,
+        KeyCode::V => abi_key::A + 21,
+        KeyCode::W => abi_key::A + 22,
+        KeyCode::X => abi_key::A + 23,
+        KeyCode::Y => abi_key::A + 24,
+        KeyCode::Z => abi_key::A + 25,
+        KeyCode::Digit0 => abi_key::DIGIT0,
+        KeyCode::Digit1 => abi_key::DIGIT0 + 1,
+        KeyCode::Digit2 => abi_key::DIGIT0 + 2,
+        KeyCode::Digit3 => abi_key::DIGIT0 + 3,
+        KeyCode::Digit4 => abi_key::DIGIT0 + 4,
+        KeyCode::Digit5 => abi_key::DIGIT0 + 5,
+        KeyCode::Digit6 => abi_key::DIGIT0 + 6,
+        KeyCode::Digit7 => abi_key::DIGIT0 + 7,
+        KeyCode::Digit8 => abi_key::DIGIT0 + 8,
+        KeyCode::Digit9 => abi_key::DIGIT0 + 9,
+        KeyCode::Enter => abi_key::ENTER,
+        KeyCode::Escape => abi_key::ESCAPE,
+        KeyCode::Backspace => abi_key::BACKSPACE,
+        KeyCode::Tab => abi_key::TAB,
+        KeyCode::Space => abi_key::SPACE,
+        KeyCode::ShiftLeft => abi_key::SHIFT_LEFT,
+        KeyCode::ShiftRight => abi_key::SHIFT_RIGHT,
+        KeyCode::ControlLeft => abi_key::CONTROL_LEFT,
+        KeyCode::ControlRight => abi_key::CONTROL_RIGHT,
+        KeyCode::AltLeft => abi_key::ALT_LEFT,
+        KeyCode::AltRight => abi_key::ALT_RIGHT,
+        KeyCode::CapsLock => abi_key::CAPS_LOCK,
+        KeyCode::ArrowUp => abi_key::ARROW_UP,
+        KeyCode::ArrowDown => abi_key::ARROW_DOWN,
+        KeyCode::ArrowLeft => abi_key::ARROW_LEFT,
+        KeyCode::ArrowRight => abi_key::ARROW_RIGHT,
+        KeyCode::Home => abi_key::HOME,
+        KeyCode::End => abi_key::END,
+        KeyCode::Delete => abi_key::DELETE,
+        KeyCode::Pause => abi_key::PAUSE,
+        KeyCode::F1 => abi_key::F1,
+        KeyCode::F2 => abi_key::F1 + 1,
+        KeyCode::F3 => abi_key::F1 + 2,
+        KeyCode::F4 => abi_key::F1 + 3,
+        KeyCode::F5 => abi_key::F1 + 4,
+        KeyCode::F6 => abi_key::F1 + 5,
+        KeyCode::F7 => abi_key::F1 + 6,
+        KeyCode::F8 => abi_key::F1 + 7,
+        KeyCode::F9 => abi_key::F1 + 8,
+        KeyCode::F10 => abi_key::F1 + 9,
+        KeyCode::F11 => abi_key::F1 + 10,
+        KeyCode::F12 => abi_key::F12,
+        KeyCode::Minus => abi_key::MINUS,
+        KeyCode::Equal => abi_key::EQUAL,
+        KeyCode::LeftBracket => abi_key::LEFT_BRACKET,
+        KeyCode::RightBracket => abi_key::RIGHT_BRACKET,
+        KeyCode::Backslash => abi_key::BACKSLASH,
+        KeyCode::Semicolon => abi_key::SEMICOLON,
+        KeyCode::Apostrophe => abi_key::APOSTROPHE,
+        KeyCode::Grave => abi_key::GRAVE,
+        KeyCode::Comma => abi_key::COMMA,
+        KeyCode::Period => abi_key::PERIOD,
+        KeyCode::Slash => abi_key::SLASH,
+        KeyCode::Other(_) => abi_key::OTHER_BASE,
+        KeyCode::ExtendedOther(_) => abi_key::OTHER_EXTENDED,
+    }
+}
+
+/// Encodes a modifier snapshot into the ABI bit mask.
+pub fn encode_modifiers(modifiers: Modifiers) -> u8 {
+    let mut bits = 0u8;
+
+    if modifiers.shift() {
+        bits |= nova_syscall::MODIFIER_SHIFT;
+    }
+    if modifiers.ctrl() {
+        bits |= nova_syscall::MODIFIER_CTRL;
+    }
+    if modifiers.alt() {
+        bits |= nova_syscall::MODIFIER_ALT;
+    }
+    if modifiers.caps_lock() {
+        bits |= nova_syscall::MODIFIER_CAPS_LOCK;
+    }
+
+    bits
+}
+
+/// Interrupt handler for the persistent keyboard service.
+fn keyboard_service_handler() {
+    with_service(|state| {
+        state.irq_count += 1;
+
+        let mut consumed = 0usize;
+
+        while consumed < MAX_BYTES_PER_INTERRUPT {
+            // Safety: the status port always accepts an 8-bit read.
+            let status = unsafe { inb(I8042_STATUS) };
+
+            if status & STATUS_OUTPUT_FULL == 0 {
+                break;
+            }
+
+            // Safety: the output buffer is full, checked above.
+            let byte = unsafe { inb(I8042_DATA) };
+            consumed += 1;
+
+            if status & STATUS_AUX_DATA != 0 {
+                continue;
+            }
+
+            state.bytes += 1;
+
+            match state.decoder.decode(byte) {
+                DecodeOutcome::Key(event) => {
+                    let modifiers = state.decoder.modifiers();
+                    let is_t = event.code == KeyCode::T;
+                    let chord = modifiers.ctrl() && modifiers.alt();
+
+                    if is_t && event.pressed && chord {
+                        if !state.shortcut_latched {
+                            state.shortcut_latched = true;
+                            state.shortcut_count += 1;
+                            state.push(ServiceEvent {
+                                code: abi_key::SHORTCUT_FOCUS_TERMINAL,
+                                pressed: true,
+                                modifiers: encode_modifiers(modifiers),
+                            });
+
+                            unsafe {
+                                crate::serial::write_string(
+                                    "[INPUT] Shortcut Ctrl+Alt+T: Terminal focus requested (single instance).",
+                                );
+                                crate::serial::write_line("");
+                            }
+                        }
+                        continue;
+                    }
+
+                    if is_t && state.shortcut_latched {
+                        if !event.pressed {
+                            state.shortcut_latched = false;
+                        }
+                        continue;
+                    }
+
+                    if !chord && state.shortcut_latched {
+                        state.shortcut_latched = false;
+                    }
+
+                    state.push(ServiceEvent {
+                        code: encode_key(event.code),
+                        pressed: event.pressed,
+                        modifiers: encode_modifiers(modifiers),
+                    });
+                }
+                DecodeOutcome::Unsupported => state.unsupported += 1,
+                DecodeOutcome::Incomplete | DecodeOutcome::Ignored => {}
+            }
+        }
+    });
+}
+
+/// Starts the persistent keyboard service after the boot self-test.
+///
+/// The caller must hold interrupts disabled. The controller is initialized
+/// again and the keyboard vector is claimed permanently; the service is not
+/// torn down when boot finishes.
+pub fn start_service() -> Result<(), &'static str> {
+    let _saved_config = initialize_controller()?;
+
+    if let Err(reason) = interrupts::claim_keyboard_vector(keyboard_service_handler) {
+        teardown_controller(_saved_config);
+        return Err(reason);
+    }
+
+    with_service(|state| *state = ServiceState::new());
+
+    unsafe {
+        crate::serial::write_line("[INPUT] Persistent keyboard service started.");
+    }
+
+    Ok(())
+}
+
+/// Removes the oldest queued service event, if any.
+pub fn pop_service_event() -> Option<ServiceEvent> {
+    without_interrupts(|| with_service(|state| state.pop()))
+}
+
+/// Returns the number of queued service events.
+pub fn service_queue_len() -> usize {
+    without_interrupts(|| with_service(|state| state.len))
 }

@@ -524,6 +524,64 @@
       "description": "kernel liveness"
     }
   ],
+  "terminal": [
+    {
+      "text": "[INPUT] Persistent keyboard service started.",
+      "description": "persistent keyboard service started"
+    },
+    {
+      "text": "[TERMINAL] Launching native user-space Terminal, PID ",
+      "description": "native Terminal process launch"
+    },
+    {
+      "text": "[TERMINAL] User-space Terminal ready, PID ",
+      "description": "Terminal user process ready"
+    },
+    {
+      "text": "[TERMINAL] Prompt ready.",
+      "description": "Terminal prompt ready"
+    },
+    {
+      "text": "[TERMINAL] Help registry: about clear echo help history version",
+      "description": "help listed the complete registered command set"
+    },
+    {
+      "text": "[TERMINAL] Echo displayed.",
+      "description": "echo command output"
+    },
+    {
+      "text": "[TERMINAL] Version displayed.",
+      "description": "version command output"
+    },
+    {
+      "text": "[TERMINAL] About displayed.",
+      "description": "about command output"
+    },
+    {
+      "text": "[TERMINAL] History displayed.",
+      "description": "history command output"
+    },
+    {
+      "text": "[TERMINAL] Screen cleared.",
+      "description": "clear command cleared the terminal screen"
+    },
+    {
+      "text": "[TERMINAL] Unknown command handled safely.",
+      "description": "unknown command error handled without fault"
+    },
+    {
+      "text": "[TERMINAL] Invalid input rejected safely.",
+      "description": "invalid quoted input rejected without fault"
+    },
+    {
+      "text": "[INPUT] Shortcut Ctrl+Alt+T: Terminal focus requested (single instance).",
+      "description": "Ctrl+Alt+T detected in the keyboard service"
+    },
+    {
+      "text": "[TERMINAL] Ctrl+Alt+T received; Terminal already focused, single instance retained.",
+      "description": "Terminal handled the focus shortcut without a duplicate process"
+    }
+  ],
   "exception": [
     {
       "text": "[TEST] Controlled CPU exception test build.",

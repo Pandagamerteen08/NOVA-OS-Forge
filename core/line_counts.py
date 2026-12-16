@@ -34,6 +34,7 @@ PLACEHOLDER = ".gitkeep"
 
 CATEGORY_KERNEL = "Kernel source"
 CATEGORY_CRATES = "Shared Rust crates"
+CATEGORY_USERLAND = "User-space code"
 CATEGORY_HOST = "Host-side development and build tools"
 CATEGORY_CONFIG = "Build configuration and repository configuration"
 CATEGORY_THIRD_PARTY = "Third-party and vendored material"
@@ -43,6 +44,7 @@ CATEGORY_OTHER = "Other tracked text files"
 CATEGORIES = (
     CATEGORY_KERNEL,
     CATEGORY_CRATES,
+    CATEGORY_USERLAND,
     CATEGORY_HOST,
     CATEGORY_CONFIG,
     CATEGORY_THIRD_PARTY,
@@ -153,6 +155,8 @@ def _category(path):
         return CATEGORY_KERNEL
     if path.startswith("crates/"):
         return CATEGORY_CRATES
+    if path.startswith("userland/"):
+        return CATEGORY_USERLAND
     if path.startswith(("core/", "scripts/")):
         return CATEGORY_HOST
     if path.startswith(("tools/", "third-party/", "licenses/")):

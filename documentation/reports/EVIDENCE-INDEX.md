@@ -26,10 +26,11 @@ GitHub Actions jobs passed for `6bc1900` in run `49692611748`. The serial and
 host-test excerpt images remain labeled records of the earlier 2026-12-15/16
 capture runs; they are historical evidence and not the final candidate run.
 
-## QEMU framebuffer capture
+## QEMU framebuffer captures
 
 | Image | What it shows | Source and capture | Image SHA-256 |
 | --- | --- | --- | --- |
+| [terminal-qemu-ovmf.png](../../media/screenshots/boot/terminal-qemu-ovmf.png) | Native NOVA Terminal full-screen at 1024x768: dark NOVA background, Spleen 8x16 welcome/help hint, `nova>` prompt and vertical insertion caret after boot self-tests. | Captured with `python core/capture_evidence.py --iso build/candidate/nova-os-uefi-candidate.iso --entry normal --marker "[TERMINAL] Prompt ready." --output media/screenshots/boot/terminal-qemu-ovmf.png --settle 1.0` from the Terminal candidate ISO; QEMU HMP `screendump <path> -f png`; 5,147 bytes. QEMU/OVMF evidence only, not physical hardware. Serial log: `build/reports/qemu/capture-normal-20261216-092754.log`. | `dbd3a07fc203cc26382af6a7a2d264ddc43e776cf8e662f2f4ef68c81ff448b7` |
 | [boot-normal.png](../../media/screenshots/boot/boot-normal.png) | NOVA OS 1024x768 boot screen after the normal Limine entry: framebuffer ready, Limine, UEFI, x86-64, version 0.0.1 and "NOVA KERNEL IS ALIVE". | Captured with `python core/capture_evidence.py --entry normal --output media/screenshots/boot/boot-normal.png --serial-log <temporary-log>` after `[GRAPHICS] NOVA screen rendered.` appeared. QEMU HMP `screendump <path> -f png`; 5,860 bytes. QEMU/OVMF evidence only, not physical hardware. Recaptured from the final candidate ISO built from `6bc1900` (SHA-256 `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`); the framebuffer bytes match the original interim capture (`1e2b0240...`). | `cc6c2f03888924705924430769622393fc0b4f4a06071945dc8821b4b9b40e2b` |
 
 ## Labeled log-excerpt images

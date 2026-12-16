@@ -25,12 +25,14 @@ use nova_memory::{
 };
 
 mod arch;
+mod display_service;
 mod drivers;
 mod heap;
 mod logging;
 mod process;
 mod sched;
 mod serial;
+mod terminal_image;
 mod user_images;
 mod user_sched;
 
@@ -877,6 +879,10 @@ pub extern "C" fn _start() -> ! {
             unsafe {
                 serial::write_line("[GRAPHICS] NOVA screen rendered.");
             }
+
+            // Hand the validated display to the kernel-owned bounded surface
+            // service. Ring-3 clients never receive framebuffer access.
+            display_service::initialize(display);
         }
 
         Err(error) => unsafe {
@@ -915,6 +921,29 @@ pub extern "C" fn _start() -> ! {
 
     unsafe {
         serial::write_line("[BOOT] NOVA kernel is alive.");
+    }
+
+    // The normal product build starts the persistent keyboard service and the
+    // native full-screen Terminal after every existing boot self-test passed.
+    #[cfg(not(any(
+        feature = "exception-test",
+        feature = "page-fault-test",
+        feature = "block-test"
+    )))]
+    {
+        match drivers::keyboard::start_service() {
+            Ok(()) => {}
+            Err(reason) => unsafe {
+                serial::write_string("[INPUT] Persistent keyboard service failed: ");
+                serial::write_line(reason);
+            },
+        }
+
+        let _ = user_sched::run_terminal(terminal_image::TERMINAL_ELF);
+
+        unsafe {
+            serial::write_line("[TERMINAL] Persistent Terminal ended; kernel remains intact.");
+        }
     }
 
     // The controlled page-fault test runs only in its dedicated build. It reads

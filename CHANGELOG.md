@@ -13,6 +13,44 @@ NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
 usable general-purpose OS. Kernel v1 targets its declared single-processor,
 QEMU-supported profile. Physical-hardware verification is outstanding.
 
+### Native Terminal MVP (2026-12-16)
+
+- Added the native NOVA Terminal as a persistent full-screen ring-3 process
+  launched immediately after the existing boot self-tests. The host-tested
+  `crates/terminal` core provides the tokenizer/parser, single command registry,
+  session/screen/editor/history and Spleen 8x16 ASCII glyph table; the static
+  `userland/terminal` ELF is built by `kernel/build.rs` and embedded in the
+  kernel.
+- Implemented the six MVP commands (`help`, `clear`, `version`, `about`,
+  `echo`, `history`) with registry-derived help/Tab completion, NOVA quoting and
+  escape rules, argument validation, bounded history, clear-freeing edits and
+  safe unknown/invalid input errors. External command loading and fake
+  filesystem/current-directory commands remain absent.
+- ABI `0x040f` adds `SYS_SURFACE_INFO`, `SYS_SURFACE_PRESENT` and `SYS_KEY_READ`.
+  `kernel/src/display_service.rs` owns the live display and validates bounded
+  XRGB8888 pixel rectangles (maximum 16,384 pixels per present); Terminal never
+  receives framebuffer memory or device registers. `AddressSpace::copy_to_user`
+  provides checked kernel-to-user copies.
+- The PS/2 keyboard driver becomes a persistent service on the normal path with
+  ordered modifier-aware events, a bounded queue, kernel Ctrl+Alt+T detection
+  with repeat latch, and blocking `SYS_KEY_READ` with HLT wake (no busy-wait).
+  Ctrl+Alt+T focuses the existing single Terminal instance and creates no
+  duplicate; the QEMU harness injects it and requires one launch/PID/prompt.
+- Added Spleen 8x16 2.3.0 (BSD-2-Clause, Frederic Cambus) under
+  `assets/fonts/spleen/` with licence/attribution and reproducible bitmap
+  conversion; replaced the boot-only 5x7 terminal text with lowercase, digits,
+  punctuation, quotes, brackets and symbols at 1024x768.
+- QEMU/OVMF normal test injects boot self-tests, Terminal launch, typed
+  commands, quotes/escapes, `help`, `echo`, `clear`, `history`, unknown and
+  invalid input, and Ctrl+Alt+T. Genuine screenshot:
+  `media/screenshots/boot/terminal-qemu-ovmf.png`. New documentation:
+  `documentation/terminal/TERMINAL-IMPLEMENTATION.md` and updated Terminal
+  design/status/ABI/keyboard/graphics/desktop/index documents.
+- Limits: single global keyboard queue and surface client, no per-process input
+  focus, no scrollback paging UI, caret blink or resize test, no `system`,
+  `memory`, `processes`, `uptime`, `date`, `reboot`, `shutdown`, tabs, mouse,
+  desktop/compositor, external commands or physical-hardware validation.
+
 ### Closeout reconciliation, media organization and terminal design (2026-12-16)
 
 - Reconciled the kernel closeout documents with the final code commit
@@ -33,8 +71,8 @@ QEMU-supported profile. Physical-hardware verification is outstanding.
 - Added `documentation/terminal/TERMINAL-DESIGN.md`: capability audit, missing
   prerequisites, user-space terminal architecture, command-registry design,
   F10/Ctrl+Alt+T shortcut analysis, staged implementation plan and owner
-  questions. The terminal is **not implemented**; implementation waits for
-  owner answers.
+  questions. At that point the terminal was not implemented; the owner approved
+  the decisions and the MVP was implemented in the milestone above.
 
 ### Memory, lifecycle and documentation hardening (2026-12-16)
 

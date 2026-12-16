@@ -147,6 +147,12 @@ pub enum KeyCode {
     ArrowLeft,
     /// Right arrow (extended).
     ArrowRight,
+    /// Home (extended).
+    Home,
+    /// End (extended).
+    End,
+    /// Delete (extended).
+    Delete,
     /// Function key F1.
     F1,
     /// Function key F2.
@@ -173,6 +179,28 @@ pub enum KeyCode {
     F12,
     /// Pause sequence (`E1 1D 45 E1 9D C5`).
     Pause,
+    /// Minus / underscore key.
+    Minus,
+    /// Equals / plus key.
+    Equal,
+    /// Left bracket / brace key.
+    LeftBracket,
+    /// Right bracket / brace key.
+    RightBracket,
+    /// Backslash / pipe key.
+    Backslash,
+    /// Semicolon / colon key.
+    Semicolon,
+    /// Apostrophe / double-quote key.
+    Apostrophe,
+    /// Grave accent / tilde key.
+    Grave,
+    /// Comma / less-than key.
+    Comma,
+    /// Period / greater-than key.
+    Period,
+    /// Slash / question-mark key.
+    Slash,
     /// Unknown base scan code, preserved without translation.
     Other(u8),
     /// Unknown extended scan code after an `E0` prefix.
@@ -460,8 +488,19 @@ fn base_code(code: u8) -> KeyCode {
         0x09 => KeyCode::Digit8,
         0x0A => KeyCode::Digit9,
         0x0B => KeyCode::Digit0,
+        0x0C => KeyCode::Minus,
+        0x0D => KeyCode::Equal,
         0x0E => KeyCode::Backspace,
         0x0F => KeyCode::Tab,
+        0x1A => KeyCode::LeftBracket,
+        0x1B => KeyCode::RightBracket,
+        0x27 => KeyCode::Semicolon,
+        0x28 => KeyCode::Apostrophe,
+        0x29 => KeyCode::Grave,
+        0x2B => KeyCode::Backslash,
+        0x33 => KeyCode::Comma,
+        0x34 => KeyCode::Period,
+        0x35 => KeyCode::Slash,
         0x10 => KeyCode::Q,
         0x11 => KeyCode::W,
         0x12 => KeyCode::E,
@@ -521,6 +560,9 @@ fn extended_code(code: u8) -> KeyCode {
         0x4B => KeyCode::ArrowLeft,
         0x4D => KeyCode::ArrowRight,
         0x50 => KeyCode::ArrowDown,
+        0x47 => KeyCode::Home,
+        0x4F => KeyCode::End,
+        0x53 => KeyCode::Delete,
         _ => KeyCode::ExtendedOther(code),
     }
 }
@@ -740,6 +782,30 @@ mod tests {
     }
 
     #[test]
+    fn punctuation_keys_are_mapped() {
+        let keys = [
+            (0x0C, KeyCode::Minus),
+            (0x0D, KeyCode::Equal),
+            (0x1A, KeyCode::LeftBracket),
+            (0x1B, KeyCode::RightBracket),
+            (0x27, KeyCode::Semicolon),
+            (0x28, KeyCode::Apostrophe),
+            (0x29, KeyCode::Grave),
+            (0x2B, KeyCode::Backslash),
+            (0x33, KeyCode::Comma),
+            (0x34, KeyCode::Period),
+            (0x35, KeyCode::Slash),
+        ];
+
+        let mut decoder = ScancodeDecoder::new();
+
+        for (raw, expected) in keys {
+            assert_eq!(decoder.decode(raw), key(expected, true));
+            assert_eq!(decoder.decode(raw | 0x80), key(expected, false));
+        }
+    }
+
+    #[test]
     fn function_keys_are_mapped() {
         let keys = [
             (0x3B, KeyCode::F1),
@@ -849,6 +915,9 @@ mod tests {
             (0x50, KeyCode::ArrowDown),
             (0x4B, KeyCode::ArrowLeft),
             (0x4D, KeyCode::ArrowRight),
+            (0x47, KeyCode::Home),
+            (0x4F, KeyCode::End),
+            (0x53, KeyCode::Delete),
         ];
 
         let mut decoder = ScancodeDecoder::new();
@@ -885,13 +954,13 @@ mod tests {
 
         assert_eq!(decoder.decode(0xE0), DecodeOutcome::Incomplete);
         assert_eq!(
-            decoder.decode(0x47),
-            key(KeyCode::ExtendedOther(0x47), true)
+            decoder.decode(0x5B),
+            key(KeyCode::ExtendedOther(0x5B), true)
         );
         assert_eq!(decoder.decode(0xE0), DecodeOutcome::Incomplete);
         assert_eq!(
-            decoder.decode(0xC7),
-            key(KeyCode::ExtendedOther(0x47), false)
+            decoder.decode(0xDB),
+            key(KeyCode::ExtendedOther(0x5B), false)
         );
     }
 

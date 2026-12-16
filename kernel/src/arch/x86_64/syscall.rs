@@ -13,9 +13,10 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use nova_syscall::{
-    ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID, ERROR_STATE, MAX_SPAWN_IMAGE_BYTES,
-    MAX_WRITE_BYTES, SYS_EXIT, SYS_GETPID, SYS_GETPPID, SYS_SPAWN, SYS_WAIT, SYS_WRITE, SYS_YIELD,
-    dispatch, is_error, is_valid_exit_status,
+    ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID, ERROR_STATE, KEY_EVENT_BYTES,
+    MAX_SPAWN_IMAGE_BYTES, MAX_WRITE_BYTES, SURFACE_INFO_BYTES, SURFACE_PRESENT_BYTES, SYS_EXIT,
+    SYS_GETPID, SYS_GETPPID, SYS_KEY_READ, SYS_SPAWN, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT,
+    SYS_WAIT, SYS_WRITE, SYS_YIELD, dispatch, is_error, is_valid_exit_status,
 };
 
 use super::idt;
@@ -44,6 +45,10 @@ const FRAME_CS: usize = 18;
 /// Bounded copy buffer for one `SYS_SPAWN` image. The syscall runs with
 /// interrupts disabled on one processor, so this static buffer has one owner.
 static mut SPAWN_IMAGE: [u8; MAX_SPAWN_IMAGE_BYTES as usize] = [0; MAX_SPAWN_IMAGE_BYTES as usize];
+
+/// Bounded copy buffer for one presented surface rectangle.
+static mut PRESENT_PIXELS: [u32; crate::display_service::MAX_PRESENT_PIXELS] =
+    [0; crate::display_service::MAX_PRESENT_PIXELS];
 
 /// Number of syscalls that reached the kernel handler.
 pub static SYSCALL_CALLS: AtomicU64 = AtomicU64::new(0);
@@ -246,7 +251,11 @@ pub extern "C" fn nova_syscall_handler(frame: *mut u64) -> u64 {
         }
         SYS_SPAWN if from_user => spawn_child(a, b),
         SYS_WAIT if from_user => wait_child(a, frame),
-        SYS_GETPID | SYS_GETPPID | SYS_WRITE | SYS_YIELD | SYS_SPAWN | SYS_WAIT => ERROR_STATE,
+        SYS_SURFACE_INFO if from_user => surface_info_user(a, b),
+        SYS_SURFACE_PRESENT if from_user => surface_present_user(a, b),
+        SYS_KEY_READ if from_user => read_key_user(a, b, frame),
+        SYS_GETPID | SYS_GETPPID | SYS_WRITE | SYS_YIELD | SYS_SPAWN | SYS_WAIT
+        | SYS_SURFACE_INFO | SYS_SURFACE_PRESENT | SYS_KEY_READ => ERROR_STATE,
         _ => dispatch(number, a, b, c),
     };
 
@@ -404,6 +413,160 @@ fn spawn_error_result(error: crate::user_sched::SpawnError) -> u64 {
         )) => ERROR_ARGUMENT,
         SpawnError::Process(_) => ERROR_STATE,
     }
+}
+
+/// Copies the bounded display geometry to a user buffer.
+fn surface_info_user(address: u64, length: u64) -> u64 {
+    if length != SURFACE_INFO_BYTES {
+        return ERROR_ARGUMENT;
+    }
+
+    let Some(space) = crate::process::active_space() else {
+        return ERROR_STATE;
+    };
+
+    let info = match crate::display_service::info() {
+        Ok(info) => info,
+        Err(error) => return error,
+    };
+
+    let mut bytes = [0u8; SURFACE_INFO_BYTES as usize];
+    write_u32(&mut bytes, 0, info.width);
+    write_u32(&mut bytes, 4, info.height);
+    write_u32(&mut bytes, 8, info.format);
+    write_u32(&mut bytes, 12, info.bytes_per_pixel);
+    write_u32(&mut bytes, 16, info.max_present_pixels);
+
+    if space.copy_to_user(address, &bytes).is_err() {
+        return ERROR_FAULT;
+    }
+
+    0
+}
+
+/// Presents one validated rectangle of user pixels on the kernel surface.
+fn surface_present_user(address: u64, length: u64) -> u64 {
+    if length != SURFACE_PRESENT_BYTES {
+        return ERROR_ARGUMENT;
+    }
+
+    let Some(space) = crate::process::active_space() else {
+        return ERROR_STATE;
+    };
+
+    let mut descriptor = [0u8; SURFACE_PRESENT_BYTES as usize];
+
+    if space.copy_from_user(address, &mut descriptor).is_err() {
+        return ERROR_FAULT;
+    }
+
+    let x = read_u32(&descriptor, 0);
+    let y = read_u32(&descriptor, 4);
+    let width = read_u32(&descriptor, 8);
+    let height = read_u32(&descriptor, 12);
+    let pixels = read_u64(&descriptor, 16);
+    let flags = read_u32(&descriptor, 24);
+    let reserved = read_u32(&descriptor, 28);
+
+    if flags != 0 || reserved != 0 {
+        return ERROR_ARGUMENT;
+    }
+
+    let count = match crate::display_service::validate_rect(x, y, width, height) {
+        Ok(count) => count,
+        Err(error) => return error,
+    };
+
+    // Safety: the syscall runs with interrupts disabled on one processor, so
+    // the static buffer has one owner. The byte view covers exactly `count`
+    // initialized u32 pixels.
+    let buffer = unsafe { &mut *core::ptr::addr_of_mut!(PRESENT_PIXELS) };
+    let bytes =
+        unsafe { core::slice::from_raw_parts_mut(buffer.as_mut_ptr().cast::<u8>(), count * 4) };
+
+    if space.copy_from_user(pixels, bytes).is_err() {
+        return ERROR_FAULT;
+    }
+
+    match crate::display_service::present(x, y, width, height, &buffer[..count]) {
+        Ok(()) => 0,
+        Err(error) => error,
+    }
+}
+
+/// Reads one ordered keyboard event, blocking the caller when none is queued.
+fn read_key_user(address: u64, length: u64, frame: *mut u64) -> u64 {
+    if length != KEY_EVENT_BYTES {
+        return ERROR_ARGUMENT;
+    }
+
+    if !crate::user_sched::active() {
+        return ERROR_STATE;
+    }
+
+    let Some(space) = crate::process::active_space() else {
+        return ERROR_STATE;
+    };
+
+    if space
+        .validate_user_range(address, KEY_EVENT_BYTES, true)
+        .is_err()
+    {
+        return ERROR_FAULT;
+    }
+
+    if let Some(event) = crate::drivers::keyboard::pop_service_event() {
+        let mut bytes = [0u8; KEY_EVENT_BYTES as usize];
+        write_u16(&mut bytes, 0, event.code);
+        bytes[2] = if event.pressed { 1 } else { 0 };
+        bytes[3] = event.modifiers;
+
+        if space.copy_to_user(address, &bytes).is_err() {
+            return ERROR_FAULT;
+        }
+
+        return KEY_EVENT_BYTES;
+    }
+
+    crate::user_sched::set_key_wait_pointer(address);
+    crate::user_sched::input_wait(frame)
+}
+
+/// Writes a little-endian u16 into a record buffer.
+fn write_u16(bytes: &mut [u8], offset: usize, value: u16) {
+    let raw = value.to_le_bytes();
+    bytes[offset] = raw[0];
+    bytes[offset + 1] = raw[1];
+}
+
+/// Writes a little-endian u32 into a record buffer.
+fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
+    let raw = value.to_le_bytes();
+    bytes[offset..offset + 4].copy_from_slice(&raw);
+}
+
+/// Reads a little-endian u32 from a record buffer.
+fn read_u32(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
+}
+
+/// Reads a little-endian u64 from a record buffer.
+fn read_u64(bytes: &[u8], offset: usize) -> u64 {
+    u64::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+        bytes[offset + 4],
+        bytes[offset + 5],
+        bytes[offset + 6],
+        bytes[offset + 7],
+    ])
 }
 
 /// Waits for and reaps one child process.

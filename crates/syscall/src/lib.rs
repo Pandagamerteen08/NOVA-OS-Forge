@@ -72,11 +72,33 @@ pub const SYS_WAIT: u64 = 8;
 /// receives zero. A stale or missing caller record receives `ERROR_STATE`.
 pub const SYS_GETPPID: u64 = 9;
 
+/// Copies the read-only geometry of the kernel-owned full-screen surface.
+///
+/// Arguments: `rdi` = user pointer, `rsi` = byte count. The count must equal
+/// [`SURFACE_INFO_BYTES`]. The kernel writes one [`SurfaceInfo`] record.
+pub const SYS_SURFACE_INFO: u64 = 10;
+
+/// Presents one bounded rectangle of canonical XRGB8888 pixels.
+///
+/// Arguments: `rdi` = user pointer to one [`SurfacePresent`] descriptor,
+/// `rsi` = byte count (must equal [`SURFACE_PRESENT_BYTES`]). The descriptor
+/// names a tightly packed rectangle inside the display and the user buffer
+/// that holds it. The kernel validates the rectangle, the buffer and the
+/// byte count before it converts and writes any pixel.
+pub const SYS_SURFACE_PRESENT: u64 = 11;
+
+/// Reads one ordered keyboard event, blocking while the queue is empty.
+///
+/// Arguments: `rdi` = user pointer, `rsi` = byte count (must equal
+/// [`KEY_EVENT_BYTES`]). The kernel writes one [`KeyEventRecord`]. A blocked
+/// caller sleeps until a keyboard interrupt queues an event.
+pub const SYS_KEY_READ: u64 = 12;
+
 /// Result of [`SYS_PING`]. The bytes spell `NOVA` in little-endian order.
 pub const PING_VALUE: u64 = 0x4156_4f4e;
 
-/// Result of [`SYS_VERSION`]. High byte 4, low byte 14.
-pub const VERSION_VALUE: u64 = 0x040e;
+/// Result of [`SYS_VERSION`]. High byte 4, low byte 15.
+pub const VERSION_VALUE: u64 = 0x040f;
 
 /// Result for an unknown syscall number.
 pub const ERROR_INVALID: u64 = u64::MAX;
@@ -99,6 +121,125 @@ pub const MAX_WRITE_BYTES: u64 = 256;
 /// Largest ELF64 image accepted by [`SYS_SPAWN`].
 pub const MAX_SPAWN_IMAGE_BYTES: u64 = 16 * 1024;
 
+/// Canonical user pixel format: 0x00RRGGBB in a little-endian `u32`.
+pub const SURFACE_FORMAT_XRGB8888: u32 = 1;
+
+/// Byte length of [`SurfaceInfo`].
+pub const SURFACE_INFO_BYTES: u64 = 32;
+
+/// Read-only geometry copied by [`SYS_SURFACE_INFO`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SurfaceInfo {
+    /// Visible width in pixels.
+    pub width: u32,
+    /// Visible height in pixels.
+    pub height: u32,
+    /// Pixel format, [`SURFACE_FORMAT_XRGB8888`].
+    pub format: u32,
+    /// Bytes per user pixel (four).
+    pub bytes_per_pixel: u32,
+    /// Largest pixel count one present call accepts.
+    pub max_present_pixels: u32,
+    /// Reserved, zero.
+    pub reserved: [u32; 3],
+}
+
+/// Byte length of [`SurfacePresent`].
+pub const SURFACE_PRESENT_BYTES: u64 = 32;
+
+/// Descriptor passed to [`SYS_SURFACE_PRESENT`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SurfacePresent {
+    /// Left edge of the destination rectangle.
+    pub x: u32,
+    /// Top edge of the destination rectangle.
+    pub y: u32,
+    /// Rectangle width in pixels.
+    pub width: u32,
+    /// Rectangle height in pixels.
+    pub height: u32,
+    /// User pointer to `width * height` tightly packed XRGB8888 pixels.
+    pub pixels: u64,
+    /// Flags, must be zero.
+    pub flags: u32,
+    /// Reserved, must be zero.
+    pub reserved: u32,
+}
+
+/// Byte length of [`KeyEventRecord`].
+pub const KEY_EVENT_BYTES: u64 = 8;
+
+/// Modifier bit: Shift is held.
+pub const MODIFIER_SHIFT: u8 = 1;
+/// Modifier bit: Control is held.
+pub const MODIFIER_CTRL: u8 = 2;
+/// Modifier bit: Alt is held.
+pub const MODIFIER_ALT: u8 = 4;
+/// Modifier bit: Caps Lock is toggled on.
+pub const MODIFIER_CAPS_LOCK: u8 = 8;
+
+/// One ordered keyboard event copied by [`SYS_KEY_READ`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct KeyEventRecord {
+    /// Stable key code (`KEY_*` constants).
+    pub code: u16,
+    /// One for a key press, zero for a release.
+    pub pressed: u8,
+    /// Modifier snapshot after the key changed state.
+    pub modifiers: u8,
+    /// Reserved, zero.
+    pub reserved: u32,
+}
+
+/// Key codes for the keyboard ABI. Letters are 1..=26, digits 0..=9 are
+/// 32..=41 and named keys follow contiguously.
+pub mod key {
+    pub const A: u16 = 1;
+    pub const Z: u16 = 26;
+    pub const DIGIT0: u16 = 32;
+    pub const DIGIT9: u16 = 41;
+    pub const ENTER: u16 = 48;
+    pub const ESCAPE: u16 = 49;
+    pub const BACKSPACE: u16 = 50;
+    pub const TAB: u16 = 51;
+    pub const SPACE: u16 = 52;
+    pub const SHIFT_LEFT: u16 = 53;
+    pub const SHIFT_RIGHT: u16 = 54;
+    pub const CONTROL_LEFT: u16 = 55;
+    pub const CONTROL_RIGHT: u16 = 56;
+    pub const ALT_LEFT: u16 = 57;
+    pub const ALT_RIGHT: u16 = 58;
+    pub const CAPS_LOCK: u16 = 59;
+    pub const ARROW_UP: u16 = 60;
+    pub const ARROW_DOWN: u16 = 61;
+    pub const ARROW_LEFT: u16 = 62;
+    pub const ARROW_RIGHT: u16 = 63;
+    pub const HOME: u16 = 64;
+    pub const END: u16 = 65;
+    pub const DELETE: u16 = 66;
+    pub const PAUSE: u16 = 67;
+    pub const F1: u16 = 68;
+    pub const F12: u16 = 79;
+    pub const MINUS: u16 = 80;
+    pub const EQUAL: u16 = 81;
+    pub const LEFT_BRACKET: u16 = 82;
+    pub const RIGHT_BRACKET: u16 = 83;
+    pub const BACKSLASH: u16 = 84;
+    pub const SEMICOLON: u16 = 85;
+    pub const APOSTROPHE: u16 = 86;
+    pub const GRAVE: u16 = 87;
+    pub const COMMA: u16 = 88;
+    pub const PERIOD: u16 = 89;
+    pub const SLASH: u16 = 90;
+    pub const OTHER_BASE: u16 = 0x00f0;
+    pub const OTHER_EXTENDED: u16 = 0x00f1;
+    /// Kernel-generated focus notification for Ctrl+Alt+T.
+    pub const SHORTCUT_FOCUS_TERMINAL: u16 = 0x0100;
+}
+
 /// Handles one syscall and returns its result.
 ///
 /// Process-specific calls are handled by the kernel because they need the live
@@ -113,7 +254,8 @@ pub fn dispatch(number: u64, a: u64, b: u64, _c: u64) -> u64 {
         SYS_VERSION => VERSION_VALUE,
         // The kernel intercepts exit and the process calls before dispatch.
         SYS_EXIT => 0,
-        SYS_GETPID | SYS_WRITE | SYS_YIELD | SYS_SPAWN | SYS_WAIT | SYS_GETPPID => ERROR_STATE,
+        SYS_GETPID | SYS_WRITE | SYS_YIELD | SYS_SPAWN | SYS_WAIT | SYS_GETPPID
+        | SYS_SURFACE_INFO | SYS_SURFACE_PRESENT | SYS_KEY_READ => ERROR_STATE,
         _ => ERROR_INVALID,
     }
 }
@@ -170,7 +312,30 @@ mod tests {
     #[test]
     fn version_returns_the_current_abi() {
         assert_eq!(dispatch(SYS_VERSION, 0, 0, 0), VERSION_VALUE);
-        assert_eq!(VERSION_VALUE, 0x040e);
+        assert_eq!(VERSION_VALUE, 0x040f);
+    }
+
+    #[test]
+    fn new_service_calls_need_the_kernel_dispatch() {
+        assert_eq!(dispatch(SYS_SURFACE_INFO, 0, 0, 0), ERROR_STATE);
+        assert_eq!(dispatch(SYS_SURFACE_PRESENT, 0, 0, 0), ERROR_STATE);
+        assert_eq!(dispatch(SYS_KEY_READ, 0, 0, 0), ERROR_STATE);
+    }
+
+    #[test]
+    fn service_record_layouts_match_the_abi() {
+        assert_eq!(
+            core::mem::size_of::<SurfaceInfo>() as u64,
+            SURFACE_INFO_BYTES
+        );
+        assert_eq!(
+            core::mem::size_of::<SurfacePresent>() as u64,
+            SURFACE_PRESENT_BYTES
+        );
+        assert_eq!(
+            core::mem::size_of::<KeyEventRecord>() as u64,
+            KEY_EVENT_BYTES
+        );
     }
 
     #[test]
@@ -226,6 +391,9 @@ mod tests {
             SYS_SPAWN,
             SYS_WAIT,
             SYS_GETPPID,
+            SYS_SURFACE_INFO,
+            SYS_SURFACE_PRESENT,
+            SYS_KEY_READ,
         ];
 
         for (index, first) in numbers.iter().enumerate() {
@@ -268,7 +436,7 @@ mod tests {
 
     #[test]
     fn unknown_numbers_include_out_of_range_and_error_values() {
-        for number in [10, 99, ERROR_PERMISSION, ERROR_INVALID, u64::MAX] {
+        for number in [13, 99, ERROR_PERMISSION, ERROR_INVALID, u64::MAX] {
             assert_eq!(dispatch(number, 0, 0, 0), ERROR_INVALID);
         }
     }

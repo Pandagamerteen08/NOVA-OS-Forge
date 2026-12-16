@@ -59,7 +59,7 @@ keeps them. A removed document is not current guidance.
 | [hardware/PCI-ECAM](hardware/PCI-ECAM.md) | PCI Express ECAM address math, bus-window mapping and QEMU reads |
 | [hardware/PCI-RESOURCES](hardware/PCI-RESOURCES.md) | BAR decoding, controlled sizing, resource claims and limits |
 | [hardware/DEVICE-DRIVERS](hardware/DEVICE-DRIVERS.md) | Driver matching, MSI, constrained DMA, read-only ATA PIO and keyboard self-test evidence |
-| [input/PS2-KEYBOARD](input/PS2-KEYBOARD.md) | i8042 initialization, IRQ1 routing, scan-code decoding and bounded queue |
+| [input/PS2-KEYBOARD](input/PS2-KEYBOARD.md) | i8042 initialization, IRQ1 routing, scan-code decoding, bounded queue and persistent keyboard service |
 | [logging/KERNEL-LOGGING](logging/KERNEL-LOGGING.md) | Log levels, filter, bounded inline buffer and COM1 kernel sink |
 | [interrupts/APIC-TIMER-IRQ](interrupts/APIC-TIMER-IRQ.md) | Local APIC timer, PIT source and controlled I/O APIC route |
 | [interrupts/IRQ-FRAMEWORK](interrupts/IRQ-FRAMEWORK.md) | General IRQ registration, dispatch rules and acknowledgement |
@@ -86,7 +86,8 @@ keeps them. A removed document is not current guidance.
 | [hardware/HARDWARE](hardware/HARDWARE.md) | Hardware matrix, development machine and driver order |
 | [hardware/HARDWARE-VALIDATION-CHECKLIST](hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Required physical-hardware validation beyond QEMU |
 | [desktop/DESKTOP](desktop/DESKTOP.md) | Desktop layers, components, applications and packaging |
-| [terminal/TERMINAL-DESIGN](terminal/TERMINAL-DESIGN.md) | Native terminal design report, prerequisites, architecture, shortcut analysis, staged plan and open owner questions |
+| [terminal/TERMINAL-DESIGN](terminal/TERMINAL-DESIGN.md) | Native Terminal design, owner-approved decisions, prerequisites, architecture and staged plan |
+| [terminal/TERMINAL-IMPLEMENTATION](terminal/TERMINAL-IMPLEMENTATION.md) | Implemented Terminal architecture, ABI `0x040f`, command syntax, registry, input/display services, font, build, QEMU tests and limits |
 | [FUTURE-DIRECTIONS](FUTURE-DIRECTIONS.md) | Format support levels, foreign compatibility and ports |
 
 ## Development

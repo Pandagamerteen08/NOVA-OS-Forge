@@ -2,7 +2,11 @@
 
 **Status:** K4.9 entry, K4.10 ring-3 caller and K4.13 ABI and pointer checks are
 complete and QEMU-verified on 2026-12-12.
-**Updated 2026-12-16:** `SYS_ADD` is checked, PID values are capped below
+**Updated 2026-12-16:** ABI `0x040f` adds `SYS_SURFACE_INFO` (10),
+`SYS_SURFACE_PRESENT` (11) and `SYS_KEY_READ` (12) for the native Terminal,
+together with checked `copy_to_user`; see
+[TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md).
+`SYS_ADD` is checked, PID values are capped below
 the syscall error range, and a bounded two-process preemptive test calls
 `SYS_GETPID`/`SYS_ADD` across timer preemption (see
 [CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md)).
@@ -19,7 +23,7 @@ retried, and invalid live or saved resume frames are contained user faults.
 | Arguments | `rdi`, `rsi`, `rdx`, in that order |
 | Result | `rax` |
 | Error values | `0xffff_ffff_ffff_ffff` and the next four values |
-| ABI version | `0x040e`, returned by `SYS_VERSION` |
+| ABI version | `0x040f`, returned by `SYS_VERSION` |
 | Preserved registers | Callee-saved `rbp`, `rbx`, `r12` to `r15` are saved and restored by the stub; the kernel test helper `syscall::invoke` declares every caller-saved clobber explicitly |
 | Clobbered registers | Caller-saved registers may change; `rax` holds the result, and `rdi`, `rsi`, `rdx` carry arguments on entry |
 | Stack | The TSS ring-0 stack; the kernel abandons it on exit or fault |
@@ -49,7 +53,7 @@ current error set cannot collide with them. A future ABI change must bump
 | --- | --- | --- | --- |
 | 0 | `SYS_PING` | None | `0x41564f4e` (`NOVA`) |
 | 1 | `SYS_ADD` | `a`, `b` | `a + b`, checked; overflow returns `ERROR_ARGUMENT` |
-| 2 | `SYS_VERSION` | None | `0x040e` |
+| 2 | `SYS_VERSION` | None | `0x040f` |
 | 3 | `SYS_EXIT` | Status | Does not return |
 | 4 | `SYS_GETPID` | None | Calling PID |
 | 5 | `SYS_WRITE` | User pointer, length | Number of bytes written |
@@ -57,11 +61,16 @@ current error set cannot collide with them. A future ABI change must bump
 | 7 | `SYS_SPAWN` | User ELF pointer, length | Child PID; bounded to 16 KiB |
 | 8 | `SYS_WAIT` | Child PID | Child exit status; blocks until exit |
 | 9 | `SYS_GETPPID` | None | Parent PID, or `0` for a root process |
+| 10 | `SYS_SURFACE_INFO` | User pointer, byte count (32) | `0`; writes one `SurfaceInfo` record |
+| 11 | `SYS_SURFACE_PRESENT` | User pointer to `SurfacePresent`, byte count (32) | `0`; validates and presents one bounded XRGB8888 rectangle |
+| 12 | `SYS_KEY_READ` | User pointer, byte count (8) | `0`; writes one ordered `KeyEventRecord`, blocking until an event is queued |
 | other | None | None | `ERROR_INVALID` |
 
-`SYS_WRITE` writes raw bytes to COM1, not to a terminal device. No terminal
-subsystem exists. Length must be 1 to 256 bytes. The user range must be
-readable in the calling process.
+`SYS_WRITE` writes raw bytes to COM1, not to a terminal device. Length must
+be 1 to 256 bytes. The user range must be readable in the calling process.
+The Terminal draws through `SYS_SURFACE_INFO`/`SYS_SURFACE_PRESENT` and reads
+keyboard events through `SYS_KEY_READ`; there is still no general terminal
+device or file syscall.
 
 `SYS_ADD` uses checked addition. An overflow, or a sum equal to one of the
 top-five reserved error values, returns `ERROR_ARGUMENT`, so no successful
@@ -123,8 +132,17 @@ The check and copy happen with interrupts disabled. The process cannot unmap
 the buffer from another processor because SMP is not supported. A future
 blocking syscall must revalidate after it resumes.
 
-No syscall writes to user memory yet. `validate_user_range` has a write mode
-for a future copy-out call, but it is not exposed through the ABI.
+`SYS_SURFACE_INFO`, `SYS_SURFACE_PRESENT` and `SYS_KEY_READ` use checked
+copy-out through `AddressSpace::copy_to_user`: the destination range must be
+canonical, inside the 64 MiB user window, fully mapped `PRESENT | USER` on
+every page, and writable for output records. `SYS_SURFACE_PRESENT` validates
+the rectangle against live display geometry and the canonical XRGB8888 format,
+rejects zero or oversized rectangles (maximum 16,384 pixels), checks descriptor
+flags/reserved fields and the source buffer, and refuses to modify pixels on
+any validation failure. `SYS_KEY_READ` blocks with interrupts enabled and HLT
+until the persistent keyboard service queues an event; the queued event is
+revalidated against the caller's address space before copy-out. A blocked
+caller cannot busy-wait.
 
 ## Boot checks
 
@@ -186,12 +204,14 @@ NOVA-ELF-A
 
 ## Limits
 
-- Ten calls. Bounded process creation, wait, yield and parent-PID calls exist for
-  the fixed task/process table. No memory, file, device, time, priority, signal
-  or thread service exists.
+- Thirteen calls. Bounded process creation, wait, yield and parent-PID calls
+  exist for the fixed task/process table, plus one full-screen surface and one
+  shared keyboard event queue. No system-info, memory, process-list, uptime,
+  file, power, priority, signal or thread service exists.
 - `SYS_WRITE` has no terminal object, escapes, formatting or buffering.
-- No copy-out syscall, so the write-permission path is tested only by address
-  space unit checks, not from ring 3.
+- Copy-out exists for the three Terminal calls; negative ring-3 tests for those
+  new calls are still a follow-up. The surface and keyboard are single-client
+  kernel services, not a per-process surface/focus model.
 - No signal, restart, errno table or asynchronous cancellation.
 - No capability or user-identity model; every process has the same syscall
   rights.
@@ -202,7 +222,11 @@ NOVA-ELF-A
 
 - `crates/syscall/src/lib.rs`: numbers, results, errors and the pure table.
 - `kernel/src/arch/x86_64/syscall.rs`: gate, stub, dispatch, PID and copy-in.
-- `kernel/src/arch/x86_64/process.rs`: range walk and `copy_from_user`.
+- `kernel/src/arch/x86_64/process.rs`: range walk, `copy_from_user` and
+  checked `copy_to_user`.
+- `kernel/src/display_service.rs`, `kernel/src/drivers/keyboard.rs` and
+  `kernel/src/user_sched.rs`: surface/present service, persistent keyboard
+  queue and blocking input wait.
 - `kernel/src/arch/x86_64/idt.rs`: controlled user-fault path.
 - `kernel/src/sched.rs`: exit path, loaded-process tests and checks; delegates
 to `kernel/src/user_sched.rs` while the concurrent user scheduler is active.

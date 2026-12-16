@@ -1102,6 +1102,57 @@ impl Display {
         metrics
     }
 
+    /// Presents one bounded rectangle of canonical XRGB8888 pixels.
+    ///
+    /// The pixel buffer is tightly packed, row-major, and the first pixel is
+    /// the top-left corner of the destination rectangle. The rectangle must
+    /// lie fully inside the visible display and the buffer must hold every
+    /// pixel. The kernel converts each color into the framebuffer's native
+    /// channel layout. Returns false without writing when any check fails.
+    pub fn present_xrgb8888(
+        &mut self,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        pixels: &[u32],
+    ) -> bool {
+        let Some(right) = x.checked_add(width) else {
+            return false;
+        };
+        let Some(bottom) = y.checked_add(height) else {
+            return false;
+        };
+        let Some(count) = width.checked_mul(height) else {
+            return false;
+        };
+
+        if width == 0
+            || height == 0
+            || right > self.info.width
+            || bottom > self.info.height
+            || pixels.len() < count
+        {
+            return false;
+        }
+
+        for row in 0..height {
+            for column in 0..width {
+                let pixel = pixels[row * width + column];
+                let color = Color::new(
+                    ((pixel >> 16) & 0xff) as u8,
+                    ((pixel >> 8) & 0xff) as u8,
+                    (pixel & 0xff) as u8,
+                );
+                let packed = self.framebuffer.make_color(color);
+
+                self.framebuffer.write_pixel(x + column, y + row, packed);
+            }
+        }
+
+        true
+    }
+
     /// Draws bitmap text.
     ///
     /// `\n` starts a new line at the original `x`. `\r` is ignored. A scale

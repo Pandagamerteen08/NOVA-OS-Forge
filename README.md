@@ -5,8 +5,10 @@
 </p>
 
 NOVA OS is an experimental x86-64 operating system written in Rust. It boots
-through UEFI and Limine, runs preemptive concurrent ring-3 processes, and has a
-read-only FAT mount boundary with bounded file handles. It is not usable yet.
+through UEFI and Limine, runs preemptive concurrent ring-3 processes, has a
+read-only FAT mount boundary with bounded file handles, and launches a native
+full-screen ring-3 Terminal with its own NOVA command language, six MVP
+commands and a Ctrl+Alt+T focus shortcut. It is not yet a general-purpose OS.
 
 UEFI + Limine · read-only FAT mount boundary · pre-1.0
 
@@ -89,12 +91,12 @@ The current mark is temporary; a logo designer will create the final mark.
 
 | Language                 | Files |     Bytes | Share of source bytes |
 | ------------------------ | ----: | --------: | --------------------: |
-| Rust                     |   113 | 2,171,293 |                 86.8% |
-| PowerShell               |    11 |    39,577 |                  1.6% |
-| Python                   |    19 |   284,223 |                 11.4% |
+| Rust                     |   125 | 2,341,689 |                 87.3% |
+| PowerShell               |    11 |    39,577 |                  1.5% |
+| Python                   |    19 |   293,190 |                 10.9% |
 | Shell                    |    15 |     4,648 |                  0.2% |
-| Linker Script            |     1 |     2,735 |                  0.1% |
-| **All source languages** |   159 | 2,502,476 |                100.0% |
+| Linker Script            |     2 |     3,970 |                  0.1% |
+| **All source languages** |   172 | 2,683,074 |                100.0% |
 
 Only languages with tracked source files are listed. Markdown, README
 and plain-text files are not counted, and neither are vendored files
@@ -287,8 +289,9 @@ are:
 | [KERNEL-COMPLETION-REPORT](documentation/reports/KERNEL-COMPLETION-REPORT.md) | Current kernel foundation assessment, evidence and decisions |
 | [KERNEL-COMPLETION-CRITERIA](documentation/reports/KERNEL-COMPLETION-CRITERIA.md) | Kernel foundation boundary, capability inventory and criteria |
 | [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) | Approved uniprocessor foundation scope, deferred features and scope direction |
-| [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md) | Genuine QEMU framebuffer capture and labeled verbatim host/QEMU log-excerpt images |
-| [TERMINAL-DESIGN](documentation/terminal/TERMINAL-DESIGN.md) | Native terminal design report, prerequisites, architecture, shortcut, staged plan and open owner questions |
+| [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md) | Genuine QEMU/OVMF framebuffer captures, including the native Terminal prompt, and labeled verbatim host/QEMU log-excerpt images |
+| [TERMINAL-DESIGN](documentation/terminal/TERMINAL-DESIGN.md) | Native Terminal design, owner-approved decisions, prerequisites, architecture and staged plan |
+| [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md) | Implemented Terminal architecture, ABI `0x040f`, command syntax, registry, font, build, QEMU tests and limits |
 | [media/README](media/README.md) | Media layout, evidence rules, provenance and licence |
 | [HARDWARE-VALIDATION-CHECKLIST](documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Physical-hardware tests still required beyond QEMU |
 | [TESTING-STRATEGY](documentation/testing/TESTING-STRATEGY.md) | Test levels, evidence rules and QEMU policy |

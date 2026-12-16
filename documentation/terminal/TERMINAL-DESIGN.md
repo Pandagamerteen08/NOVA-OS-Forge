@@ -1,16 +1,22 @@
 # NOVA OS Native Terminal Design and Implementation Plan
 
-**Status:** Design report and staged plan. **No terminal is implemented yet.**
+**Status:** Owner-approved design decisions and staged plan. The MVP Terminal
+(full-screen ring-3 process, six built-in commands, Ctrl+Alt+T focus shortcut)
+is implemented, host-tested and QEMU/OVMF-verified as of 2026-12-16. System
+information commands and deferred power/time commands are not implemented.
+See [TERMINAL-IMPLEMENTATION](TERMINAL-IMPLEMENTATION.md) for the implemented
+architecture, ABI, commands, tests and limits.
 **Date:** 2026-12-16.
 **Scope:** The next user-facing milestone after the approved kernel-foundation
-closeout. The terminal is a planned user-space application with its own command
+closeout. The terminal is a native user-space application with its own command
 language and identity. It is not Bash, PowerShell, Windows CMD, a Linux shell or
 a macOS terminal clone.
 
-This report records the current capability boundary, the missing interfaces,
-the proposed architecture, the keyboard shortcut recommendation, the staged
-implementation plan and the owner questions that must be answered before
-implementation begins. The owner has not yet answered those questions.
+This report records the baseline capability boundary, the owner-approved
+product decisions, the architecture and the staged plan. Sections 1 to 4 and 6
+are retained as design history and baseline analysis where they describe the
+pre-implementation state; the implemented result is in
+[TERMINAL-IMPLEMENTATION](TERMINAL-IMPLEMENTATION.md).
 
 ## 1. Current capability boundary
 
@@ -159,36 +165,24 @@ outside the first milestones.
 
 ## 5. Keyboard shortcut
 
-**Recommendation:** make **F10** the primary global shortcut to open or focus
-the NOVA terminal, with **Ctrl+Alt+T** as an optional configurable alternative
-that is enabled by default only if the owner approves it.
+**Owner decision:** **Ctrl+Alt+T** is the primary NOVA-level shortcut to open
+or focus Terminal. It is detected through NOVA's own PS/2 keyboard input path
+and is independent of any host operating system. F10 is not the primary
+shortcut.
 
-- The current PS/2 decoder maps scan code set 1 `0x44` to `KeyCode::F10`, so the
-  kernel stack can distinguish F10. The QEMU harness does not test F10 yet; it
-  must add an injected F10 check.
-- On common laptops, **Fn is handled by keyboard firmware**, not delivered as a
-  separate PS/2 key. Depending on the function-row mode or Fn lock, pressing
-  F10 may send F10 or a media/hardware key. NOVA cannot detect or synthesize
-  Fn. The user instruction must stay conditional:
-
-  > If your keyboard uses the function row for media or hardware controls, hold
-  > Fn while pressing F10 to send the F10 key.
-
-  Do not claim that Fn is always required.
-- Ctrl+Alt+T is feasible with the current decoder because Ctrl, Alt and T are
-  already decoded. Modifier state must be carried with events or read from the
-  input layer, and the shortcut must not fire when the terminal is already
-  focused unless it is defined as a focus toggle.
-- Before a graphical desktop exists, the kernel input layer (or the tiny boot
-  launcher/session component) must own the global shortcut and start or focus
-  the terminal process. If the initial mode is a full-screen terminal, F10 acts
-  as a focus/reopen key and prints a short status hint if the terminal is
-  already active.
+- The kernel keyboard IRQ handler tracks Ctrl, Alt and T together and emits a
+  single kernel-generated `KEY_SHORTCUT_FOCUS_TERMINAL` (`0x0100`) event. A
+  latch suppresses repeated presses from holding or typematic repeat until the
+  chord is released.
+- Because the MVP has one persistent Terminal process, the shortcut focuses the
+existing Terminal, emits no second process, and logs
+  `[TERMINAL] Ctrl+Alt+T received; Terminal already focused, single instance retained.`
+- The QEMU harness injects `ctrl-alt-t` through the monitor and requires
+  exactly one kernel shortcut event, exactly one Terminal acknowledgement, and
+  exactly one Terminal launch/PID/prompt.
 - After a desktop exists, the desktop input router owns shortcut routing before
   application delivery, as stated in [DESKTOP.md](../desktop/DESKTOP.md). The
   terminal registers as a normal client.
-- The shortcut must not depend on a host OS such as Windows, Linux or macOS.
-  After boot, NOVA receives keyboard events and applies its own policy.
 
 ## 6. Staged implementation plan
 
@@ -226,64 +220,55 @@ without pretending that files, process listing, memory queries, wall-clock time
 or power control exist. Stage 1 and the display/input parts of Stage 2 are the
 prerequisite kernel mechanisms inside this milestone.
 
-## 7. Questions for the owner
+## 7. Owner-approved decisions (2026-12-16)
 
-Implementation must not begin until the essential questions are answered. The
-recommendation follows each question.
+The owner approved the following decisions; they replace the original open
+questions and are authoritative for implementation.
 
-1. **Initial presentation:** Should the terminal be full-screen immediately
-   after boot, or open through another first interface?
-   *Recommendation: full-screen terminal immediately after boot for the first
-   milestone; add a launcher/desktop entry later.*
-2. **Primary shortcut:** Should F10 be the primary shortcut with optional
-   Ctrl+Alt+T?
-   *Recommendation: yes. F10 is primary, Ctrl+Alt+T is configurable and
-   disabled by default until the owner wants it enabled.*
-3. **Multiple sessions or tabs:** Should the first design already separate
-   session state for multiple terminal sessions/tabs, or start with one?
-   *Recommendation: keep one active session in the MVP, but keep session state
-   separate from the process and display surface so multiple sessions can be
-   added without a parser or command rewrite.*
-4. **Essential first commands:** Which commands and system-management features
-   are essential? Confirm the suggested set or trim it.
-   *Recommendation: `help`, `clear`, `version`, `about`, `echo`, `history` in
-   the MVP; `system`, `memory`, `processes`, `uptime` as soon as read-only
-   queries and copy-out exist; `date`, `reboot`, `shutdown` later with real
-   time/power interfaces and permission checks.*
-5. **Command naming style:** Short names, descriptive names, or a mixture, and
-   should aliases exist?
-   *Recommendation: descriptive one-word names where natural (`help`, `clear`,
-   `version`, `about`, `system`, `memory`, `processes`, `uptime`, `date`,
-   `history`, `echo`, `reboot`, `shutdown`), with a small explicit alias table
-   (for example `ver` for `version`) only for frequently used forms.*
-6. **Visual direction:** What colours, prompt style, font policy, cursor and
-   layout should the terminal use?
-   *Recommendation: high-contrast dark background with NOVA palette accents,
-   monospace 5x7-derived grid initially, visible block cursor, and a decision
-   on extending the font for lowercase and punctuation before implementation.
-   Do not copy another OS terminal's visual identity.*
-
-Additional architectural decisions that need an owner answer:
-
-- **MVP distribution:** All MVP commands built into the terminal ELF, or
-  invest first in a disk-backed loader and file ABI for external commands?
-  *Recommendation: built-ins in the terminal ELF for the MVP; keep external
-  command loading for later after the service/file boundary exists.*
-- **Privileged commands:** Defer `reboot`/`shutdown` until ACPI power support
-  and a permission boundary exist, or define a boot-owner capability now?
-  *Recommendation: defer the commands; add the capability model with the ACPI
-  power path rather than granting raw power access to an ordinary process.*
-- **Display mechanism:** A kernel-owned full-screen text surface dedicated to
-  the terminal, a generic surface API designed for the future compositor, or
-  bounded draw/present syscalls?
-  *Recommendation: a generic bounded surface/present boundary owned by the
-  kernel, with the terminal as its first client; this avoids a second display
-  design when the compositor arrives.*
-- **Terminal name and prompt identity:** What should the terminal itself be
-  called, and what should the prompt show?
-  *Recommendation: settle the name and prompt separately from application
-  names; use a clear NOVA prompt with a version/build hint and avoid claiming
-  POSIX compatibility.*
+1. **Identity:** One native **Terminal** application with its own NOVA command
+   language and prompt; not Bash, PowerShell, CMD or a POSIX shell clone. No
+   desktop icon yet.
+2. **Launch:** Terminal starts full-screen immediately after the existing boot
+   self-tests complete, as the first persistent ring-3 process. There is no
+   command interpreter in the kernel.
+3. **Shortcut:** **Ctrl+Alt+T** is the primary NOVA-level shortcut. It focuses
+   the existing single Terminal instance, creates no duplicate, and does not
+   depend on the host OS. F10 is not primary.
+4. **Sessions:** Exactly one active session in the MVP. Session state is kept
+   separate from the parser, registry and renderer so future tabs or sessions
+   can be added without rewriting them. Tabs are not implemented.
+5. **MVP commands:** `help`, `clear`, `version`, `about`, `echo`, `history`.
+   `help` uses the same registry as parsing and Tab completion and lists every
+   registered command with description and usage. No fake commands.
+6. **Next commands:** `system`, `memory`, `processes`, `uptime` once real
+   read-only kernel interfaces exist. They are not implemented yet.
+7. **Deferred commands:** `date`, `reboot`, `shutdown`. Power commands require
+   real ACPI support and a permission boundary that ordinary user processes do
+   not have.
+8. **Parser:** Reusable whitespace tokenizer with single/double quotes,
+   escaped quote and backslash rules, invalid/unterminated quote errors,
+   argument-count validation, line/token limits, bounded history and no POSIX
+   pipes, redirection, scripting or external command loading.
+9. **Distribution:** MVP commands are built into the Terminal ELF. External
+   disk-backed command loading is deferred until filesystem and executable
+   interfaces exist.
+10. **Appearance:** High-contrast dark NOVA background, accent colours,
+    monospace text grid, conventional vertical insertion caret. Font: Spleen
+    8x16 2.3.0 (BSD-2-Clause, Copyright 2018-2026 Frederic Cambus), stored with
+    licence and attribution under `assets/fonts/spleen/` and converted by a
+    reproducible script to an ASCII 32..126 bitmap glyph table.
+11. **Display:** A generic, bounded kernel-owned surface/present interface with
+    Terminal as its first client; no terminal-only framebuffer escape hatch and
+    no user access to framebuffer memory or device registers. The future
+    compositor can reuse the surface boundary.
+12. **Input:** Persistent keyboard service with ordered events, modifier
+    snapshots, a bounded queue, blocking read with interrupt wake (no busy
+    waiting), safe overflow handling and kernel-only device access. No mouse
+    claim or pointer support.
+13. **Storage/path presentation:** Use NOVA's native drive-letter storage
+    convention. Do not add fake filesystem commands, fake current directory or
+    Linux path compatibility in the MVP. Keep path presentation separable for a
+    possible future Windows-like or Unix/Linux-like preference.
 
 ## 8. Relationship to existing plans
 

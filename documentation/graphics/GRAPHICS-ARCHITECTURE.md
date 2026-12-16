@@ -26,10 +26,20 @@ What exists today, and nothing more:
   rendered.` in QEMU.
 - A host test covers a null Limine response. The old code called `as_ref` on
   null before checking it; that undefined behaviour is fixed.
+- For the native Terminal, `kernel/src/display_service.rs` owns the live
+  `Display` and a generic bounded surface/present boundary
+  (`SYS_SURFACE_INFO` = 10, `SYS_SURFACE_PRESENT` = 11 in ABI `0x040f`).
+  Terminal supplies canonical XRGB8888 pixels in rectangles of at most 16,384
+  pixels; the kernel validates format, geometry, bounds, flags and user
+  buffers, and copies pixels into the framebuffer. Ring 3 never receives
+  framebuffer memory or device registers. `kernel/build.rs` also builds a
+  Spleen 8x16 ASCII glyph table for the Terminal. See
+  [TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md).
 
-What does not exist: surfaces, back buffers, alpha blending, damage tracking,
-multiple displays, rotation handling, a compositor, a window manager, any GPU
-driver, and any graphics API backend. No Vulkan, OpenGL or OpenCL code exists.
+What does not exist: a compositor-owned surface table, multiple surfaces or
+clients, back buffers, alpha blending, damage tracking, multiple displays,
+rotation handling, a compositor, a window manager, any GPU driver, and any
+graphics API backend. No Vulkan, OpenGL or OpenCL code exists.
 
 Details and limits: [`../../PROJECT-STATUS.md`](../../PROJECT-STATUS.md) and
 the `nova-graphics` public API.

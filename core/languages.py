@@ -86,6 +86,7 @@ SOURCE_SUFFIXES = {
     ".hh",
     ".hpp",
     ".hxx",
+    ".bdf",
 }
 
 # Payloads and images. They are counted, but they are left out of the second
@@ -124,6 +125,10 @@ GROUPS = [
     (
         "Kernel code",
         "Rust and assembly that becomes NOVA. Paths: `kernel/`, `crates/`.",
+    ),
+    (
+        "User-space code",
+        "Ring-3 applications and their support code. Paths: `userland/`.",
     ),
     (
         "Host tooling",
@@ -192,6 +197,9 @@ def classify(path):
     # source files, payloads, and other supported file types.
     if path.startswith(("kernel/", "crates/")):
         return "Kernel code"
+
+    if path.startswith("userland/"):
+        return "User-space code"
 
     if path.startswith(("scripts/", "core/")):
         return "Host tooling"
@@ -718,14 +726,15 @@ def render_page(totals, languages, placeholders):
             "3. Other files must use a recognized suffix or known extensionless",
             "   filename before directory-based classification is considered.",
             "4. `kernel/` and `crates/` are **Kernel code**.",
-            "5. `scripts/` and `core/` are **Host tooling**.",
-            "6. `tools/`, `third-party/` and `licenses/` are",
+            "5. `userland/` is **User-space code**.",
+            "6. `scripts/` and `core/` are **Host tooling**.",
+            "7. `tools/`, `third-party/` and `licenses/` are",
             "   **Third-party payloads**.",
-            "7. `assets/` and `media/` are **Documentation**: NOVA-authored",
-            "   artwork such as `.svg` files and genuine evidence screenshots",
-            "   such as `.png` files are counted, but their image suffixes are",
-            "   not source text.",
-            "8. An unknown file type or unmatched repository location causes",
+            "8. `assets/` and `media/` are **Documentation**: NOVA-authored",
+            "   artwork such as `.svg` files, font sources such as `.bdf` files",
+            "   and genuine evidence screenshots such as `.png` files are",
+            "   counted, but their binary image suffixes are not source text.",
+            "9. An unknown file type or unmatched repository location causes",
             "   generation to fail. There is no fallback `Other` group.",
             "",
             "New file types and new repository locations must therefore be",

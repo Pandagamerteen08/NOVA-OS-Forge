@@ -1,9 +1,13 @@
 # PS/2 Keyboard Input and Kernel Driver
 
-**Status:** The hardware-independent input core and the kernel PS/2 keyboard
-driver are implemented, host-tested and locally QEMU-verified on 2026-12-15.
-The driver is exercised by a bounded boot self-test with real IRQ delivery and
-QEMU monitor key injection. No user-facing input API or desktop consumer exists.
+**Status:** The hardware-independent input core, the kernel PS/2 keyboard driver
+and the persistent keyboard service are implemented, host-tested and locally
+QEMU-verified on 2026-12-16. The driver runs a bounded boot self-test with real
+IRQ delivery and QEMU monitor key injection, then keeps i8042/IRQ1 active for
+ordered event delivery to the native ring-3 Terminal through `SYS_KEY_READ`.
+Ctrl+Alt+T focuses the single Terminal instance. No desktop input router or
+pointer/mouse support exists. See
+[TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md).
 
 ## 1. Layers
 
@@ -91,7 +95,17 @@ normal boot on 2026-12-15:
 The harness compares the full event sequence, requires a positive IRQ count,
 8 scancode bytes, 8 events, zero unsupported bytes, zero queue overflows and
 released modifiers. All six local QEMU entries passed this check on 2026-12-15.
-The test route is released and the controller torn down after the check.
+On the normal entry (and the driver/dma tests that keep the normal kernel path),
+the self-test route is retained and becomes the persistent keyboard service
+instead of being torn down after the check. The service keeps a bounded
+single-queue of ABI `KeyEventRecord` values with modifier snapshots, handles
+queue overflow by dropping the newest event, and detects Ctrl+Alt+T in the IRQ
+handler. A latch emits one kernel-generated
+`SHORTCUT_FOCUS_TERMINAL` (`0x0100`) event per chord press. Ring-3 Terminal
+reads events with `SYS_KEY_READ`, which blocks with interrupts enabled and HLT
+until an event arrives. The QEMU harness types commands, edits them and injects
+`ctrl-alt-t` after the Terminal prompt marker. The exception-test,
+page-fault-test and block-test kernels keep the original bounded self-test only.
 
 ## 5. Tests
 
@@ -109,11 +123,14 @@ The test route is released and the controller torn down after the check.
   serial console input, virtual keyboard or physical hardware validation.
 - Scan-code set 1 only. There is no keyboard-layout translation, character
   encoding, typematic repeat generation, LED control or key remapping.
-- No pointer/mouse driver, no input subsystem service and no event delivery to
-  user processes, desktop or shells. Events are consumed by the boot self-test
-  and the route is released afterwards.
+- No pointer/mouse driver, no desktop input router and no per-process focused
+  input queues: the MVP has one global service queue for the single Terminal
+  process. A spawned child could read the same queue; ownership and focus are
+  follow-up work for the compositor/input-router milestone.
 - One handler and one fixed-capacity queue; the queue drops the newest event on
-  overflow and counts it.
+  overflow and counts it. Character translation uses a fixed US layout for
+  printable punctuation; Ctrl/Alt normal-key shortcuts other than Ctrl+Alt+T
+  are ignored.
 - The test assumes the QEMU monitor injects keys after the ready marker. On a
   manual or physical boot without injection the first-byte wait skips after
   2 seconds and boot continues cleanly; the harness still requires the passed
@@ -123,7 +140,10 @@ The test route is released and the controller torn down after the check.
 ## 7. Code
 
 - `crates/input/src/lib.rs`: decoder, modifiers, `KeyEvent`, `KeyQueue`.
-- `kernel/src/drivers/keyboard.rs`: driver, handler, bounded self-test.
+- `kernel/src/drivers/keyboard.rs`: driver, handler, bounded self-test and
+  persistent keyboard service with Ctrl+Alt+T latch.
+- `kernel/src/arch/x86_64/syscall.rs`: `SYS_KEY_READ` (12) pointer, length and
+  blocking-copy path.
 - `kernel/src/arch/x86_64/idt.rs`: `nova_irq_keyboard` stub (vector `0x61`).
 - `kernel/src/arch/x86_64/interrupts.rs`: `claim_keyboard_vector`,
   `release_keyboard_vector`, saved I/O APIC state.

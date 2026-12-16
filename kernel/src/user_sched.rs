@@ -1,3 +1,12 @@
+#![cfg_attr(
+    any(
+        feature = "exception-test",
+        feature = "page-fault-test",
+        feature = "block-test"
+    ),
+    allow(dead_code)
+)]
+
 //! Concurrent user-process preemption on one processor.
 //!
 //! Two loaded user processes run in separate address spaces. Each user frame
@@ -19,7 +28,7 @@
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use nova_sched::{MAX_TASKS, Scheduler, TaskId, TaskKind, TaskState, task_state};
-use nova_syscall::{ERROR_ARGUMENT, ERROR_PERMISSION, ERROR_STATE};
+use nova_syscall::{ERROR_ARGUMENT, ERROR_FAULT, ERROR_PERMISSION, ERROR_STATE};
 
 use super::arch::x86_64::context::{self, Context};
 use super::arch::x86_64::fpu::{self, FxSaveArea};
@@ -1276,6 +1285,134 @@ fn reap_child(child_pid: u64) -> Result<(), WaitError> {
     }
 }
 
+/// Blocks the current terminal task until a keyboard event is available.
+///
+/// The caller is the `SYS_KEY_READ` syscall handler with interrupts disabled.
+/// The task frame and FPU state are saved, the kernel page tables are restored
+/// and the processor halts with interrupts enabled until the keyboard
+/// interrupt queues an event. No busy-wait loop is used. The event is copied
+/// to user memory while still in the kernel, the saved return register gets
+/// the result and the task resumes at its saved ring-3 frame.
+///
+pub fn input_wait(frame: *mut u64) -> ! {
+    if !active() || frame.is_null() {
+        abort("keyboard wait without an active user frame");
+    }
+
+    let current_value = CURRENT_TASK.load(Ordering::SeqCst);
+
+    if current_value == 0 || current_value as usize >= MAX_TASKS {
+        abort("keyboard wait without a current task");
+    }
+
+    let current = current_value as TaskId;
+    let index = usize::from(current);
+
+    // Safety: the slot array is static, the current slot is live and
+    // interrupts are disabled.
+    unsafe {
+        let slot = &mut (*slots())[index];
+
+        if !slot.used {
+            abort("keyboard wait without a live task slot");
+        }
+
+        fpu::save(&mut slot.fpu);
+    }
+
+    save_frame(current, frame as u64);
+
+    let kernel_cr3 = KERNEL_CR3.load(Ordering::SeqCst);
+
+    if kernel_cr3 != 0 {
+        // Safety: the kernel root was saved before the first user switch.
+        unsafe {
+            process::restore(kernel_cr3);
+        }
+    }
+
+    loop {
+        if crate::drivers::keyboard::service_queue_len() > 0 {
+            break;
+        }
+
+        // Safety: `sti; hlt` is one interrupt-enabling halt sequence. A
+        // pending keyboard or timer interrupt wakes the processor without a
+        // busy-wait loop, and the following `cli` restores the kernel rule
+        // that syscall-side state is touched with IF clear.
+        unsafe {
+            core::arch::asm!("sti; hlt", options(nomem, nostack));
+            core::arch::asm!("cli", options(nomem, nostack));
+        }
+    }
+
+    let result = deliver_key_event();
+
+    // Safety: the slot array is static, interrupts are disabled and the task
+    // was not removed while it was the only blocked task.
+    unsafe {
+        (*slots())[index].frame[FRAME_RAX] = result;
+    }
+
+    resume_slot(current)
+}
+
+/// Pops one keyboard service event and copies its ABI record to the caller.
+fn deliver_key_event() -> u64 {
+    use nova_syscall::{KEY_EVENT_BYTES, KeyEventRecord};
+
+    let Some(event) = crate::drivers::keyboard::pop_service_event() else {
+        return ERROR_STATE;
+    };
+
+    let record = KeyEventRecord {
+        code: event.code,
+        pressed: if event.pressed { 1 } else { 0 },
+        modifiers: event.modifiers,
+        reserved: 0,
+    };
+
+    let bytes = record_bytes(&record);
+
+    let Some(space) = crate::process::active_space() else {
+        return ERROR_STATE;
+    };
+
+    if space.copy_to_user(pending_key_pointer(), &bytes).is_err() {
+        return ERROR_FAULT;
+    }
+
+    KEY_EVENT_BYTES
+}
+
+/// Serializes one key event record into little-endian bytes.
+fn record_bytes(record: &nova_syscall::KeyEventRecord) -> [u8; 8] {
+    let code = record.code.to_le_bytes();
+    let reserved = record.reserved.to_le_bytes();
+    [
+        code[0],
+        code[1],
+        record.pressed,
+        record.modifiers,
+        reserved[0],
+        reserved[1],
+        reserved[2],
+        reserved[3],
+    ]
+}
+
+/// User destination of the current blocking keyboard read.
+static KEY_WAIT_POINTER: AtomicU64 = AtomicU64::new(0);
+
+fn pending_key_pointer() -> u64 {
+    KEY_WAIT_POINTER.load(Ordering::SeqCst)
+}
+
+/// Records the validated destination of a blocking keyboard read.
+pub fn set_key_wait_pointer(address: u64) {
+    KEY_WAIT_POINTER.store(address, Ordering::SeqCst);
+}
+
 /// Kernel entry that starts the first user task.
 extern "C" fn launch_entry() -> ! {
     // Safety: the scheduler was started with one user task before launch.
@@ -1778,6 +1915,132 @@ fn run_user_program(image_index: usize) -> Result<UserProgramRun, &'static str> 
         cleanup_ok,
         reclaimed,
     })
+}
+
+/// Launches the persistent native Terminal process and waits for its end.
+///
+/// Returns true only when the Terminal exits or faults cleanly: the kernel
+/// root is active, the scheduler is empty and every frame is reclaimed. The
+/// normal product path keeps running inside the Terminal task and does not
+/// return until the process ends.
+pub fn run_terminal(image: &[u8]) -> bool {
+    if active() {
+        return spawn_setup_failure("the concurrent scheduler is already active");
+    }
+
+    if !crate::process::retry_pending_cleanups() {
+        return spawn_setup_failure("pending process cleanup failed");
+    }
+
+    if crate::process::live_count() != 0 {
+        return spawn_setup_failure("the process table is not empty");
+    }
+
+    if !scheduler_is_clean() {
+        return spawn_setup_failure("scheduler task slots are not released");
+    }
+
+    reset_state();
+
+    let baseline_frames = crate::process::allocated_frames();
+    let (handle, loaded) = match crate::process::create(image) {
+        Ok(pair) => pair,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[TERMINAL] Create failed: ");
+                crate::serial::write_line(error.description());
+            }
+            return false;
+        }
+    };
+
+    if let Err(reason) = register_task(1, handle.pid, &loaded) {
+        cleanup_root_setup(handle.pid);
+        return spawn_setup_failure(reason);
+    }
+
+    // Safety: the scheduler is single-core and the boot path owns it.
+    if unsafe { (*scheduler()).start(1) }.is_err() {
+        cleanup_root_setup(handle.pid);
+        return spawn_setup_failure("the Terminal task did not start");
+    }
+
+    if let Err(reason) = interrupts::start_scheduler_tick() {
+        cleanup_root_setup(handle.pid);
+        return spawn_setup_failure(reason);
+    }
+
+    let launch_stack_top = unsafe { core::ptr::addr_of_mut!(LAUNCH_STACK.0).cast::<u8>() as u64 }
+        + LAUNCH_STACK_SIZE as u64;
+
+    if let Err(reason) = context::prepare(
+        core::ptr::addr_of_mut!(LAUNCH_CONTEXT),
+        launch_stack_top,
+        launch_entry,
+    ) {
+        interrupts::stop_scheduler_tick();
+        cleanup_root_setup(handle.pid);
+        return spawn_setup_failure(reason);
+    }
+
+    ACTIVE.store(true, Ordering::SeqCst);
+
+    unsafe {
+        crate::serial::write_string("[TERMINAL] Launching native user-space Terminal, PID ");
+        crate::write_number(handle.pid);
+        crate::serial::write_line(".");
+
+        // Safety: the Terminal task and launch context are ready. The boot
+        // stack remains live in `RETURN_CONTEXT`.
+        context::switch(
+            core::ptr::addr_of_mut!(RETURN_CONTEXT),
+            core::ptr::addr_of!(LAUNCH_CONTEXT),
+        );
+    }
+
+    // The boot stack resumes here only after the Terminal exits, faults or
+    // an internal failure returns to boot.
+    unsafe {
+        core::arch::asm!("cli", options(nomem, nostack));
+    }
+
+    interrupts::stop_scheduler_tick();
+    ACTIVE.store(false, Ordering::SeqCst);
+    CURRENT_TASK.store(0, Ordering::SeqCst);
+    crate::process::set_active_pid(0);
+
+    let state = crate::process::state(handle.pid);
+    let exit_code = crate::process::exit_code(handle.pid).unwrap_or(u64::MAX);
+    let faults = USER_FAULTS.load(Ordering::SeqCst);
+    let kernel_active = process::kernel_root_active();
+    let task_released = scheduler_is_clean() && crate::process::task_id(handle.pid).is_none();
+    let cleanup_ok = crate::process::destroy_for_cleanup(handle.pid).is_ok();
+    let reclaimed = crate::process::allocated_frames() == baseline_frames
+        && crate::process::live_count() == 0
+        && process::kernel_root_active()
+        && task_released;
+
+    unsafe {
+        crate::serial::write_string("[TERMINAL] Terminal process ended, exit code ");
+        crate::write_number(exit_code);
+        crate::serial::write_string(", contained faults ");
+        crate::write_number(faults);
+        crate::serial::write_line("");
+
+        crate::serial::write_string("[TERMINAL] Kernel state intact after termination: ");
+        crate::serial::write_line(if kernel_active && reclaimed && cleanup_ok {
+            "yes"
+        } else {
+            "no"
+        });
+    }
+
+    matches!(
+        state,
+        crate::process::ProcessState::Exited | crate::process::ProcessState::Faulted
+    ) && task_released
+        && cleanup_ok
+        && reclaimed
 }
 
 /// Runs the bounded spawn/wait/yield tests and the orphan-cleanup tests.

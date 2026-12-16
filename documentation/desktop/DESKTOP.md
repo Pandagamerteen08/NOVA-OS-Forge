@@ -1,8 +1,10 @@
 # NOVA OS Desktop and Applications
 
 **Status:** Proposal for desktop/application layers. No desktop, window,
-compositor, session, pointer router, shell or application code exists.
-**Last reviewed:** 2026-12-15
+compositor, session, pointer router or shell exists. One native user-space
+application, Terminal, exists as a full-screen ring-3 process; see
+[TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md).
+**Last reviewed:** 2026-12-16
 
 This page merges the former desktop architecture, desktop components and
 application architecture documents. It describes the intended user
@@ -15,12 +17,17 @@ final branding, themes or application names.
 - Verified drawing primitives and a 5x7 text font.
 - One 1024x768 display reported by the firmware.
 - Kernel process/user-mode foundations: per-process address spaces, validated
-  ELF64 loading, ring-3 execution, ten syscalls (`0x040e`), containment of user
-  faults and a bounded two-process timer-preemptive test.
-- A host-tested PS/2 keyboard decoder plus a kernel i8042/IRQ1 driver, exercised
-  by a bounded boot self-test with QEMU-injected keys. There is no desktop
-  input router, pointer driver, event delivery to user processes or runtime
-  input service yet.
+  ELF64 loading, ring-3 execution, thirteen syscalls (`0x040f`), containment of
+  user faults and a bounded two-process timer-preemptive test. ABI `0x040f`
+  adds a bounded kernel-owned surface/present interface and ordered keyboard
+  event delivery.
+- A persistent PS/2 keyboard service that keeps i8042/IRQ1 active after the
+  boot self-test, delivers ordered modifier-aware events through a bounded
+  queue and wakes a blocked ring-3 reader. Ctrl+Alt+T focuses the single
+  Terminal instance.
+- One native full-screen ring-3 Terminal process with its own NOVA command
+  language and six MVP commands. There is still no desktop input router,
+  pointer driver, compositor or window manager.
 - A read-only FAT mount/file-handle layer verified in the block-test build;
   there is no VFS or application file syscall.
 
@@ -84,7 +91,7 @@ settled, and no mandatory "NOVA" prefix is required.
 | File manager | Tabs, panes, search, metadata, preview, safe copy and conflict handling |
 | System monitor | Process tree, CPU, memory, disk, network, permissions, performance history |
 | Settings | Display, input, appearance, applications, storage and privacy |
-| Terminal | Native NOVA terminal application with its own command language; see [TERMINAL-DESIGN](../terminal/TERMINAL-DESIGN.md). Design only, not implemented |
+| Terminal | Native NOVA terminal application with its own command language; implemented as a full-screen ring-3 MVP process with six built-in commands and Ctrl+Alt+T focus; see [TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md). Desktop-launchable and tabbed versions are future work |
 
 Shared metric services must feed the monitor, taskbar and settings. Each
 component must not poll the same hardware on its own.

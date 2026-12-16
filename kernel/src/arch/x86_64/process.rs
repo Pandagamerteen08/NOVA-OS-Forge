@@ -997,6 +997,45 @@ impl AddressSpace {
         Ok(())
     }
 
+    /// Copies bytes from one kernel buffer into a validated user range.
+    ///
+    /// Every destination page must be present, user accessible and writable.
+    /// The range is validated completely before the first byte is written, so
+    /// a rejected call changes no user memory.
+    pub fn copy_to_user(&self, address: u64, source: &[u8]) -> Result<(), SpaceError> {
+        self.validate_user_range(address, source.len() as u64, true)?;
+
+        let mut copied = 0usize;
+
+        while copied < source.len() {
+            let current = address
+                .checked_add(copied as u64)
+                .ok_or(SpaceError::LengthOverflow)?;
+            let (frame, _) = self
+                .translate(current & !0xfff)
+                .ok_or(SpaceError::NotMapped)?;
+            let page_offset = (current & 0xfff) as usize;
+            let page_left = PAGE_BYTES as usize - page_offset;
+            let remaining = source.len() - copied;
+            let length = page_left.min(remaining);
+
+            // Safety: the destination is a present writable user page,
+            // validated above, the physical frame is mapped by the HHDM and
+            // the source slice has room.
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    source.as_ptr().add(copied),
+                    frame_ptr(self.hhdm, frame).add(page_offset),
+                    length,
+                );
+            }
+
+            copied += length;
+        }
+
+        Ok(())
+    }
+
     /// Verifies the shared root entries.
     pub fn verify(&self) -> Result<(), SpaceError> {
         if five_level_paging_enabled() {

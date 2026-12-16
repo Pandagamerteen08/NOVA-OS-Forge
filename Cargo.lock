@@ -119,5 +119,9 @@ name = "nova-syscall"
 version = "0.0.1"
 
 [[package]]
+name = "nova-terminal"
+version = "0.0.1"
+
+[[package]]
 name = "nova-time"
 version = "0.0.1"

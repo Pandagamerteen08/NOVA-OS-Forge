@@ -20,7 +20,15 @@ from pathlib import Path
 import project as p
 
 MARKER_MANIFEST = p.ROOT / "core" / "boot_markers.json"
-MARKER_SECTIONS = ("normal", "exception", "page_fault", "driver", "dma", "block")
+MARKER_SECTIONS = (
+    "normal",
+    "terminal",
+    "exception",
+    "page_fault",
+    "driver",
+    "dma",
+    "block",
+)
 
 
 def load_markers():
@@ -74,6 +82,7 @@ def load_markers():
 
 MARKERS = load_markers()
 REQUIRED_MARKERS = MARKERS["normal"]
+TERMINAL_MARKERS = MARKERS["terminal"]
 EXCEPTION_MARKERS = MARKERS["exception"]
 PAGE_FAULT_MARKERS = MARKERS["page_fault"]
 DRIVER_MARKERS = MARKERS["driver"]
@@ -565,6 +574,232 @@ def _send_monitor(monitor, command):
         ) from error
 
     time.sleep(0.25)
+
+
+_TERMINAL_PROMPT = "[TERMINAL] Prompt ready."
+
+
+class TerminalInputError(Exception):
+    """A checked Terminal input step failed."""
+
+
+_QEMU_KEYS = {
+    " ": "spc",
+    "!": "shift-1",
+    '"': "shift-apostrophe",
+    "'": "apostrophe",
+    "[": "bracket_left",
+    "]": "bracket_right",
+    ",": "comma",
+    ".": "dot",
+    "-": "minus",
+    "_": "shift-minus",
+    ":": "shift-semicolon",
+    ";": "semicolon",
+    "/": "slash",
+    "\\": "backslash",
+    "?": "shift-slash",
+    "=": "equal",
+    "+": "shift-equal",
+    "<": "shift-comma",
+    ">": "shift-dot",
+    "(": "shift-9",
+    ")": "shift-0",
+}
+
+
+def _terminal_key_name(character):
+    if "a" <= character <= "z" or "0" <= character <= "9":
+        return character
+    if "A" <= character <= "Z":
+        return "shift-" + character.lower()
+    try:
+        return _QEMU_KEYS[character]
+    except KeyError as error:
+        raise TerminalInputError(
+            "No QEMU key mapping for Terminal character: " + repr(character)
+        ) from error
+
+
+def _send_monitor_quick(monitor, command, pause=0.05):
+    try:
+        monitor.write((command + "\n").encode("ascii"))
+        monitor.flush()
+    except (BrokenPipeError, OSError) as error:
+        raise TerminalInputError(
+            "QEMU monitor closed during Terminal input: " + str(error)
+        ) from error
+
+    time.sleep(pause)
+
+
+def _serial_marker_count(serial_path, marker):
+    if not serial_path.is_file():
+        return 0
+
+    return serial_path.read_text(encoding="utf-8", errors="replace").count(marker)
+
+
+def _wait_serial_marker(serial_path, marker, previous, process, deadline):
+    while time.monotonic() < deadline:
+        if _serial_marker_count(serial_path, marker) > previous:
+            return
+
+        if process.poll() is not None:
+            raise TerminalInputError(
+                "QEMU exited before Terminal produced marker: " + marker
+            )
+
+        time.sleep(0.1)
+
+    raise TerminalInputError("Timed out waiting for Terminal marker: " + marker)
+
+
+def _type_terminal_line(monitor, serial_path, line, process, deadline):
+    marker = "[TERMINAL] Command: " + line + "\n"
+    previous = _serial_marker_count(serial_path, marker)
+
+    for character in line:
+        _send_monitor_quick(monitor, "sendkey " + _terminal_key_name(character) + " 25")
+
+    _send_monitor_quick(monitor, "sendkey ret 40")
+    _wait_serial_marker(serial_path, marker, previous, process, deadline)
+    time.sleep(0.4)
+
+
+def _send_terminal_sequence(monitor, serial_path, process, deadline):
+    initial = [
+        "help",
+        'echo "Hello, NOVA!"',
+        "echo 'quoted [42]'",
+        "version",
+        "about",
+        "history",
+        "nosuch",
+        'echo "unterminated',
+        "clear",
+    ]
+
+    for line in initial:
+        _type_terminal_line(monitor, serial_path, line, process, deadline)
+
+    shortcut_marker = "[TERMINAL] Ctrl+Alt+T received"
+    previous = _serial_marker_count(serial_path, shortcut_marker)
+    _send_monitor_quick(monitor, "sendkey ctrl-alt-t 50")
+    _wait_serial_marker(
+        serial_path, shortcut_marker, previous, process, deadline
+    )
+    time.sleep(0.4)
+
+    for line in ['echo "After clear [OK]"', "history"]:
+        _type_terminal_line(monitor, serial_path, line, process, deadline)
+
+
+def _check_terminal(text, missing):
+    """Independently check the persistent Terminal and command evidence."""
+    launches = re.findall(
+        r"\[TERMINAL\] Launching native user-space Terminal, PID (\d+)\.", text
+    )
+    ready = re.findall(
+        r"\[TERMINAL\] User-space Terminal ready, PID (\d+), ABI (0x[0-9a-f]+)",
+        text,
+    )
+    prompts = text.count("[TERMINAL] Prompt ready.")
+
+    if len(launches) != 1 or len(ready) != 1 or prompts != 1:
+        p.failed(
+            "The persistent Terminal did not start exactly once and render one prompt."
+        )
+        missing.append("single persistent Terminal start and prompt")
+    elif launches[0] != ready[0][0] or int(ready[0][1], 16) != 0x040F:
+        p.failed("The Terminal PID or syscall ABI version is inconsistent.")
+        missing.append("Terminal PID and ABI consistency")
+    else:
+        p.ok(
+            "Persistent Terminal verified: PID "
+            + ready[0][0]
+            + ", ABI "
+            + ready[0][1]
+            + ", one prompt, one process"
+        )
+
+    shortcut_input = text.count(
+        "[INPUT] Shortcut Ctrl+Alt+T: Terminal focus requested (single instance)."
+    )
+    shortcut_app = text.count(
+        "[TERMINAL] Ctrl+Alt+T received; Terminal already focused, single instance retained."
+    )
+
+    if shortcut_input != 1 or shortcut_app != 1:
+        p.failed("Ctrl+Alt+T was not recognized exactly once by input and Terminal.")
+        missing.append("Ctrl+Alt+T shortcut recognition")
+    else:
+        p.ok("Ctrl+Alt+T recognized once; existing Terminal focused with no duplicate")
+
+    expected_lines = [
+        "[TERMINAL] Help registry: about clear echo help history version",
+        "[TERMINAL] Screen: Hello, NOVA!",
+        "[TERMINAL] Screen: quoted [42]",
+        "[TERMINAL] Screen: After clear [OK]",
+        "[TERMINAL] Screen cleared.",
+        "[TERMINAL] Unknown command handled safely.",
+        "[TERMINAL] Invalid input rejected safely.",
+    ]
+    missing_lines = [line for line in expected_lines if line not in text]
+
+    if missing_lines:
+        p.failed("Terminal command evidence is incomplete: " + "; ".join(missing_lines))
+        missing.append("Terminal command evidence")
+    else:
+        p.ok("help/echo/clear/unknown/invalid command evidence matched")
+
+    help_commands = ["about", "clear", "echo", "help", "history", "version"]
+    help_missing = [
+        name
+        for name in help_commands
+        if ("usage: " + name) not in text or ("  " + name + " ") not in text
+    ]
+
+    if help_missing:
+        p.failed("help did not list usage for: " + ", ".join(help_missing))
+        missing.append("help usage entries")
+    else:
+        p.ok("help displayed descriptions and usage for all six registered commands")
+
+    history_rows = re.findall(r"\[TERMINAL\] Screen:\s+(\d+)\s+(.+)", text)
+    history_map = {}
+    for number, entry in history_rows:
+        history_map.setdefault(int(number), entry.strip())
+
+    expected_history = {
+        1: "help",
+        2: 'echo "Hello, NOVA!"',
+        3: "echo 'quoted [42]'",
+        4: "version",
+        5: "about",
+        6: "history",
+        7: "nosuch",
+        8: 'echo "unterminated',
+        9: "clear",
+        10: 'echo "After clear [OK]"',
+    }
+    history_missing = [
+        number
+        for number, entry in expected_history.items()
+        if history_map.get(number) != entry
+    ]
+
+    if history_missing:
+        p.failed("history did not report the expected bounded entries.")
+        missing.append("history command entries")
+    else:
+        p.ok("history reported prior commands including after clear and invalid input")
+
+    if "[TERMINAL] PANIC" in text or "[TERMINAL] Persistent Terminal ended" in text:
+        p.failed("The Terminal panicked or ended during the interaction test.")
+        missing.append("Terminal fault containment")
+    else:
+        p.ok("Terminal remained alive with no panic or fault after valid and invalid input")
 
 
 def _wait_for_menu(serial_path, label, deadline):
@@ -2320,6 +2555,8 @@ def _run_one(argv=None):
             for marker in markers
             if not marker[0].startswith(BLOCK_EXCLUDED_PREFIXES)
         ]
+    if mode_key == "normal":
+        markers.extend(TERMINAL_MARKERS)
     if args.exception_test:
         markers.extend(EXCEPTION_MARKERS)
     if args.page_fault_test:
@@ -2414,6 +2651,8 @@ def _run_one(argv=None):
             deadline = time.monotonic() + args.timeout
             keyboard_sent = False
             keyboard_error = None
+            terminal_sent = False
+            terminal_error = None
 
             while time.monotonic() < deadline:
                 time.sleep(0.5)
@@ -2432,6 +2671,23 @@ def _run_one(argv=None):
                             _send_monitor(monitor_pipe, "sendkey shift-x 50")
                         except p.ToolError as error:
                             keyboard_error = str(error)
+
+                    if (
+                        mode_key == "normal"
+                        and not terminal_sent
+                        and _TERMINAL_PROMPT in current
+                    ):
+                        terminal_sent = True
+
+                        try:
+                            _send_terminal_sequence(
+                                monitor_pipe,
+                                serial_path,
+                                process,
+                                time.monotonic() + 60.0,
+                            )
+                        except (p.ToolError, TerminalInputError) as error:
+                            terminal_error = str(error)
 
                     if all(text in current for text, _label in markers):
                         break
@@ -2528,6 +2784,13 @@ def _run_one(argv=None):
         missing.append("PS/2 keyboard key injection")
     else:
         _check_keyboard(serial, missing)
+
+    if mode_key == "normal":
+        if terminal_error is not None:
+            p.failed("The Terminal keyboard injection failed: " + terminal_error)
+            missing.append("Terminal keyboard injection")
+        else:
+            _check_terminal(serial, missing)
 
     _check_concurrent_user(serial, missing)
 

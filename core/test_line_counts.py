@@ -56,6 +56,7 @@ class ClassificationTests(unittest.TestCase):
         cases = {
             "kernel/src/main.rs": line_counts.CATEGORY_KERNEL,
             "crates/memory/src/lib.rs": line_counts.CATEGORY_CRATES,
+            "userland/terminal/src/main.rs": line_counts.CATEGORY_USERLAND,
             "core/cli.py": line_counts.CATEGORY_HOST,
             "scripts/unix/nova.sh": line_counts.CATEGORY_HOST,
             "Cargo.toml": line_counts.CATEGORY_CONFIG,
