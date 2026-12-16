@@ -13,6 +13,29 @@ NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
 usable general-purpose OS. Kernel v1 targets its declared single-processor,
 QEMU-supported profile. Physical-hardware verification is outstanding.
 
+### Closeout reconciliation, media organization and terminal design (2026-12-16)
+
+- Reconciled the kernel closeout documents with the final code commit
+  `6bc19008116324b8854e82af48b2cd521c7b78e5`, the clean candidate ISO
+  (22,550,528 bytes, SHA-256
+  `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`) and
+  CI run `49692611748` (all six jobs successful). Removed stale interim and
+  "final handoff" wording while preserving historical records.
+- Reorganized `media/` into the canonical screenshots, videos, diagrams and
+  evidence tree. Log excerpts moved from `media/screenshots/evidence/` to
+  `media/evidence/logs/`; the host test excerpt moved to
+  `media/evidence/test-results/`. Removed `media/branding/`, empty obsolete
+  categories and redundant placeholders. Branding remains under `assets/`.
+- Added `media/README.md` with layout, evidence rules, provenance and licence,
+  and refreshed the boot screenshot capture against the final candidate ISO
+  (the framebuffer image bytes are identical). Evidence descriptions and links
+  were updated in `documentation/reports/EVIDENCE-INDEX.md`.
+- Added `documentation/terminal/TERMINAL-DESIGN.md`: capability audit, missing
+  prerequisites, user-space terminal architecture, command-registry design,
+  F10/Ctrl+Alt+T shortcut analysis, staged implementation plan and owner
+  questions. The terminal is **not implemented**; implementation waits for
+  owner answers.
+
 ### Memory, lifecycle and documentation hardening (2026-12-16)
 
 - Page-table ownership: `AddressSpace` traverses only owned table frames and
@@ -43,8 +66,9 @@ cleanup before their handle drops.
   checker integrated into `verify`, shared-tooling tests, and
   `core/capture_evidence.py` for genuine QEMU framebuffer captures. Added a
   genuine boot screenshot at `media/screenshots/boot/boot-normal.png` plus
-  labeled verbatim log-excerpt images under `media/screenshots/evidence/`,
-  indexed in `documentation/reports/EVIDENCE-INDEX.md`.
+  labeled verbatim log-excerpt images under `media/evidence/logs/` and
+  `media/evidence/test-results/`, indexed in
+  `documentation/reports/EVIDENCE-INDEX.md`.
 - Removed the architecture diagram document and its active references, with
   no replacement diagram. Removed redundant `.gitkeep` markers from populated
   tracked subtrees (including the media directories that now hold tracked
@@ -74,33 +98,36 @@ cleanup before their handle drops.
   boundary, PS/2 keyboard input, bounded boot logging, PCI/ACPI resources, and
   QEMU `edu` MSI/DMA tests.
 
-## Validation observed for the current working tree
+## Validation observed for the current tree
+
+Code evidence is for commit `6bc1900`; documentation and media changes after
+that commit are verified by the repository and documentation checks below.
 
 | Check | Result |
 | --- | --- |
-| Host workspace | **PASS** — 1,087 tests, 0 failed (`cargo test --workspace --exclude nova-kernel`). |
-| Formatting | **PASS** — `cargo fmt --all -- --check`. |
-| Host and freestanding checks | **PASS** — host and `x86_64-unknown-none` checks. |
-| Host, freestanding and test-kernel Clippy | **PASS** — host, freestanding, `block-test`, `exception-test` and `page-fault-test`, all with `-D warnings`. |
+| Host workspace | **PASS** — 1,087 tests, 0 failed (`cargo test --workspace --exclude nova-kernel`) at `6bc1900`. |
+| Formatting | **PASS** — `cargo fmt --all -- --check` at `6bc1900`. |
+| Host and freestanding checks | **PASS** — host and `x86_64-unknown-none` checks at `6bc1900`. |
+| Host, freestanding and test-kernel Clippy | **PASS** — host, freestanding, `block-test`, `exception-test` and `page-fault-test`, all with `-D warnings` at `6bc1900`. |
 | Repository verification | **PASS** — `python core/cli.py verify`. |
 | Internal links and anchors | **PASS** — `python core/cli.py links`. |
 | Shared tooling tests | **PASS** — 50 Python tests passed (`python -m unittest discover -s core -p 'test_*.py'`). |
 | Language summary | **PASS** — regenerated after staging; `python core/cli.py languages --check`. |
 | Line-count report | **PASS** — regenerated after staging; `python core/cli.py line-counts --check`. |
 | Markdown lint | **PASS** — `npx --yes markdownlint-cli2@0.24.2`. |
-| QEMU six-entry suite | **PASS** — normal, exception, page_fault, block, driver and dma passed on 2026-12-16; the clean final-commit candidate is rebuilt and rerun, with logs in `build/reports/qemu/` and the final handoff. |
-| CI | The six-job GitHub Actions run for the final pushed commit is recorded in GitHub Actions and the final handoff. |
+| QEMU six-entry suite | **PASS** — normal, exception, page_fault, block, driver and dma passed on 2026-12-16 against the clean candidate ISO from `6bc1900`; logs in `build/reports/qemu/`. |
+| CI | **PASS** — run `49692611748` at `6bc1900`: all six GitHub Actions jobs successful. |
 | Physical hardware | **NOT RUN** — no physical-hardware validation. |
 
 ## Artifacts
 
 - Candidate ISO: `build/candidate/nova-os-uefi-candidate.iso`
-  - Exact size, SHA-256, `source_commit` and `source_dirty` are recorded in
-    `build/candidate/nova-os-uefi-candidate.json` and the matching `.sha256`
-    file.
-  - State: the clean final-commit candidate is built from the clean final
-    commit after this change set is committed; the manifest and boot logs are
-    recorded in the handoff. The candidate has **not** been promoted.
+  - Size: 22,550,528 bytes.
+  - SHA-256: `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`.
+  - Source: clean commit `6bc1900` (`source_dirty: false`); manifest in
+    `build/candidate/nova-os-uefi-candidate.json`, matching `.sha256` file.
+  - State: six-entry QEMU suite passed; CI run `49692611748` passed; the
+    candidate has **not** been promoted.
 - Known-good ISO: `build/known-good/nova-os-uefi-working.iso`
   - Size: 18,962,432 bytes.
   - SHA-256: `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.

@@ -16,8 +16,8 @@ The development ISO has a fixed eight-path tree (seven files plus the generated
 boot catalog). The file list below was read from inspected ISO builds with
 `xorriso`; exact ISO size, SHA-256, kernel sizes, kernel SHA-256 values and
 source metadata for the current build are in the candidate manifest. The
-interim candidate is dirty-worktree output; rebuild from the clean final commit
-before recording final evidence. No candidate is promoted.
+current candidate was built from clean commit `6bc1900` (`source_dirty: false`)
+and passed the six-entry QEMU suite. No candidate is promoted.
 
 | Field | Value |
 | --- | --- |

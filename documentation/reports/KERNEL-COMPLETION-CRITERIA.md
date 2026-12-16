@@ -3,11 +3,14 @@
 **Status:** Current boundary and capability assessment for the approved
 uniprocessor reference scope.
 **Baseline assessed:** `55b5b81b534d506b7238d4c0c26b27cc16f8b142` (`main`).
+**Final code commit:** `6bc19008116324b8854e82af48b2cd521c7b78e5` (`main`).
 **Report date:** 2026-12-16.
 **Current status:** All seven blocking memory/lifecycle findings from the prior
 review have fixes and tests. Local host checks and the six-entry QEMU suite pass;
-the clean final-commit candidate and six-job CI records live in local build
-artifacts and the final handoff. Physical hardware validation is **NOT RUN**.
+the clean candidate ISO was built from `6bc1900` (22,550,528 bytes, SHA-256
+`b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`) and all six
+entries passed. All six GitHub Actions jobs passed for `6bc1900` in run
+`49692611748`. Physical hardware validation is **NOT RUN**.
 The earlier `C. Kernel foundation incomplete` decision from baseline `c569565`
 is superseded by this pass. The uniprocessor scope direction in
 [KERNEL-ARCHITECTURE-SCOPE.md](KERNEL-ARCHITECTURE-SCOPE.md) is recorded as the
@@ -17,8 +20,8 @@ physical hardware validation outstanding.** The summary record is
 [KERNEL-COMPLETION-REPORT.md](KERNEL-COMPLETION-REPORT.md).
 
 Status entries in this report reflect the 2026-12-16 pass. Rows that say
-CI-verified refer to recorded baseline evidence; the final commit run is kept in
-GitHub Actions and the handoff. Any later change must update the affected row
+CI-verified refer to recorded evidence for the named commit; the final code
+commit `6bc1900` passed run `49692611748`. Any later change must update the affected row
 and add matching test evidence. This report does not replace the evidence rules in
 [EVIDENCE-LABELS.md](../development/EVIDENCE-LABELS.md) or the historical
 Kernel v1 record in [KERNEL-V1-READINESS.md](KERNEL-V1-READINESS.md).
@@ -62,8 +65,8 @@ is never inferred from QEMU.
 | Python tooling | **PASS** — 50 tests passed; `compileall` clean |
 | Clippy, formatting and freestanding check | **PASS** — host all-targets and freestanding workspace Clippy, `block-test`/`exception-test`/`page-fault-test` Clippy, `cargo check`, and `cargo fmt --check` |
 | Repository verification and links | **PASS** — `nova verify`, `nova links`, `git diff --check` |
-| QEMU six-entry suite | **PASS** — normal, exception, page_fault, block, driver and DMA passed on 2026-12-16; the clean final-commit candidate is rerun after commit with logs in `build/reports/qemu/` |
-| Clean final-commit CI workflow | The six-job GitHub Actions run for the final pushed commit is recorded in GitHub Actions and the final handoff; earlier run `49619006725` at `c569565` covered the prior baseline only |
+| QEMU six-entry suite | **PASS** — normal, exception, page_fault, block, driver and DMA passed on 2026-12-16 against the clean candidate ISO from `6bc1900`; logs in `build/reports/qemu/` |
+| Final-commit CI workflow | **PASS** — run `49692611748` at `6bc1900`: all six jobs successful; earlier run `49619006725` at `c569565` covered the prior baseline only |
 | Physical hardware | **NOT RUN** — no checklist item has physical evidence |
 | Independent completion review | Review passes found the blocking memory/lifecycle gaps; fixes are applied and tested. Final audit found no open critical or high finding; the adopted-handle cleanup persistence, total fault-line count and partial memory-map overlap findings were fixed with a new `nova-memory` test |
 
@@ -233,9 +236,9 @@ true:
 - An independent security review of the final diff has no open critical or
   high findings; medium findings are fixed or explicitly accepted.
 - Host tests, Clippy, formatting, `nova verify`, Markdown lint, link checks,
-  Python tooling checks and all six existing QEMU entries pass on the final
-  commit.
-- A clean candidate ISO is built from the final commit and its manifest, size
+  Python tooling checks and all six existing QEMU entries pass on the commit
+  under review.
+- A clean candidate ISO is built from the reviewed commit and its manifest, size
   and SHA-256 are recorded. The known-good ISO remains unchanged unless the
   owner explicitly approves promotion.
 - The owner has reviewed this report and the open decisions DEC-01 to DEC-10.
@@ -252,10 +255,11 @@ pass fixed all seven blocking memory/lifecycle findings and added the matching
 tests. Local host checks pass (1,087 workspace tests, 311 `nova-memory` tests,
 29 `nova-process` tests, 50 Python tests, all Clippy variants, formatting,
 repository verification, links, Markdown lint and Python tooling checks), and
-the six-entry QEMU suite passed. The clean final-commit candidate ISO manifest,
-size, SHA-256 and boot logs are recorded in local build artifacts and the final
-handoff; the six-job CI result for the pushed commit is recorded in GitHub
-Actions and that handoff. The uniprocessor scope and deferred advanced features
+the six-entry QEMU suite passed against the clean candidate ISO built from
+`6bc1900` (22,550,528 bytes, SHA-256
+`b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`); the
+manifest and logs are in `build/candidate/` and `build/reports/qemu/`. The
+six-job CI result for `6bc1900` is run `49692611748`, all six jobs successful. The uniprocessor scope and deferred advanced features
 in [KERNEL-ARCHITECTURE-SCOPE.md](KERNEL-ARCHITECTURE-SCOPE.md) are recorded as
 the approved reference scope. Physical hardware validation has not run and is
 not claimed. Documented residual limits (long OOM and page-table corruption

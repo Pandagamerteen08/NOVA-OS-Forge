@@ -4,10 +4,10 @@
 > v1 closeout record at `fa12b84` (CI run `49605510010`). It is superseded for
 > current status by [KERNEL-COMPLETION-REPORT.md](KERNEL-COMPLETION-REPORT.md)
 > and [KERNEL-COMPLETION-CRITERIA.md](KERNEL-COMPLETION-CRITERIA.md). The
-> current worktree is based on `55b5b81` plus the kernel-foundation completion
-> pass. Local host checks pass (1,087 workspace tests) and the six-entry QEMU
-> suite passed; the clean final-commit candidate and six-job CI records are in
-> the handoff and build artifacts. Physical hardware validation is **NOT RUN**.
+> completion pass is committed at `6bc1900` on top of `55b5b81`. Local host
+> checks pass (1,087 workspace tests), the six-entry QEMU suite passed against
+> the clean candidate ISO from `6bc1900`, and all six CI jobs passed in run
+> `49692611748`. Physical hardware validation is **NOT RUN**.
 > Classification for the approved uniprocessor reference scope: **Kernel
 > foundation complete for the approved uniprocessor reference scope, physical
 > hardware validation outstanding.**
@@ -111,7 +111,7 @@ support claims.
 Status terms: **host-tested** means the named crate tests passed; **QEMU-tested**
 means the six-entry QEMU suite passed; **CI-verified** means all six GitHub
 Actions jobs passed for the historical closeout commit `fa12b84` (run
-`49605510010`) and does not describe the current worktree; **scaffold** means
+`49605510010`) and does not describe the current tree; **scaffold** means
 only the module marker exists. No subsystem in this table has been tested on
 physical hardware.
 
@@ -220,8 +220,8 @@ Evidence collected on 2026-12-15 (local QEMU, host checks and CI):
   (`macos-latest`), Consolidated QEMU boot validation (Windows), Consolidated
   QEMU boot validation (Linux), and the advisory FreeBSD tooling check. The
   Ubuntu host job also ran the Markdown lint check. That historical run does not
-  cover the completion pass; the completion-pass run is recorded in GitHub
-  Actions and the final handoff.
+  cover the completion pass; the completion-pass run for `6bc1900` is
+  `49692611748`, with all six jobs successful.
 - **Physical-hardware validation:** not tested. All P1 to P12 checklist items
   remain open; no physical-hardware claim is made.
 

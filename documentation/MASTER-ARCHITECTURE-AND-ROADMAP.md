@@ -194,6 +194,11 @@ through the ATA PIO backend. GPT enumeration is transactional into
 caller-owned bounded storage, and a transport error is never reported as a
 malformed table. A validated read-only FAT mount boundary and file-handle layer exist in `nova-filesystem`; a general VFS, application filesystem ABI and all writes do not exist yet.
 
+The next user-facing priority is the NOVA-native terminal as a user-space
+application with its own command language and registry. It is designed but not
+implemented; see [terminal/TERMINAL-DESIGN.md](terminal/TERMINAL-DESIGN.md).
+Kernel code must provide mechanisms only, never ordinary terminal command logic.
+
 ## 10. System phases
 
 | Phase | Scope                                                     | Direction                                                                          |
@@ -230,6 +235,7 @@ malformed table. A validated read-only FAT mount boundary and file-handle layer 
 - `storage/GPT.md`: read-only GPT parser, recovery policy, tests and limits.
 - `storage/PARTITION-VIEW.md`: bounded read-only partition device, geometry and bounds.
 - `filesystems/FAT-MOUNT.md`: read-only FAT mount boundary and file handles.
+- `terminal/TERMINAL-DESIGN.md`: native terminal design, prerequisites, staged plan and open questions.
 - `input/PS2-KEYBOARD.md`: PS/2 keyboard decoder and kernel IRQ1 driver.
 - `logging/KERNEL-LOGGING.md`: bounded logging core and COM1 diagnostic channel.
 - `memory/KERNEL-HEAP.md`: bootstrap heap and interrupt-safe access guard.

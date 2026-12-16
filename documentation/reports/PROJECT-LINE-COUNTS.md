@@ -23,15 +23,15 @@ measured content, independent of the current commit or tree status.
 
 | Metric                                      |   Value |
 | ------------------------------------------- | ------: |
-| Total tracked text files (included)         |     689 |
-| Total physical lines                        | 105,779 |
+| Total tracked text files (included)         |     695 |
+| Total physical lines                        | 106,028 |
 | Total source-code lines                     |  78,803 |
 | Total configuration and build-tooling lines |   1,334 |
-| Total documentation lines                   |  19,964 |
+| Total documentation lines                   |  20,138 |
 | Total third-party text lines                |   5,678 |
-| Total other tracked text lines              |       0 |
+| Total other tracked text lines              |      75 |
 | Tracked binary files excluded               |      20 |
-| Placeholder files included (0 lines)        |     376 |
+| Placeholder files included (0 lines)        |     380 |
 
 ## Categories
 
@@ -42,9 +42,9 @@ measured content, independent of the current commit or tree status.
 | Host-side development and build tools            |    46 |  10,971 |
 | Build configuration and repository configuration |    25 |   1,334 |
 | Third-party and vendored material                |    11 |   5,678 |
-| Documentation                                    |    94 |  19,964 |
-| Other tracked text files                         |   376 |       0 |
-| **All included text files**                      |   689 | 105,779 |
+| Documentation                                    |    95 |  20,138 |
+| Other tracked text files                         |   381 |      75 |
+| **All included text files**                      |   695 | 106,028 |
 
 ## Per-extension totals
 
@@ -58,7 +58,7 @@ measured content, independent of the current commit or tree status.
 | `.jsonc`       |     1 |      8 |
 | `.ld`          |     1 |    110 |
 | `.lock`        |     1 |    123 |
-| `.md`          |    96 | 21,300 |
+| `.md`          |    98 | 21,549 |
 | `.ps1`         |    11 |  1,208 |
 | `.py`          |    19 |  8,716 |
 | `.rs`          |   113 | 67,421 |
@@ -67,36 +67,36 @@ measured content, independent of the current commit or tree status.
 | `.toml`        |    27 |    356 |
 | `.txt`         |     3 |    472 |
 | `.yml`         |     2 |    259 |
-| `no extension` |   384 |    608 |
+| `no extension` |   388 |    608 |
 
 ## Binary files excluded
 
-| Path                                                            |     Bytes |
-| --------------------------------------------------------------- | --------: |
-| `media/screenshots/boot/boot-normal.png`                        |     5,860 |
-| `media/screenshots/evidence/fpu-sse-isolation-log.png`          |    85,698 |
-| `media/screenshots/evidence/interrupt-keyboard-log.png`         |   197,876 |
-| `media/screenshots/evidence/memory-failure-injection-tests.png` |   116,848 |
-| `media/screenshots/evidence/process-lifecycle-log.png`          |   132,067 |
-| `media/screenshots/evidence/process-scheduling-log.png`         |    94,346 |
-| `media/screenshots/evidence/syscall-validation-log.png`         |   114,796 |
-| `tools/limine/BOOTAA64.EFI`                                     |   348,160 |
-| `tools/limine/BOOTIA32.EFI`                                     |   417,792 |
-| `tools/limine/BOOTLOONGARCH64.EFI`                              |   380,928 |
-| `tools/limine/BOOTRISCV64.EFI`                                  |   315,392 |
-| `tools/limine/BOOTX64.EFI`                                      |   405,504 |
-| `tools/limine/limine-bios-cd.bin`                               |    28,672 |
-| `tools/limine/limine-bios-pxe.bin`                              |    25,989 |
-| `tools/limine/limine-bios.sys`                                  |   355,628 |
-| `tools/limine/limine-tool-windows-x86/limine.exe`               |    97,792 |
-| `tools/limine/limine-uefi-cd.bin`                               | 3,145,728 |
-| `tools/ovmf/x64/code.fd`                                        | 3,653,632 |
-| `tools/ovmf/x64/shell.efi`                                      |   905,216 |
-| `tools/ovmf/x64/vars.fd`                                        |   540,672 |
+| Path                                                             |     Bytes |
+| ---------------------------------------------------------------- | --------: |
+| `media/evidence/logs/fpu-sse-isolation-log.png`                  |    85,698 |
+| `media/evidence/logs/interrupt-keyboard-log.png`                 |   197,876 |
+| `media/evidence/logs/process-lifecycle-log.png`                  |   132,067 |
+| `media/evidence/logs/process-scheduling-log.png`                 |    94,346 |
+| `media/evidence/logs/syscall-validation-log.png`                 |   114,796 |
+| `media/evidence/test-results/memory-failure-injection-tests.png` |   116,848 |
+| `media/screenshots/boot/boot-normal.png`                         |     5,860 |
+| `tools/limine/BOOTAA64.EFI`                                      |   348,160 |
+| `tools/limine/BOOTIA32.EFI`                                      |   417,792 |
+| `tools/limine/BOOTLOONGARCH64.EFI`                               |   380,928 |
+| `tools/limine/BOOTRISCV64.EFI`                                   |   315,392 |
+| `tools/limine/BOOTX64.EFI`                                       |   405,504 |
+| `tools/limine/limine-bios-cd.bin`                                |    28,672 |
+| `tools/limine/limine-bios-pxe.bin`                               |    25,989 |
+| `tools/limine/limine-bios.sys`                                   |   355,628 |
+| `tools/limine/limine-tool-windows-x86/limine.exe`                |    97,792 |
+| `tools/limine/limine-uefi-cd.bin`                                | 3,145,728 |
+| `tools/ovmf/x64/code.fd`                                         | 3,653,632 |
+| `tools/ovmf/x64/shell.efi`                                       |   905,216 |
+| `tools/ovmf/x64/vars.fd`                                         |   540,672 |
 
 ## Placeholder files
 
-There are 376 tracked `.gitkeep` placeholder files. They are empty text files,
+There are 380 tracked `.gitkeep` placeholder files. They are empty text files,
 counted as zero-line entries in the `Other tracked text files` category.
 
 ## Counting methodology
@@ -352,16 +352,16 @@ repository, not GitHub's language bar.
 | Third-party and vendored material                | `tools/limine/limine-tool-windows-x86/COPYING.MinGW-w64-runtime.txt`  |   265 | `.txt`         |
 | Third-party and vendored material                | `tools/limine/limine.c`                                               | 2,096 | `.c`           |
 | Documentation                                    | `AGENTS.md`                                                           |   250 | `.md`          |
-| Documentation                                    | `CHANGELOG.md`                                                        |   129 | `.md`          |
+| Documentation                                    | `CHANGELOG.md`                                                        |   156 | `.md`          |
 | Documentation                                    | `CITATION.cff`                                                        |    16 | `.cff`         |
 | Documentation                                    | `CODE_OF_CONDUCT.md`                                                  |    74 | `.md`          |
 | Documentation                                    | `CONTRIBUTING.md`                                                     |   195 | `.md`          |
 | Documentation                                    | `LICENSE`                                                             |   233 | `no extension` |
 | Documentation                                    | `LICENSES.md`                                                         |    28 | `.md`          |
 | Documentation                                    | `NOTICE`                                                              |    31 | `no extension` |
-| Documentation                                    | `PROJECT-STATUS.md`                                                   | 1,863 | `.md`          |
-| Documentation                                    | `README.md`                                                           |   386 | `.md`          |
-| Documentation                                    | `ROADMAP.md`                                                          | 1,491 | `.md`          |
+| Documentation                                    | `PROJECT-STATUS.md`                                                   | 1,864 | `.md`          |
+| Documentation                                    | `README.md`                                                           |   387 | `.md`          |
+| Documentation                                    | `ROADMAP.md`                                                          | 1,498 | `.md`          |
 | Documentation                                    | `SECURITY.md`                                                         |    58 | `.md`          |
 | Documentation                                    | `assets/badges/README.md`                                             |    82 | `.md`          |
 | Documentation                                    | `assets/badges/nova-documentation.svg`                                |    11 | `.svg`         |
@@ -376,26 +376,26 @@ repository, not GitHub's language bar.
 | Documentation                                    | `core/README.md`                                                      |    28 | `.md`          |
 | Documentation                                    | `documentation/FUTURE-DIRECTIONS.md`                                  |   487 | `.md`          |
 | Documentation                                    | `documentation/LANGUAGES.md`                                          |   101 | `.md`          |
-| Documentation                                    | `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`                    |   243 | `.md`          |
-| Documentation                                    | `documentation/README.md`                                             |   160 | `.md`          |
+| Documentation                                    | `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`                    |   249 | `.md`          |
+| Documentation                                    | `documentation/README.md`                                             |   162 | `.md`          |
 | Documentation                                    | `documentation/acpi/ACPI-TABLES.md`                                   |   140 | `.md`          |
 | Documentation                                    | `documentation/architecture/DESIGN-PRINCIPLES.md`                     |    87 | `.md`          |
-| Documentation                                    | `documentation/architecture/REPOSITORY-STRUCTURE.md`                  |   221 | `.md`          |
+| Documentation                                    | `documentation/architecture/REPOSITORY-STRUCTURE.md`                  |   223 | `.md`          |
 | Documentation                                    | `documentation/boot/BOOT-PLAN.md`                                     |   158 | `.md`          |
 | Documentation                                    | `documentation/desktop/DESKTOP.md`                                    |   168 | `.md`          |
 | Documentation                                    | `documentation/development/AI-ASSISTED-ENGINEERING.md`                |   282 | `.md`          |
 | Documentation                                    | `documentation/development/CROSS-PLATFORM-TOOLING.md`                 |   174 | `.md`          |
 | Documentation                                    | `documentation/development/DEV-CONTAINER-EVALUATION.md`               |   186 | `.md`          |
 | Documentation                                    | `documentation/development/DEVELOPMENT-WORKFLOW.md`                   |   112 | `.md`          |
-| Documentation                                    | `documentation/development/EVIDENCE-LABELS.md`                        |    61 | `.md`          |
-| Documentation                                    | `documentation/development/ISO-ARTIFACT-MANAGEMENT.md`                |   286 | `.md`          |
+| Documentation                                    | `documentation/development/EVIDENCE-LABELS.md`                        |    63 | `.md`          |
+| Documentation                                    | `documentation/development/ISO-ARTIFACT-MANAGEMENT.md`                |   284 | `.md`          |
 | Documentation                                    | `documentation/development/ISO-CONTENTS.md`                           |   115 | `.md`          |
 | Documentation                                    | `documentation/development/ISO-KERNEL-IMAGE-ANALYSIS.md`              |   149 | `.md`          |
 | Documentation                                    | `documentation/development/ISO-REPRODUCIBILITY.md`                    |   166 | `.md`          |
 | Documentation                                    | `documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`            |   297 | `.md`          |
 | Documentation                                    | `documentation/development/LINKER-SCRIPT.md`                          |   123 | `.md`          |
 | Documentation                                    | `documentation/development/NOVA-OS-PROJECT-DECISIONS.md`              |   219 | `.md`          |
-| Documentation                                    | `documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md`   |   319 | `.md`          |
+| Documentation                                    | `documentation/development/REPOSITORY-AND-ENGINEERING-STANDARDS.md`   |   333 | `.md`          |
 | Documentation                                    | `documentation/filesystems/FAT-DIRECTORIES.md`                        |   398 | `.md`          |
 | Documentation                                    | `documentation/filesystems/FAT-FILE-READING.md`                       |   276 | `.md`          |
 | Documentation                                    | `documentation/filesystems/FAT-MOUNT.md`                              |   111 | `.md`          |
@@ -417,19 +417,19 @@ repository, not GitHub's language bar.
 | Documentation                                    | `documentation/memory/KERNEL-HEAP.md`                                 |    91 | `.md`          |
 | Documentation                                    | `documentation/memory/KERNEL-VIRTUAL-LAYOUT.md`                       |   176 | `.md`          |
 | Documentation                                    | `documentation/processes/PROCESS-MODEL.md`                            |   326 | `.md`          |
-| Documentation                                    | `documentation/reports/ASSET-MEDIA-ORGANIZATION-REPORT.md`            |   336 | `.md`          |
+| Documentation                                    | `documentation/reports/ASSET-MEDIA-ORGANIZATION-REPORT.md`            |   125 | `.md`          |
 | Documentation                                    | `documentation/reports/CI-REPAIR-REPORT.md`                           |   183 | `.md`          |
-| Documentation                                    | `documentation/reports/EVIDENCE-INDEX.md`                             |    58 | `.md`          |
+| Documentation                                    | `documentation/reports/EVIDENCE-INDEX.md`                             |    65 | `.md`          |
 | Documentation                                    | `documentation/reports/K4-COMPLETION-REPORT.md`                       |   351 | `.md`          |
 | Documentation                                    | `documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md`                  |    94 | `.md`          |
-| Documentation                                    | `documentation/reports/KERNEL-COMPLETION-CRITERIA.md`                 |   273 | `.md`          |
-| Documentation                                    | `documentation/reports/KERNEL-COMPLETION-REPORT.md`                   |   145 | `.md`          |
+| Documentation                                    | `documentation/reports/KERNEL-COMPLETION-CRITERIA.md`                 |   277 | `.md`          |
+| Documentation                                    | `documentation/reports/KERNEL-COMPLETION-REPORT.md`                   |   148 | `.md`          |
 | Documentation                                    | `documentation/reports/KERNEL-HARDWARE-VALIDATION-PLAN.md`            |   430 | `.md`          |
 | Documentation                                    | `documentation/reports/KERNEL-V1-READINESS.md`                        |   314 | `.md`          |
 | Documentation                                    | `documentation/reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT.md` |   474 | `.md`          |
 | Documentation                                    | `documentation/reports/PHASE-3-CLOSEOUT.md`                           |   117 | `.md`          |
-| Documentation                                    | `documentation/reports/PROJECT-LINE-COUNTS.md`                        |   825 | `.md`          |
-| Documentation                                    | `documentation/scheduling/CONCURRENT-USER-PREEMPTION.md`              |   207 | `.md`          |
+| Documentation                                    | `documentation/reports/PROJECT-LINE-COUNTS.md`                        |   831 | `.md`          |
+| Documentation                                    | `documentation/scheduling/CONCURRENT-USER-PREEMPTION.md`              |   209 | `.md`          |
 | Documentation                                    | `documentation/scheduling/CONTEXT-SWITCH.md`                          |   120 | `.md`          |
 | Documentation                                    | `documentation/scheduling/PREEMPTION.md`                              |   119 | `.md`          |
 | Documentation                                    | `documentation/scheduling/SCHEDULER.md`                               |   136 | `.md`          |
@@ -440,6 +440,7 @@ repository, not GitHub's language bar.
 | Documentation                                    | `documentation/storage/PARTITION-VIEW.md`                             |   319 | `.md`          |
 | Documentation                                    | `documentation/storage/STORAGE-ARCHITECTURE.md`                       |   271 | `.md`          |
 | Documentation                                    | `documentation/syscalls/SYSCALL-ENTRY.md`                             |   215 | `.md`          |
+| Documentation                                    | `documentation/terminal/TERMINAL-DESIGN.md`                           |   303 | `.md`          |
 | Documentation                                    | `documentation/testing/TESTING-STRATEGY.md`                           |   201 | `.md`          |
 | Documentation                                    | `documentation/usermode/USER-MODE.md`                                 |   131 | `.md`          |
 | Documentation                                    | `scripts/README.md`                                                   |    30 | `.md`          |
@@ -687,21 +688,26 @@ repository, not GitHub's language bar.
 | Other tracked text files                         | `kernel/src/security/.gitkeep`                                        |     0 | `no extension` |
 | Other tracked text files                         | `kernel/src/syscalls/.gitkeep`                                        |     0 | `no extension` |
 | Other tracked text files                         | `kernel/src/time/.gitkeep`                                            |     0 | `no extension` |
-| Other tracked text files                         | `media/architecture/.gitkeep`                                         |     0 | `no extension` |
-| Other tracked text files                         | `media/branding/.gitkeep`                                             |     0 | `no extension` |
-| Other tracked text files                         | `media/diagrams/.gitkeep`                                             |     0 | `no extension` |
-| Other tracked text files                         | `media/hardware/.gitkeep`                                             |     0 | `no extension` |
+| Other tracked text files                         | `media/README.md`                                                     |    75 | `.md`          |
+| Other tracked text files                         | `media/diagrams/architecture/.gitkeep`                                |     0 | `no extension` |
+| Other tracked text files                         | `media/diagrams/boot/.gitkeep`                                        |     0 | `no extension` |
+| Other tracked text files                         | `media/diagrams/graphics/.gitkeep`                                    |     0 | `no extension` |
+| Other tracked text files                         | `media/diagrams/kernel/.gitkeep`                                      |     0 | `no extension` |
+| Other tracked text files                         | `media/diagrams/memory/.gitkeep`                                      |     0 | `no extension` |
+| Other tracked text files                         | `media/diagrams/networking/.gitkeep`                                  |     0 | `no extension` |
+| Other tracked text files                         | `media/diagrams/processes/.gitkeep`                                   |     0 | `no extension` |
+| Other tracked text files                         | `media/diagrams/storage/.gitkeep`                                     |     0 | `no extension` |
+| Other tracked text files                         | `media/evidence/validation/.gitkeep`                                  |     0 | `no extension` |
 | Other tracked text files                         | `media/screenshots/applications/.gitkeep`                             |     0 | `no extension` |
 | Other tracked text files                         | `media/screenshots/desktop/.gitkeep`                                  |     0 | `no extension` |
 | Other tracked text files                         | `media/screenshots/hardware/.gitkeep`                                 |     0 | `no extension` |
-| Other tracked text files                         | `media/screenshots/installer/.gitkeep`                                |     0 | `no extension` |
 | Other tracked text files                         | `media/screenshots/settings/.gitkeep`                                 |     0 | `no extension` |
-| Other tracked text files                         | `media/videos/.gitkeep`                                               |     0 | `no extension` |
+| Other tracked text files                         | `media/screenshots/terminal/.gitkeep`                                 |     0 | `no extension` |
 | Other tracked text files                         | `media/videos/boot/.gitkeep`                                          |     0 | `no extension` |
 | Other tracked text files                         | `media/videos/demonstrations/.gitkeep`                                |     0 | `no extension` |
 | Other tracked text files                         | `media/videos/desktop/.gitkeep`                                       |     0 | `no extension` |
 | Other tracked text files                         | `media/videos/development/.gitkeep`                                   |     0 | `no extension` |
-| Other tracked text files                         | `media/videos/installer/.gitkeep`                                     |     0 | `no extension` |
+| Other tracked text files                         | `media/videos/terminal/.gitkeep`                                      |     0 | `no extension` |
 | Other tracked text files                         | `networking/.gitkeep`                                                 |     0 | `no extension` |
 | Other tracked text files                         | `networking/authentication/.gitkeep`                                  |     0 | `no extension` |
 | Other tracked text files                         | `networking/configuration/.gitkeep`                                   |     0 | `no extension` |

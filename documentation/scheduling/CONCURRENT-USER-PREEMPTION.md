@@ -3,9 +3,11 @@
 **Status:** Implemented and locally QEMU-verified. Two ring-3 processes run
 concurrently on one processor in separate address spaces and are switched by
 the timer interrupt. This is a bounded kernel self-test path, not a general
-multitasking process service. Local evidence was recorded on 2026-12-15/16
-before the final clean candidate; final commit, ISO hash and CI records are
-kept separately.
+multitasking process service. Local evidence was recorded on 2026-12-15/16;
+the clean candidate ISO built from `6bc1900` (22,550,528 bytes, SHA-256
+`b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`) passed the
+six-entry QEMU suite, and CI run `49692611748` passed all six jobs for
+`6bc1900`.
 
 ## 1. Purpose and ownership
 

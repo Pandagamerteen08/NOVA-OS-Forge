@@ -44,6 +44,7 @@ keeps them. A removed document is not current guidance.
 | Generated physical line counts | [reports/PROJECT-LINE-COUNTS](reports/PROJECT-LINE-COUNTS.md) |
 | Security model | [SECURITY-BASELINE](security/SECURITY-BASELINE.md) |
 | Public security policy | [SECURITY](../SECURITY.md) |
+| Media layout, evidence rules and provenance | [media/README](../media/README.md) |
 
 ## Design and subsystems
 
@@ -85,6 +86,7 @@ keeps them. A removed document is not current guidance.
 | [hardware/HARDWARE](hardware/HARDWARE.md) | Hardware matrix, development machine and driver order |
 | [hardware/HARDWARE-VALIDATION-CHECKLIST](hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Required physical-hardware validation beyond QEMU |
 | [desktop/DESKTOP](desktop/DESKTOP.md) | Desktop layers, components, applications and packaging |
+| [terminal/TERMINAL-DESIGN](terminal/TERMINAL-DESIGN.md) | Native terminal design report, prerequisites, architecture, shortcut analysis, staged plan and open owner questions |
 | [FUTURE-DIRECTIONS](FUTURE-DIRECTIONS.md) | Format support levels, foreign compatibility and ports |
 
 ## Development

@@ -2,17 +2,20 @@
 
 **Status:** Current kernel-foundation assessment for the approved uniprocessor
 reference scope.
-**Baseline:** `55b5b81b534d506b7238d4c0c26b27cc16f8b142` (`main`).
+**Baseline assessed:** `55b5b81b534d506b7238d4c0c26b27cc16f8b142` (`main`).
+**Final code commit:** `6bc19008116324b8854e82af48b2cd521c7b78e5` (`main`).
 **Report date:** 2026-12-16.
 **Classification:** **Kernel foundation complete for the approved uniprocessor
 reference scope, physical hardware validation outstanding.**
 
 This report supersedes the earlier `c569565` assessment. The prior blocking
 memory and lifecycle findings now have fixes and tests, and local host and QEMU
-checks pass. The clean final-commit candidate ISO and the six-job GitHub Actions
-run are recorded in local build artifacts and the final handoff. Physical
-hardware validation is **NOT RUN**. Do not claim hardware support or release
-readiness from this record.
+checks pass. The clean candidate ISO was built from `6bc1900` (22,550,528
+bytes, SHA-256 `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`),
+and all six QEMU entries passed against it on 2026-12-16. All six GitHub Actions
+jobs passed for `6bc1900` in run `49692611748`. Physical hardware validation is
+**NOT RUN**. Do not claim hardware support or release readiness from this
+record.
 
 The evidence rules are in [EVIDENCE-LABELS.md](../development/EVIDENCE-LABELS.md);
 the boundary and criteria are in
@@ -81,13 +84,13 @@ uniprocessor scope and open owner decisions are in
 | Repository verification | **PASS** — `python core/cli.py verify` |
 | Relative links and anchors | **PASS** — `python core/cli.py links` |
 | `git diff --check` | **PASS** |
-| QEMU six-entry suite | **PASS** — normal, exception, page_fault, block, driver and DMA; an interim worktree candidate passed on 2026-12-16 and the clean final-commit candidate is rerun after commit with logs kept in `build/reports/qemu/` |
+| QEMU six-entry suite | **PASS** — normal, exception, page_fault, block, driver and DMA passed on 2026-12-16 against the clean candidate ISO from `6bc1900`; logs in `build/reports/qemu/`, consolidated evidence in `build/reports/qemu/consolidated-validation.json` |
 | Normal-entry new checks | **PASS** — FPU/SSE isolation, spawn/wait/yield, orphan subtree reaping, timer-frame containment and saved-slot containment with two faults |
-| Clean candidate ISO | Built from the clean final commit after commit; commit, clean status, size, SHA-256 and manifest are recorded in `build/candidate/` and the final handoff; candidate remains unpromoted |
+| Clean candidate ISO | Built from clean commit `6bc1900` (`source_dirty: false`), 22,550,528 bytes, SHA-256 `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`; manifest in `build/candidate/nova-os-uefi-candidate.json`; candidate remains unpromoted |
 | Known-good ISO | Unchanged: 18,962,432 bytes, SHA-256 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` |
-| Final CI | The six-job GitHub Actions run for the final pushed commit is recorded in GitHub Actions and the final handoff; earlier runs do not cover this work |
+| Final CI | **PASS** — run `49692611748` at `6bc1900`: all six jobs completed with `success` (Host checks Windows/Linux/macOS, Consolidated QEMU boot validation Windows/Linux, advisory FreeBSD tooling); earlier runs do not cover this code |
 | Markdown lint, generated language and line-count checks | **PASS** — regenerated after staging, linted, and checked with `languages --check` and `line-counts --check` |
-| Evidence images | **PASS** — genuine QEMU framebuffer capture and labeled verbatim log excerpts in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md) |
+| Evidence images | **PASS** — genuine QEMU framebuffer capture and labeled verbatim log excerpts under `media/evidence/`, indexed in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md) |
 | Physical hardware | **NOT RUN** — no checklist item has physical evidence |
 
 ## 3. Capability disposition
@@ -109,15 +112,15 @@ uniprocessor scope and open owner decisions are in
 
 The software work for the approved uniprocessor reference profile is in place,
 locally verified, and independently reviewed with no open critical or high
-finding. The closeout record has these parts:
+finding. The closeout record has these parts (code commit `6bc1900`; later
+documentation and media changes do not alter the kernel code):
 
-1. The final changes are committed and pushed to `main`; the six-job GitHub
-   Actions result for that exact commit is recorded in GitHub Actions and the
-   final handoff.
-2. The clean candidate ISO is built from that commit, its clean source metadata,
+1. The final code changes are committed and pushed to `main` at `6bc1900`; all
+   six GitHub Actions jobs passed for that exact commit in run `49692611748`.
+2. The clean candidate ISO is built from `6bc1900`, its clean source metadata,
    size, SHA-256 and manifest are recorded in `build/candidate/`, and the
-   six-entry QEMU suite is rerun against it. The known-good ISO remains
-   unchanged and the candidate is not promoted.
+   six-entry QEMU suite passed against it on 2026-12-16. The known-good ISO
+   remains unchanged and the candidate is not promoted.
 3. Language and line-count summaries are regenerated after staging, Markdown
    lint passes, and the repository, link, Python, Rust and Clippy checks pass.
 4. The owner scope direction records the uniprocessor reference scope and the

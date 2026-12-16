@@ -12,13 +12,13 @@ State every check as **PASS**, **FAIL** or **NOT RUN**.
 | Category | Status |
 | --- | --- |
 | Host-tested | **PASS** — 1,087 workspace tests passed with 0 failures (`cargo test --workspace --exclude nova-kernel`), including 311 `nova-memory` tests and 29 `nova-process` tests. Formatting, host and freestanding checks, all Clippy variants, `nova verify`, `nova links`, and 50 Python shared-tooling tests passed. |
-| QEMU-tested | **PASS (interim)** — six-entry suite passed on an interim candidate built from the working tree before the final clean commit. The final clean candidate must be rebuilt and tested again. |
-| CI-verified | **NOT RUN for the final commit** — the final commit has not yet been pushed. Earlier runs are history and are not evidence for this tree. |
+| QEMU-tested | **PASS** — the six-entry suite passed on 2026-12-16 against the clean candidate ISO built from `6bc1900` (22,550,528 bytes, SHA-256 `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`). |
+| CI-verified | **PASS** — GitHub Actions run `49692611748` at `6bc1900`: all six jobs completed with `success`. Earlier runs are history and are not evidence for later commits. |
 | Physically hardware-tested | **NOT RUN** — all hardware checklist items remain open. |
 | Deliberately deferred | SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, networking, audio, GPU acceleration and desktop. |
 
-The final Markdown lint, language-summary and line-count checks must run after
-tracked files are staged and generated reports are regenerated.
+Markdown lint, language-summary and line-count checks run after documentation
+or tracked-file changes are staged and generated reports are regenerated.
 
 ## Current automated checks
 
@@ -126,8 +126,8 @@ summary check, shared tooling tests, Clippy variants and — on Ubuntu —
 line-count and Markdown lint checks. The boot jobs build the ISO and run all
 six QEMU tests.
 
-A green run is evidence only for the commit it ran on. The final commit's run
-and job results are recorded after push in the completion report and handoff.
+A green run is evidence only for the commit it ran on. The code commit
+`6bc1900` passed run `49692611748`; any later commit needs its own run.
 
 ## Test layers
 

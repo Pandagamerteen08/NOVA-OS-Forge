@@ -35,12 +35,12 @@ accurate view.
 
 | Group                   | Files |      Bytes | Share of tracked bytes | Main types                       |
 | ----------------------- | ----: | ---------: | ---------------------: | -------------------------------- |
-| Kernel code             |   113 |  2,171,293 |                  14.1% | `.rs`                            |
+| Kernel code             |   113 |  2,171,293 |                  14.0% | `.rs`                            |
 | Host tooling            |    45 |    328,448 |                   2.1% | `.py`, `.sh`, `.ps1`             |
 | Build and configuration |    42 |     67,206 |                   0.4% | `.toml`, `.json`, `no extension` |
-| Third-party payloads    |    16 | 10,855,368 |                  70.3% | `.efi`, `.bin`, `.fd`            |
-| Documentation           |   117 |  2,023,585 |                  13.1% | `.md`, `.svg`, `.png`            |
-| **All counted files**   |   333 | 15,445,900 |                 100.0% |                                  |
+| Third-party payloads    |    16 | 10,855,368 |                  70.2% | `.efi`, `.bin`, `.fd`            |
+| Documentation           |   119 |  2,049,419 |                  13.2% | `.md`, `.svg`, `.png`            |
+| **All counted files**   |   335 | 15,471,734 |                 100.0% |                                  |
 
 ## Without binary payloads
 
@@ -50,12 +50,12 @@ binary types (`.efi`, `.bin`, `.fd`, `.exe`, `.sys`, `.iso`,
 
 | Group                   | Files |     Bytes | Share of tracked bytes |
 | ----------------------- | ----: | --------: | ---------------------: |
-| Kernel code             |   113 | 2,171,293 |                  53.3% |
-| Host tooling            |    45 |   328,448 |                   8.1% |
-| Build and configuration |    42 |    67,206 |                   1.7% |
-| Third-party payloads    |    16 |   234,338 |                   5.8% |
-| Documentation           |   117 | 1,269,452 |                  31.2% |
-| **All text and source** |   333 | 4,070,737 |                 100.0% |
+| Kernel code             |   113 | 2,171,293 |                  53.0% |
+| Host tooling            |    45 |   328,448 |                   8.0% |
+| Build and configuration |    42 |    67,206 |                   1.6% |
+| Third-party payloads    |    16 |   234,338 |                   5.7% |
+| Documentation           |   119 | 1,295,286 |                  31.6% |
+| **All text and source** |   335 | 4,096,571 |                 100.0% |
 
 ## What each group holds
 
@@ -93,7 +93,7 @@ added deliberately to the classification rules in
 
 ## Notes
 
-- `.gitkeep` placeholders are not counted. There are 376 of them.
+- `.gitkeep` placeholders are not counted. There are 380 of them.
 - Bytes are file sizes, not line counts.
 - This page measures the repository. It does not describe how far
   each subsystem is implemented. See `PROJECT-STATUS.md` for that.

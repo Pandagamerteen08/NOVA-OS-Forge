@@ -15,8 +15,8 @@ hardware support. The current software classification and evidence are in
 | Evidence category | Current state |
 | --- | --- |
 | Implemented and host-tested | **PASS** — 1,087 workspace tests, formatting, host and freestanding checks, Clippy variants, 50 Python tests, `nova verify` and `nova links` passed. Language, line-count and Markdown lint checks pass. |
-| Implemented and QEMU-tested | **PASS (interim)** — the six-entry suite passed on an interim candidate before the final clean build. Rebuild from the clean final commit and rerun. |
-| CI-verified | **NOT RUN for the final commit** — the final commit has not been pushed. Check the workflow run for the commit under test. |
+| Implemented and QEMU-tested | **PASS** — the six-entry suite passed on 2026-12-16 against the clean candidate ISO from `6bc1900` (22,550,528 bytes, SHA-256 `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`). |
+| CI-verified | **PASS** — GitHub Actions run `49692611748` at `6bc1900`: all six jobs successful. Any later commit needs its own run. |
 | Physically hardware-tested | **NOT RUN** — every checklist item below is open. |
 | Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration/desktop, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, disk-backed ELF, signals and threads. |
 
@@ -43,7 +43,7 @@ Record these fields once per machine and boot run before any result is accepted:
 Start from the current unpromoted candidate ISO and record its exact size,
 SHA-256, `source_commit` and `source_dirty` from
 `build/candidate/nova-os-uefi-candidate.json` and the matching `.sha256` file
-before testing. The final candidate must come from a clean commit with
+before testing. The current candidate comes from clean commit `6bc1900` with
 `source_dirty: false`. Keep the known-good ISO unchanged at 18,962,432 bytes,
 SHA-256 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
 If the ISO is rebuilt, update the artifact fields before testing; never record

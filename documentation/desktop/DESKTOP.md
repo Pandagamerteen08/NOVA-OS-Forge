@@ -15,8 +15,8 @@ final branding, themes or application names.
 - Verified drawing primitives and a 5x7 text font.
 - One 1024x768 display reported by the firmware.
 - Kernel process/user-mode foundations: per-process address spaces, validated
-  ELF64 loading, ring-3 execution, six syscalls, containment of user faults and
-  a bounded two-process timer-preemptive test.
+  ELF64 loading, ring-3 execution, ten syscalls (`0x040e`), containment of user
+  faults and a bounded two-process timer-preemptive test.
 - A host-tested PS/2 keyboard decoder plus a kernel i8042/IRQ1 driver, exercised
   by a bounded boot self-test with QEMU-injected keys. There is no desktop
   input router, pointer driver, event delivery to user processes or runtime
@@ -84,7 +84,7 @@ settled, and no mandatory "NOVA" prefix is required.
 | File manager | Tabs, panes, search, metadata, preview, safe copy and conflict handling |
 | System monitor | Process tree, CPU, memory, disk, network, permissions, performance history |
 | Settings | Display, input, appearance, applications, storage and privacy |
-| Terminal | A shell host, once a process model and system calls exist |
+| Terminal | Native NOVA terminal application with its own command language; see [TERMINAL-DESIGN](../terminal/TERMINAL-DESIGN.md). Design only, not implemented |
 
 Shared metric services must feed the monitor, taskbar and settings. Each
 component must not poll the same hardware on its own.

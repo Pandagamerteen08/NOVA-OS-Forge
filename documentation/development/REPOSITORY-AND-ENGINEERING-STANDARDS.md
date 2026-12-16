@@ -2,7 +2,7 @@
 
 **Status:** Draft for owner review. This document defines how the repository
 is organized and how work is accepted.
-**Last updated:** 2026-12-13
+**Last updated:** 2026-12-16
 
 Where this document and a script disagree, the script is the enforced rule and
 this document is the description. Fix whichever is wrong; do not let them
@@ -19,7 +19,7 @@ diverge.
 | `kernel/` | Kernel library and executable, linker script | Real |
 | `crates/` | Reusable Rust subsystems | 23 workspace members; several with working code, the rest scaffolds |
 | `assets/` | Distributable runtime assets | Scaffold: branding, cursors, fonts, icons, sounds, themes, wallpapers |
-| `media/` | Project screenshots, videos, diagrams and reference media | Scaffold: category directories only |
+| `media/` | Project screenshots, videos, diagrams and evidence | Organized evidence tree with one QEMU boot capture and labeled log/test excerpts |
 | `boot/limine/` | Bootloader configuration | Real |
 | `tools/` | Limine and OVMF payloads, tool notes | Protected |
 | `core/` | Shared Python host tooling used by both platform folders | Real |
@@ -58,13 +58,27 @@ directories are not tracked. Create the directory when it has content.
 
 - `assets/` holds NOVA-owned runtime or distributable assets: branding,
   cursors, fonts, icons, sounds, themes and wallpapers.
-- `media/` holds project presentation and evidence: screenshots, videos,
-  diagrams, architecture visuals, hardware photos and branding history.
+- `media/` holds project evidence and visual material: screenshots, videos,
+  diagrams and rendered log/test excerpts. It is not a home for branding.
 - `assets/branding/` is the only canonical home for logos and wordmarks.
-  `media/branding/` holds derived presentation material or historical records,
-  not a second copy of a runtime asset.
-- Screenshots go under `media/screenshots/<area>/`. Recordings go under
-  `media/videos/<area>/`.
+  `media/branding/` does not exist and must not be recreated.
+- Screenshots go under `media/screenshots/<area>/` with the areas `boot`,
+  `terminal`, `desktop`, `applications`, `settings` and `hardware`. Recordings
+  go under `media/videos/<area>/` with the areas `boot`, `terminal`, `desktop`,
+  `demonstrations` and `development`.
+- No loose screenshots or videos go directly in `media/`.
+- Conceptual diagrams go under `media/diagrams/<subsystem>/` with subsystem
+  categories `architecture`, `boot`, `kernel`, `memory`, `processes`,
+  `storage`, `graphics` and `networking`. Label conceptual diagrams as
+  conceptual and record provenance and licence.
+- Log excerpts, test-result excerpts and validation evidence go under
+  `media/evidence/logs/`, `media/evidence/test-results/` and
+  `media/evidence/validation/`. Do not store log excerpts in screenshot
+  directories.
+- Do not duplicate an image. Keep one canonical copy and link it. Genuine QEMU
+  screenshots must be labeled QEMU/OVMF evidence, never physical-hardware
+  evidence. Provenance and licensing are recorded in `media/README.md` and
+  `documentation/reports/EVIDENCE-INDEX.md`.
 - Asset and media file names use lowercase kebab-case with no spaces or
   version suffixes.
 - A binary asset is tracked only when something uses it or a documented plan

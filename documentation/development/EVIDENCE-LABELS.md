@@ -37,11 +37,12 @@ CI result.
 Local host verification is **host-tested** for the declared single-processor
 x86-64 QEMU profile: 1,087 workspace tests, host/freestanding/feature Clippy,
 formatting, repository verification, links, Markdown lint and Python tooling
-checks passed. The six-entry QEMU suite passed on 2026-12-16; the clean
-final-commit candidate is built and rerun after commit, with its manifest,
-SHA-256 and logs recorded in `build/candidate/`, `build/reports/qemu/` and the
-final handoff. The six-job CI result for the pushed final commit is recorded in
-GitHub Actions and the handoff; earlier runs do not cover it.
+checks passed. The six-entry QEMU suite passed on 2026-12-16 against the clean
+candidate ISO built from `6bc1900` (22,550,528 bytes, SHA-256
+`b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`); its
+manifest and logs are in `build/candidate/` and `build/reports/qemu/`. All six
+GitHub Actions jobs passed for `6bc1900` in run `49692611748`; earlier runs do
+not cover it.
 
 The classification for the approved uniprocessor reference scope is **Kernel
 foundation complete for the approved uniprocessor reference scope, physical
@@ -49,7 +50,8 @@ hardware validation outstanding**. Physical hardware is **NOT RUN** and **not
 physically hardware-tested**; the kernel is **not release-ready**. The approved
 scope and deferred features are in the
 [architecture scope report](../reports/KERNEL-ARCHITECTURE-SCOPE.md). Genuine
-QEMU and host-output evidence images are indexed in
+QEMU and host-output evidence images live under `media/evidence/` and the QEMU
+boot capture under `media/screenshots/boot/`; all are indexed in
 [EVIDENCE-INDEX.md](../reports/EVIDENCE-INDEX.md).
 
 See the [Kernel completion report](../reports/KERNEL-COMPLETION-REPORT.md), the

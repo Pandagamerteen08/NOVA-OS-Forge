@@ -158,9 +158,9 @@ Host compilation is not a substitute for that check.
 ## 8. Known limits
 
 - The FreeBSD path is not confirmed on native hardware.
-- CI evidence applies only to the commit that the run tested. The current
-  working tree's final commit must be pushed and its six job results checked
-  separately; no earlier run proves this tree.
+- CI evidence applies only to the commit that the run tested. Check the six
+  job results for the exact commit under test; no earlier run proves a later
+  change. Code commit `6bc1900` passed run `49692611748`.
 - macOS is validated for host checks only. A macOS QEMU boot job was not
   added, because nested virtualisation on macOS runners is less reliable.
 - The PowerShell scripts and the shared tooling are two implementations on

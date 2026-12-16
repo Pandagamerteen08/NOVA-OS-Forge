@@ -1,7 +1,7 @@
 # NOVA OS Repository Structure
 
 **Status:** Evaluation and recommendation for owner review.
-**Baseline inspected:** `main` at `55b5b81b534d506b7238d4c0c26b27cc16f8b142` with the current working-tree changes.
+**Baseline inspected:** `main` at `6bc19008116324b8854e82af48b2cd521c7b78e5`.
 **Last updated:** 2026-12-16
 
 This document compares the tracked repository structure with the architecture
@@ -11,10 +11,10 @@ directories. No empty directory is reserved by this proposal.
 
 ## 1. Verified current structure
 
-The working tree has removed redundant `.gitkeep` markers from populated
-tracked subtrees using the rule: remove a `.gitkeep` only when its tracked
-subtree has another meaningful tracked file other than `.gitkeep` or
-`.gitignore`; ignored files do not count, and `.gitignore` is never removed.
+The repository has removed redundant `.gitkeep` markers from populated tracked
+subtrees using the rule: remove a `.gitkeep` only when its tracked subtree has
+another meaningful tracked file other than `.gitkeep` or `.gitignore`; ignored
+files do not count, and `.gitignore` is never removed.
 Empty placeholder categories keep their `.gitkeep`. Many speculative top-level
 directories still contain only placeholders. The architecture diagram document
 was removed and has no replacement diagram; architecture text documents remain
@@ -30,7 +30,7 @@ authoritative.
 | `tools/` | Protected tracked Limine and OVMF payloads plus notes; other category folders contain only `.gitkeep` files | Payloads real; tool categories empty |
 | `documentation/` | Architecture, subsystem, development, testing and report documents, including `reports/KERNEL-ARCHITECTURE-SCOPE.md`; no architecture diagram document | Implemented |
 | `assets/` | Temporary branding mark, badges, category notes; cursor, font, icon, sound, theme and wallpaper folders contain only `.gitkeep` files | Branding/badges real; runtime asset categories empty |
-| `media/` | Genuine QEMU boot screenshot `media/screenshots/boot/boot-normal.png`; other categories remain `.gitkeep` placeholders | Partial evidence tree |
+| `media/` | Canonical screenshots/videos/diagrams/evidence tree: genuine QEMU boot capture, labeled log and test-result excerpts under `media/evidence/`, category placeholders, `media/README.md` | Organized evidence tree |
 | `licenses/` | Canonical licence texts and notes | Implemented |
 | `third-party/` | `INVENTORY.md`; `licenses/` contains `.gitkeep` only | Implemented inventory |
 | `.github/` | Validation workflow, issue templates, pull request template, CODEOWNERS | Implemented |
@@ -42,9 +42,11 @@ Many top-level directories still contain only placeholder `.gitkeep` files,
 for example `applications/`, `architecture/`, `audio/`, `benchmarks/`,
 `compatibility/`, `configuration/`, `desktop/`, `drivers/`, `engines/`,
 `examples/`, `formats/`, `graphics/`, `input/`, `installer/`, `networking/`,
-`recovery/`, `runtime/`, `sdk/`, `storage/`, `system/` and `tests/`. `media/`
-now holds one genuine boot screenshot and retains placeholders for other
-categories. They contain no implementation. The repository still has many
+`recovery/`, `runtime/`, `sdk/`, `storage/`, `system/` and `tests/`. `media/` now follows the canonical
+screenshots, videos, diagrams and evidence layout; it holds one genuine QEMU
+boot screenshot, labeled log/test excerpts and placeholders for empty
+categories. See [`media/README.md`](../../media/README.md). They contain no
+implementation. The repository still has many
 placeholders; the cleanup did not remove meaningful files.
 
 ### What is sound today

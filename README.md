@@ -204,17 +204,16 @@ The detailed capability table, evidence and limits are in
   storage paths are read-only.
 - The six-entry QEMU suite (normal, exception, page-fault, block, driver and
   DMA) and the six-job GitHub Actions workflow define the required validation.
-  A local six-entry suite run passed on 2026-12-16 on an interim ISO built from
-  the current worktree. It covered timer preemption, FPU/SSE isolation,
-  spawn/wait/yield, subtree cleanup of exited or faulted parents, containment
-  of corrupted timer and saved-slot user frames, keyboard IRQ decoding,
-  logging records, the duplicate-vector-claim regression and
-  FAT12/FAT16/FAT32 mount checks. The clean final-commit candidate ISO is
-  built from the pushed commit and rerun through the same suite; its manifest,
-  SHA-256 and logs are recorded in local build artifacts and the final handoff.
-  The six-job GitHub Actions workflow validates the pushed commit; read the
-  result for that commit in GitHub Actions and the handoff. Physical hardware
-  has not been tested.
+  The six-entry suite passed on 2026-12-16 against the clean candidate ISO
+  built from `6bc1900` (22,550,528 bytes, SHA-256
+  `b8a3b5f6818850c8d709e9e7d1343cc15680b51e31a09ca5e16c8a8e34578dff`). It
+  covered timer preemption, FPU/SSE isolation, spawn/wait/yield, subtree
+  cleanup of exited or faulted parents, containment of corrupted timer and
+  saved-slot user frames, keyboard IRQ decoding, logging records, the
+  duplicate-vector-claim regression and FAT12/FAT16/FAT32 mount checks. All
+  six GitHub Actions jobs passed for `6bc1900` in run `49692611748`. The
+  candidate was not promoted, and the known-good ISO is unchanged. Physical
+  hardware has not been tested.
 
 [Back to top](#nova-os)
 
@@ -289,6 +288,8 @@ are:
 | [KERNEL-COMPLETION-CRITERIA](documentation/reports/KERNEL-COMPLETION-CRITERIA.md) | Kernel foundation boundary, capability inventory and criteria |
 | [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) | Approved uniprocessor foundation scope, deferred features and scope direction |
 | [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md) | Genuine QEMU framebuffer capture and labeled verbatim host/QEMU log-excerpt images |
+| [TERMINAL-DESIGN](documentation/terminal/TERMINAL-DESIGN.md) | Native terminal design report, prerequisites, architecture, shortcut, staged plan and open owner questions |
+| [media/README](media/README.md) | Media layout, evidence rules, provenance and licence |
 | [HARDWARE-VALIDATION-CHECKLIST](documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Physical-hardware tests still required beyond QEMU |
 | [TESTING-STRATEGY](documentation/testing/TESTING-STRATEGY.md) | Test levels, evidence rules and QEMU policy |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, commands and review flow |
@@ -340,7 +341,7 @@ documentation/    Current technical documents
 assets/branding/  NOVA mark and brand notes; excluded from the ISO
 assets/badges/    Temporary documentation badge SVGs; excluded from the ISO
 assets/           Other asset category scaffolds
-media/            Screenshots, videos, diagrams and project media
+media/            Screenshots, videos, diagrams and evidence (see media/README.md)
 licenses/         Canonical licence texts
 third-party/      Third-party inventory and notices
 ```
