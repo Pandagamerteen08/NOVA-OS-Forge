@@ -122,9 +122,18 @@ modifies the tracked OVMF variable store.
 
 ## Git
 
-Verify the active branch and remote with `git status --short --branch` and
-`git remote -v`. Review `.gitignore` and inspect staged files before
-committing.
+Work directly on `main` by default. Commit and push completed, validated work
+directly to `main`. Never create a branch (milestone, feature, fix or
+temporary) without asking the owner first and receiving explicit approval. Do
+not use a branch or pull request as an automatic workflow requirement. If a
+task cannot be completed safely on `main`, stop and ask the owner first. See
+D-111 in
+[`NOVA-OS-PROJECT-DECISIONS.md`](NOVA-OS-PROJECT-DECISIONS.md).
+
+Check `git status --short --branch` and `git remote -v`. Review `.gitignore`
+and inspect staged files before committing. If `origin/main` advances, fetch
+and replay local work on top of it without force-push. After pushing, verify
+the remote SHA and CI result for that commit.
 
 ## Third-party code
 

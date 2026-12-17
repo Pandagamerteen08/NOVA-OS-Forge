@@ -145,10 +145,15 @@ in a nearby unprotected document. Do not fix it in place without approval.
 ### Branches
 
 - `main` is the integration branch. It must build and pass CI.
-- Substantial changes go on a branch named for the work, for example
-  `docs/reconciliation`, `feat/pci-enumeration`, `fix/graphics-clip`.
-- A branch that performs a broad reorganization needs its own approval and its
-  own move-map review before the first commit.
+- Work directly on `main` by default (D-111). Commit and push completed,
+  validated work directly to `main`.
+- Never create another branch (milestone, feature, fix or temporary) without
+  asking the owner first and receiving explicit approval. The default answer
+  is no. Do not use a branch or pull request as an automatic workflow step.
+- If a task genuinely cannot be completed safely on `main`, stop and ask the
+  owner before creating a branch.
+- A branch that performs a broad reorganization still needs its own approval
+  and move-map review before the first commit.
 
 ### Commits
 
@@ -163,10 +168,13 @@ in a nearby unprotected document. Do not fix it in place without approval.
 
 ### Push and review
 
-- Push only when the owner asks.
-- After a push, confirm the CI result before calling the work done.
-- Do not merge your own change to `main` without the owner's approval when the
-  change is major.
+- Commit and push completed, validated work directly to `main` after the
+  owner approves the change.
+- If `origin/main` advances, fetch and replay local work on top of it without
+  force-push.
+- After a push, confirm the remote SHA and the CI result for that commit before
+  calling the work done. Pull requests are optional and never required.
+- Do not commit a major change to `main` without the owner's approval.
 
 ---
 

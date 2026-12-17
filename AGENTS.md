@@ -188,18 +188,25 @@ checks.
 
 ## Git and synchronization
 
+- Work directly on `main` by default. Never create another branch (milestone,
+  feature, fix or temporary) without asking the owner first and receiving
+  explicit approval. The owner's default answer to a branch request is no. Do
+  not use a branch or pull request as an automatic workflow requirement.
+- Commit and push completed, validated work directly to `main`. If a task
+  genuinely cannot be completed safely on `main`, stop and ask the owner
+  before creating a branch.
 - Never force-push, rewrite history, use `git reset --hard` or run destructive
-  clean commands. Preserve existing uncommitted changes; never discard or
-  overwrite another contributor's work.
-- Agents do **not** commit, push, merge or open pull requests unless the
-  coordinator or owner explicitly assigns that action. Stage only the files you
-  own.
+  clean commands. If `origin/main` advances, fetch and replay local work on
+  top of it without force. Preserve existing uncommitted changes; never
+  discard or overwrite another contributor's work.
+- Agents do **not** commit, push or merge unless the coordinator or owner
+  explicitly assigns that action. Stage only the files you own.
 - Use conventional commit prefixes (`feat:`, `fix:`, `docs:`, `refactor:`,
   `test:`, `build:`, `chore:`). The subject says what changed; the body says
   why. Keep one coherent change per commit.
-- Push only when the owner asks. After a push, confirm the remote SHA and the
-  GitHub Actions result before calling the work done. Do not claim CI passed
-  without checking the run for the pushed commit.
+- After a push, confirm the remote SHA and the GitHub Actions result before
+  calling the work done. Do not claim CI passed without checking the run for
+  the pushed commit.
 - Major changes, broad reorganizations, dependency additions, protected-path
   exceptions and artifact promotions need owner approval.
 

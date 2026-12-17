@@ -80,8 +80,9 @@ Parallel work is useful only when assignments are independent. The coordinator
 should use as many agents as can be given disjoint files and safely integrated,
 not a fixed quota.
 
-1. **Establish baseline.** Check `git status`, branch, local commits, remote
-   `main`, and uncommitted changes. Never discard uncommitted work.
+1. **Establish baseline.** Check `git status`, current branch (normally
+   `main`), local commits, remote `main`, and uncommitted changes. Never
+   discard uncommitted work.
 2. **Set scope and boundaries.** Write down the goal, non-goals, owned files
    and dependencies for each assignment. Tell each agent what it must not
    touch.
@@ -232,8 +233,8 @@ assignment and `AGENTS.md`.
 ## 9. Tracking AI-generated changes and verification
 
 AI-assisted work must be traceable without turning the repository into a diary
-of every prompt. Use this minimum record in the task report, pull request or
-commit/PR notes:
+of every prompt. Use this minimum record in the task report, commit message
+or review notes:
 
 | Item | What to record |
 | --- | --- |
