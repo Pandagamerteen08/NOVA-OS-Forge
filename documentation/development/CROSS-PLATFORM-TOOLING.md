@@ -19,30 +19,35 @@ scripts/
     nova.ps1        Windows entry point
 core/
   cli.py            command dispatcher and help text
-  project.py        paths, host detection, tool discovery, subprocess, logging
+  project.py        paths, host detection, tool discovery, subprocess, optional report buffer
   build.py          kernel build, ISO generation, validation, promotion
   check.py          host and freestanding cargo check
-  clean.py          safe removal of disposable staging
+  clean.py          safe removal of disposable staging and legacy logs
   environment.py    host, payload and source checks
   format.py         formatting check or fix
   badges.py         custom NOVA badge generator, checker and GitHub refresh
   links.py          internal Markdown link and heading-anchor checker
-  report_toolchains.py
+  media.py          visual-only media asset, index and reference validation
+  report_toolchains.py host toolchain report and required-tool status
   test.py           host-side workspace tests
   test_boot.py      QEMU boot test and serial marker checks
+  verify.py         repository structure and reference checks
+  vm.py             graphical QEMU session
   test_build.py     shared build tooling tests
   test_badges.py    custom badge generator, state mapping and SVG safety tests
   test_language_classification.py  .gitattributes language classification tests
   test_links.py     link-checker tests
+  test_media.py     media validation tests
+  test_reporting.py log-free reporting, validation-record and clean tests
+  test_report_toolchains.py report parity tests
+  test_repository.py placeholder invariant test
   boot_markers.json the required serial markers, shared by both harnesses
   capture_evidence.py QEMU boot and genuine framebuffer capture helper
-  verify.py         repository structure and reference checks
-  vm.py             graphical QEMU session
 ```
 
-The Windows scripts are in `scripts/windows/`. They are platform-specific
-launchers and still work on Windows. The shared tooling does not replace them
-silently.
+The Windows scripts are in `scripts/windows/`. All 11 are thin launchers over
+the shared Python CLI: `nova.ps1` discovers Python, and the task scripts
+forward their arguments and exit code to `nova.ps1` or the shared CLI.
 
 ## 2. Why Python
 
@@ -94,11 +99,18 @@ default covers FreeBSD as well.
   known-good before replacing it.
 - The tracked Limine and OVMF files are read-only inputs. A boot test copies
   `tools/ovmf/x64/vars.fd` to a temporary file and deletes the copy.
-- `clean` removes only staging paths. It refuses any path outside the
-  repository and never removes the build directory itself. `target/` and the
-  report history need explicit flags.
-- Reports are written to `build/reports/history/` and copied to
-  `build/reports/latest-build.txt`.
+- `clean` removes disposable staging and legacy generated logs/reports by
+  default while preserving candidate/known-good ISOs, checksums, manifests,
+  validation records, previous backups and OVMF variables. It refuses paths
+  outside the repository and never removes the build directory itself;
+  `target/` needs an explicit flag.
+- Routine diagnostics use terminal output or per-run system-temp files that
+  are cleaned after the run. `build` and `promote-known-good` accept an optional
+  `--report PATH`; `boot-test` accepts `--report-dir DIR` and prints serial/QEMU
+  tails on failure; `vm` streams serial or accepts `--serial-log PATH`; capture
+  defaults to a temporary serial log with `--serial-log PATH` as opt-in. The
+  one machine-readable validation record is
+  `build/candidate/nova-os-uefi-candidate.validation.json`.
 
 ## 5. Platform differences
 
@@ -169,18 +181,17 @@ trigger, so it cannot loop. The custom badge guide is
   change. The current clean candidate ISO was built from `1af5432`
   (23,191,552 bytes, SHA-256
   `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`) and
-  passed the local six-entry QEMU suite; the pushed commit's CI result is
-  tracked by the validation badges and Actions. Historical baseline `226c515`
-  passed run `49840335323`. Evidence is tracked in
+  passed the local six-entry QEMU suite. Implementation commit `1e72a6b`
+  passed run `49893573628` with all six jobs successful; historical baseline
+  `226c515` passed run `49840335323`. Evidence is documented in
   [EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md).
 - macOS is validated for host checks only. A macOS QEMU boot job was not
   added, because nested virtualisation on macOS runners is less reliable.
-- The PowerShell scripts and the shared tooling are two implementations on
-  Windows. The `.ps1` files remain to protect existing behaviour. A later
-  change can reduce them to wrappers once the shared tooling has a stable
-  history on Windows.
-- Two implementations of one test can drift. The boot markers no longer can:
-  both harnesses read `core/boot_markers.json`, and `nova verify`
-  rejects a manifest that is missing, malformed or ignored by a harness.
+- The Windows task scripts are thin wrappers over the shared CLI; Windows
+  host/QEMU CI exercises that path. Host-native discovery of Python remains in
+  `nova.ps1`.
+- The boot markers have one manifest: both harnesses read
+  `core/boot_markers.json`, and `nova verify` rejects a manifest that is
+  missing, malformed or ignored by a harness.
 
 [Back to top](#nova-os-cross-platform-development-tooling)

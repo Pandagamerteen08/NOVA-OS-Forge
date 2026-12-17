@@ -6,4 +6,6 @@ This directory holds fonts approved for NOVA OS user interfaces.
   BDF, licence and author file are preserved alongside the conversion notes.
 
 Every font asset must keep its licence and required attribution. Only fonts
-with a permissive licence compatible with the repository are accepted.
+with a permissive licence compatible with the repository are accepted. See
+[`third-party/INVENTORY.md`](../../third-party/INVENTORY.md) for recorded
+provenance and hashes.

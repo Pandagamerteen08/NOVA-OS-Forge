@@ -80,6 +80,7 @@ sources, state meanings, SVG rules and maintenance.
 - [Badge collection](#badge-collection)
 - [Project overview](#project-overview)
 - [Current capabilities](#current-capabilities)
+- [Visual tour](#visual-tour)
 - [Known limitations](#known-limitations)
 
 ### Languages and platform
@@ -222,11 +223,54 @@ The detailed capability table, evidence and limits are in
   The current clean candidate ISO was built from `1af5432` (23,191,552 bytes,
   SHA-256 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`);
   all six QEMU entries passed on 2026-12-16. The candidate is unpromoted and
-  the known-good ISO is unchanged. The pushed commit's CI result is tracked by
-  the validation badges and GitHub Actions; the previous baseline `226c515`
+  the known-good ISO is unchanged. Implementation commit `1e72a6b` passed all
+  six jobs in GitHub Actions run `49893573628`; remote `main` at `4444bd0`
+  also includes automatic badge-refresh commits. Historical baseline `226c515`
   passed run `49840335323`. Current evidence is in
   [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). Physical hardware
   has not been tested.
+
+[Back to top](#nova-os)
+
+## Visual tour
+
+These canonical images show the implemented boot and Terminal paths. The
+screenshots are genuine QEMU/OVMF framebuffer captures, not physical-hardware
+validation. The diagrams are conceptual models, not screenshots or runtime
+captures. Provenance and validation records are in
+[EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md).
+
+### Boot screen
+
+![Genuine QEMU/OVMF capture of the NOVA OS early boot screen showing NOVA OS, version 0.0.1, Limine, UEFI, x86-64, framebuffer ready and NOVA KERNEL IS ALIVE](media/screenshots/boot/boot-normal.png)
+
+*Genuine QEMU/OVMF capture of the early boot screen from the candidate ISO built
+from `1af5432`. It is QEMU evidence, not physical-hardware validation.*
+
+### Terminal commands
+
+![Genuine QEMU/OVMF capture of the NOVA Terminal help command listing the ten native NOVA commands and their usage](media/screenshots/terminal/terminal-help-qemu-ovmf.png)
+
+*Genuine QEMU/OVMF capture of `help`, listing the ten native commands available
+through ABI `0x0410`.*
+
+![Genuine QEMU/OVMF capture of the NOVA Terminal system, memory, processes and uptime command output](media/screenshots/terminal/terminal-commands-qemu-ovmf.png)
+
+*Genuine QEMU/OVMF capture of the read-only `system`, `memory`, `processes` and
+`uptime` commands. Their records come from the kernel's ABI `0x0410`
+information snapshots.*
+
+### Conceptual diagrams
+
+![Conceptual diagram of the NOVA Terminal architecture showing the ring-3 Terminal process, syscall boundary, kernel display service and Limine framebuffer](media/diagrams/architecture/terminal-architecture.svg)
+
+*Conceptual diagram of the implemented Terminal architecture and display
+boundary. It is not a screenshot; ring 3 has no direct framebuffer access.*
+
+![Conceptual diagram of memory information flow from the frame allocator and kernel heap to the 104-byte MemoryInfo record, SYS_MEMORY_INFO and the Terminal memory command](media/diagrams/memory/memory-info-flow.svg)
+
+*Conceptual diagram of aggregate frame and kernel-heap memory information flow
+and availability flags. It is not a runtime capture.*
 
 [Back to top](#nova-os)
 
@@ -305,10 +349,10 @@ are:
 | [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) | Approved uniprocessor foundation scope, deferred features and scope direction |
 | [languages/README.md](documentation/languages/README.md) | Language index, status definitions and dedicated pages for every current or planned language |
 | [assets/badges/README.md](assets/badges/README.md) | Custom NOVA badge inventory, design system, data sources, refresh workflow and maintenance |
-| [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md) | Genuine QEMU/OVMF framebuffer captures, Terminal screenshots, current validation records and labeled historical evidence |
+| [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md) | Genuine QEMU/OVMF framebuffer captures, conceptual diagrams, validation provenance and historical notes |
 | [TERMINAL-DESIGN](documentation/terminal/TERMINAL-DESIGN.md) | Native Terminal design, owner-approved decisions, prerequisites, architecture and staged plan |
 | [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md) | Implemented Terminal architecture, ABI `0x0410`, ten commands, registry, font, build, QEMU tests and limits |
-| [media/README](media/README.md) | Media layout, evidence rules, provenance and licence |
+| [media/README](media/README.md) | Visual media layout, provenance and licence |
 | [HARDWARE-VALIDATION-CHECKLIST](documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Physical-hardware tests still required beyond QEMU |
 | [TESTING-STRATEGY](documentation/testing/TESTING-STRATEGY.md) | Test levels, evidence rules and QEMU policy |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, commands and review flow |
@@ -357,10 +401,11 @@ tools/            Limine, OVMF and tool provenance
 core/             Shared Python host tooling
 scripts/          Platform launchers in unix/ and windows/
 documentation/    Current technical documents
+userland/         Native Terminal and security-probe sources
 assets/branding/  NOVA mark and brand notes; excluded from the ISO
 assets/badges/    Custom NOVA badge SVGs (static and generated); excluded from the ISO
-assets/           Other asset category scaffolds
-media/            Screenshots, videos, diagrams and evidence (see media/README.md)
+assets/fonts/     Spleen bitmap font assets; excluded from the ISO
+media/            Screenshots and diagrams (visual media only; see media/README.md)
 licenses/         Canonical licence texts
 third-party/      Third-party inventory and notices
 ```

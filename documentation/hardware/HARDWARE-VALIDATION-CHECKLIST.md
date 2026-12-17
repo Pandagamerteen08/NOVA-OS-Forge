@@ -14,9 +14,9 @@ hardware support. The current software classification and evidence are in
 
 | Evidence category | Current state |
 | --- | --- |
-| Implemented and host-tested | **PASS** — 1,201 workspace tests, formatting, host and freestanding checks, Clippy variants, 94 Python tests, `nova verify` (including media integrity), `nova links`, badge check and Markdown lint passed. |
+| Implemented and host-tested | **PASS (recorded at `1e72a6b`)** — 1,201 workspace tests, formatting, host and freestanding checks, Clippy variants, 94 Python tests, `nova verify` (including media integrity), `nova links`, badge check and Markdown lint passed. Later changes need their own validation. |
 | Implemented and QEMU-tested | **PASS** — the six-entry suite passed on 2026-12-16 against the clean candidate ISO from `1af5432` (23,191,552 bytes, SHA-256 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). |
-| CI-verified | **NOT RUN (local)** — the current pushed commit's GitHub Actions result is tracked by the validation badges and Actions. Historical baseline `226c515` passed run `49840335323`; any later commit needs its own run. |
+| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; remote `main` also contains automatic badge-only commits. Historical baseline `226c515` passed earlier run `49840335323`; later commits need their own run. |
 | Physically hardware-tested | **NOT RUN** — every checklist item below is open. |
 | Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration/desktop, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, disk-backed ELF, signals and threads. |
 
@@ -208,8 +208,11 @@ a result against an unrecorded binary.
 
 ### P11. Shutdown, halt and reboot behavior
 
-- Confirm the normal path reaches `[BOOT] CPU entering halt state.` without
-  unexpected resets or interrupt storms on the target machine.
+- Confirm the normal path reaches the Terminal prompt and remains responsive
+  without unexpected resets or interrupt storms on the target machine. After
+  Terminal exit/fault or test completion, confirm the kernel reports cleanup
+  and reaches its controlled halt (`[BOOT] CPU entering halt state.`) without
+  resets or interrupt storms.
 - Verify reset power-cycle behavior manually and record whether the machine
   requires a cold power cycle. Do not claim ACPI shutdown or reboot support; this
   kernel version has a controlled halt only.

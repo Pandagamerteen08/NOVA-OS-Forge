@@ -2,10 +2,13 @@
 
 **Status:** K4.5 milestone complete and QEMU-verified on 2026-12-12.
 **Current state (2026-12-15):** The same registry now also carries temporary
-`edu`-driver vector `0x60` and PS/2 keyboard vector `0x61` claims. The keyboard
-route is programmed through I/O APIC GSI1 (or the MADT override), unmasked only
-after its gate and handler are registered, and released after the boot test;
-see [PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md). The timer handler acknowledges
+`edu`-driver vector `0x60` and PS/2 keyboard vector `0x61` claims. Vector
+`0x60` is released after the bounded `edu` test. The keyboard route is
+programmed through I/O APIC GSI1 (or the MADT override), unmasked only after
+its gate and handler are registered, and retained on the normal entry as the
+persistent single-owner keyboard service; the exception, page-fault and block
+entries use the bounded keyboard self-test route and release it. See
+[PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md). The timer handler acknowledges
 before a preemption switch so the timer cannot stay in service on another task.
 Invalid live timer frames and corrupt saved-slot user frames are contained as
 user faults instead of returning through `iretq`; see
@@ -64,12 +67,14 @@ the EOI policy in one place and makes a handler easy to host-test.
 | `0x50` | Timer counter and scheduler preemption | Local APIC timer |
 | `0x51` | I/O APIC counter | 8254 PIT through I/O APIC |
 | `0x60` | QEMU `edu` driver test | MSI; claimed and released by the driver test |
-| `0x61` | PS/2 keyboard | I/O APIC GSI1; claimed and released by the keyboard boot test |
+| `0x61` | PS/2 keyboard | I/O APIC GSI1; retained on the normal entry as the persistent keyboard service, bounded self-test route only on exception, page-fault and block entries |
 
 The spurious vector `0xff` has a gate but no registry entry. It is counted
-separately. `0x60` and `0x61` have dedicated assembly stubs, IDT gates and
-I/O APIC/MSI resources owned only for their bounded tests. A handler is never
-installed before its gate, and an I/O APIC route is masked until both are live.
+separately. `0x60` and `0x61` have dedicated assembly stubs and IDT gates;
+`0x60` and its MSI resource are owned only for the bounded `edu` test, while
+`0x61` is retained on the normal entry as the persistent keyboard service. A
+handler is never installed before its gate, and an I/O APIC route is masked
+until both are live.
 
 ## Boot checks
 
@@ -108,9 +113,10 @@ unhandled-count and dispatch-check markers.
 
 ## Tests
 
-- `nova-irq` has 13 host tests: vector policy, duplicate and missing-handler
-  errors, removal and reuse, dispatch, counters and error text.
-- Workspace tests: 430 passed, 0 failed.
+- The K4.5 snapshot recorded 13 `nova-irq` host tests: vector policy, duplicate
+  and missing-handler errors, removal and reuse, dispatch, counters and error
+  text.
+- K4.5 snapshot workspace tests: 430 passed, 0 failed.
 - The QEMU boot test passed with 3 timer ticks, 10 PIT interrupts, 0 spurious
   and 0 unhandled interrupts.
 
@@ -119,11 +125,13 @@ unhandled-count and dispatch-check markers.
 - One handler per vector. There are no shared interrupt lines.
 - No IRQ affinity, priority, masking or level/edge metadata in the registry;
   route masking is handled directly by the I/O APIC programming code.
-- Device routes (`0x60` edu MSI, `0x61` PS/2 keyboard IRQ1) exist only for
-  bounded tests and are released afterwards; there is no general persistent
-  driver interrupt service or hotplug/unload path.
+- The `0x60` edu MSI route exists only for its bounded test and is released
+  afterwards. The `0x61` PS/2 keyboard IRQ1 route is retained on the normal
+  entry as the persistent keyboard service, while exception, page-fault and
+  block entries release the bounded test route. There is no general driver
+  interrupt framework, hotplug/unload path or other persistent device service.
 - The timer route drives scheduler calibration and preemption tests; there is
-  no idle task loop or runtime device service.
+  no idle task loop yet.
 - Only the bootstrap processor is tested. No SMP startup exists.
 - Physical hardware was not tested.
 

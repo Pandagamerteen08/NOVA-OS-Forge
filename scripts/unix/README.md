@@ -20,20 +20,20 @@ sh scripts/unix/nova.sh clean --preview
 
 ## Short scripts
 
-Each file is a small wrapper around `nova.sh`:
+Most files are small wrappers around `nova.sh`. Two orchestration scripts invoke host tools directly:
 
 | Script | Task |
 | --- | --- |
 | `build.sh` | Build the candidate ISO |
 | `boot-test.sh` | Boot a candidate ISO entry in QEMU |
 | `check.sh` | Run the repository checks |
-| `check-all.sh` | Run the full host gate |
-| `clean.sh` | Remove disposable staging |
+| `check-all.sh` | Run `run-host-checks.sh` and then the repository checks |
+| `clean.sh` | Remove disposable staging and legacy logs/reports |
 | `env.sh` | Check host tools and files |
 | `format.sh` | Check or apply Rust formatting |
 | `promote.sh` | Promote a validated candidate |
 | `report.sh` | Report host toolchains |
-| `run-host-checks.sh` | Run tests, Clippy, Python syntax and whitespace |
+| `run-host-checks.sh` | Run Cargo formatting, host tests, host/freestanding/feature Clippy, freestanding check, Python compileall/unittest and `git diff --check` directly |
 | `test.sh` | Run the workspace tests |
 | `verify.sh` | Verify the repository structure |
 | `vm.sh` | Open the graphical QEMU virtual machine |

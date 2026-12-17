@@ -1,10 +1,12 @@
-"""Validate tracked media assets, screenshots and documentation references.
+"""Validate tracked visual media assets and documentation references.
 
-The check is offline and standard-library only. It verifies that media files
-are well formed, that Markdown image references resolve with meaningful alt
-text, that diagrams are labelled conceptual, that media files are indexed in
-``media/README.md`` and ``documentation/reports/EVIDENCE-INDEX.md``, and that
-empty placeholders are not left beside real content.
+The check is offline and standard-library only. It verifies that ``media/``
+contain only visual files (images, SVG and videos) plus ``README.md`` and
+placeholder files, that media files are well formed, that Markdown image
+references resolve with meaningful alt text, that diagrams are labelled
+conceptual, that media files are indexed in ``media/README.md`` and
+``documentation/reports/EVIDENCE-INDEX.md``, and that empty placeholders are
+not left beside real content.
 """
 
 from __future__ import annotations
@@ -26,7 +28,6 @@ MAX_VIDEO_BYTES = 10 * 1024 * 1024
 MEDIA_INDEXED_DIRS = (
     "media/screenshots/",
     "media/diagrams/",
-    "media/evidence/",
     "media/videos/",
 )
 MEDIA_ROOT_ALLOWED = {"README.md", ".gitkeep"}
@@ -183,18 +184,26 @@ def _check_media_assets(root, tracked):
                     relative + ": unnecessary placeholder beside tracked content"
                 )
             continue
+        if name == "README.md":
+            continue
+        if suffix not in IMAGE_SUFFIXES and suffix not in VIDEO_SUFFIXES:
+            issues.append(
+                relative
+                + ": media/ may contain only visual media (images, SVG and videos), README.md and .gitkeep placeholders"
+            )
+            continue
         if not any(relative.startswith(prefix) for prefix in MEDIA_INDEXED_DIRS):
+            issues.append(
+                relative + ": visual media file is outside a media category directory"
+            )
             continue
 
         asset_count += 1
-        if suffix in IMAGE_SUFFIXES or suffix in VIDEO_SUFFIXES:
-            digest = _sha256(path)
-            if digest in hashes:
-                issues.append(
-                    relative + ": duplicate content matches " + hashes[digest]
-                )
-            else:
-                hashes[digest] = relative
+        digest = _sha256(path)
+        if digest in hashes:
+            issues.append(relative + ": duplicate content matches " + hashes[digest])
+        else:
+            hashes[digest] = relative
 
         problem = None
         if suffix == ".png":

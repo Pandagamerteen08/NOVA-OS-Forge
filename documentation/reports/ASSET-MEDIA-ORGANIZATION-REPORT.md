@@ -2,11 +2,18 @@
 
 **Date:** 2026-12-16 (supersedes the earlier media organization report).
 **Scope:** `assets/`, `media/` and every repository path that depends on them.
-**Status:** Complete for the current evidence set. Branding remains under
-`assets/`; `media/` follows the canonical screenshots, videos, diagrams and
-evidence structure.
+**Status:** Historical report; its evidence tree and placeholder structure are
+superseded by the later owner-approved visual-only media policy and
+placeholder cleanup.
 
-## 1. Current structure
+> **Historical report note:** This records the asset/media organization pass
+> that introduced `media/evidence/` and placeholder categories. The
+> owner-approved cleanup retired `media/evidence/`, removed all empty
+> placeholder directories and made `media/` visual-only. Current media rules
+> and provenance are in [media/README.md](../../media/README.md) and
+> [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md).
+
+## 1. Structure at the time of this pass (historical)
 
 ```text
 assets/
@@ -64,19 +71,19 @@ remain under `assets/badges/`, not under `media/`.
    boundary, display ownership, keyboard ownership/event flow, memory
    information flow and process lifecycle. Each is labeled conceptual in its
    `<title>`, `<desc>` and caption; none is a screenshot.
-5. **Added real nonvisual evidence:** the exact candidate manifest and
-   six-entry QEMU validation JSON, the complete normal-entry serial log, the
-   complete workspace host-test output and the complete Python tooling test
-   output are tracked under `media/evidence/`. Labels and SHA-256 values are in
-   [`EVIDENCE-INDEX.md`](EVIDENCE-INDEX.md).
-6. **Removed unnecessary placeholders:** removed
-   `media/screenshots/terminal/.gitkeep` and
-   `media/evidence/validation/.gitkeep` now that those folders have tracked
-   content. Empty categories keep one `.gitkeep`.
+5. **Added real nonvisual evidence (later retired):** the candidate manifest
+   and six-entry QEMU validation JSON, normal-entry serial log, host-test
+   output and Python tooling test output were once tracked under
+   `media/evidence/`. The owner-approved visual-only cleanup removed them from
+   the working tree; they remain in Git history and the local validation
+   record is at `build/candidate/nova-os-uefi-candidate.validation.json`.
+6. **Placeholder history:** two media placeholders were removed in this pass;
+   all remaining placeholder directories under `media/` and the rest of the
+   repository were removed by the later owner-approved placeholder cleanup.
 7. **Added offline media validation:** `core/media.py` and `core/test_media.py`
    check image signatures, SVG safety and conceptual labels, alt text, image
-   paths, duplicate media, placeholder hygiene and index coverage. `nova verify`
-   runs the check.
+   paths, duplicate media, visual-only policy, placeholder hygiene and index
+   coverage. `nova verify` runs the check.
 8. **Updated affected documentation:** root `README.md`, `PROJECT-STATUS.md`,
    `ROADMAP.md`, `CHANGELOG.md`, `documentation/README.md`,
    `documentation/reports/EVIDENCE-INDEX.md`, `documentation/development/ISO-ARTIFACT-MANAGEMENT.md`,
@@ -85,9 +92,9 @@ remain under `assets/badges/`, not under `media/`.
    `documentation/hardware/HARDWARE-VALIDATION-CHECKLIST.md`,
    `documentation/terminal/TERMINAL-IMPLEMENTATION.md`,
    `documentation/desktop/DESKTOP.md` and subsystem documents.
-9. **No video added:** static screenshots, complete serial logs and structured
-   test records show the current behavior; no short recording adds essential
-   evidence. Video category folders remain placeholders.
+9. **No video added:** static screenshots and structured records showed the
+   behavior; no short recording added essential evidence. The empty video
+   placeholder folders were later removed.
 
 ## 3. Evidence classification and limits
 
@@ -98,9 +105,9 @@ remain under `assets/badges/`, not under `media/`.
   not physical-hardware evidence.
 - The six conceptual diagrams are original NOVA vector artwork under CC BY 4.0.
   They explain implemented systems or limits and do not claim runtime proof.
-- The complete logs and test outputs are exact copies of real local runs. The
-  six older PNG excerpt images under `media/evidence/` remain labeled historical
-  records, not current-candidate evidence.
+- The complete logs, test outputs and six rendered log-excerpt PNGs were
+  historical pre-final evidence, not current-candidate captures; they were
+  retired from `media/` under the visual-only policy and remain in Git history.
 - The candidate remains unpromoted. The known-good ISO is unchanged at
   18,962,432 bytes, SHA-256
   `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
@@ -117,10 +124,13 @@ remain under `assets/badges/`, not under `media/`.
   10 MB without owner approval. Do not create videos just to fill folders.
 - **Diagrams:** under `media/diagrams/<subsystem>/`, labeled conceptual in the
   image, metadata and caption; record author, licence and source.
-- **Evidence:** prefer real text logs and JSON records over screenshots of
-  text. Label QEMU evidence clearly as QEMU/OVMF, not physical hardware. Give
-  every QEMU evidence item the source commit, candidate ISO size/SHA-256,
-  entry, exact command and image hash.
+- **Evidence:** do not store logs, test output or JSON records under `media/`.
+  Routine diagnostics use terminal output or temporary system files; the one
+  machine-readable validation record is
+  `build/candidate/nova-os-uefi-candidate.validation.json`, and historical
+  evidence is in Git history/CI. Label QEMU media clearly as QEMU/OVMF, not
+  physical hardware. Give every QEMU capture the source commit, candidate ISO
+  size/SHA-256, entry, exact command and image hash.
 - **Duplicates and names:** keep one canonical file and link it. Use lowercase
   kebab-case names with no spaces or version suffixes.
 - **Licence:** NOVA-authored media is CC BY 4.0. Third-party media needs a
@@ -130,20 +140,18 @@ remain under `assets/badges/`, not under `media/`.
 
 ## 5. Validation and remaining limits
 
-Validation for this pass is recorded in [`CHANGELOG.md`](../../CHANGELOG.md):
-112 Python tooling tests, `nova verify` with the new media-integrity check,
-internal links, badge checks, Markdown lint, 1,201 workspace
-tests and the six-entry QEMU suite passed for the clean candidate built from
-`1af5432`. CI status for the current pushed commit is tracked by the validation
-badges and GitHub Actions.
+Validation for this historical pass is recorded in
+[`CHANGELOG.md`](../../CHANGELOG.md): 112 Python tooling tests, `nova verify`,
+internal links, badge checks, Markdown lint, 1,201 workspace tests and the
+six-entry QEMU suite passed for the clean candidate built from `1af5432`.
+Implementation commit `1e72a6b` later passed GitHub Actions run `49893573628`
+with all six jobs successful.
 
 Remaining limits:
 
 - No desktop, settings, application or hardware screenshots exist because
   those features are not implemented or not physically tested.
-- No video is tracked; the video category folders are placeholders.
-- The six rendered excerpt images are historical records from earlier capture
-  runs, not regenerated from the final candidate log.
+- No video is tracked; empty video category folders were removed.
 - Large recordings are not configured for Git LFS; add a storage policy only
   when a real recording exists.
 

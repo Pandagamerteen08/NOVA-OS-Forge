@@ -1,7 +1,7 @@
 # NOVA OS Project Decisions
 
-**Status:** Draft for owner review.
-**Last updated:** 2026-12-10
+**Status:** Active decision record.
+**Last updated:** 2026-12-16
 
 This is the record of settled direction. A decision is not deleted when it
 changes; it becomes `superseded` and points to its replacement. Anything not
@@ -35,7 +35,7 @@ direction, may change), `superseded` (replaced), `open` (not decided).
 | --- | --- | --- |
 | D-010 | Rust is the primary implementation language by current practice. Every component's language is justified on its own merits. No language is mandated by quota, and configuration formats are not programming languages. | accepted |
 | D-011 | Rust is the current kernel and crate language. This is a present fact, not a universal rule. | accepted |
-| D-012 | C, C++, C#, Python, Lua and GLSL may be used where a component justifies them. | accepted |
+| D-012 | C, C++, C#, Python, Lua and GLSL may be used where a component justifies them. | superseded by D-073 |
 | D-013 | TOML, JSON and CFG are configuration and data formats, not programming languages. Documentation must not list them as languages. | accepted |
 | D-014 | The kernel must not depend on a managed runtime. | accepted |
 
@@ -176,6 +176,17 @@ Full detail:
 | D-070 | Source restructuring and file moves need separate approval and a dedicated branch. | accepted |
 | D-071 | Documentation must label claims as implemented, tested, runtime-verified, planned or deferred. | accepted |
 | D-072 | Documents are named `UPPERCASE-WITH-HYPHENS.md`; directories are lowercase. | accepted |
+| D-073 | C and C++ remain under evaluation. No C/C++ toolchain or NOVA-owned C/C++ code is adopted until a named component justifies it with owner approval. Vendored Limine C is protected third-party input. C#, Go, Kotlin, Java, JavaScript, TypeScript, Lua, WebAssembly, GLSL, HLSL and WGSL remain not adopted; Rust, Python, PowerShell, Shell and x86-64 assembly keep their documented host/kernel roles. | accepted |
+| D-074 | Cargo remains the primary Rust build system. Do not add a project-owned Makefile now; the only tracked Makefile belongs to vendored Limine. Add a Makefile only for a concrete non-Cargo workflow need with owner approval. | accepted |
+| D-075 | Local tooling is log-free by default: build/promotion print to the terminal with optional `--report PATH`; boot-test uses cleaned system-temp diagnostics with optional `--report-dir DIR`; VM and capture use terminal/temp serial output with optional `--serial-log PATH`. The single validation record is `build/candidate/nova-os-uefi-candidate.validation.json`; routine legacy logs/reports are disposable. | accepted |
+| D-076 | `media/` is visual-only. The nonvisual `media/evidence/` tree is retired; old records remain in Git history/CI, and `core/media.py` rejects nonvisual files under `media/`. | accepted |
+| D-077 | All 372 `.gitkeep` placeholder files and their empty directories are removed, including empty placeholders under protected `tools/` and `boot/` under an explicit owner exception. Real files stay; create directories with their first real file. | accepted |
+| D-078 | Terminal stays under `userland/terminal` during the scheduling milestone; a separate owner-approved move to `applications/terminal/` is deferred and the security probe moves to a test/tooling path when that move happens. Future NOVA development tools live in `devtools/`; `applications/<app>/` is only for end-user applications; engines stay deferred until real code exists. | accepted |
+| D-079 | Empty root `audio/`, `configuration/`, `compatibility/`, `benchmarks/`, `examples/` and `recovery/` trees are removed and boundaries are defined only when real content exists. First real audio assets use `assets/audio/` (replacing the empty `assets/sounds/` category); tool configuration stays in standard root locations. | accepted |
+| D-080 | All Windows task scripts are thin wrappers over `scripts/windows/nova.ps1` and the shared Python CLI after parity fixes to `core/report_toolchains.py`; no duplicated implementation remains in those scripts. | accepted |
+| D-081 | Milestone 2 process lifecycle/service supervision begins with a minimal kernel-owned or embedded-service supervisor and lifecycle contracts; a ring-3 service manager waits for milestone 3 capabilities/IPC and milestone 4 disk loading. | accepted |
+| D-082 | Milestone 1 scheduler direction: user-mode timer preemption only with bounded non-preemptible ring-0 code, a dedicated idle stack, validated Blocked/Sleeping states, fixed per-slot waits, keyboard IRQ wake-only behavior, EOI-before-switch ordering and task-fault containment for corrupt saved FPU state. ABI `0x0410` and process snapshots keep blocked/sleeping tasks as Running; Sleeping is internal/test-only; no new user sleep or general synchronization ABI yet. | accepted |
+| D-083 | Owner approved protected-path exceptions for placeholder cleanup under `tools/` and `boot/` and for documentation-only edits to `tools/README.md` and `licenses/README.md`; no licence or protected payload text is changed. | accepted |
 
 ---
 
@@ -194,10 +205,10 @@ work starts.
 | Q-006 | Whether Vulkan surface extensions are implemented, or graphics starts headless. | Compositor, GPU interface |
 | Q-007 | Final license position for components that may combine with MIT/GPLv2 vendor code. | Licensing, GPU |
 | Q-008 | Whether the `documentation/engineering/` directory is wanted, in addition to `documentation/development/`. | Documentation layout |
-| Q-009 | Whether CI should build the ISO and run the QEMU boot test. | CI cost and coverage |
 | Q-010 | When a major reorganization branch is authorised, and its exact move map. | Repository structure |
 | Q-011 | Whether the owner's personal guide is committed to the repository. | Documentation |
 | Q-012 | Retention period and default path for local diagnostics. | Privacy, storage |
+| Q-013 | Clarify the wording in `documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md` that calls the scope both approved/owner direction and “not an owner approval”. | Architecture scope wording |
 
 ---
 
@@ -215,5 +226,6 @@ changed.
 | "NOVA Explorer", "NOVA Task Monitor" and "NOVA Taskbar" as settled names | D-042, D-043 |
 | "The required OVMF and Limine firmware binaries are intentionally ignored by Git" | They are tracked project inputs; see `tools/README.md` |
 | Graphics listed entirely after memory, interrupts and storage in the roadmap | The framebuffer path shipped early; see the master roadmap |
+| CI not building the ISO or running QEMU (open question Q-009) | Settled: CI builds the consolidated ISO and runs the six-entry QEMU suite on Windows and Linux |
 
 [Back to top](#nova-os-project-decisions)

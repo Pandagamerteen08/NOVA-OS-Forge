@@ -4,11 +4,14 @@
 **Current state (2026-12-16):** A bounded two-process timer-preemptive test runs
 on top of this foundation (see
 [CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md)).
-Parent exit or fault reaps the descendant subtree, `ProcessTable::destroy`
-rejects a process that still has children, failed cleanup is queued and
-retried, and the scheduler task slot is released before process destroy. The
-K4 close-out evidence and limits below are preserved as the original milestone
-record.
+The scheduler now also supports validated `Blocked`/`Sleeping` waits with fixed
+per-slot descriptors, keyboard IRQ wake-only wakeup, resume-context keyboard
+copy, a dedicated idle stack and cleanup that cancels waiting descendants and
+rejects stale wakes. Parent exit or fault reaps the descendant subtree,
+`ProcessTable::destroy` rejects a process that still has children, failed
+cleanup is queued and retried, and the scheduler task slot is released before
+process destroy. The K4 close-out evidence and limits below are preserved as the
+original milestone record.
 
 [![NOVA OS kernel: Rust no_std](../../assets/badges/static/kernel-rust.svg)](../development/LANGUAGE-AND-TOOLCHAIN-PLAN.md)
 [![NOVA OS security: validated syscall boundary](../../assets/badges/static/security-boundary.svg)](../syscalls/SYSCALL-ENTRY.md)
@@ -118,10 +121,15 @@ in-memory test support.
 | --- | --- | --- |
 | `Created` | Record exists, image not ready | `Ready`, `Empty` |
 | `Ready` | Image loaded, task assigned | `Running`, `Empty` |
-| `Running` | CPU is in ring 3 | `Exited`, `Faulted` |
+| `Running` | Started process; CPU is in ring 3, or parked in `SYS_WAIT`/`SYS_KEY_READ` with scheduler task `Blocked` (or internal `Sleeping`); snapshot still reports `Running` | `Exited`, `Faulted` |
 | `Exited` | Normal exit recorded | `Empty` |
 | `Faulted` | Controlled user fault recorded | `Empty` |
 | `Empty` | Slot is free | `Created` |
+
+A process waiting in `SYS_WAIT` or `SYS_KEY_READ`, or in the internal test-only
+sleep state, keeps `ProcessState::Running` while its scheduler task is
+`Blocked` or `Sleeping`; this preserves ABI `0x0410`, so the process snapshot
+still reports state code 3 for it.
 
 `nova-process` implements and host-tests these rules. It rejects a duplicate
 destroy, a second start, destruction of a running process and destruction while
@@ -153,9 +161,11 @@ writable bit. `copy_from_user` then copies through the HHDM. It rejects
 noncanonical addresses, addresses outside the window, unmapped pages and
 read-only pages. A buffer that crosses a page boundary is checked page by page.
 
-The current writer only reads user memory. No syscall writes to a user buffer
-yet. A pointer is checked immediately before the copy and the process cannot run
-concurrently on another processor, so no separate lock is used.
+The current writer path reads user memory for `SYS_WRITE` and `SYS_SPAWN`; ABI
+`0x0410` also has checked `copy_to_user` paths for `SYS_SURFACE_INFO`,
+`SYS_SURFACE_PRESENT`, `SYS_KEY_READ` and the four read-only information calls
+(13-16). A pointer is checked immediately before the copy and the process
+cannot run concurrently on another processor, so no separate lock is used.
 
 ## Fault policy
 
@@ -285,8 +295,9 @@ preemption counts vary per run.
 
 | Check | Result |
 | --- | --- |
-| Current host workspace tests (2026-12-16 local run) | 1,087 passed, 0 failed |
+| Host workspace tests recorded on 2026-12-16 (scheduler blocking pass) | 1,213 passed, 0 failed |
 | `nova-process` | 29 tests |
+| `nova-sched` | 44 tests, including wait descriptors, keyboard wake matching, stale wakes, copy failure and revocation decisions |
 | K4 close-out `cargo test --workspace` (historical) | 522 passed, 0 failed |
 | Host Clippy, all targets except the kernel, `-D warnings` | Pass |
 | Freestanding Clippy, `-D warnings` | Pass |
@@ -303,8 +314,11 @@ preemption counts vary per run.
   concurrent path runs two ring-3 processes under timer preemption with saved
   frames, separate CR3 roots, per-task `FxSaveArea` x87/SSE state and frame
   reclamation; see
-  [CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md). It
-  reuses one shared TSS RSP0 stack because every gate clears IF.
+  [CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md).
+  It reuses one shared TSS RSP0 stack while a task is running in ring 0; gates
+  clear IF, a blocked task abandons that stack, and the only interrupt-enabled
+  kernel sequence is the contiguous `sti; hlt; cli` on the dedicated 16 KiB
+  idle stack when no ready task exists.
 - No loader from a filesystem; images are in-memory test data. A read-only FAT
   mount exists only in the block-test build (see
   [FAT-MOUNT](../filesystems/FAT-MOUNT.md)); there is no file syscall or

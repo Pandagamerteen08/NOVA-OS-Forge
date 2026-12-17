@@ -1,8 +1,0 @@
-..............................................................................................
-----------------------------------------------------------------------
-Ran 94 tests in 1.140s
-
-OK
-NOVA OS documentation links
-Host: Windows 11 (AMD64)
-[PASS] Internal Markdown links and anchors are valid (3 Markdown files).

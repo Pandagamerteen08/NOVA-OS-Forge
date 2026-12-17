@@ -10,19 +10,25 @@ Fixed user task slots also support bounded process cleanup:
 process destroy, and failed process cleanup is queued and retried. The K4.6
 limits below describe that milestone, not the current kernel.
 
-**Input-wait note (2026-12-16):** The current single-Task Terminal keyboard
-wait in `kernel/src/user_sched.rs` keeps the task `Running` and suppresses
-scheduler mutation through `KEY_WAIT_ACTIVE` and tick suppression while the
-kernel waits in `sti; hlt`. Keyboard and timer interrupts wake the loop, but
-other ready user tasks cannot run during that wait. This limitation is
-intentionally retained for the single-Terminal MVP; the read-only
-system-information syscalls (13-16 in ABI `0x0410`) are synchronous and do not
-require a scheduler change. A future multi-task design proposal (not
-implemented) adds a true `Blocked` task state, saves the frame and FPU/SSE
-state, schedules another ready task or idle, lets the keyboard IRQ wake the
-owner without copying user memory in interrupt context, and resumes the syscall
-to copy the event. Tests for that proposal are listed in
-[PS2-KEYBOARD](../input/PS2-KEYBOARD.md#41-input-wait-architecture-and-limitation).
+**Blocking and idle note (2026-12-16):** The scheduler now implements bounded
+blocking and sleep waits. A syscall that cannot complete parks the current
+task with a fixed wait descriptor (`WaitDescriptor::ChildExit`,
+`KeyboardInput` or `Timed`) in `Blocked` or `Sleeping` state, saves its 22-word
+frame and `FxSaveArea`, and abandons the shared TSS ring-0 stack.
+`SYS_KEY_READ` blocks on input; when no ready task exists, a dedicated 16 KiB
+idle stack runs a contiguous `sti; hlt; cli` loop while waiting tasks remain.
+The keyboard IRQ only queues an event and wakes the exact blocked owner;
+completion and user-memory copy run in scheduler/resume context. A timer IRQ
+validates and saves the live frame, expires sleepers and rotates ready user
+tasks, with local APIC EOI sent before any switch or containment action.
+Parent-exit cleanup cancels descendant waits and clears task slots before
+destroying process records, so a stale wake cannot re-enter a cleaned slot.
+Saved MXCSR is validated before restore; invalid state is a contained task
+fault. ABI `0x0410` is unchanged: process snapshots still report `Running` for
+blocked or sleeping tasks, and `Sleeping` is internal and test-only. General
+user sleep, timeouts and synchronization ABI do not exist yet. Implementation
+details and tests are in
+[CONCURRENT-USER-PREEMPTION](CONCURRENT-USER-PREEMPTION.md).
 
 ![Conceptual process lifecycle and cleanup diagram](../../media/diagrams/processes/process-lifecycle.svg)
 
@@ -115,11 +121,13 @@ cleanup markers.
 
 ## Tests
 
-- `nova-sched` has 16 host tests for task rules, round-robin order, finished
-  tasks, counters and error text.
-- `nova-time` now has 12 host tests, including the calibration divisor,
-  frequency arithmetic and tick-count math.
-- Workspace tests: 453 passed, 0 failed.
+- The K4.6 snapshot had 16 `nova-sched` host tests for task rules, round-robin
+  order, finished tasks, counters and error text. Later work adds task kinds,
+  block/wake, initial-stack, transition, sleep and fairness tests; use
+  `cargo test -p nova-sched` for the current count.
+- The K4.6 snapshot had 12 `nova-time` host tests, including the calibration
+  divisor, frequency arithmetic and tick-count math.
+- K4.6 snapshot workspace tests: 453 passed, 0 failed.
 - Normal, exception and page-fault ISO builds and boots pass.
 - QEMU delivered 5 scheduler ticks at 98 Hz with the expected task order.
 
@@ -136,10 +144,11 @@ cleanup markers.
   and reports `available = 0` instead of zero uptime when calibration failed.
   No wall-clock date service exists.
 - Only the bootstrap processor is tested. No SMP startup exists.
-- Keyboard input wait currently suppresses scheduler mutation while the task
-  stays `Running` (see the input-wait note above); other ready tasks cannot run
-  during a Terminal keyboard wait. The true `Blocked` task design is a future
-  proposal, not implemented behavior.
+- Bounded blocking and sleep exist for the built-in waits (`SYS_WAIT`, keyboard
+  input and the test-only timed sleep). There is no user sleep/timeout syscall,
+  general synchronization primitive, priority or fairness budget. `Blocked` and
+  `Sleeping` tasks are reported as `Running` in the unchanged ABI `0x0410`
+  process snapshot (see the blocking note above).
 - Physical hardware was not tested. The PIT and TSC calibration paths use
   standard PC hardware but are only proven in QEMU.
 
@@ -148,6 +157,8 @@ cleanup markers.
 - `crates/time/src/lib.rs`: PIT calibration divisor, frequency and tick-count
   arithmetic.
 - `crates/sched/src/lib.rs`: round-robin policy and task states.
+- `crates/sched/src/wait.rs`: fixed wait descriptors, keyboard wake matching
+  and completion decisions.
 - `kernel/src/arch/x86_64/interrupts.rs`: TSC and APIC calibration, tick
   start and stop.
 - `kernel/src/sched.rs`: task records, reserved stacks, policy test and timed

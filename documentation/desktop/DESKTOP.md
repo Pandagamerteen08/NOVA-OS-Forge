@@ -23,8 +23,11 @@ final branding, themes or application names.
   event delivery and four read-only aggregate queries for system identity,
   memory, process records and uptime (calls 13-16).
 - A persistent PS/2 keyboard service that keeps i8042/IRQ1 active after the
-  boot self-test, delivers ordered modifier-aware events through a bounded
-  queue and wakes a blocked ring-3 reader. Ctrl+Alt+T focuses the single
+  boot self-test and delivers ordered modifier-aware events through a bounded
+  queue to the Terminal. The Terminal's current `SYS_KEY_READ` wait keeps its
+  task scheduler-`Running` in a `sti; hlt` loop while suppressing scheduler
+  mutation, so other ready tasks cannot run during that wait; true event
+  blocking is the next scheduling milestone. Ctrl+Alt+T focuses the single
   Terminal instance.
 - One native full-screen ring-3 Terminal process with its own NOVA command
   language and ten built-in commands (`about`, `clear`, `echo`, `help`,

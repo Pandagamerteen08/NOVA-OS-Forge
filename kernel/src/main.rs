@@ -939,12 +939,19 @@ pub extern "C" fn _start() -> ! {
         feature = "block-test"
     )))]
     {
-        match drivers::keyboard::start_service() {
-            Ok(()) => {}
-            Err(reason) => unsafe {
-                serial::write_string("[INPUT] Persistent keyboard service failed: ");
-                serial::write_line(reason);
-            },
+        let keyboard_service_ok = match drivers::keyboard::start_service() {
+            Ok(()) => true,
+            Err(reason) => {
+                unsafe {
+                    serial::write_string("[INPUT] Persistent keyboard service failed: ");
+                    serial::write_line(reason);
+                }
+                false
+            }
+        };
+
+        if keyboard_service_ok {
+            let _ = user_sched::run_blocking_tests();
         }
 
         // Bounded ring-3 security self-tests run before the real Terminal.

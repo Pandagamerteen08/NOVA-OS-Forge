@@ -17,7 +17,8 @@ PRESERVED = [
     p.PREVIOUS_ISO,
     p.KNOWN_GOOD_PREVIOUS_ISO,
     p.KNOWN_GOOD_CHECKSUM_FILE,
-    p.LATEST_BUILD_REPORT,
+    p.VALIDATION_REPORT,
+    p.LEGACY_VALIDATION_REPORT,
 ]
 
 
@@ -57,8 +58,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova clean",
         description=(
-            "Remove disposable build staging. Candidate ISOs, the known-good "
-            "ISO, the OVMF variable store and the latest report are kept."
+            "Remove disposable build staging and legacy generated logs and "
+            "reports. Candidate and known-good ISOs, checksums, manifests, "
+            "validation evidence, boot inputs and previous backups are kept."
         ),
     )
     parser.add_argument(
@@ -69,7 +71,10 @@ def main(argv=None):
     parser.add_argument(
         "--include-reports",
         action="store_true",
-        help="also remove old build and QEMU report history",
+        help=(
+            "deprecated compatibility option; legacy generated reports and "
+            "logs are now removed by default"
+        ),
     )
     parser.add_argument(
         "--preview",
@@ -99,19 +104,38 @@ def main(argv=None):
     else:
         p.info("[KEPT] target (use --include-target to remove the Cargo cache)")
 
-    p.section("Optional report history")
+    p.section("Legacy generated reports and logs")
     if args.include_reports:
-        if p.HISTORY.is_dir():
-            for report in sorted(p.HISTORY.glob("*.txt")):
-                _remove(report, "build/reports/history/" + report.name, args.preview)
-        if p.QEMU_REPORTS.is_dir():
-            for log in sorted(p.QEMU_REPORTS.glob("*.log")):
-                _remove(log, "build/reports/qemu/" + log.name, args.preview)
-    else:
         p.info(
-            "[KEPT] build/reports (use --include-reports to remove old "
-            "reports)"
+            "Note: --include-reports is deprecated; legacy generated reports "
+            "and logs are removed by default."
         )
+
+    removable = []
+    for directory, pattern in (
+        (p.LEGACY_HISTORY, "*.txt"),
+        (p.LEGACY_QEMU_REPORTS, "*.log"),
+    ):
+        if directory.is_dir():
+            removable.extend(sorted(directory.glob(pattern)))
+    for path in (p.LEGACY_LATEST_BUILD_REPORT, p.LEGACY_PROMOTION_REPORT):
+        if path.exists():
+            removable.append(path)
+
+    if removable:
+        for item in removable:
+            _remove(item, item.relative_to(p.ROOT).as_posix(), args.preview)
+    else:
+        p.info("[KEPT] No legacy generated reports or logs were found.")
+
+    if not args.preview:
+        for directory in (p.LEGACY_HISTORY, p.LEGACY_QEMU_REPORTS):
+            if directory.is_dir():
+                try:
+                    if not any(directory.iterdir()):
+                        directory.rmdir()
+                except OSError:
+                    pass
 
     p.section("Preserved build outputs")
     kept = 0

@@ -76,6 +76,21 @@ pub const PROGRAM_X_BASE: u64 = 0x0000_0060_03d8_0000;
 /// validation path must reject it as a contained fault.
 pub const PROGRAM_Z_BASE: u64 = 0x0000_0060_03d9_0000;
 
+/// Base of the blocking keyboard reader test image.
+pub const PROGRAM_KB_READER_BASE: u64 = 0x0000_0060_03c1_0000;
+
+/// Base of the yielding survivor test image.
+pub const PROGRAM_KB_SURVIVOR_BASE: u64 = 0x0000_0060_03c2_0000;
+
+/// Base of the parent that spawns a sleeping child and waits.
+pub const PROGRAM_WAIT_PARENT_BASE: u64 = 0x0000_0060_03c3_0000;
+
+/// Base of the parent that exits while a spawned child sleeps.
+pub const PROGRAM_CLEANUP_PARENT_BASE: u64 = 0x0000_0060_03c4_0000;
+
+/// Base of the child that sleeps during the cleanup test.
+pub const PROGRAM_CLEANUP_SLEEPER_BASE: u64 = 0x0000_0060_03c5_0000;
+
 /// Offset of the embedded child ELF inside the parent segment.
 const SPAWN_PAYLOAD_OFFSET: u64 = 0x800;
 
@@ -117,6 +132,11 @@ static mut IMAGE_U: Image = Image::EMPTY;
 static mut IMAGE_X: Image = Image::EMPTY;
 static mut IMAGE_Y: Image = Image::EMPTY;
 static mut IMAGE_Z: Image = Image::EMPTY;
+static mut IMAGE_KB_READER: Image = Image::EMPTY;
+static mut IMAGE_KB_SURVIVOR: Image = Image::EMPTY;
+static mut IMAGE_WAIT_PARENT: Image = Image::EMPTY;
+static mut IMAGE_CLEANUP_PARENT: Image = Image::EMPTY;
+static mut IMAGE_CLEANUP_SLEEPER: Image = Image::EMPTY;
 
 core::arch::global_asm!(
     r#"
@@ -834,6 +854,194 @@ core::arch::global_asm!(
 "#
 );
 
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_kb_reader_start
+    .global nova_image_kb_reader_end
+    nova_image_kb_reader_start:
+        /* Read one 8-byte keyboard record into a stack buffer. Exit 10 for
+         * SYS_KEY_READ success, 11 for ERROR_FAULT, 12 for ERROR_PERMISSION. */
+        sub rsp, 16
+        mov eax, 12
+        mov rdi, rsp
+        mov esi, 8
+        int 0x80
+        add rsp, 16
+        cmp rax, 8
+        je 2f
+        cmp rax, -2
+        je 3f
+        cmp rax, -5
+        je 4f
+        mov eax, 3
+        mov edi, 19
+        int 0x80
+        ud2
+    2:
+        mov edi, 10
+        jmp 9f
+    3:
+        mov edi, 11
+        jmp 9f
+    4:
+        mov edi, 12
+    9:
+        mov eax, 3
+        int 0x80
+        ud2
+    nova_image_kb_reader_end:
+"#
+);
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_kb_survivor_start
+    .global nova_image_kb_survivor_end
+    nova_image_kb_survivor_start:
+        mov r12d, 64
+    1:
+        mov eax, 6
+        int 0x80
+        test rax, rax
+        jnz 2f
+        dec r12d
+        jnz 1b
+        mov eax, 3
+        xor edi, edi
+        int 0x80
+        ud2
+    2:
+        mov eax, 3
+        mov edi, 1
+        int 0x80
+        ud2
+    nova_image_kb_survivor_end:
+"#
+);
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_wait_parent_start
+    .global nova_image_wait_parent_end
+    nova_image_wait_parent_start:
+        mov eax, 4
+        int 0x80
+        mov r12, rax
+        test rax, rax
+        jz 1f
+
+        /* Copy the embedded sleeping child ELF to the stack and spawn it. */
+        mov r13, 0x6003c30800
+        mov r14, 0x6003ffc000
+        cld
+        mov rdi, r14
+        mov rsi, r13
+        mov ecx, 0x2000
+        rep movsb
+
+        mov eax, 7
+        mov rdi, r14
+        mov esi, 0x2000
+        int 0x80
+        mov rdx, rax
+        shr rdx, 63
+        jnz 1f
+        cmp rax, r12
+        jbe 1f
+        mov rbx, rax
+
+        mov eax, 8
+        mov rdi, rbx
+        int 0x80
+        test rax, rax
+        jnz 1f
+
+        mov eax, 3
+        xor edi, edi
+        int 0x80
+    1:
+        mov eax, 3
+        mov edi, 0xff
+        int 0x80
+        ud2
+    nova_image_wait_parent_end:
+"#
+);
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_cleanup_sleeper_start
+    .global nova_image_cleanup_sleeper_end
+    nova_image_cleanup_sleeper_start:
+        /* Yield once; the kernel test hook parks this task in Sleeping while
+         * the parent exits. Cleanup must cancel the wait and remove the slot
+         * before a timer expiry or slot reuse could resume this frame. */
+        mov eax, 6
+        int 0x80
+        ud2
+    nova_image_cleanup_sleeper_end:
+"#
+);
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_cleanup_parent_start
+    .global nova_image_cleanup_parent_end
+    nova_image_cleanup_parent_start:
+        mov eax, 4
+        int 0x80
+        mov r12, rax
+        test rax, rax
+        jz 1f
+
+        mov r13, 0x6003c40800
+        mov r14, 0x6003ffc000
+        cld
+        mov rdi, r14
+        mov rsi, r13
+        mov ecx, 0x2000
+        rep movsb
+
+        mov eax, 7
+        mov rdi, r14
+        mov esi, 0x2000
+        int 0x80
+        test rax, rax
+        js 1f
+        cmp rax, r12
+        jbe 1f
+
+        /* Let the survivor and spawned child run. The child parks in Sleeping
+         * before this task resumes and exits, so cleanup sees a waiting
+         * descendant and must cancel its wait before releasing the slot. */
+        mov eax, 6
+        int 0x80
+        test rax, rax
+        jnz 1f
+
+        mov eax, 3
+        mov edi, 90
+        int 0x80
+
+    1:
+        mov eax, 3
+        mov edi, 0xff
+        int 0x80
+        ud2
+    nova_image_cleanup_parent_end:
+"#
+);
+
 unsafe extern "C" {
     static nova_image_a_start: u8;
     static nova_image_a_end: u8;
@@ -868,6 +1076,16 @@ unsafe extern "C" {
     static nova_image_x_end: u8;
     static nova_image_z_start: u8;
     static nova_image_z_end: u8;
+    static nova_image_kb_reader_start: u8;
+    static nova_image_kb_reader_end: u8;
+    static nova_image_kb_survivor_start: u8;
+    static nova_image_kb_survivor_end: u8;
+    static nova_image_wait_parent_start: u8;
+    static nova_image_wait_parent_end: u8;
+    static nova_image_cleanup_parent_start: u8;
+    static nova_image_cleanup_parent_end: u8;
+    static nova_image_cleanup_sleeper_start: u8;
+    static nova_image_cleanup_sleeper_end: u8;
     static nova_image_y_start: u8;
     static nova_image_y_end: u8;
     static nova_image_y_expected_parent: u8;
@@ -1049,6 +1267,26 @@ pub fn prepare() -> Result<(), &'static str> {
         ptr::addr_of!(nova_image_z_start),
         ptr::addr_of!(nova_image_z_end),
     );
+    let kb_reader = code_range(
+        ptr::addr_of!(nova_image_kb_reader_start),
+        ptr::addr_of!(nova_image_kb_reader_end),
+    );
+    let kb_survivor = code_range(
+        ptr::addr_of!(nova_image_kb_survivor_start),
+        ptr::addr_of!(nova_image_kb_survivor_end),
+    );
+    let wait_parent = code_range(
+        ptr::addr_of!(nova_image_wait_parent_start),
+        ptr::addr_of!(nova_image_wait_parent_end),
+    );
+    let cleanup_parent = code_range(
+        ptr::addr_of!(nova_image_cleanup_parent_start),
+        ptr::addr_of!(nova_image_cleanup_parent_end),
+    );
+    let cleanup_sleeper = code_range(
+        ptr::addr_of!(nova_image_cleanup_sleeper_start),
+        ptr::addr_of!(nova_image_cleanup_sleeper_end),
+    );
 
     let expected_offset = ptr::addr_of!(nova_image_r_expected_parent) as usize
         - ptr::addr_of!(nova_image_r_start) as usize;
@@ -1189,6 +1427,51 @@ pub fn prepare() -> Result<(), &'static str> {
             z,
             z.len() as u64,
         )?;
+        build(
+            &mut *ptr::addr_of_mut!(IMAGE_KB_READER),
+            PROGRAM_KB_READER_BASE,
+            kb_reader,
+            kb_reader.len() as u64,
+        )?;
+        build(
+            &mut *ptr::addr_of_mut!(IMAGE_KB_SURVIVOR),
+            PROGRAM_KB_SURVIVOR_BASE,
+            kb_survivor,
+            kb_survivor.len() as u64,
+        )?;
+
+        let sleeper = &*ptr::addr_of!(IMAGE_Z);
+        let sleeper_length = sleeper.length;
+        let sleeper_bytes = &sleeper.bytes[..sleeper_length];
+
+        build_with_tail(
+            &mut *ptr::addr_of_mut!(IMAGE_WAIT_PARENT),
+            PROGRAM_WAIT_PARENT_BASE,
+            wait_parent,
+            SPAWN_PAYLOAD_OFFSET,
+            sleeper_bytes,
+            SPAWN_PAYLOAD_OFFSET + SPAWN_PAYLOAD_BYTES,
+        )?;
+
+        build(
+            &mut *ptr::addr_of_mut!(IMAGE_CLEANUP_SLEEPER),
+            PROGRAM_CLEANUP_SLEEPER_BASE,
+            cleanup_sleeper,
+            cleanup_sleeper.len() as u64,
+        )?;
+
+        let cleanup_sleeper_image = &*ptr::addr_of!(IMAGE_CLEANUP_SLEEPER);
+        let cleanup_sleeper_length = cleanup_sleeper_image.length;
+        let cleanup_sleeper_bytes = &cleanup_sleeper_image.bytes[..cleanup_sleeper_length];
+
+        build_with_tail(
+            &mut *ptr::addr_of_mut!(IMAGE_CLEANUP_PARENT),
+            PROGRAM_CLEANUP_PARENT_BASE,
+            cleanup_parent,
+            SPAWN_PAYLOAD_OFFSET,
+            cleanup_sleeper_bytes,
+            SPAWN_PAYLOAD_OFFSET + SPAWN_PAYLOAD_BYTES,
+        )?;
     }
 
     Ok(())
@@ -1216,6 +1499,17 @@ pub fn image(index: usize) -> Option<&'static [u8]> {
         16 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_X)).bytes[..IMAGE_X.length] }),
         17 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_Y)).bytes[..IMAGE_Y.length] }),
         18 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_Z)).bytes[..IMAGE_Z.length] }),
+        19 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_Z)).bytes[..IMAGE_Z.length] }),
+        20 => Some(unsafe { &(&*ptr::addr_of!(IMAGE_KB_READER)).bytes[..IMAGE_KB_READER.length] }),
+        21 => {
+            Some(unsafe { &(&*ptr::addr_of!(IMAGE_KB_SURVIVOR)).bytes[..IMAGE_KB_SURVIVOR.length] })
+        }
+        22 => {
+            Some(unsafe { &(&*ptr::addr_of!(IMAGE_WAIT_PARENT)).bytes[..IMAGE_WAIT_PARENT.length] })
+        }
+        23 => Some(unsafe {
+            &(&*ptr::addr_of!(IMAGE_CLEANUP_PARENT)).bytes[..IMAGE_CLEANUP_PARENT.length]
+        }),
         _ => None,
     }
 }

@@ -14,8 +14,10 @@ the kernel, ISO image, Terminal or NOVA user-space runtime.
 PowerShell scripts in `scripts/windows/` provide the Windows entry points and
 convenience launchers for building, testing, checking the environment,
 formatting, running QEMU, verifying the project, cleaning disposable build
-directories and reporting host toolchains. They call the shared Python tooling
-in `core/`.
+directories and reporting host toolchains. `nova.ps1` discovers Python and
+forwards to the shared `core/cli.py`; all other Windows scripts are thin
+wrappers over `nova.ps1` and the shared Python tooling. No task logic is
+duplicated in PowerShell.
 
 ## Required or optional
 
@@ -33,10 +35,10 @@ third-party modules as hidden dependencies.
 
 ## Build integration
 
-PowerShell scripts are host launchers only. They pass arguments to
-`core/cli.py` or invoke the shared Python implementation and do not enter the
-ISO. The ISO staging allowlist verifies that host scripts and documentation
-stay out of the bootable image.
+PowerShell scripts are host launchers only. They forward arguments and exit
+codes to `nova.ps1` and the shared Python CLI and do not enter the ISO. The ISO
+staging allowlist verifies that host scripts and documentation stay out of the
+bootable image.
 
 ## Runtime requirements
 
@@ -47,9 +49,9 @@ NOVA user space.
 ## Interoperability with other languages
 
 PowerShell calls the shared Python CLI and external host tools, and passes
-paths and arguments to them. It does not link with Rust or kernel code. Any
-future host automation should reuse the same Python core rather than duplicate
-logic in PowerShell.
+paths and arguments to them. It does not link with Rust or kernel code. Host
+automation reuses the same Python core rather than duplicating logic in
+PowerShell.
 
 ## Plugin integration
 

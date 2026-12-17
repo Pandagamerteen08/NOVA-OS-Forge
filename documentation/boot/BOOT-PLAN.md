@@ -163,7 +163,9 @@ Run the exact checks required by the current milestone. Do not infer that a succ
 
 - Use QEMU before physical hardware.
 - Do not write experimental boot sectors, partition tables or disk images to the host's primary Windows disk.
-- Preserve the known-good ISO and build reports.
+- Preserve the known-good ISO. Routine builds and boots do not leave persistent
+  build reports or logs in the repository; use explicit report/log paths only
+  for deliberate evidence capture.
 - Physical tests require a dedicated test device and a verified recovery method.
 - Do not change the host Windows boot configuration as part of kernel experimentation.
 

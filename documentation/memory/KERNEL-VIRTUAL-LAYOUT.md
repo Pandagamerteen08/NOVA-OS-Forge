@@ -151,8 +151,9 @@ K3.4 close-out QEMU boot on 2026-12-12:
   real ring-3 protection faults on user code, data and stacks.
 - The heap is fixed at 1 MiB. Growing it needs new mapping work.
 - The heap needs the original size on free and has no `alloc` integration. The
-  kernel wrapper exposes only `initialize` and `self_test`; no general kernel
-  allocation consumer exists yet.
+  kernel wrapper exposes `initialize`, `self_test` and `stats()`; `stats()` feeds
+  aggregate heap totals to `SYS_MEMORY_INFO`, and no general kernel allocation
+  consumer exists yet.
 - Guard pages exist around the heap only. Kernel stacks are not guarded.
 - The heap guard is single-core only; there is no SMP policy or inter-processor
   test.

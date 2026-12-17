@@ -108,47 +108,64 @@ single-queue of ABI `KeyEventRecord` values with modifier snapshots, handles
 queue overflow by dropping the newest event, and detects Ctrl+Alt+T in the IRQ
 handler. A latch emits one kernel-generated
 `SHORTCUT_FOCUS_TERMINAL` (`0x0100`) event per chord press. Ring-3 Terminal
-reads events with `SYS_KEY_READ`, which blocks with interrupts enabled and HLT
-until an event arrives. The persistent service records an explicit input owner
-PID (`set_input_owner`/`release_input_owner`), granted only by the controlled
-kernel Terminal launch path; `SYS_KEY_READ`, the blocking wait and event
-delivery require that owner, so another process receives `ERROR_PERMISSION`
-and cannot dequeue or impersonate Terminal input. The queue is cleared on
-grant and release so stale events cannot cross a focus or session boundary.
-The blocked wait suppresses scheduler ticks while the task remains `Running`
-in the kernel halt loop; other ready tasks cannot run during that wait in the
-current single-Terminal MVP. The QEMU harness types
+reads events with `SYS_KEY_READ`. If the queue is empty, the caller saves its
+22-word frame and FPU state, records a fixed `KeyboardInput` wait descriptor,
+becomes scheduler-`Blocked` and gives up the processor; the scheduler runs
+another ready task or the dedicated idle stack. The persistent service records
+an explicit input owner PID (`set_input_owner`/`release_input_owner`), granted
+only by the controlled kernel Terminal launch path; `SYS_KEY_READ`, the
+blocking wait and resume-context delivery require that owner, so another
+process receives `ERROR_PERMISSION` and cannot dequeue or impersonate Terminal
+input. The queue is cleared on grant and release so stale events cannot cross
+a focus or session boundary. The QEMU harness types
 commands, edits them and injects `ctrl-alt-t` after the Terminal prompt marker,
 and a ring-3 probe verifies unauthorized keyboard reads are denied. The
 exception-test, page-fault-test and block-test kernels keep the original bounded
 self-test only.
 
-![Historical QEMU serial excerpt showing interrupt-controller initialization and eight decoded PS/2 keyboard events](../../media/evidence/logs/interrupt-keyboard-log.png)
+The pre-final 2026-12-15/16 QEMU/OVMF serial excerpt was removed from the
+working tree under the visual-only media policy; its history remains in Git.
+It is historical evidence, not current-candidate or physical-hardware evidence.
+It showed the IRQ self-test and eight injected keyboard events (A, B, Shift+X),
+IRQ/scancode/event counts, zero unsupported bytes and zero queue overflows; the
+persistent ownership and blocking `SYS_KEY_READ` service was added after that
+run. Current visual evidence is indexed in
+[EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md).
 
-*Historical QEMU/OVMF serial-log excerpt from the pre-final 2026-12-15/16 worktree, not the current candidate and not physical-hardware evidence. It shows the IRQ self-test and eight injected keyboard events (A, B, Shift+X), IRQ/scancode/event counts, zero unsupported bytes and zero queue overflows; the persistent ownership and blocking `SYS_KEY_READ` service was added after this excerpt.*
+### 4.1 Input-wait architecture (implemented 2026-12-16)
 
-### 4.1 Input-wait architecture and limitation
+When the owner calls `SYS_KEY_READ` and the queue is empty,
+`user_sched::input_wait` saves the task's 22-word frame and `FxSaveArea`,
+stores a `WaitDescriptor::KeyboardInput { address }`, marks the task `Blocked`
+and abandons the shared TSS ring-0 stack. The scheduler runs another ready user
+task or enters the dedicated 16 KiB idle stack (`sti; hlt; cli` loop) while
+waiting tasks remain. Other ready tasks therefore run during a Terminal
+keyboard wait.
 
-The current single-task wait in `kernel/src/user_sched.rs` keeps the Terminal
-task `Running` and suppresses scheduler mutation through `KEY_WAIT_ACTIVE` and
-tick suppression while the kernel loops in `sti; hlt`. Keyboard and timer
-interrupts wake the loop and the event queue is rechecked, but other ready user
-tasks cannot run during the keyboard wait. This limitation is intentionally
-retained for the single-Terminal MVP; the synchronous read-only information
-commands (`system`, `memory`, `processes`, `uptime`) do not require or introduce
-a scheduler change.
+The keyboard IRQ is wake-only: it decodes and queues the event, then
+`notify_keyboard_event(owner)` changes only the exact live `Blocked` slot whose
+PID equals the owner and whose wait is `KeyboardInput` to `Ready`. It does not
+read or write user memory, switch CR3, touch FPU state or resume the task. On
+the next schedule, `resume_slot` runs `complete_wait_on_resume` in scheduler
+context before returning to ring 3. It revalidates call ownership, process
+state, address-space root and writable destination range, peeks the queued
+event, copies it to the saved user address and pops it only after a successful
+copy. A copy fault clears the wait, returns `ERROR_FAULT` and keeps the event
+queued; revoked ownership returns `ERROR_PERMISSION`; an empty queue re-blocks
+a still-valid owner; invalid process or space state quarantines the slot and
+cleans its process owners. Cleanup of an exiting parent cancels descendant
+waits and clears slots before destroying process records, and a stale wake
+cannot target a cleaned slot.
 
-**Future design proposal (not implemented):** to let other ready tasks run
-during a Terminal keyboard wait, add a true `Blocked` task state. The syscall
-would save the task frame and FPU/SSE state, mark the task blocked on input, and
-schedule another ready task or idle. The keyboard IRQ would mark the owner task
-ready and request rescheduling without copying user memory in interrupt
-context; after resumption, the syscall would validate and copy the queued event
-to the user buffer and return. Required tests include: the blocked task does
-not consume CPU, another ready task runs, wake ordering and single delivery,
-owner denial, cleanup on exit/fault while blocked, no lost event, and no
-IRQ-context user-memory access. This proposal is not part of the current
-implementation.
+The normal boot runs bounded self-tests for this path: immediate key read,
+blocked reader woken by injected keyboard input while a survivor runs, copy
+fault preserving the event, ownership revocation, saved-frame corruption of a
+blocked task, timed sleep expiry, parent wait entering idle, cleanup while
+sleeping with a simulated stale wake, and saved MXCSR rejection. A test-only
+250-tick fallback keeps manual boots without injected input from hanging and
+emits `[SCHED] Blocking input timeout fallback.`; the QEMU harness rejects that
+marker. The exception-test, page-fault-test and block-test kernels keep the
+original bounded self-test only.
 
 ## 5. Tests
 
@@ -199,6 +216,11 @@ owner PID for the Terminal. A spawned child cannot read the queue because
   `release_keyboard_vector`, saved I/O APIC state.
 - `kernel/src/main.rs`: keyboard self-test call near the end of boot, before
   the liveness marker.
-- `core/test_boot.py`, `core/boot_markers.json`: monitor injection and checks.
+- `crates/sched/src/wait.rs`: fixed wait descriptors, keyboard wake matching
+  and completion decisions with host tests for stale wakes, copy failure,
+  revocation and re-blocking.
+- `core/test_boot.py`, `core/boot_markers.json`: monitor injection, blocking
+  and wake markers and checks, including rejection of the timeout fallback
+  marker in QEMU runs.
 
 [Back to top](#ps2-keyboard-input-and-kernel-driver)

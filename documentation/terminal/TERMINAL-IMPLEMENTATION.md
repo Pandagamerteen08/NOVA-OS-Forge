@@ -78,7 +78,7 @@ Kernel mechanisms
 | `kernel/src/process.rs` | Frame-allocator statistics and bounded process-snapshot helpers for read-only info calls. |
 | `kernel/src/heap.rs` | Interrupt-safe kernel heap statistics helper. |
 | `kernel/src/arch/x86_64/interrupts.rs` | Timer calibration, early boot TSC snapshot and elapsed uptime helper. |
-| `kernel/src/user_sched.rs` | Persistent `run_terminal`, `input_wait` HLT loop, lifecycle and frame cleanup. |
+| `kernel/src/user_sched.rs` | Persistent `run_terminal`, blocking `input_wait` wait scheduling, idle stack, lifecycle and frame cleanup. |
 | `kernel/src/sched.rs` | Existing boot self-tests; delegates timer ticks to `user_sched` while active. |
 | `crates/syscall/src/lib.rs` | ABI numbers, version, surface/input/info record layouts, key code and modifier constants, pure table. |
 | `crates/input/src/lib.rs` | PS/2 scan-code set 1 decoder, modifiers, Home/End/Delete and punctuation keys. |
@@ -115,11 +115,12 @@ Kernel mechanisms
    point; no syscall can set or transfer ownership.
 6. The Terminal requests its PID, verifies `SYS_VERSION == 0x0410`, reads the
    surface geometry, requires at least 1024x768 and the XRGB8888 format, starts
-   its single `Session`, renders the full screen and blocks in `SYS_KEY_READ`.
-7. The process remains alive. `SYS_KEY_READ` blocks with `sti; hlt` while the
-   keyboard queue is empty; a keyboard interrupt queues an event and wakes the
-   processor (timer interrupts also wake the halt loop, which rechecks the
-   queue). There is no busy-wait loop.
+   its single `Session`, renders the full screen and waits in `SYS_KEY_READ`.
+7. The process remains alive. `SYS_KEY_READ` waits in an interrupt-enabled
+   `sti; hlt` loop while the keyboard queue is empty, keeping its task
+   scheduler-`Running` and suppressing scheduler mutation; a keyboard interrupt
+   queues an event and wakes the processor (timer interrupts also wake the halt
+   loop, which rechecks the queue). There is no busy-wait loop.
 
 The normal build gate is a compile-time configuration:
 `kernel/src/main.rs` launches the service and Terminal only when none of
@@ -488,10 +489,15 @@ Service behavior:
   cannot create a duplicate Terminal.
 - `SYS_KEY_READ` copies a queued `KeyEventRecord` to the user buffer. If the
   queue is empty, `user_sched::input_wait` saves the task's 22-word frame and
-  FPU state, restores the kernel CR3 and executes an interrupt-enabled
-  `sti; hlt` loop until the keyboard service has an event. The event is copied
-  to the saved destination, the saved `rax` receives `8` (or an error), and the
-  saved ring-3 frame resumes. Earlier boot timer tests are unchanged.
+  FPU state, stores a `KeyboardInput` wait descriptor, restores the kernel CR3
+  and marks the task `Blocked`. The scheduler then runs another ready user task
+  or the dedicated idle stack. The keyboard IRQ only queues the event and
+  wakes the exact blocked owner; `complete_wait_on_resume` revalidates owner,
+  process, address space and destination, copies the event and pops it only
+  after a successful copy, the saved `rax` receives `8` (or an error), and the
+  saved ring-3 frame resumes. A copy fault keeps the event queued and returns
+  `ERROR_FAULT`; revoked ownership returns `ERROR_PERMISSION`.
+  Earlier boot timer tests are unchanged.
 
 The Terminal receives the focus event, logs
 `[TERMINAL] Ctrl+Alt+T received; Terminal already focused, single instance retained.`
@@ -796,10 +802,13 @@ the clean candidate ISO built from `1af5432` (23,191,552 bytes, SHA-256
 ABI `0x040f` Terminal image in the boot category was removed after the new
 capture replaced it. All three Terminal images are labeled **QEMU/OVMF
 evidence**, not physical-hardware evidence. The earlier kernel boot-screen
-capture remains at `media/screenshots/boot/boot-normal.png`. Serial logs from
-boot tests and capture runs are written under `build/reports/qemu/` by the
-existing harness and are separate evidence from the framebuffer PNG. Exact
-image hashes, sizes, capture commands and provenance are recorded in
+capture remains at `media/screenshots/boot/boot-normal.png`. Routine boot-test
+serials are temporary and cleaned after each run, with failure diagnostics
+printed to the terminal; use explicit `--report-dir` or `--show-serial` for
+deliberate local copies. `capture_evidence.py` keeps a serial log only when
+`--serial-log` is explicitly given. The six-entry validation record is
+`build/candidate/nova-os-uefi-candidate.validation.json`. Exact image hashes,
+sizes, capture commands and provenance are recorded in
 [`media/README.md`](../../media/README.md) and
 [`EVIDENCE-INDEX.md`](../reports/EVIDENCE-INDEX.md).
 
@@ -869,21 +878,16 @@ the filesystem and executable-loading interfaces exist.
   Queue overflow drops the newest event safely; ownership provides single-owner
   filtering only, with no multiple per-process queues or per-event backpressure
   in the MVP.
-- **Blocking input scheduling (current limitation and future design):** while
-  the single Terminal task waits in `SYS_KEY_READ` with `sti; hlt`,
-  `KEY_WAIT_ACTIVE` suppresses scheduler mutation so the kernel wait cannot
-  corrupt task state; a keyboard or timer interrupt wakes the halt loop, which
-  rechecks the queue. Another ready user task therefore cannot run while the
-  Terminal is inside that wait, and timer wakeups still occur at 100 Hz. The
-  owner-approved decision for this milestone is to retain this single-task wait
-  and not redesign the scheduler. The proposed future design (not implemented)
-  is a true `Blocked` task state: mark the waiting task blocked and save its
-  frame/FPU state, schedule another ready task or an idle path, wake the owner
-  from the keyboard IRQ without copying user memory in interrupt context, and
-  resume the waiting syscall to revalidate the address space and copy the
-  event. Its test plan must cover wake races, ownership changes while blocked,
-  cancellation/fault cleanup, timer-preemption interleaving and survivor
-  scheduling.
+- **Blocking input scheduling:** `SYS_KEY_READ` blocks the Terminal task with a
+  fixed `KeyboardInput` wait after saving its frame and FPU state. The scheduler
+  runs another ready task or the dedicated idle stack; the keyboard IRQ only
+  queues the event and wakes the exact blocked owner; user-memory copy and pop
+  run in scheduler/resume context after owner, process, address-space and
+  range revalidation. A copy fault returns `ERROR_FAULT` and keeps the event
+  queued; revoked ownership returns `ERROR_PERMISSION`. Parent-exit cleanup
+  cancels descendant waits before releasing slots, and stale wakes cannot target
+  a cleaned slot. Bounded QEMU tests cover these paths, plus a 250-tick
+  manual-boot fallback marker that the QEMU harness rejects.
 - **Display scope:** fixed 1024x768 full-screen XRGB8888 surface; max 16,384
   pixels per present call; no resize/geometry-change notification, hardware
   cursor, GPU acceleration or double buffering. The caret is steady, not

@@ -18,6 +18,7 @@ position.
 | Limine bootloader payloads and source | 15 | 12.11.3 | BSD-2-Clause, plus per-component notices | Keep copyright, conditions and disclaimer; keep `3RDPARTY.md` |
 | Limine Windows host utility | 1 binary + 1 notice | 12.11.3 | MinGW-w64 runtime exception text | Keep the MinGW-w64 notice with the binary |
 | OVMF / EDK II firmware | 3 | `edk2-stable202605-r1` (prebuilt) | BSD-2-Clause-Patent | Keep the licence text and notice with any image |
+| Spleen 8x16 bitmap font | 4 | 2.3.0 | BSD-2-Clause | Keep copyright, licence text and attribution with any redistribution |
 | GNU GPL version 3 text | 1 | 3, 29 June 2007 | Verbatim license text, not modifiable | Ship unmodified |
 | Creative Commons BY 4.0 text | 1 | 4.0 | Verbatim license deed | Ship unmodified |
 
@@ -122,7 +123,36 @@ it to a temporary file; the tracked template is never modified.
 
 ---
 
-## 5. License texts kept for the project's own terms
+## 5. Spleen 8x16 bitmap font
+
+**Origin:** <https://github.com/fcambus/spleen>
+
+**Version:** 2.3.0 (`spleen-8x16.bdf`, updated 2026-11-30)
+
+**Author:** Frederic Cambus; copyright (c) 2018-2026, see
+[`AUTHORS`](../assets/fonts/spleen/AUTHORS)
+
+**License:** BSD-2-Clause; text in
+[`assets/fonts/spleen/LICENSE`](../assets/fonts/spleen/LICENSE)
+
+| Path | SHA-256 |
+| --- | --- |
+| `assets/fonts/spleen/spleen-8x16.bdf` | `f74bbf03d508791629f3b0ba37926851a7c5cd78f4fc069e7a270447d82c48dd` |
+| `assets/fonts/spleen/README.md` | `f84fe5674a920b89ad0372dc9ebfba53f4a45d098ce66a53c3a576cdcb4dce93` |
+| `assets/fonts/spleen/LICENSE` | `0b1249652fddc84004f06eb8376e27e0178c0f552cd001fe15cb7bb5af4a8963` |
+| `assets/fonts/spleen/AUTHORS` | `be3bbf507efb0befa8d464289467f081238adf9e25dd4a7e7b959fdea9a006f8` |
+
+NOVA uses the printable ASCII glyphs (U+0020 to U+007E) in the Terminal;
+the full BDF and conversion notes are kept under `assets/fonts/spleen/`.
+
+**Duties:** Keep the copyright notice, BSD-2-Clause conditions and disclaimer,
+and the author attribution with any redistribution of the font or derived
+glyph table. Do not imply endorsement by the author. The font is not governed
+by the project's GPL-3.0-or-later terms.
+
+---
+
+## 6. License texts kept for the project's own terms
 
 These are not third-party software. They are verbatim license documents that
 the project relies on and must not modify.
@@ -134,7 +164,7 @@ the project relies on and must not modify.
 
 ---
 
-## 6. What is not third-party
+## 7. What is not third-party
 
 For clarity, these NOVA-authored paths are not in this inventory:
 
@@ -145,7 +175,7 @@ For clarity, these NOVA-authored paths are not in this inventory:
 
 ---
 
-## 7. Adding a new third-party item
+## 8. Adding a new third-party item
 
 Add a row to section 1 and a section for the component. Record:
 

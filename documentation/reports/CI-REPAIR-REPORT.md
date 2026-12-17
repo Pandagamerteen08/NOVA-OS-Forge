@@ -1,5 +1,12 @@
 # CI Repair and Language Accounting Report
 
+> **Historical report note:** This records the 2026-12-12 CI repair at
+> `865b2b0`. Paths such as `scripts/Test-NOVA.ps1`, `scripts/core/...`,
+> `documentation/LANGUAGES.md`, `core/languages.py` and the `nova languages`
+> command are historical and are not current guidance. The shared CLI now
+> lives in `core/cli.py`; GitHub Linguist remains authoritative for language
+> statistics.
+
 Date: 2026-12-12
 Baseline commit: `865b2b0`
 Workflow: `.github/workflows/rust-check.yml`, 10 checks

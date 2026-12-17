@@ -85,12 +85,13 @@ The boot harness requires the switch-order and pass markers.
 
 ## Tests
 
-- `nova-sched` has 19 host tests. The new tests cover the initial stack
-  pointer, its alignment and the rejection of a frame stack that is too small
-  or misaligned.
+- The K4.7 snapshot had 19 `nova-sched` host tests: initial stack pointer,
+  alignment and rejection of a frame stack that is too small or misaligned.
+  Later milestones extend `crates/sched`; use `cargo test -p nova-sched` for
+  the current count.
 - The switch itself is architecture code. The boot test proves the register
   save, the stack change, the resume path and the return to boot.
-- Workspace tests: 456 passed, 0 failed.
+- K4.7 snapshot workspace tests: 456 passed, 0 failed.
 - Normal, exception and page-fault ISO builds and boots pass.
 - QEMU: entry order `A B A B`, four switches, then five timer ticks at 97 Hz.
 

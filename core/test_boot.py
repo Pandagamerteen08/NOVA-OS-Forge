@@ -92,6 +92,21 @@ BLOCK_MARKERS = MARKERS["block"]
 # i440fx has no MCFG or ECAM aperture. The block test still checks the normal
 # kernel path, but it cannot require the q35 ECAM markers.
 BLOCK_EXCLUDED_PREFIXES = ("[ECAM]", "[ACPI] MCFG found:")
+# The dedicated exception, page-fault and block kernels stop before the
+# normal-product blocking/security/Terminal block in kernel/src/main.rs.
+SCHED_BLOCKING_MARKER_PREFIXES = (
+    "[SCHED] Blocking",
+    "[SCHED] Immediate key read test",
+    "[SCHED] Keyboard copy fault",
+    "[SCHED] Keyboard revocation test",
+    "[SCHED] Blocked saved frame",
+    "[SCHED] Blocked frame corruption test",
+    "[SCHED] Saved slot FPU state",
+    "[SCHED] FPU state rejection test",
+    "[SCHED] Sleep timer test",
+    "[SCHED] Wait idle test",
+    "[SCHED] Cleanup",
+)
 BLOCK_CAPACITY = re.compile(r"\[ATA\] Capacity:\s*(\d+) sectors")
 BLOCK_STORAGE = re.compile(
     r"\[STORAGE\] Generic read-only block reader active:\s*(\d+) blocks of (\d+) bytes"
@@ -461,6 +476,12 @@ SPAWN_COUNTERS = re.compile(
 SPAWNED_CHILD = re.compile(r"\[PROCESS\] Spawned PID (\d+) from PID (\d+)")
 SPAWN_PARENT_CREATED = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003d00000,")
 SPAWN_CHILD_CREATED = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003c00000,")
+WAIT_PARENT_CREATED = re.compile(
+    r"\[PROCESS\] Created PID (\d+): entry 0x6003c30000,"
+)
+CLEANUP_PARENT_CREATED = re.compile(
+    r"\[PROCESS\] Created PID (\d+): entry 0x6003c40000,"
+)
 ORPHAN_PARENT_T_CREATED = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003e00000,")
 ORPHAN_PARENT_U_CREATED = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003f00000,")
 ORPHAN_CLEANUP = re.compile(
@@ -535,6 +556,39 @@ def _timestamp():
     return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
+def _print_qemu_tails(stdout_path, stderr_path, limit=2000):
+    for label, path in (
+        ("QEMU standard error", stderr_path),
+        ("QEMU standard output", stdout_path),
+    ):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
+            if text:
+                p.info(label + " tail:")
+                p.info(text[-limit:])
+
+
+def _save_report_logs(report_dir, serial_path, stdout_path, stderr_path):
+    """Copy logs to an explicit report directory, if one was requested."""
+    if report_dir is None:
+        return None
+
+    report_dir.mkdir(parents=True, exist_ok=True)
+    saved_serial = None
+    for label, source in (
+        ("serial", serial_path),
+        ("QEMU standard output", stdout_path),
+        ("QEMU standard error", stderr_path),
+    ):
+        if source.is_file():
+            destination = report_dir / source.name
+            shutil.copyfile(source, destination)
+            p.info("Saved " + label + " log: " + str(destination))
+            if label == "serial":
+                saved_serial = destination
+    return saved_serial
+
+
 def _select_iso(argument):
     iso = Path(argument) if argument else p.CANDIDATE_ISO
 
@@ -577,6 +631,58 @@ def _send_monitor(monitor, command):
 
 
 _TERMINAL_PROMPT = "[TERMINAL] Prompt ready."
+_SCHED_BLOCKING_SURVIVOR_MARKER = "[SCHED] Blocking survivor progress."
+_SCHED_BLOCKING_FALLBACK_MARKER = "[SCHED] Blocking input timeout fallback."
+SCHED_BLOCKING_WAIT_ACTIVE = re.compile(
+    r"\[SCHED\] Blocking wait active: PID (\d+), task (\d+)"
+)
+SCHED_BLOCKING_FAILED = re.compile(
+    r"\[SCHED\] (?:Immediate key read test|Blocking input test|Keyboard copy fault test|"
+    r"Keyboard revocation test|Blocked frame corruption test|Sleep timer test|"
+    r"Wait idle test|Cleanup while sleeping test|FPU state rejection test|Blocking and timer tests) FAILED\."
+)
+SCHED_BLOCKING_REQUIRED = (
+    "[SCHED] Blocking and timer tests started.",
+    "[SCHED] Immediate key read test passed.",
+    "[SCHED] Blocking input test started.",
+    "[SCHED] Blocking wait active: PID ",
+    "[SCHED] Blocking survivor progress.",
+    "[SCHED] Blocking reader event delivered.",
+    "[SCHED] Blocking input test passed.",
+    "[SCHED] Keyboard copy fault preserved event.",
+    "[SCHED] Keyboard copy fault test passed.",
+    "[SCHED] Keyboard revocation test passed.",
+    "[SCHED] Blocked saved frame rejected before resume.",
+    "[SCHED] Blocked frame corruption test passed.",
+    "[SCHED] Saved slot FPU state rejected before resume.",
+    "[SCHED] FPU state rejection test passed.",
+    "[SCHED] Sleep timer test passed.",
+    "[SCHED] Wait idle test passed.",
+    "[SCHED] Cleanup canceled blocked/sleeping wait.",
+    "[SCHED] Cleanup while sleeping test passed.",
+    "[SCHED] Blocking and timer tests passed.",
+)
+SCHED_BLOCKING_ORDER = (
+    "[SCHED] Blocking and timer tests started.",
+    "[SCHED] Immediate key read test passed.",
+    "[SCHED] Blocking input test started.",
+    "[SCHED] Blocking wait active: PID ",
+    "[SCHED] Blocking survivor progress.",
+    "[SCHED] Blocking reader event delivered.",
+    "[SCHED] Blocking input test passed.",
+    "[SCHED] Keyboard copy fault preserved event.",
+    "[SCHED] Keyboard copy fault test passed.",
+    "[SCHED] Keyboard revocation test passed.",
+    "[SCHED] Blocked saved frame rejected before resume.",
+    "[SCHED] Blocked frame corruption test passed.",
+    "[SCHED] Sleep timer test passed.",
+    "[SCHED] Wait idle test passed.",
+    "[SCHED] Cleanup canceled blocked/sleeping wait.",
+    "[SCHED] Cleanup while sleeping test passed.",
+    "[SCHED] Saved slot FPU state rejected before resume.",
+    "[SCHED] FPU state rejection test passed.",
+    "[SCHED] Blocking and timer tests passed.",
+)
 
 
 class TerminalInputError(Exception):
@@ -941,8 +1047,12 @@ def _select_menu_entry(monitor, serial_path, entry_index, deadline):
     _send_monitor(monitor, "sendkey ret 100")
 
 
-def _temporary_vars():
-    handle, name = tempfile.mkstemp(prefix="nova-ovmf-vars-", suffix=".fd")
+def _temporary_vars(directory=None):
+    handle, name = tempfile.mkstemp(
+        prefix="nova-ovmf-vars-",
+        suffix=".fd",
+        dir=str(directory) if directory is not None else None,
+    )
     os.close(handle)
     shutil.copyfile(p.OVMF_VARS, name)
     return Path(name)
@@ -1087,7 +1197,79 @@ def _check_keyboard(text, missing):
         )
 
 
-def _check_concurrent_user(text, missing, require_terminal_security=False):
+def _check_scheduling_blocking(text, missing):
+    """Check blocking, wake-up, timer, cleanup and FPU-containment markers."""
+    counts = {marker: text.count(marker) for marker in SCHED_BLOCKING_REQUIRED}
+    bad_counts = [marker for marker, count in counts.items() if count != 1]
+
+    if bad_counts:
+        p.failed(
+            "The scheduler blocking tests did not print each required marker once: "
+            + ", ".join(bad_counts)
+        )
+        missing.extend(bad_counts)
+    else:
+        p.ok(
+            "Scheduler blocking and timer markers each appeared once "
+            "(blocking input, copy fault, revocation, blocked frame, sleep, idle, FPU)"
+        )
+
+    failed_markers = SCHED_BLOCKING_FAILED.findall(text)
+
+    if failed_markers:
+        p.failed(
+            "A scheduler blocking test reported failure: "
+            + ", ".join(failed_markers)
+        )
+        missing.append("scheduler blocking test pass")
+    else:
+        p.ok("No scheduler blocking test reported FAILED")
+
+    fallback_count = text.count(_SCHED_BLOCKING_FALLBACK_MARKER)
+
+    if fallback_count:
+        p.failed(
+            "The QEMU boot test used the blocking-input timeout fallback instead of injected keyboard input."
+        )
+        missing.append("injected keyboard input path without timeout fallback")
+    else:
+        p.ok(
+            "Blocking input wake used injected keyboard input; timeout fallback was not used"
+        )
+
+    wait_active = SCHED_BLOCKING_WAIT_ACTIVE.findall(text)
+
+    if len(wait_active) != 1:
+        p.failed("The keyboard reader did not enter exactly one blocking wait.")
+        missing.append("single keyboard blocking wait")
+    else:
+        pid_text, task_text = wait_active[0]
+        if int(pid_text) == 0 or int(task_text) == 0:
+            p.failed("The keyboard blocking wait reported PID 0 or task 0.")
+            missing.append("valid keyboard blocking wait owner")
+        else:
+            p.ok(
+                "Keyboard reader blocked: PID "
+                + pid_text
+                + ", task "
+                + task_text
+            )
+
+    positions = [text.find(marker) for marker in SCHED_BLOCKING_ORDER]
+
+    if any(position < 0 for position in positions) or positions != sorted(positions):
+        p.failed("The scheduler blocking markers are missing or out of order.")
+        missing.append("ordered scheduler blocking markers")
+    else:
+        p.ok(
+            "Scheduler blocking order verified: reader blocked, survivor ran, "
+            "event delivered, fault paths contained, sleep/idle passed"
+        )
+
+
+def _check_concurrent_user(
+    text, missing, require_terminal_security=False, scheduler_blocking=False
+):
     """Independently verify the concurrent user process preemption evidence."""
     created_a = SCHED_CREATED_A.findall(text)
     created_b = SCHED_CREATED_B.findall(text)
@@ -1147,6 +1329,8 @@ def _check_concurrent_user(text, missing, require_terminal_security=False):
     child = SPAWN_CHILD_CREATED.findall(text)
     orphan_t = ORPHAN_PARENT_T_CREATED.findall(text)
     orphan_u = ORPHAN_PARENT_U_CREATED.findall(text)
+    wait_parents = WAIT_PARENT_CREATED.findall(text)
+    sleep_cleanup_parents = CLEANUP_PARENT_CREATED.findall(text)
     orphan_cleanups = ORPHAN_CLEANUP.findall(text)
     orphan_counters = ORPHAN_COUNTERS.findall(text)
     exit_test_pids = re.findall(
@@ -1182,13 +1366,22 @@ def _check_concurrent_user(text, missing, require_terminal_security=False):
         missing.append("spawn test counters")
     elif (
         len(child) != SPAWNED_TOTAL
-        or len(spawned) != SPAWNED_TOTAL + (1 if has_terminal_security else 0)
+        or len(spawned)
+        != SPAWNED_TOTAL
+        + (1 if has_terminal_security else 0)
+        + (2 if scheduler_blocking else 0)
     ):
         p.failed(
             "The spawn/orphan tests did not create and spawn exactly "
             + str(SPAWNED_TOTAL)
             + " test child images"
-            + (" plus one Terminal live-owner probe child." if has_terminal_security else ".")
+            + (" plus one Terminal live-owner probe child" if has_terminal_security else "")
+            + (
+                " plus one wait-idle child and one cleanup-sleeping child"
+                if scheduler_blocking
+                else ""
+            )
+            + "."
         )
         missing.append("spawn process creation records")
     elif len(orphan_t) != ORPHAN_TEST_CYCLES // 2 or len(orphan_u) != ORPHAN_TEST_CYCLES // 2:
@@ -1211,21 +1404,69 @@ def _check_concurrent_user(text, missing, require_terminal_security=False):
         spawn_parent = parent[0]
         orphan_parents = list(orphan_t) + list(orphan_u)
         expected_parents = set(orphan_parents) | {spawn_parent}
+        wait_parent_set = set(wait_parents)
+        sleep_cleanup_parent_set = set(sleep_cleanup_parents)
         test_spawned = [entry for entry in spawned if entry[1] in expected_parents]
+        wait_spawned = [
+            entry for entry in spawned if entry[1] in wait_parent_set
+        ]
+        sleep_cleanup_spawned = [
+            entry for entry in spawned if entry[1] in sleep_cleanup_parent_set
+        ]
         live_probe_spawned = [
-            entry for entry in spawned if entry[1] not in expected_parents
+            entry
+            for entry in spawned
+            if entry[1] not in expected_parents
+            and entry[1] not in wait_parent_set
+            and entry[1] not in sleep_cleanup_parent_set
         ]
         spawned_children = [entry[0] for entry in test_spawned]
         spawned_parents = [entry[1] for entry in test_spawned]
         child_set = set(child)
+        wait_spawn_ok = (
+            len(wait_parents) == 1
+            and len(wait_spawned) == 1
+            and wait_spawned[0][1] == wait_parents[0]
+            and int(wait_spawned[0][0]) > int(wait_parents[0])
+            if scheduler_blocking
+            else not wait_parents and not wait_spawned
+        )
+        sleep_cleanup_spawn_ok = (
+            len(sleep_cleanup_parents) == 1
+            and len(sleep_cleanup_spawned) == 1
+            and sleep_cleanup_spawned[0][1] == sleep_cleanup_parents[0]
+            and int(sleep_cleanup_spawned[0][0]) > int(sleep_cleanup_parents[0])
+            if scheduler_blocking
+            else not sleep_cleanup_parents and not sleep_cleanup_spawned
+        )
 
         spawn_counts = {
             pid: sum(1 for child_pid, parent_pid in test_spawned if parent_pid == pid)
             for pid in expected_parents
         }
         cleanup_parents = [entry[2] for entry in orphan_cleanups]
+        expected_orphan_cleanup_parents = set(orphan_parents) | (
+            sleep_cleanup_parent_set if scheduler_blocking else set()
+        )
+        expected_orphan_cleanup_count = ORPHAN_TEST_CYCLES + (
+            1 if scheduler_blocking else 0
+        )
 
-        if has_terminal_security and (
+        if not wait_spawn_ok:
+            p.failed(
+                "The wait-idle test did not create exactly one parent and spawn one sleeping child."
+                if scheduler_blocking
+                else "An unexpected wait-parent spawn appeared without scheduler blocking tests."
+            )
+            missing.append("wait-idle test spawn ownership")
+        elif not sleep_cleanup_spawn_ok:
+            p.failed(
+                "The cleanup-while-sleeping test did not create exactly one parent and spawn one sleeping child."
+                if scheduler_blocking
+                else "An unexpected cleanup-parent spawn appeared without scheduler blocking tests."
+            )
+            missing.append("cleanup-sleeping test spawn ownership")
+        elif has_terminal_security and (
             not exit_test_launch_ok
             or exit_test_pid is None
             or len(test_spawned) != SPAWNED_TOTAL
@@ -1264,15 +1505,15 @@ def _check_concurrent_user(text, missing, require_terminal_security=False):
         ):
             p.failed("The spawn and orphan parent child counts do not match the tests.")
             missing.append("spawn per-parent child counts")
-        elif len(orphan_cleanups) != ORPHAN_TEST_CYCLES or any(
+        elif len(orphan_cleanups) != expected_orphan_cleanup_count or any(
             reaped != "1" or failed != "0" for reaped, failed, _pid in orphan_cleanups
         ):
-            p.failed("Every orphan parent exit did not reap exactly one descendant cleanly.")
+            p.failed("Every orphan/cleanup parent exit did not reap exactly one descendant cleanly.")
             missing.append("orphan cleanup records")
-        elif set(cleanup_parents) != set(orphan_parents) or len(set(cleanup_parents)) != len(
-            orphan_parents
+        elif set(cleanup_parents) != expected_orphan_cleanup_parents or len(set(cleanup_parents)) != len(
+            expected_orphan_cleanup_parents
         ):
-            p.failed("Orphan cleanup parent PIDs do not match the two parent images.")
+            p.failed("Orphan/cleanup parent PIDs do not match the expected parent images.")
             missing.append("orphan cleanup ownership")
         elif child_runs != SPAWNED_CHILD_RUNS or ppid_exact != SPAWNED_CHILD_RUNS:
             p.failed(
@@ -1290,11 +1531,9 @@ def _check_concurrent_user(text, missing, require_terminal_security=False):
                 + ", frames reclaimed"
             )
             p.ok(
-                "Orphan cleanup verified: "
-                + str(ORPHAN_TEST_CYCLES)
-                + " parent exits reaped "
-                + str(ORPHAN_TEST_CYCLES)
-                + " descendants, "
+                "Orphan/cleanup parent exits reaped "
+                + str(expected_orphan_cleanup_count)
+                + " descendants cleanly, and "
                 + str(SPAWNED_CHILD_RUNS)
                 + " scheduled children checked exact parent PIDs"
             )
@@ -1340,12 +1579,15 @@ def _check_concurrent_user(text, missing, require_terminal_security=False):
     terminal_fault_status = text.count(
         "[TERMINAL-TEST] Terminal fault test: exit code 9223372036854775822, contained faults 1"
     )
-    expected_fault_count = 3 if has_terminal_security else 2
+    expected_fault_count = (3 if has_terminal_security else 2) + (
+        2 if scheduler_blocking else 0
+    )
+    expected_invalid_faults = 2 + (2 if scheduler_blocking else 0)
     expected_terminal_faults = 1 if has_terminal_security else 0
 
     if (
         len(all_fault_lines) != expected_fault_count
-        or len(all_faults) != 2
+        or len(all_faults) != expected_invalid_faults
         or terminal_fault_lines != expected_terminal_faults
         or terminal_fault_address != expected_terminal_faults
         or terminal_fault_status != expected_terminal_faults
@@ -1865,7 +2107,7 @@ def _write_fat_file_clusters(data):
         write_cluster(33, FAT_LEAF_CONTENT, 0xDD)
 
 
-def _create_block_disk():
+def _create_block_disk(directory=None):
     """Create a disposable 40 MiB GPT disk with FAT12, FAT16 and FAT32 volumes.
 
     NOVA-BOOT and NOVA-DATA keep their deterministic payloads. The three FAT
@@ -1874,7 +2116,11 @@ def _create_block_disk():
     checksum from the image, and the expected geometry and chain results come
     from independent fixture tables above.
     """
-    handle, name = tempfile.mkstemp(prefix="nova-block-", suffix=".img")
+    handle, name = tempfile.mkstemp(
+        prefix="nova-block-",
+        suffix=".img",
+        dir=str(directory) if directory is not None else None,
+    )
     os.close(handle)
     image = Path(name)
     data = bytearray(BLOCK_BYTES)
@@ -2616,6 +2862,14 @@ def _check_block(text, missing, expected, image, before_hash):
 
 
 def _run_one(argv=None):
+    run_temp = Path(tempfile.mkdtemp(prefix="nova-boot-"))
+    try:
+        return _run_one_impl(argv, run_temp)
+    finally:
+        shutil.rmtree(run_temp, ignore_errors=True)
+
+
+def _run_one_impl(argv, run_temp):
     parser = argparse.ArgumentParser(
         prog="nova boot-test",
         description=(
@@ -2676,6 +2930,19 @@ def _run_one(argv=None):
             "ATA disk and require the read-only sector markers"
         ),
     )
+    parser.add_argument(
+        "--report-dir",
+        metavar="DIR",
+        help=(
+            "copy this run's serial and QEMU logs to DIR for explicit "
+            "debugging or evidence capture"
+        ),
+    )
+    parser.add_argument(
+        "--show-serial",
+        action="store_true",
+        help="print the full serial output after a passing test",
+    )
     args = parser.parse_args(argv)
 
     modes = (
@@ -2704,19 +2971,25 @@ def _run_one(argv=None):
     p.require_file(p.OVMF_CODE, "tools/ovmf/x64/code.fd")
     p.require_file(p.OVMF_VARS, "tools/ovmf/x64/vars.fd")
 
-    p.QEMU_REPORTS.mkdir(parents=True, exist_ok=True)
+    report_dir = Path(args.report_dir).resolve() if args.report_dir else None
     stamp = _timestamp() + "-" + mode_key
-    serial_path = p.QEMU_REPORTS / ("boot-" + stamp + ".log")
-    latest_path = p.QEMU_REPORTS / "latest-boot.log"
-    stdout_path = p.QEMU_REPORTS / ("qemu-stdout-" + stamp + ".log")
-    stderr_path = p.QEMU_REPORTS / ("qemu-stderr-" + stamp + ".log")
+    serial_path = run_temp / ("boot-" + stamp + ".log")
+    stdout_path = run_temp / ("qemu-stdout-" + stamp + ".log")
+    stderr_path = run_temp / ("qemu-stderr-" + stamp + ".log")
 
+    scheduler_blocking = mode_key in ("normal", "driver", "dma")
     markers = list(REQUIRED_MARKERS)
     if args.block_test:
         markers = [
             marker
             for marker in markers
             if not marker[0].startswith(BLOCK_EXCLUDED_PREFIXES)
+        ]
+    if not scheduler_blocking:
+        markers = [
+            marker
+            for marker in markers
+            if not marker[0].startswith(SCHED_BLOCKING_MARKER_PREFIXES)
         ]
     if mode_key == "normal":
         markers.extend(TERMINAL_MARKERS)
@@ -2732,7 +3005,7 @@ def _run_one(argv=None):
     if args.block_test:
         markers.extend(BLOCK_MARKERS)
 
-    variables = _temporary_vars()
+    variables = _temporary_vars(run_temp)
     block_disk = None
     block_expected = None
     block_hash = None
@@ -2742,9 +3015,9 @@ def _run_one(argv=None):
     monitor_pipe = None
 
     if args.block_test:
-        block_disk, block_expected = _create_block_disk()
+        block_disk, block_expected = _create_block_disk(run_temp)
         block_hash = hashlib.sha256(block_disk.read_bytes()).hexdigest()
-        p.info("Disposable disk: " + str(block_disk))
+        p.info("Disposable disk: temporary (removed after the test)")
 
     p.info("")
     p.info("NOVA OS QEMU boot test")
@@ -2752,7 +3025,9 @@ def _run_one(argv=None):
     p.info("ISO: " + str(iso))
     p.info("Menu entry: " + str(entry_index) + " (" + entry_key + ")")
     p.info("QEMU: " + str(qemu))
-    p.info("Serial log: " + str(serial_path))
+    p.info("Serial log: temporary (use --report-dir DIR to keep logs)")
+    if report_dir is not None:
+        p.info("Report directory: " + str(report_dir))
     p.info("Timeout: " + str(args.timeout) + " seconds")
 
     if args.exception_test:
@@ -2814,6 +3089,8 @@ def _run_one(argv=None):
             deadline = time.monotonic() + args.timeout
             keyboard_sent = False
             keyboard_error = None
+            scheduler_key_sent = False
+            scheduler_error = None
             terminal_sent = False
             terminal_error = None
 
@@ -2834,6 +3111,22 @@ def _run_one(argv=None):
                             _send_monitor(monitor_pipe, "sendkey shift-x 50")
                         except p.ToolError as error:
                             keyboard_error = str(error)
+
+                    if (
+                        mode_key in ("normal", "driver", "dma")
+                        and not scheduler_key_sent
+                        and _SCHED_BLOCKING_SURVIVOR_MARKER in current
+                    ):
+                        scheduler_key_sent = True
+
+                        try:
+                            # Use a very short hold so the make and break events
+                            # both land in the blocking test's queue before its
+                            # owner cleanup clears the queue. A long hold leaks
+                            # the break event into the next keyboard test.
+                            _send_monitor(monitor_pipe, "sendkey a 1")
+                        except p.ToolError as error:
+                            scheduler_error = str(error)
 
                     if (
                         mode_key == "normal"
@@ -2887,7 +3180,6 @@ def _run_one(argv=None):
     serial = ""
     if serial_path.is_file():
         serial = serial_path.read_text(encoding="utf-8", errors="replace")
-        shutil.copyfile(serial_path, latest_path)
 
     if not serial:
         p.failed("QEMU produced no serial output.")
@@ -2906,10 +3198,23 @@ def _run_one(argv=None):
                     p.info(label + ":")
                     p.info(text)
 
-        if block_disk is not None and block_disk.exists():
-            block_disk.unlink()
-
+        saved_serial = _save_report_logs(
+            report_dir, serial_path, stdout_path, stderr_path
+        )
+        if saved_serial is not None:
+            p.info("Serial log: " + str(saved_serial))
         return 1
+
+    # Driver and DMA modes boot the normal kernel and stop once their own
+    # marker set is present. The kernel can keep running into the Terminal
+    # security tests during the harness polling interval, so ignore any partial
+    # Terminal-security logs there; they are only required in normal mode and
+    # must not make spawn/fault accounting nondeterministic.
+    full_serial = serial
+    if mode_key in ("driver", "dma"):
+        security_start = serial.find("[SEC] Launching ring-3 security probe")
+        if security_start != -1:
+            serial = serial[:security_start]
 
     visible_serial = ANSI_ESCAPE.sub("", serial)
     expected_kernel = p.BOOT_ENTRY_BY_KEY[entry_key]["kernel"]
@@ -2955,7 +3260,22 @@ def _run_one(argv=None):
         else:
             _check_terminal(serial, missing)
 
-    _check_concurrent_user(serial, missing, mode_key == "normal")
+    if scheduler_blocking:
+        if scheduler_error is not None:
+            p.failed(
+                "The scheduler blocking test key injection failed: "
+                + scheduler_error
+            )
+            missing.append("scheduler blocking key injection")
+        else:
+            _check_scheduling_blocking(serial, missing)
+
+    _check_concurrent_user(
+        serial,
+        missing,
+        require_terminal_security=mode_key == "normal",
+        scheduler_blocking=scheduler_blocking,
+    )
 
     if args.exception_test:
         _check_exception_details(serial, missing)
@@ -2965,9 +3285,6 @@ def _run_one(argv=None):
 
     if args.block_test and block_disk is not None and block_expected is not None:
         _check_block(serial, missing, block_expected, block_disk, block_hash)
-
-        if block_disk.exists():
-            block_disk.unlink()
     elif (
         ATA_ACCESS_MARKER in serial
         or STORAGE_ACCESS_MARKER in serial
@@ -2980,21 +3297,38 @@ def _run_one(argv=None):
     else:
         p.ok("No ATA or storage access on ordinary boot.")
 
-    p.info("")
-    p.info("Serial output:")
-    p.info("----------------------------------------")
-    p.info(serial.rstrip())
-    p.info("----------------------------------------")
+    if missing or args.show_serial:
+        p.info("")
+        p.info("Serial output:")
+        p.info("----------------------------------------")
+        p.info(full_serial.rstrip())
+        p.info("----------------------------------------")
+    else:
+        p.info("")
+        p.info("Full serial output is available with --show-serial or --report-dir.")
 
     if missing:
+        _print_qemu_tails(stdout_path, stderr_path)
+        saved_serial = _save_report_logs(
+            report_dir, serial_path, stdout_path, stderr_path
+        )
         p.info("")
         p.info("QEMU BOOT TEST FAILED")
-        p.info("Serial log: " + str(serial_path))
+        if saved_serial is not None:
+            p.info("Serial log: " + str(saved_serial))
+        else:
+            p.info("Temporary logs were removed after printing diagnostics.")
         return 1
 
+    saved_serial = _save_report_logs(
+        report_dir, serial_path, stdout_path, stderr_path
+    )
     p.info("")
     p.info("QEMU BOOT TEST PASSED")
-    p.info("Serial log: " + str(serial_path))
+    if saved_serial is not None:
+        p.info("Serial log: " + str(saved_serial))
+    else:
+        p.info("Logs are temporary and were cleaned up (use --report-dir DIR to keep them).")
     return 0
 
 
@@ -3013,13 +3347,36 @@ def _run_suite(argv):
         default=90,
         help="seconds to wait for each test's markers (default: 90)",
     )
+    parser.add_argument(
+        "--report-dir",
+        metavar="DIR",
+        help="copy each test's serial and QEMU logs to DIR for explicit diagnostics",
+    )
+    parser.add_argument(
+        "--evidence",
+        metavar="PATH",
+        help=(
+            "write validation evidence to PATH (default: candidate validation "
+            "record for the candidate ISO; required for a custom ISO)"
+        ),
+    )
     args = parser.parse_args([item for item in argv if item != "--all"])
 
     iso = _select_iso(args.iso)
     before = p.sha256_file(iso)
 
-    if p.VALIDATION_REPORT.exists():
-        p.VALIDATION_REPORT.unlink()
+    if args.evidence:
+        evidence_path = Path(args.evidence).expanduser().resolve()
+    elif iso == p.CANDIDATE_ISO.resolve():
+        evidence_path = p.VALIDATION_REPORT
+    else:
+        raise p.ToolError(
+            "A custom ISO boot-test suite requires --evidence PATH so it "
+            "cannot overwrite candidate validation evidence."
+        )
+
+    if evidence_path.exists():
+        evidence_path.unlink()
 
     tests = (
         ("normal", []),
@@ -3038,7 +3395,12 @@ def _run_suite(argv):
             str(iso),
             "--timeout",
             str(args.timeout),
-        ] + option
+        ]
+        if args.report_dir:
+            child.extend(
+                ["--report-dir", str(Path(args.report_dir).expanduser().resolve())]
+            )
+        child.extend(option)
         results[name] = "passed" if _run_one(child) == 0 else "failed"
 
     after = p.sha256_file(iso)
@@ -3069,13 +3431,13 @@ def _run_suite(argv):
             "dma",
         ],
     }
-    p.VALIDATION_REPORT.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        p.VALIDATION_REPORT,
+    evidence_path.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text_lf(
+        evidence_path,
         json.dumps(evidence, indent=2, sort_keys=True) + "\n",
     )
     p.info("")
-    p.info("Validation evidence: " + str(p.VALIDATION_REPORT))
+    p.info("Validation evidence: " + str(evidence_path))
     p.info("CONSOLIDATED BOOT SUITE PASSED")
     return 0
 

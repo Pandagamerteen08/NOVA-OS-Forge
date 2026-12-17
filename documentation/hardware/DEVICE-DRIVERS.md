@@ -294,15 +294,20 @@ bounded key queue. `kernel/src/drivers/keyboard.rs` initializes the emulated
 i8042 controller, enables scanning, claims vector `0x61` through
 `interrupts::claim_keyboard_vector`, and routes ISA IRQ1 (GSI from the MADT
 override or 1) through the I/O APIC. The handler drains at most 16 bytes per
-interrupt and pushes decoded events into a `KeyQueue<64>`; the route is masked,
-unregistered and its gate cleared when the bounded test ends.
+interrupt and pushes decoded events into a `KeyQueue<64>`. On the normal entry
+(including the driver and DMA runs) the route is retained after the boot
+self-test as the persistent single-owner keyboard service and delivers ordered
+events to the Terminal; the exception, page-fault and block entries mask,
+unregister and clear the gate when the bounded test ends.
 
 The normal boot test waits for `sendkey a`, `sendkey b` and `sendkey shift-x`
 injected by the host harness and requires eight events (eight scan-code bytes),
 zero unsupported bytes, zero queue overflows and released modifiers. Local
 QEMU normal boot on 2026-12-15 observed eight IRQs, eight bytes and the expected
 A/B/Shift+X sequence. This is emulated PS/2 input only; there is no layout
-translation, pointer input, user event delivery or physical hardware test. See
+translation, pointer input, multi-client event delivery, focus routing or
+physical hardware test. On the normal entry the persistent service delivers
+ordered events to the single Terminal owner through `SYS_KEY_READ`. See
 [PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md).
 
 ## Tests and commands
@@ -342,8 +347,9 @@ translation, pointer input, user event delivery or physical hardware test. See
   interface; the validated read-only FAT mount and bounded handles are a
   filesystem layer verified in the block-test build, not an application ABI.
 - FAT copy comparison, repair or recovery.
-- Input beyond an emulated PS/2 scan-code set 1 keyboard, including layout
-  translation, pointer input, user event delivery or runtime input service.
+- Input beyond an emulated PS/2 scan-code set 1 keyboard, including keyboard
+  layout translation, pointer input, multi-client event delivery, focus routing,
+  a general runtime input service or physical hardware validation.
 - Physical-hardware validation.
 
 [Back to top](#device-drivers-interrupts-dma-and-block-reads)

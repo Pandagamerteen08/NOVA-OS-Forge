@@ -73,12 +73,17 @@ KNOWN_GOOD_BUILDING_CHECKSUM = (
     CANDIDATE / "nova-os-uefi-known-good-building.iso.sha256"
 )
 
-REPORTS = BUILD / "reports"
-HISTORY = REPORTS / "history"
-LATEST_BUILD_REPORT = REPORTS / "latest-build.txt"
-QEMU_REPORTS = REPORTS / "qemu"
-VALIDATION_REPORT = QEMU_REPORTS / "consolidated-validation.json"
-PROMOTION_REPORT = REPORTS / "known-good-promotion.txt"
+VALIDATION_REPORT = CANDIDATE / "nova-os-uefi-candidate.validation.json"
+
+# Legacy generated output locations. The tooling no longer writes routine
+# reports or serial logs here; ``nova clean`` removes the old logs and keeps
+# the validation record until it is migrated to VALIDATION_REPORT.
+LEGACY_REPORTS = BUILD / "reports"
+LEGACY_HISTORY = LEGACY_REPORTS / "history"
+LEGACY_LATEST_BUILD_REPORT = LEGACY_REPORTS / "latest-build.txt"
+LEGACY_QEMU_REPORTS = LEGACY_REPORTS / "qemu"
+LEGACY_VALIDATION_REPORT = LEGACY_QEMU_REPORTS / "consolidated-validation.json"
+LEGACY_PROMOTION_REPORT = LEGACY_REPORTS / "known-good-promotion.txt"
 
 OVMF_DIR = ROOT / "tools" / "ovmf" / "x64"
 OVMF_CODE = OVMF_DIR / "code.fd"
@@ -135,7 +140,9 @@ def warn(message):
 
 
 def failed(message):
-    print("[FAIL] " + message, file=sys.stderr)
+    text = "[FAIL] " + message
+    print(text, file=sys.stderr)
+    _LOG.append(text)
 
 
 def host_description():

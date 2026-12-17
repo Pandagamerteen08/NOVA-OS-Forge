@@ -233,18 +233,21 @@ first milestone. The subsequent read-only information milestone now adds
 `system`, `memory`, `processes` and `uptime` through ABI `0x0410`; files,
 wall-clock time and power control remain absent.
 
-### 6.2 Future input-wait design (not implemented)
+### 6.2 Input-wait behavior (implemented 2026-12-16)
 
-The current single-Terminal milestone deliberately retains the blocking
-`SYS_KEY_READ` wait: `KEY_WAIT_ACTIVE` suppresses scheduler mutation while the
-Terminal waits in `sti; hlt`, so another ready user task cannot run during that
-wait. This is safe for one Terminal task and is not redesigned here. A future
-multi-task design should mark the waiting task `Blocked` and save its frame/FPU
-state, schedule another ready task or an idle path, wake the owner from the
-keyboard IRQ without copying user memory in interrupt context, and resume the
-waiting syscall to revalidate and copy the event. Its tests must cover wake
-races, ownership changes, cancellation/fault cleanup, timer-preemption
-interleaving and survivor scheduling.
+`SYS_KEY_READ` uses scheduler blocking. When the queue is empty, the Terminal
+task saves its 22-word frame and `FxSaveArea`, stores a fixed `KeyboardInput`
+wait descriptor, becomes `Blocked` and yields the processor. The scheduler runs
+another ready task or the dedicated idle stack. The keyboard IRQ only queues
+the event and wakes the exact blocked owner PID; the resumed syscall path
+revalidates ownership, process and address-space state and the writable
+destination, copies one event in scheduler/resume context and pops it only on
+success. A copy fault returns `ERROR_FAULT` and keeps the event queued; revoked
+ownership returns `ERROR_PERMISSION`. Cleanup of an exiting or faulting task
+cancels waits before releasing slots. Bounded QEMU tests cover blocked input
+with a survivor task, copy fault, ownership revocation, blocked-frame and
+MXCSR rejection, timed sleep, idle scheduling and cleanup of a sleeping
+descendant; ABI `0x0410` and the Terminal command set are unchanged.
 
 ## 7. Owner-approved decisions (2026-12-16)
 

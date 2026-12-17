@@ -20,7 +20,7 @@ NOVA does not claim universal hardware compatibility. Support is reported per de
 
 ## 2. Current implementation boundary
 
-The repository baseline contains a Rust `no_std` kernel that boots through Limine, emits serial diagnostics, validates memory discovery responses, renders through the firmware framebuffer and halts. The graphics, boot-protocol and memory crates contain working code. Other workspace members must be assessed individually and may be scaffolds.
+The repository baseline contains a Rust `no_std` kernel that boots through Limine, emits serial diagnostics, validates memory discovery responses, initializes the framebuffer, runs the supported self-tests and starts the persistent ring-3 Terminal on the normal entry. Normal operation waits for keyboard input and ends on Terminal exit or fault; controlled test entries finish and halt. The graphics, boot-protocol and memory crates contain working code. Other workspace members must be assessed individually and may be scaffolds.
 
 K1 memory discovery is not memory management. NOVA now owns a 4 KiB physical frame allocator, which is implemented, unit-tested and QEMU-verified.
 
@@ -85,9 +85,9 @@ PCI discovery through the legacy configuration mechanism, PCI Express ECAM confi
 
 The current kernel implementation uses Rust and x86-64 assembly. Rust is used for kernel logic, data structures, memory management, hardware abstractions and drivers where suitable. Assembly is limited to operations requiring direct control of processor state, architecture-specific entry, exception stubs, context switching or instructions that cannot be expressed appropriately through Rust.
 
-PowerShell is the existing host-side language for Windows build and verification scripts.
+PowerShell and POSIX shell are the host-native launcher languages. All Windows task scripts are thin wrappers over `nova.ps1` and the shared Python CLI; Unix scripts delegate to `nova.sh` and shared Python, except `run-host-checks.sh`, which invokes Cargo, Python and Git directly for the host gate.
 
-C and C++ are optional interoperability and component languages. They are not mandatory kernel foundations and are not prerequisites for the current milestones. C may be useful when a mature low-level interface or library already exists. C++ may be useful for a component or vendor integration with a clear technical case. Any such integration must be reviewed for ABI, runtime, allocation, exception, licensing and maintenance implications.
+C and C++ are under evaluation as optional interoperability and component languages. They are not adopted, are not mandatory kernel foundations and are not prerequisites for current milestones. C may be useful when a mature low-level interface or library already exists. C++ may be useful for a component or vendor integration with a clear technical case. Any such integration must be reviewed for ABI, runtime, allocation, exception, licensing and maintenance implications and requires owner approval. Vendored Limine C and its Makefile are third-party inputs, not NOVA-owned implementations.
 
 C# may be considered for SDK or desktop tooling after a compatible runtime and application architecture exist. Go, Kotlin and Java are possible future application or tooling languages under the same condition. Lua, JavaScript, TypeScript and WebAssembly may be considered for sandboxed scripting or applications later. Python may be used for optional host-side automation, but it is not required by the kernel.
 
@@ -95,7 +95,7 @@ Graphics shader languages are separate from kernel languages. GLSL and HLSL may 
 
 ACPI Source Language (ASL) describes platform firmware tables. NOVA will initially consume the compiled ACPI Machine Language (AML) tables that firmware supplies. ASL is not CPU assembly.
 
-No language quota exists. No language or compiler should be added merely for breadth. The kernel must not depend on a managed runtime. A file extension in `.gitattributes` records a classification; it does not promise support.
+No language quota exists. No language or compiler should be added merely for breadth. The kernel must not depend on a managed runtime. A file extension in `.gitattributes` records a classification; it does not promise support. Cargo remains the primary Rust build system; no project-owned Makefile is planned without a concrete workflow need and owner approval.
 
 TOML, JSON, YAML, linker scripts, Limine configuration and other configuration or build formats are not programming languages.
 
@@ -116,7 +116,7 @@ The current boot path is:
 5. The kernel initializes the physical frame allocator from the memory map.
 6. The kernel enumerates PCI devices.
 7. The kernel renders through the firmware framebuffer.
-8. The kernel remains in a controlled halt state.
+8. The kernel runs the enabled boot self-tests; the normal entry then starts the persistent Terminal and waits for input, while controlled test entries complete and halt.
 
 The CPU ownership sequence is being developed:
 

@@ -369,6 +369,34 @@ pub fn task_id(pid: u64) -> Option<u8> {
     unsafe { (*table()).task_id(pid) }
 }
 
+/// Collects every live process that still references one scheduler task.
+///
+/// Used by scheduler containment so an inconsistent task slot cannot leave a
+/// live process record with no scheduler entry. The output is bounded by the
+/// process table capacity and returns the number of PIDs written.
+pub fn task_owners(task_id: u8, output: &mut [u64; MAX_PROCESSES]) -> usize {
+    if task_id == 0 || output.is_empty() {
+        return 0;
+    }
+
+    // Safety: the boot path is single-core and reads the static table.
+    let table = unsafe { &*table() };
+    let mut count = 0usize;
+
+    for slot in 0..MAX_PROCESSES {
+        let Some(entry) = table.get_slot(slot) else {
+            continue;
+        };
+
+        if entry.task_id == task_id && count < output.len() {
+            output[count] = entry.pid;
+            count += 1;
+        }
+    }
+
+    count
+}
+
 /// Clears a finished process's scheduler task identifier.
 ///
 /// The scheduler slot is released before this call; clearing the record's

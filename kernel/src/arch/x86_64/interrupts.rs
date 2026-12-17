@@ -153,17 +153,26 @@ pub fn current_interrupt_frame() -> u64 {
 
 /// Counts one local APIC timer interrupt and advances the scheduler.
 ///
-/// The handler acknowledges the local APIC before the scheduler can switch to
-/// another task. The dispatch path skips its own end-of-interrupt for this
-/// vector.
+/// The concurrent user path validates and saves the interrupted frame before
+/// it mutates scheduler state, acknowledges the local APIC, and only then
+/// switches or contains a fault. The legacy kernel-task path keeps its
+/// original dispatch order. The dispatch path skips its own end-of-interrupt
+/// for this vector.
 fn timer_handler() {
+    let frame = current_interrupt_frame();
+    CURRENT_INTERRUPT_FRAME.store(0, Ordering::SeqCst);
     TIMER_TICKS.fetch_add(1, Ordering::SeqCst);
 
-    let selected = crate::sched::on_tick();
-
-    end_of_interrupt();
-
-    crate::sched::preempt_interrupt(selected);
+    if crate::user_sched::active() {
+        crate::sched::record_timer_tick();
+        let decision = crate::user_sched::prepare_timer_tick(frame);
+        end_of_interrupt();
+        crate::user_sched::finish_timer_tick(decision);
+    } else {
+        let selected = crate::sched::on_tick();
+        end_of_interrupt();
+        crate::sched::preempt_interrupt(selected);
+    }
 }
 
 /// Counts one I/O APIC PIT interrupt.

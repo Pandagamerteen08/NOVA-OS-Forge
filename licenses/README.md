@@ -10,6 +10,7 @@ in [`LICENSES.md`](../LICENSES.md).
 | --- | --- |
 | [`CC-BY-4.0.txt`](CC-BY-4.0.txt) | NOVA-authored documentation and original NOVA artwork, including the branding assets in [`assets/branding/`](../assets/branding/). |
 | [`EDK-II-BSD-2-Clause-Patent.txt`](EDK-II-BSD-2-Clause-Patent.txt) | The tracked EDK II / OVMF firmware payloads in `tools/ovmf/`. |
+| [`assets/fonts/spleen/LICENSE`](../assets/fonts/spleen/LICENSE) | The tracked Spleen 8x16 bitmap font; attribution is in `assets/fonts/spleen/AUTHORS` and [`third-party/INVENTORY.md`](../third-party/INVENTORY.md). |
 
 The software licence is the GNU General Public License, version 3 or any later
 version, in [`LICENSE`](../LICENSE). The Limine bootloader and other

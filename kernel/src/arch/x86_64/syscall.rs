@@ -579,7 +579,7 @@ fn read_key_user(address: u64, length: u64, frame: *mut u64) -> u64 {
         return ERROR_PERMISSION;
     }
 
-    if let Some(event) = crate::drivers::keyboard::pop_service_event_for(pid) {
+    if let Some(event) = crate::drivers::keyboard::peek_service_event_for(pid) {
         let mut bytes = [0u8; KEY_EVENT_BYTES as usize];
         write_u16(&mut bytes, 0, event.code);
         bytes[2] = if event.pressed { 1 } else { 0 };
@@ -589,11 +589,14 @@ fn read_key_user(address: u64, length: u64, frame: *mut u64) -> u64 {
             return ERROR_FAULT;
         }
 
+        if crate::drivers::keyboard::pop_service_event_for(pid).is_none() {
+            return ERROR_STATE;
+        }
+
         return KEY_EVENT_BYTES;
     }
 
-    crate::user_sched::set_key_wait_pointer(pid, address);
-    crate::user_sched::input_wait(frame, pid)
+    crate::user_sched::input_wait(frame, pid, address)
 }
 
 /// Validates the common output-buffer contract for the read-only info calls.

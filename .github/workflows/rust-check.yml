@@ -175,10 +175,7 @@ jobs:
           path: |
             build/candidate/nova-os-uefi-candidate.json
             build/candidate/nova-os-uefi-candidate.iso.sha256
-            build/reports/qemu/*.log
-            build/reports/qemu/consolidated-validation.json
-            build/reports/latest-build.txt
-            build/reports/history/*.txt
+            build/candidate/nova-os-uefi-candidate.validation.json
 
   boot-linux:
     name: Consolidated QEMU boot validation (Linux)
@@ -211,10 +208,7 @@ jobs:
           path: |
             build/candidate/nova-os-uefi-candidate.json
             build/candidate/nova-os-uefi-candidate.iso.sha256
-            build/reports/qemu/*.log
-            build/reports/qemu/consolidated-validation.json
-            build/reports/latest-build.txt
-            build/reports/history/*.txt
+            build/candidate/nova-os-uefi-candidate.validation.json
 
   # ----------------------------------------------------------------
   # FreeBSD has no native GitHub runner. This job runs the repository

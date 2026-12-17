@@ -79,7 +79,7 @@ state and permission.
 It rejects noncanonical addresses, addresses outside the user window, unmapped
 pages and pages without user or write permission. `copy_from_user` copies
 through the HHDM only after that walk. `SYS_WRITE` has a 256-byte cap and
-rejects a zero length. There is no copy-out call yet.
+rejects a zero length. There is no copy-out call yet at this K4.13 milestone; later ABI `0x0410` adds checked copy-out for surface, keyboard and information calls.
 
 ### K4.14 - lifecycle and reclamation
 

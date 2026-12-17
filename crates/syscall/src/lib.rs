@@ -95,8 +95,9 @@ pub const SYS_SURFACE_PRESENT: u64 = 11;
 /// Arguments: `rdi` = user pointer, `rsi` = byte count (must equal
 /// [`KEY_EVENT_BYTES`]). The kernel writes one [`KeyEventRecord`]. A valid
 /// call from a process that is not the kernel-granted input owner returns
-/// [`ERROR_PERMISSION`]. A blocked owner halts with interrupts enabled and
-/// rechecks the queue on wakeups until a keyboard event is available.
+/// [`ERROR_PERMISSION`]. When the queue is empty, the task enters the scheduler
+/// `Blocked` state and other ready tasks can run until a keyboard event wakes
+/// it. The event is validated and copied in scheduler context.
 pub const SYS_KEY_READ: u64 = 12;
 
 /// Copies bounded read-only system identity information.

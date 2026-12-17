@@ -2,7 +2,9 @@
 
 These scripts run on **Windows** with PowerShell.
 
-The main entry point is `nova.ps1`.
+The main entry point is `nova.ps1`. All task scripts are thin wrappers over
+`nova.ps1` and the shared `core/cli.py`; they forward arguments and the exit
+code without duplicating logic.
 
 ## Main commands
 
@@ -25,13 +27,13 @@ The main entry point is `nova.ps1`.
 | `Build-NOVA.ps1` | Build the candidate ISO |
 | `Check-Environment.ps1` | Check host tools and files |
 | `Check-Workspace.ps1` | Check the host and freestanding workspaces |
-| `Clean.ps1` | Remove disposable staging |
+| `Clean.ps1` | Remove disposable staging and legacy logs/reports |
 | `Format.ps1` | Check or apply Rust formatting |
-| `Report-Toolchains.ps1` | Report host toolchains |
+| `Report-Toolchains.ps1` | Report host toolchains and required-tool status |
 | `Run-NOVA-VM.ps1` | Open the graphical QEMU virtual machine |
 | `Test-NOVA.ps1` | Boot a candidate ISO entry in QEMU |
 | `Test.ps1` | Run the workspace tests |
-| `Verify-Project.ps1` | Verify the repository structure |
+| `Verify-Project.ps1` | Verify the repository structure and references |
 
 Put new Windows scripts in this folder.
 

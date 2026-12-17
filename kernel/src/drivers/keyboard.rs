@@ -701,15 +701,16 @@ impl ServiceState {
         }
     }
 
-    fn push(&mut self, event: ServiceEvent) {
+    fn push(&mut self, event: ServiceEvent) -> bool {
         if self.len == SERVICE_QUEUE_CAPACITY {
             self.overflow = self.overflow.saturating_add(1);
-            return;
+            return false;
         }
 
         self.queue[self.tail] = event;
         self.tail = (self.tail + 1) % SERVICE_QUEUE_CAPACITY;
         self.len += 1;
+        true
     }
 
     fn pop(&mut self) -> Option<ServiceEvent> {
@@ -853,10 +854,14 @@ pub fn encode_modifiers(modifiers: Modifiers) -> u8 {
 }
 
 /// Interrupt handler for the persistent keyboard service.
+///
+/// The handler only drains and decodes bytes, queues them, and marks the exact
+/// blocked owner runnable. User-memory copies, CR3 changes, FPU work and task
+/// resumes belong to scheduler/resume context, never to this interrupt.
 fn keyboard_service_handler() {
-    with_service(|state| {
+    let (pushed, owner_pid) = with_service(|state| {
         state.irq_count += 1;
-
+        let mut pushed = false;
         let mut consumed = 0usize;
 
         while consumed < MAX_BYTES_PER_INTERRUPT {
@@ -887,7 +892,7 @@ fn keyboard_service_handler() {
                         if !state.shortcut_latched {
                             state.shortcut_latched = true;
                             state.shortcut_count += 1;
-                            state.push(ServiceEvent {
+                            pushed |= state.push(ServiceEvent {
                                 code: abi_key::SHORTCUT_FOCUS_TERMINAL,
                                 pressed: true,
                                 modifiers: encode_modifiers(modifiers),
@@ -910,7 +915,7 @@ fn keyboard_service_handler() {
                         continue;
                     }
 
-                    state.push(ServiceEvent {
+                    pushed |= state.push(ServiceEvent {
                         code: encode_key(event.code),
                         pressed: event.pressed,
                         modifiers: encode_modifiers(modifiers),
@@ -920,7 +925,13 @@ fn keyboard_service_handler() {
                 DecodeOutcome::Incomplete | DecodeOutcome::Ignored => {}
             }
         }
+
+        (pushed, state.owner_pid)
     });
+
+    if pushed && owner_pid != 0 {
+        crate::user_sched::notify_keyboard_event(owner_pid);
+    }
 }
 
 /// Starts the persistent keyboard service after the boot self-test.
@@ -1033,7 +1044,32 @@ pub fn pop_service_event_for(pid: u64) -> Option<ServiceEvent> {
     })
 }
 
-/// Returns the number of queued service events.
-pub fn service_queue_len() -> usize {
-    without_interrupts(|| with_service(|state| state.len))
+/// Returns the oldest queued event for the owner without removing it.
+pub fn peek_service_event_for(pid: u64) -> Option<ServiceEvent> {
+    without_interrupts(|| {
+        with_service(|state| {
+            if state.owner_pid == 0 || state.owner_pid != pid || state.len == 0 {
+                return None;
+            }
+
+            Some(state.queue[state.head])
+        })
+    })
+}
+
+/// Queues one synthetic event for the current owner during a boot self-test.
+///
+/// Used only by the kernel scheduler test to exercise the immediate
+/// `SYS_KEY_READ` path deterministically. It does not wake a task; the test
+/// calls it before the reader blocks.
+pub fn queue_test_event_for(pid: u64, event: ServiceEvent) -> bool {
+    without_interrupts(|| {
+        with_service(|state| {
+            if state.owner_pid == 0 || state.owner_pid != pid {
+                return false;
+            }
+
+            state.push(event)
+        })
+    })
 }

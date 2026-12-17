@@ -15,7 +15,10 @@ not Bash, POSIX shell or a Linux shell clone.
 Shell scripts in `scripts/unix/` provide POSIX entry points and helper commands
 for building, testing, checking the workspace, formatting, running QEMU,
 verifying the repository, cleaning disposable build directories and reporting
-host toolchains. They delegate to the shared Python tooling in `core/`.
+host toolchains. Most delegate to `nova.sh` and the shared Python tooling in
+`core/`; `run-host-checks.sh` invokes Cargo, Python and Git directly for the
+host gate, and `check-all.sh` orchestrates `run-host-checks.sh` and the
+repository checks.
 
 ## Required or optional
 
@@ -32,9 +35,9 @@ the build explicitly requires and documents them.
 
 ## Build integration
 
-Shell scripts are host launchers only. They call `core/cli.py` and external host
-tools and do not enter the ISO. The build allowlist keeps scripts and
-documentation outside the bootable image.
+Shell scripts are host launchers and host-check orchestration only. They call
+`core/cli.py` and external host tools and do not enter the ISO. The build
+allowlist keeps scripts and documentation outside the bootable image.
 
 ## Runtime requirements
 

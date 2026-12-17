@@ -26,6 +26,10 @@ pub enum ProcessState {
     /// The image is loaded and the process can be scheduled.
     Ready,
     /// The scheduler selected the process.
+    ///
+    /// A blocked or sleeping scheduler task keeps this process state and ABI
+    /// `0x0410` state code 3. The kernel must record an exit or fault before
+    /// destroying or detaching the record.
     Running,
     /// The process called exit.
     Exited,

@@ -100,9 +100,12 @@ These tracked or generated items are deliberately absent:
   is not ISO content.
 - `assets/`, `documentation/`, `README.md` and other repository files.
 - Limine licence and README files in `tools/limine/`.
-- Userland, applications, system services, networking, audio and display
-  assets: those subsystems do not exist yet.
-- Build staging, logs, manifests and checksum files under `build/`.
+- Userland application files and assets as separate ISO files: the Terminal
+  and test probe are embedded into the kernel images, not shipped as separate
+  userland files. Applications, system services, networking, audio and display
+  assets do not exist yet.
+- Build staging, manifests, checksums, logs and validation records under
+  `build/`.
 
 ## Verification notes
 

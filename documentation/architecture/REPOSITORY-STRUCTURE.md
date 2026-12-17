@@ -1,59 +1,58 @@
 # NOVA OS Repository Structure
 
-**Status:** Evaluation and recommendation for owner review.
+**Status:** Owner-approved cleanup applied; future layout changes remain proposals.
 **Assessment:** Current working tree on 2026-12-16, starting from `main` at
-`1af5432f6aa6b4a5372efe6d13533295a985ce08` (`226c515` was the previous verified
-baseline).
+`4444bd0a774fd5337da655a0fdbbb3b1ff35b590` (implementation commit `1e72a6b`;
+`1af5432` built the current candidate ISO).
 **Last updated:** 2026-12-16
+**Owner decisions applied:** all placeholder trees removed, `media/` made
+visual-only, empty root trees removed and Terminal location deferred.
 
 This document compares the tracked repository structure with the architecture
-that actually exists today. It proposes a future layout based on subsystem
-boundaries and dependency direction. It does not move, delete or create
-directories. No empty directory is reserved by this proposal.
+that actually exists today. The owner approved and applied the placeholder,
+media and root-tree cleanup recorded below. Future moves and new directories
+remain proposals that need separate owner approval and a move map; no empty
+directory is reserved.
 
 ## 1. Verified current structure
 
-The repository has removed redundant `.gitkeep` markers from populated tracked
-subtrees using the rule: remove a `.gitkeep` only when its tracked subtree has
-another meaningful tracked file other than `.gitkeep` or `.gitignore`; ignored
-files do not count, and `.gitignore` is never removed.
-Empty placeholder categories keep their `.gitkeep`. Many speculative top-level
-directories still contain only placeholders. The deleted architecture document
-remains removed and is not recreated under another name. Six conceptual SVG
-diagrams for implemented boundaries live under `media/diagrams/architecture/`,
-`media/diagrams/graphics/`, `media/diagrams/kernel/`, `media/diagrams/memory/`
-and `media/diagrams/processes/`; they are labeled conceptual, not screenshots
-or physical-hardware evidence. Architecture text documents remain authoritative.
+The repository has removed all 372 tracked `.gitkeep` files and their empty
+placeholder directories, including the 21 placeholder-only top-level trees and
+nested placeholders under real trees. The removal was owner-approved and
+included empty placeholders under protected `tools/` and `boot/`. No empty
+placeholder directories remain; create a directory with its first real file.
+The deleted architecture document remains removed and is not recreated under
+another name. Six conceptual SVG diagrams for implemented boundaries live under
+`media/diagrams/architecture/`, `media/diagrams/graphics/`,
+`media/diagrams/kernel/`, `media/diagrams/memory/` and
+`media/diagrams/processes/`; they are labeled conceptual, not screenshots or
+physical-hardware evidence. Architecture text documents remain authoritative.
 
 | Path | Tracked content in the assessed tree | State |
 | --- | --- | --- |
 | `kernel/` | `kernel/src/main.rs`, `lib.rs`, `arch/x86_64/` modules, `src/drivers/` (`ata`, `edu`, `keyboard`, `pci`), scheduler, user scheduler, syscall handlers (ABI `0x0410`), user images, heap, logging, `kernel/linker.ld`, feature flags for test kernels | Implemented, QEMU-tested |
 | `crates/` | 23 workspace libraries (24 workspace members with `kernel/`): 18 with real implementations (`acpi`, `apic`, `boot-protocol`, `cpu`, `drivers`, `elf`, `filesystem`, `graphics`, `input`, `irq`, `logging`, `memory`, `process`, `sched`, `storage`, `syscall`, `terminal`, `time`) and 5 four-line scaffolds (`audio`, `networking`, `hal`, `device-manager`, `security`) | Mixed: real libraries and scaffolds |
 | `core/` | Shared Python modules (`build.py`, `test_boot.py`, `verify.py`, `links.py`, `badges.py`, `capture_evidence.py`, `cli.py`, `project.py`, ...) and tests (`test_badges.py`, `test_language_classification.py`, `test_links.py`, `test_boot.py`, `test_build.py`, ...), plus `boot_markers.json` and `README.md` | Implemented host tooling |
-| `scripts/` | `unix/` POSIX launchers and `windows/` PowerShell launchers; both delegate to `core/cli.py` | Implemented |
+| `scripts/` | `unix/` POSIX launchers and `windows/` PowerShell launchers; all delegate to `core/cli.py` (`nova.ps1` plus task-script wrappers) | Implemented |
+| `userland/` | `terminal/` and `terminal-security/` sources, embedded into the kernel at build time | Implemented, QEMU-tested |
 | `boot/limine/` | `limine.conf` | Implemented |
-| `tools/` | Protected tracked Limine and OVMF payloads plus notes; other category folders contain only `.gitkeep` files | Payloads real; tool categories empty |
+| `tools/` | Protected tracked Limine and OVMF payloads plus `README.md`; empty category folders removed | Payloads real; no empty placeholders |
 | `documentation/` | Architecture, subsystem, development, testing, report and language documents, including `languages/README.md` with 18 per-language pages and `reports/KERNEL-ARCHITECTURE-SCOPE.md`; the architecture diagram document remains removed | Implemented |
-| `assets/` | Temporary branding mark; custom badge system under `assets/badges/` (`README.md`, `data.json`, 15 static SVGs under `static/` and 15 generated SVGs under `generated/`); category notes; cursor, font, icon, sound, theme and wallpaper folders contain only `.gitkeep` files | Branding and custom badges real; runtime asset categories empty |
-| `media/` | Canonical screenshots/videos/diagrams/evidence tree: genuine QEMU/OVMF boot and Terminal captures, six conceptual SVG diagrams under `media/diagrams/`, labeled log and test-result excerpts under `media/evidence/`, category placeholders, `media/README.md` | Organized evidence tree |
+| `assets/` | Temporary branding mark; custom badge system under `assets/badges/` (`README.md`, `data.json`, 15 static SVGs under `static/` and 15 generated SVGs under `generated/`); Spleen font under `assets/fonts/spleen/`; empty category placeholders removed | Branding, badges and font real |
+| `media/` | Visual-only media: four genuine QEMU/OVMF captures under `media/screenshots/`, six conceptual SVG diagrams under `media/diagrams/`, `media/README.md`; `media/evidence/` retired and empty placeholders removed | Visual media only |
 | `licenses/` | Canonical licence texts and notes | Implemented |
-| `third-party/` | `INVENTORY.md`; `licenses/` contains `.gitkeep` only | Implemented inventory |
+| `third-party/` | `INVENTORY.md`; empty `licenses/` placeholder removed | Implemented inventory |
 | `.github/` | Validation workflow, custom badge refresh workflow, issue templates, pull request template, CODEOWNERS | Implemented |
 | `.vscode/` | Tasks, settings and extension recommendations | Implemented |
-| `build/`, `target/` | Local build artifacts and reports | Untracked and ignored |
-| `tests/` | `.gitkeep` files only | Empty scaffold; tests are colocated in crates and `core/test_*.py` |
+| `build/`, `target/` | Local ignored build output and retained artifacts | Untracked and ignored |
 
-Many top-level directories still contain only placeholder `.gitkeep` files,
-for example `applications/`, `architecture/`, `audio/`, `benchmarks/`,
-`compatibility/`, `configuration/`, `desktop/`, `drivers/`, `engines/`,
-`examples/`, `formats/`, `graphics/`, `input/`, `installer/`, `networking/`,
-`recovery/`, `runtime/`, `sdk/`, `storage/`, `system/` and `tests/`. They
-contain no implementation. The repository still has many placeholders; the
-cleanup did not remove meaningful files. `media/` follows the canonical
-screenshots, videos, diagrams and evidence layout; it holds genuine QEMU/OVMF
-screenshots (boot and Terminal), six conceptual diagrams, labeled log/test
-excerpts and placeholders for empty categories. See
-[`media/README.md`](../../media/README.md).
+All remaining top-level directories contain real tracked content. The 21
+placeholder-only top-level trees and nested placeholder directories were
+removed, while every real file stayed in place. Tests remain colocated with
+Rust crates and in `core/test_*.py`; there is no empty `tests/` root. `media/`
+now follows the visual-only policy: it holds four genuine QEMU/OVMF screenshots,
+six conceptual diagrams and `media/README.md`, with no logs, evidence tree or
+empty category placeholders. See [`media/README.md`](../../media/README.md).
 
 ### What is sound today
 
@@ -67,32 +66,33 @@ excerpts and placeholders for empty categories. See
 - Unit tests live next to Rust code. Shared Python tests live in
   `core/test_*.py`, and the six-test QEMU harness lives in `core/test_boot.py`
   with one marker manifest.
-- `build/` and `target/` are untracked, while local ISOs and reports are
-  preserved outside Git.
+- `build/` and `target/` are untracked, while local ISOs and retained artifacts
+  are preserved outside Git.
 
 ### Problems found
 
-1. **Placeholder inflation.** Redundant `.gitkeep` markers in populated
-   subtrees were removed, but many speculative placeholder-only directories
-   remain. Empty folders can make the project look more complete than it is.
-2. **Duplicated subsystem names.** Root `drivers/`, `graphics/`, `storage/`,
-   `input/`, `networking/`, `audio/` and `architecture/` overlap real
-   `crates/*`, `kernel/src/arch/` and `kernel/src/drivers/` locations. There is
-   no rule that says which copy owns future code.
-3. **Over-specified future trees.** `applications/`, `desktop/`, `engines/`,
-   `formats/`, `compatibility/`, `runtime/`, `recovery/`, `installer/` and
-   `sdk/` contain many nested category folders without owners, interfaces or
-   code. They are proposals presented as directories.
-4. **`tools/` protects the wrong boundary for future NOVA tools.** `tools/` is
-   a protected path for third-party boot payloads. Putting future NOVA-owned
-   debuggers or image tools there would mix project tools with protected
-   inputs and require lifting the protection rule.
-5. **Empty `tests/` root.** All current host tests are colocated in crates and
-   the QEMU harness is in `core/`. A separate `tests/` tree has no current
-   owner.
-6. **Scaffold Cargo members.** Five workspace crates contain only a
-   `MODULE_NAME` constant. They are included in workspace checks without
-   implementing a boundary yet.
+1. **Placeholder inflation — resolved.** All 372 `.gitkeep` files and their
+   empty directories were removed with owner approval; no empty placeholder
+   trees remain.
+2. **Duplicated subsystem names — resolved for empty roots.** Root `drivers/`,
+   `graphics/`, `storage/`, `input/`, `networking/`, `audio/` and
+   `architecture/` placeholders were removed; real code stays in `crates/*`,
+   `kernel/src/arch/` and `kernel/src/drivers/`.
+3. **Over-specified future trees — resolved.** The empty `applications/`,
+   `desktop/`, `engines/`, `formats/`, `compatibility/`, `runtime/`,
+   `recovery/`, `installer/`, `configuration/`, `benchmarks/`, `examples/`,
+   `formats/`, `graphics/`, `input/`, `networking/`, `storage/`, `system/`
+   and `sdk/` directories were removed. New directories appear with their first
+   real component.
+4. **`tools/` boundary — clarified.** `tools/` holds protected third-party
+   boot payloads and their note only. Future NOVA-owned tools belong in
+   `devtools/`, not `tools/`.
+5. **Empty `tests/` root — resolved.** Host and QEMU tests stay colocated in
+   crates and `core/`; create `tests/` only for cross-component fixtures with a
+   real owner.
+6. **Scaffold Cargo members — still present.** Five workspace crates
+   (`audio`, `networking`, `hal`, `device-manager`, `security`) contain only a
+   `MODULE_NAME` constant and remain for a later owner-approved decision.
 
 ## 2. Principles for the future structure
 
@@ -139,13 +139,10 @@ services/                    OS services and privileged/user-space daemons
   network/                   Network stack and configuration services
   audio/                     Audio mixing and routing service
   system/                    Logging, configuration, session and security services
-userland/                    System libraries, runtime and shells
-  libs/                      Native system and UI libraries for applications
-  runtime/                   Loader/runtime support when dynamic loading exists
-  shell/                     Command shell and recovery shell
-applications/                Native end-user applications (no category skeleton)
-sdk/                         Public SDK headers, templates, examples and tools
-devtools/                    NOVA-owned debug, trace, symbol and image tools
+userland/                    Current Terminal sources stay in userland/terminal/ until a separate approved move; future libs/runtime/shell appear with real content
+applications/                Future native end-user applications (applications/<app>/ only when real; no category skeleton)
+sdk/                         Future public SDK headers, templates, tools and in-SDK examples (no separate empty examples/ root)
+devtools/                    Future NOVA-owned debug, trace, symbol and image tools
 tests/                       Cross-component integration fixtures and harnesses
 core/                        Shared Python host build/test/project tooling
 scripts/                     Thin platform launchers in unix/ and windows/
@@ -153,7 +150,7 @@ boot/                        Limine configuration and boot resources
 tools/                       Protected third-party payloads (Limine, OVMF)
 documentation/               Technical and process documentation
 assets/                      Real runtime assets and the branding mark only
-media/                       Evidence media, created only when there is media
+media/                       Visual media only (screenshots and diagrams); no logs or text evidence
 licenses/ third-party/       Licence texts and third-party inventory
 ```
 
@@ -168,9 +165,9 @@ licenses/ third-party/       Licence texts and third-party inventory
 | Networking | `crates/networking/` for packet formats, checksums and protocol state machines; future `services/network/` for the stack and configuration; NIC drivers in `crates/drivers/` | The kernel provides packet transport only. Protocol and configuration policy stay out of kernel core and out of HAL. |
 | Audio | `crates/audio/` for sample, buffer and mixer models; future `services/audio/` for device routing and mixing; audio drivers via HAL | Applications use an audio API, not device registers. Audio is absent from the kernel image until implemented. |
 | System services | `services/<area>/` | Services own system policy and long-running state. They use documented kernel/userland interfaces, never kernel internals. Services can be privileged or unprivileged; privilege is explicit per service. |
-| Userland | `userland/libs/`, `userland/runtime/`, `userland/shell/` | System libraries and shells depend on the stable kernel ABI and SDK. They do not depend on kernel source or private service internals. |
-| Native applications | `applications/<app>/` created per real application | Applications depend on userland libraries and the SDK only. Do not pre-create application category trees. |
-| SDK and examples | `sdk/` and `examples/` created with real public headers, templates or examples | SDK content is external-facing and versioned with the ABI. Examples must build against the SDK, not against internal kernel paths. |
+| Userland | Current `userland/terminal/` and `userland/terminal-security/`; future `userland/libs/`, `userland/runtime/`, `userland/shell/` | Current Terminal code stays in place during the scheduling milestone; a separate owner-approved move to `applications/terminal/` is deferred. Libraries and shells depend on the stable kernel ABI and SDK, not private service internals. |
+| Native applications | `applications/<app>/` created per real application; the existing Terminal move is deferred | Applications depend on userland libraries and the SDK only. Do not pre-create application category trees. |
+| SDK and examples | `sdk/` created with real public headers, templates or examples; examples live inside `sdk/` when real | SDK content is external-facing and versioned with the ABI. Examples must build against the SDK, not against internal kernel paths. |
 | Development and debugging tools | `devtools/` for NOVA-owned debuggers, tracers, symbolizers and image inspectors; `core/` for shared build/test tooling; `scripts/` for launchers | Developer tools are host programs and are not linked into the kernel. Keep `tools/` limited to protected third-party payloads. |
 | Tests and benchmarks | Unit tests stay colocated in `crates/*/src`; QEMU integration stays in `core/test_boot.py`; `tests/` gets only cross-component fixtures without a natural crate home; `benchmarks/` appears only with tracked measurement definitions | Do not create empty test or benchmark trees. A passing build is not runtime evidence. |
 
@@ -192,40 +189,43 @@ IPC) and never imports service policy.
 
 ## 4. What changes now, and what needs approval
 
-### Justified now
+### Applied with owner approval
 
-- Keep this document as the target structure and dependency rule.
-- Stop adding placeholder directories or `.gitkeep` markers for future
-  subsystems. Create a directory with its first real file.
-- Remove redundant `.gitkeep` markers when a tracked subtree gains meaningful
-  content; never count ignored files and never remove `.gitignore`.
-- Keep all real code where it is. No path moves are needed to finish Kernel v1
-  closeout.
-- Point new documents at this structure instead of inventing another layout.
-- Keep the deleted architecture document removed and do not recreate it under
-  another name. Keep the conceptual subsystem diagrams under `media/diagrams/`
-  clearly labeled as conceptual and not as screenshots or proof; do not add
-  placeholder diagrams.
+- Removed all 372 `.gitkeep` files and empty placeholder directories,
+  including the 21 placeholder-only top-level trees and empty placeholders
+  under protected `tools/` and `boot/`; every real file stayed in place.
+- Removed the empty root trees `applications/`, `architecture/`, `audio/`,
+  `benchmarks/`, `compatibility/`, `configuration/`, `desktop/`, `drivers/`,
+  `engines/`, `examples/`, `formats/`, `graphics/`, `input/`, `installer/`,
+  `networking/`, `recovery/`, `runtime/`, `sdk/`, `storage/`, `system/` and
+  `tests/`; new top-level directories appear only with their first real
+  component.
+- Made `media/` visual-only and retired `media/evidence/`; genuine screenshots
+  and diagrams remain, and historical records stay in Git history/CI.
+- Kept Terminal in `userland/terminal/` during scheduling work; a separate
+  owner-approved move to `applications/terminal/` is deferred, with the
+  security probe moving to a test/tooling path then.
+- Keep all other real code where it is. No path moves are needed to finish
+  Kernel v1 closeout.
+- Keep the deleted architecture document removed. Keep conceptual diagrams
+  under `media/diagrams/` labeled conceptual; do not add placeholder diagrams.
 
-### Not done here: requires owner approval and a move map
+### Deferred — requires owner approval and a move map
 
-- Removing the remaining placeholder-only top-level trees and nested
-  `.gitkeep` structures.
+- Moving Terminal to `applications/terminal/` and deciding the probe path.
 - Retiring or relocating scaffold-only workspace crates (`audio`,
   `networking`, `hal`, `device-manager`, `security`) when their first real
   implementations or interfaces are designed.
-- Moving any real kernel driver out of `kernel/src/drivers/` or any tooling out
+- Moving real kernel drivers out of `kernel/src/drivers/` or real tooling out
   of `core/` and `scripts/`.
-- Adding `services/`, `userland/` or `devtools/`.
-- Renumbering or merging redundant roots such as `architecture/`, `system/`,
-  `desktop/`, `runtime/`, `engines/`, `formats/`, `compatibility/`, `recovery/`
-  and `installer/`.
+- Adding `services/`, future `userland/libs`, `userland/runtime`,
+  `userland/shell`, `devtools/`, or `sdk/` content before real code exists.
 
-Before deleting placeholder trees, review references in
+References were updated in
 [`REPOSITORY-AND-ENGINEERING-STANDARDS.md`](../development/REPOSITORY-AND-ENGINEERING-STANDARDS.md),
-the asset and badge READMEs under `assets/` (the custom badge system remains
-under `assets/badges/`), `documentation/reports/ASSET-MEDIA-ORGANIZATION-REPORT.md`,
-`core/verify.py` and the language documentation index under
+the asset and badge READMEs under `assets/`, `media/README.md`,
+`documentation/reports/ASSET-MEDIA-ORGANIZATION-REPORT.md`, `core/verify.py`,
+`core/media.py` and the language documentation index under
 `documentation/languages/`. A cleanup change must update those references in
 the same commit and must not remove any real file.
 

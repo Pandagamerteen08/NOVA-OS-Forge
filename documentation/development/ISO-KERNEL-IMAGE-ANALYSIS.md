@@ -7,6 +7,12 @@
 bytes, SHA-256
 `e579ee8a49656c909c547ba6f7f9f9140164e0b3d7285a0f27b4ac6bc07c38d8`.
 
+> **Historical investigation note:** The baseline, sizes and hash above
+> describe the 2026-12-15 investigation. The four-image separation rationale
+> remains current; current candidate provenance is in
+> [ISO-ARTIFACT-MANAGEMENT.md](ISO-ARTIFACT-MANAGEMENT.md) and
+> [EVIDENCE-INDEX.md](../reports/EVIDENCE-INDEX.md).
+
 ## Question
 
 Can `nova-kernel-normal`, `nova-kernel-exception`,

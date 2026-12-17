@@ -161,6 +161,35 @@ class MediaValidationTests(unittest.TestCase):
             )
             self.assertTrue(any("does not mention media asset" in issue for issue in issues))
 
+    def test_rejects_nonvisual_files_under_media(self):
+        self.assertNotIn("media/evidence/", media.MEDIA_INDEXED_DIRS)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root, "README.md", "# Home\n")
+            self._write(root, "media/evidence/logs/demo.log", "log line\n")
+            self._write(root, "media/screenshots/boot/notes.txt", "text\n")
+            self._write(root, "media/README.md", "visual media only\n")
+            self._write(
+                root,
+                "documentation/reports/EVIDENCE-INDEX.md",
+                "visual media only\n",
+            )
+            issues = media.check_tree(root)[1]
+            self.assertTrue(
+                any(
+                    "media/evidence/logs/demo.log" in issue
+                    and "only visual media" in issue
+                    for issue in issues
+                )
+            )
+            self.assertTrue(
+                any(
+                    "media/screenshots/boot/notes.txt" in issue
+                    and "only visual media" in issue
+                    for issue in issues
+                )
+            )
+
     def test_repository_check_falls_back_without_git(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

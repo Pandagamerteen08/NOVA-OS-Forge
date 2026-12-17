@@ -79,31 +79,55 @@ processes. They are not a certification and do not cover general applications.
   yield/wait paths terminate only the offending task as contained user faults;
   `finish_to_boot` terminates/detaches a still-`Running` active user task. See
   [CONCURRENT-USER-PREEMPTION.md](../scheduling/CONCURRENT-USER-PREEMPTION.md).
+- Waiting tasks use one fixed `WaitDescriptor` per slot (`ChildExit`,
+  `KeyboardInput`, `Timed`) and only enter `Blocked`/`Sleeping` from a
+  validated `Running` slot with an active frame and matching process/space.
+  The keyboard IRQ is wake-only: it queues the event and changes only the exact
+  live blocked owner PID to `Ready`, with no user-memory access, CR3 switch,
+  FPU work or resume in interrupt context. The resumed syscall path revalidates
+  owner, process state, address space and writable range, peeks and copies one
+  event, and pops it only after a successful copy. Copy failure returns
+  `ERROR_FAULT` and preserves the event; revoked ownership returns
+  `ERROR_PERMISSION`; invalid state quarantines the slot and cleans its process
+  owners. Saved MXCSR is validated before restore and invalid state is a
+  contained vector-0xd task fault. Parent-exit cleanup cancels descendant waits
+  and clears slots before destroy, and a simulated late expiry proves a stale
+  wake cannot re-enter a cleaned slot.
 - Parent exit or fault reaps the descendant subtree, and `ProcessTable::destroy`
   rejects a process with children (`HasChildren`). Failed address-space cleanup
   is queued and retried instead of being dropped. `try_destroy_cleanup` releases
   the scheduler task slot through `release_task_for_cleanup` before reattempting
   destroy; missing PIDs are not queued. The normal QEMU boot verifies orphan
-  cleanup and a corrupt saved-slot resume frame; it expects two contained
-  concurrent-user faults in total.
+  cleanup, a corrupt saved-slot resume frame, a corrupt blocked resume frame, a
+  corrupt saved MXCSR value and cleanup while sleeping; it expects four
+  contained concurrent-user faults plus the explicit Terminal vector-0xe fault
+  test.
 - The kernel heap is accessed only through an interrupt-safe atomic guard and a
   closure-scoped mutable reference; no `&'static mut` escapes. Duplicate
   initialization is rejected. See [KERNEL-HEAP.md](../memory/KERNEL-HEAP.md).
 - The PS/2 keyboard handler drains at most 16 controller bytes per interrupt,
   ignores auxiliary-port bytes, drains them during controller reads, uses a
-  bounded fixed queue with overflow counting, bounds-checks the I/O APIC index
-  on release, and releases its route and IDT gate after the boot test. See
+  bounded fixed queue with overflow counting, and bounds-checks the I/O APIC
+  index on release. On the normal entry the route and IDT gate are retained
+  after the boot self-test as the persistent single-owner keyboard service;
+  exception, page-fault and block entries release the bounded test route. See
   [PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md).
 
 Limits: one processor and a fixed bounded task/process table, per-task
 x87/SSE state with eager `FXSAVE`/`FXRSTOR` (`CR4.OSXSAVE` is cleared; AVX and
-wider state are not enabled), one shared TSS RSP0 stack that
-relies on gates clearing IF, kernel mapped in every user space (no KPTI),
-bounded `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD` process calls, no signals/threads,
-no filesystem-backed loader or application file ABI, no MAC or capability
-model. Every process has the same syscall rights. User return frames are
-checked for exact selectors and canonical RIP/RSP, and RFLAGS is sanitized
-(clearing NT/TF/IOPL) on syscall, resume and live timer return. The current
+wider state are not enabled), one shared TSS RSP0 stack while a task runs in
+ring 0 (gates clear IF and a blocked task abandons the stack; the only
+interrupt-enabled kernel sequence is the contiguous `sti; hlt; cli` on the
+dedicated idle stack), kernel mapped in every user space (no KPTI), bounded
+`SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD` process calls and blocking `SYS_KEY_READ`
+with no user sleep/timeout or general synchronization ABI, no signals/threads,
+no filesystem-backed loader or application file ABI, no MAC or general
+capability model. Every process has the same general syscall set
+apart from kernel-granted single-owner surface and keyboard capabilities;
+read-only information calls are open to any active ring-3 process. User return
+frames are checked for exact selectors and canonical RIP/RSP, and RFLAGS is
+sanitized (clearing NT/TF/IOPL) on syscall, resume and live timer return. The
+current
 kernel completion classification and evidence are recorded in
 [KERNEL-COMPLETION-REPORT](../reports/KERNEL-COMPLETION-REPORT.md). Not a
 security certification and not tested on physical hardware.

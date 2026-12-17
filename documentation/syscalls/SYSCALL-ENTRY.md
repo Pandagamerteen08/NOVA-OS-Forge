@@ -70,7 +70,7 @@ current error set cannot collide with them. A future ABI change must bump
 | 9 | `SYS_GETPPID` | None | Parent PID, or `0` for a root process |
 | 10 | `SYS_SURFACE_INFO` | User pointer, byte count (32) | `0`; writes one `SurfaceInfo` record |
 | 11 | `SYS_SURFACE_PRESENT` | User pointer to `SurfacePresent`, byte count (32) | `0`; validates and presents one bounded XRGB8888 rectangle |
-| 12 | `SYS_KEY_READ` | User pointer, byte count (8) | `8` (`KEY_EVENT_BYTES`); writes one ordered `KeyEventRecord`, blocking until an event is queued |
+| 12 | `SYS_KEY_READ` | User pointer, byte count (8) | `8` (`KEY_EVENT_BYTES`); writes one ordered `KeyEventRecord`, waiting until an event is queued |
 | 13 | `SYS_SYSTEM_INFO` | User pointer, byte count (160) | `0`; writes one `SystemInfo` record |
 | 14 | `SYS_MEMORY_INFO` | User pointer, byte count (104) | `0`; writes one `MemoryInfo` record |
 | 15 | `SYS_PROCESS_INFO` | User pointer, byte count (176) | `0`; writes one `ProcessSnapshot` record |
@@ -119,9 +119,11 @@ bounded snapshot copied with checked `copy_to_user`.
 - `SYS_PROCESS_INFO` returns a bounded snapshot of up to four live process
   records in table-slot order. Each record has PID, parent PID, exit code,
   fault vector, stable state code (`0` empty, `1` created, `2` ready,
-  `3` running, `4` exited, `5` faulted) and task id. Exited/faulted records are
-  included until reaped. No task frames, address-space handles or page tables
-  are exposed.
+  `3` running, `4` exited, `5` faulted) and task id. A process waiting in
+  `SYS_WAIT` or `SYS_KEY_READ` keeps state code `3` (`Running`) while its
+  scheduler task is `Blocked`; an internal `Sleeping` task is also reported as
+  `Running`. Exited/faulted records are included until reaped. No task frames,
+  address-space handles or page tables are exposed.
 - `SYS_UPTIME_INFO` returns elapsed seconds and subsecond milliseconds from a
   boot TSC snapshot and calibrated `TSC_HZ`, plus `available`. If TSC
   calibration failed, the call succeeds with `available = 0` and zero time
@@ -188,8 +190,9 @@ of one page and continues into an unmapped page is rejected. The kernel pointer
 are rejected before any read.
 
 The check and copy happen with interrupts disabled. The process cannot unmap
-the buffer from another processor because SMP is not supported. A future
-blocking syscall must revalidate after it resumes.
+the buffer from another processor because SMP is not supported. A blocking
+syscall revalidates ownership, process state, address space and the user range
+in scheduler/resume context before it copies its result.
 
 `SYS_SURFACE_INFO`, `SYS_SURFACE_PRESENT`, `SYS_KEY_READ` and the four read-only
 information calls 13-16 use checked copy-out through
@@ -201,10 +204,15 @@ arbitrary memory. `SYS_SURFACE_PRESENT` validates
 the rectangle against live display geometry and the canonical XRGB8888 format,
 rejects zero or oversized rectangles (maximum 16,384 pixels), checks descriptor
 flags/reserved fields and the source buffer, and refuses to modify pixels on
-any validation failure. `SYS_KEY_READ` blocks with interrupts enabled and HLT
-until the persistent keyboard service queues an event; the queued event is
-revalidated against the caller's address space before copy-out. A blocked
-caller cannot busy-wait.
+any validation failure. `SYS_KEY_READ` copies one queued event, or blocks
+the task with a fixed `KeyboardInput` wait until the persistent keyboard
+service queues an event. The keyboard IRQ only queues the event and wakes the
+exact blocked owner; on resume the owner, process state, address-space root and
+writable range are revalidated before copy-out, and the event is popped only
+after a successful copy. A copy fault returns `ERROR_FAULT` and keeps the
+event queued; revoked ownership returns `ERROR_PERMISSION`; an empty queue
+re-blocks a still-valid owner. ABI `0x0410` and the process snapshot rules are
+unchanged.
 
 ## Boot checks
 

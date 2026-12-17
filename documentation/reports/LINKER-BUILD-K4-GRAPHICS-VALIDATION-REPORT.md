@@ -1,5 +1,11 @@
 # Linker, Build, K4 and Graphics Validation Report
 
+> **Historical report note:** This records the 2026-12-12 validation at
+> `b8514ca`. Old paths and commands such as `scripts/core/...`, `scripts/nova`,
+> `nova languages` and removed language pages are historical, not current
+> guidance; current build/test commands are in `AGENTS.md` and
+> `DEVELOPMENT-WORKFLOW.md`.
+
 **Date:** 2026-12-12
 **Base commit:** `b8514ca` (`feat(irq): add local APIC timer and controlled I/O APIC route`)
 **Scope:** linker-script discovery, cross-platform build tooling, x86-64 paging

@@ -9,7 +9,7 @@ This folder holds the development scripts.
 
 Do not add a launcher script to this folder. Put it in `unix/` or `windows/`.
 
-The root of `scripts/` contains only this README and `.gitkeep`. The shared Python code is in the top-level `core/` folder, outside this folder.
+The root of `scripts/` contains this README, `unix/` and `windows/`; there is no `.gitkeep`. The shared Python code is in the top-level `core/` folder, outside this folder.
 
 ## Main entry points
 

@@ -628,15 +628,17 @@ def _validate_iso(xorriso, iso):
 validate_iso = _validate_iso
 
 
-def _write_report(stamp):
+def _write_optional_report(path, label):
+    """Write the accumulated log only when the caller requests a report path."""
+    if path is None:
+        return
+
+    target = Path(path).expanduser()
     try:
-        p.HISTORY.mkdir(parents=True, exist_ok=True)
-        report = p.HISTORY / ("build-" + stamp + ".txt")
-        p.write_text(report, p.log_text())
-        shutil.copyfile(report, p.LATEST_BUILD_REPORT)
-        p.info("Report: " + str(report))
+        p.write_text_lf(target, p.log_text())
+        p.info(label + " report: " + str(target))
     except OSError as error:
-        p.warn("Could not write the build report: " + str(error))
+        p.warn("Could not write the " + label.lower() + " report: " + str(error))
 
 
 def main(argv=None):
@@ -648,9 +650,14 @@ def main(argv=None):
             "candidate location. The known-good ISO is never written."
         ),
     )
-    parser.parse_args(argv)
+    parser.add_argument(
+        "--report",
+        metavar="PATH",
+        help="write the build log to PATH (no report file is written by default)",
+    )
+    args = parser.parse_args(argv)
+    report_path = Path(args.report) if args.report else None
 
-    stamp = _timestamp()
     output = _Output()
     source_start = p.source_revision()
     p.clear_log()
@@ -766,6 +773,14 @@ def main(argv=None):
                 "The candidate metadata could not be promoted: " + str(error)
             ) from error
 
+        if p.VALIDATION_REPORT.exists():
+            try:
+                p.VALIDATION_REPORT.unlink()
+            except OSError as error:
+                raise p.ToolError(
+                    "Could not remove stale boot-test evidence: " + str(error)
+                ) from error
+
         p.ok("Consolidated ISO created")
         p.info("Candidate ISO: " + str(output.iso))
         p.info("Size: " + str(output.iso.stat().st_size) + " bytes")
@@ -794,7 +809,7 @@ def main(argv=None):
                     temporary.unlink()
                 except OSError:
                     pass
-        _write_report(stamp)
+        _write_optional_report(report_path, "Build")
 
 
 def _promotion_read_json(path, label):
@@ -946,12 +961,27 @@ def promote_main(argv=None):
             "boot tests and the full suite have passed."
         ),
     )
-    parser.parse_args(argv)
-
+    parser.add_argument(
+        "--report",
+        metavar="PATH",
+        help="write the promotion log to PATH (no report file is written by default)",
+    )
+    args = parser.parse_args(argv)
+    p.clear_log()
     p.info("")
     p.info("NOVA OS known-good promotion")
     p.info("Host: " + p.host_description())
 
+    try:
+        return _promote_known_good()
+    except p.ToolError as error:
+        p.failed(str(error))
+        return 1
+    finally:
+        _write_optional_report(Path(args.report) if args.report else None, "Promotion")
+
+
+def _promote_known_good():
     candidate = p.CANDIDATE_ISO
     if not candidate.is_file():
         raise p.ToolError(
@@ -1107,30 +1137,13 @@ def promote_main(argv=None):
     p.ok("Previous known-good remains recoverable: " + str(backup))
     p.ok("Final known-good ISO matches the validated candidate")
 
-    report = [
-        "NOVA OS known-good promotion",
-        "time: " + _timestamp(),
-        "candidate: " + str(candidate),
-        "candidate_sha256: " + candidate_hash,
-        "candidate_size: " + str(candidate_size),
-        "source_commit: " + current_commit,
-        "previous_known_good: " + str(backup),
-        "previous_sha256: " + old_hash,
-        "previous_size: " + str(old_size),
-        "known_good: " + str(p.KNOWN_GOOD_ISO),
-        "known_good_sha256: " + candidate_hash,
-        "known_good_size: " + str(candidate_size),
-        "required_tests: normal, exception, page_fault, block, driver, dma",
-        "driver_test: " + str(tests.get("driver")),
-        "dma_test: " + str(tests.get("dma")),
-    ]
-    p.write_text_lf(p.PROMOTION_REPORT, "\n".join(report) + "\n")
-
     p.info("")
     p.info("KNOWN-GOOD PROMOTION PASSED")
     p.info("Known-good ISO: " + str(p.KNOWN_GOOD_ISO))
     p.info("Known-good SHA-256: " + candidate_hash)
     p.info("Previous version: " + str(backup))
     p.info("Previous SHA-256: " + old_hash)
-    p.info("Report: " + str(p.PROMOTION_REPORT))
+    p.info("Required tests: normal, exception, page_fault, block, driver, dma")
+    p.info("Driver test: " + str(tests.get("driver")))
+    p.info("DMA test: " + str(tests.get("dma")))
     return 0

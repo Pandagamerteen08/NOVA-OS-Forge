@@ -30,7 +30,6 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ISO = ROOT / "build" / "candidate" / "nova-os-uefi-candidate.iso"
 OVMF_CODE = ROOT / "tools" / "ovmf" / "x64" / "code.fd"
 OVMF_VARS = ROOT / "tools" / "ovmf" / "x64" / "vars.fd"
-QEMU_REPORTS = ROOT / "build" / "reports" / "qemu"
 
 # Must match core/project.py BOOT_ENTRIES order and labels.
 BOOT_ENTRIES = (
@@ -259,20 +258,16 @@ def capture(args):
     entry_index, (entry_key, entry_label) = _entry(args.entry)
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    if args.serial_log:
-        serial_path = Path(args.serial_log).resolve()
-    else:
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        QEMU_REPORTS.mkdir(parents=True, exist_ok=True)
-        serial_path = QEMU_REPORTS / (
-            "capture-" + entry_key + "-" + stamp + ".log"
-        )
-    serial_path.parent.mkdir(parents=True, exist_ok=True)
-    if serial_path.exists():
-        serial_path.unlink()
-
     temporary = tempfile.TemporaryDirectory(prefix="nova-capture-")
     temp_dir = Path(temporary.name)
+    if args.serial_log:
+        serial_path = Path(args.serial_log).expanduser().resolve()
+        serial_path.parent.mkdir(parents=True, exist_ok=True)
+        if serial_path.exists():
+            serial_path.unlink()
+    else:
+        serial_path = temp_dir / ("capture-" + entry_key + ".log")
+
     variables = temp_dir / "vars.fd"
     stdout_path = temp_dir / "qemu-stdout.log"
     stderr_path = temp_dir / "qemu-stderr.log"
@@ -324,14 +319,9 @@ def capture(args):
 
     process = None
     monitor = None
-    staging_dir = None
-    staged_png = None
 
     try:
-        staging_dir = Path(
-            tempfile.mkdtemp(prefix=".nova-capture-", dir=str(output.parent))
-        )
-        staged_png = staging_dir / "screendump.png"
+        staged_png = temp_dir / "screendump.png"
 
         with open(stdout_path, "w", encoding="utf-8") as out, open(
             stderr_path, "w", encoding="utf-8"
@@ -369,8 +359,7 @@ def capture(args):
                 raise CaptureError(
                     "Serial marker did not appear before the timeout: "
                     + marker
-                    + ". Check the serial log: "
-                    + str(serial_path)
+                    + "."
                 )
 
             for line in commands:
@@ -395,8 +384,7 @@ def capture(args):
                         "Terminal did not report the command marker before the "
                         "timeout: "
                         + command_marker.strip()
-                        + ". Check the serial log: "
-                        + str(serial_path)
+                        + "."
                     )
 
                 # Let the Terminal render the command output before the next
@@ -413,8 +401,7 @@ def capture(args):
                     raise CaptureError(
                         "Serial marker did not appear before the timeout: "
                         + after_marker
-                        + ". Check the serial log: "
-                        + str(serial_path)
+                        + "."
                     )
 
             if args.settle > 0:
@@ -442,9 +429,26 @@ def capture(args):
                     + _tail(stdout_path)
                 )
 
-            # Replace the destination only after a complete screendump, so a
-            # failed capture leaves any existing evidence intact.
-            os.replace(staged_png, output)
+            # Copy into a temporary sibling in the destination directory and
+            # replace atomically only after the complete temp screendump exists.
+            sibling_fd, sibling_name = tempfile.mkstemp(
+                prefix=".nova-capture-", suffix=".png.tmp", dir=str(output.parent)
+            )
+            os.close(sibling_fd)
+            sibling_path = Path(sibling_name)
+            try:
+                shutil.copyfile(staged_png, sibling_path)
+                if sibling_path.stat().st_size != staged_png.stat().st_size:
+                    raise CaptureError(
+                        "The staged screenshot changed during atomic replacement."
+                    )
+                os.replace(sibling_path, output)
+            finally:
+                if sibling_path.exists():
+                    try:
+                        sibling_path.unlink()
+                    except OSError:
+                        pass
 
             try:
                 _send_monitor(monitor, "quit")
@@ -454,6 +458,14 @@ def capture(args):
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 _stop_qemu(process)
+    except CaptureError as error:
+        tail = _tail(serial_path, 2000)
+        detail = str(error)
+        if tail:
+            detail += "\nSerial log tail:\n" + tail
+        if args.serial_log:
+            detail += "\nSerial log: " + str(serial_path)
+        raise CaptureError(detail) from error
     finally:
         _stop_qemu(process)
         if monitor is not None:
@@ -461,8 +473,6 @@ def capture(args):
                 monitor.close()
             except OSError:
                 pass
-        if staging_dir is not None:
-            shutil.rmtree(staging_dir, ignore_errors=True)
         temporary.cleanup()
 
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
@@ -479,7 +489,10 @@ def capture(args):
     print("Screenshot: " + str(output))
     print("Size: " + str(size) + " bytes")
     print("SHA-256: " + digest)
-    print("Serial log: " + str(serial_path))
+    if args.serial_log:
+        print("Serial log: " + str(serial_path))
+    else:
+        print("Serial log: temporary (cleaned up; use --serial-log PATH to keep)")
     return 0
 
 
@@ -534,7 +547,10 @@ def main(argv=None):
     )
     parser.add_argument(
         "--serial-log",
-        help="Serial log path (default: build/reports/qemu/capture-<entry>-<time>.log)",
+        help=(
+            "optional persistent serial log path for deliberate evidence "
+            "capture (default: temporary log in system temp, removed after capture)"
+        ),
     )
     parser.add_argument(
         "--timeout",

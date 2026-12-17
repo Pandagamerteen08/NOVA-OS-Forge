@@ -484,6 +484,82 @@
       "description": "PS/2 keyboard test passed"
     },
     {
+      "text": "[SCHED] Blocking and timer tests started.",
+      "description": "blocking and timer test suite started"
+    },
+    {
+      "text": "[SCHED] Immediate key read test passed.",
+      "description": "queued keyboard event returned immediately"
+    },
+    {
+      "text": "[SCHED] Blocking input test started.",
+      "description": "blocking keyboard input test started"
+    },
+    {
+      "text": "[SCHED] Blocking wait active: PID ",
+      "description": "keyboard reader entered a blocking wait"
+    },
+    {
+      "text": "[SCHED] Blocking survivor progress.",
+      "description": "independent task ran while keyboard reader was blocked"
+    },
+    {
+      "text": "[SCHED] Blocking reader event delivered.",
+      "description": "woken keyboard reader received its queued event"
+    },
+    {
+      "text": "[SCHED] Blocking input test passed.",
+      "description": "blocking keyboard input test"
+    },
+    {
+      "text": "[SCHED] Keyboard copy fault preserved event.",
+      "description": "keyboard copy failure kept the event queued"
+    },
+    {
+      "text": "[SCHED] Keyboard copy fault test passed.",
+      "description": "keyboard copy fault test"
+    },
+    {
+      "text": "[SCHED] Keyboard revocation test passed.",
+      "description": "keyboard owner revocation while blocked test"
+    },
+    {
+      "text": "[SCHED] Blocked saved frame rejected before resume.",
+      "description": "corrupted saved frame of blocked task rejected before resume"
+    },
+    {
+      "text": "[SCHED] Blocked frame corruption test passed.",
+      "description": "blocked-task frame corruption containment test"
+    },
+    {
+      "text": "[SCHED] Saved slot FPU state rejected before resume.",
+      "description": "corrupted saved FPU state rejected before resume"
+    },
+    {
+      "text": "[SCHED] FPU state rejection test passed.",
+      "description": "saved FPU state rejection test"
+    },
+    {
+      "text": "[SCHED] Sleep timer test passed.",
+      "description": "sleeping task woke after its timer deadline"
+    },
+    {
+      "text": "[SCHED] Wait idle test passed.",
+      "description": "parent wait used idle scheduling until child exit"
+    },
+    {
+      "text": "[SCHED] Cleanup canceled blocked/sleeping wait.",
+      "description": "parent-exit cleanup observed and canceled a blocked or sleeping descendant wait"
+    },
+    {
+      "text": "[SCHED] Cleanup while sleeping test passed.",
+      "description": "cleanup of a sleeping descendant and stale-wake rejection"
+    },
+    {
+      "text": "[SCHED] Blocking and timer tests passed.",
+      "description": "blocking, wake-up and timer test suite"
+    },
+    {
       "text": "[LOG] Kernel logging core active: emitted=1 filtered=1.",
       "description": "kernel logging core active"
     },

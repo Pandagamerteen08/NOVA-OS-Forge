@@ -81,7 +81,7 @@ preemption test and confirms that the timer still works with preemption off.
 - The boot test requires the preemption-order and pass markers.
 - It checks eight switches, the alternating order and a non-zero loop count for
   both tasks.
-- Workspace tests: 456 passed, 0 failed.
+- K4.8 snapshot workspace tests: 456 passed, 0 failed.
 - Normal, exception and page-fault ISO builds and boots pass.
 - QEMU: eight timer-driven switches at about 100 Hz, then five more ticks in
   the rate window.

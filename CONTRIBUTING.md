@@ -155,7 +155,7 @@ Open a GitHub issue. Include:
 - Your host operating system and version.
 - The QEMU and `xorriso` versions.
 - The commands you ran and their output.
-- The serial log from `build/reports/qemu/` when the problem is a boot test.
+- The serial or QEMU diagnostics printed by `boot-test` on failure (or files from an explicit `nova boot-test --report-dir DIR` run) when the problem is a boot test.
 
 For a security problem, follow [`SECURITY.md`](SECURITY.md) instead. Do not
 open a public issue.

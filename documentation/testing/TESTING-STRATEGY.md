@@ -11,9 +11,9 @@ State every check as **PASS**, **FAIL** or **NOT RUN**.
 
 | Category | Status |
 | --- | --- |
-| Host-tested | **PASS** — 1,201 workspace tests passed with 0 failures (`cargo test --workspace --exclude nova-kernel -j 1`). Formatting, host and freestanding checks, all Clippy variants, `nova verify` (including media integrity), `nova links`, badge check, Markdown lint and 94 Python tooling tests passed. |
-| QEMU-tested | **PASS** — the six-entry suite passed on 2026-12-16 against the clean candidate ISO built from `1af5432` (23,191,552 bytes, SHA-256 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). |
-| CI-verified | **NOT RUN (local)** — GitHub Actions runs on push; the current pushed commit's result is tracked by the validation badges and Actions. Historical baseline `226c515` passed run `49840335323`; earlier runs are history and are not evidence for later commits. |
+| Host-tested | **PASS (scheduler blocking pass, 2026-12-16)** — 1,213 workspace tests passed with 0 failures (`cargo test --workspace --exclude nova-kernel -j 1`), including 44 `nova-sched` and 29 `nova-process` tests. Formatting, host and freestanding checks, all Clippy variants, `nova verify` (including media integrity), `nova links`, badge check, Markdown lint and 114 Python tooling tests passed. |
+| QEMU-tested | **PASS** — the six-entry suite passed on 2026-12-16 against the candidate ISO built from the working tree at `4444bd0` with the scheduler changes (`source_dirty: true`; 23,646,208 bytes, SHA-256 `c14c421f2618d32bbe911e368d515a91a10c5c20986557d6258cb75712cb7382`). The candidate is unpromoted. |
+| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; remote `main` also contains automatic badge-only commits. Earlier baseline `226c515` run `49840335323` is historical; the scheduler-blocking commit needs its own run. |
 | Physically hardware-tested | **NOT RUN** — all hardware checklist items remain open. |
 | Deliberately deferred | SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, networking, audio, GPU acceleration and desktop. |
 
@@ -45,7 +45,15 @@ The checks run locally and in the `NOVA OS Validation` workflow:
 - Markdown lint: `npx --yes markdownlint-cli2@0.24.2` with the tracked
   `.markdownlint-cli2.jsonc` configuration.
 - ISO build and QEMU suite: `python core/cli.py build` and
-  `python core/cli.py boot-test --all`.
+  `python core/cli.py boot-test --all`. Routine local runs leave no persistent
+  logs or build reports: temporary QEMU logs are cleaned after each run and
+  failure diagnostics print to the terminal. Use explicit `--report PATH`,
+  `--report-dir DIR`, `--show-serial` or `--serial-log PATH` for deliberate
+  local diagnostics/evidence. The passing six-entry suite writes one
+  validation record at
+  `build/candidate/nova-os-uefi-candidate.validation.json`; CI uploads the
+  candidate manifest, checksum and validation record, and relies on Actions
+  logs for diagnostics.
 
 ## QEMU suite
 
@@ -173,6 +181,19 @@ The concurrent test proves independent execution, preemption, per-task FPU/SSE
 state and cleanup on one processor. It does not prove preemptive isolation
 under SMP.
 
+Scheduler blocking tests on the normal entry prove that a blocked keyboard
+reader yields to a survivor task, injected IRQ input wakes only the exact
+owner, the event is copied in resume context and popped once, a copy fault
+keeps the event queued, ownership revocation returns `ERROR_PERMISSION`, a
+corrupted blocked frame and corrupted saved MXCSR are contained as one vector-0xd
+task fault each, a timed sleeper wakes after its deadline, a parent wait enters
+the dedicated idle loop, parent-exit cleanup cancels a sleeping descendant's
+wait and rejects a simulated late expiry, and every test returns the allocator
+to its baseline frame count. The harness also rejects the manual-boot timeout
+fallback marker so automated QEMU runs require injected keyboard input. Host
+tests in `nova-sched` cover stale wakes, keyboard wake matching, copy failure,
+revocation and re-blocking policy.
+
 ## Current test limits
 
 - No fuzzing or sanitizer run for the ELF parser.
@@ -184,6 +205,12 @@ under SMP.
 - FPU/x87/SSE state is switched eagerly and checked in QEMU under preemption;
   `#XM` and `#MF` have no dedicated QEMU test.
 - NMI, double-fault and machine-check delivery remain unverified.
+- Cleanup-while-waiting QEMU coverage handles a `Sleeping` descendant; cleanup
+  of a descendant blocked on `KeyboardInput`/`ChildExit` uses the same path and
+  host-tested wait policy, without a separate QEMU case.
+- The blocking-input test depends on monitor-injected keyboard timing; the key
+  hold is short and ownership grants clear the queue, but timing remains an
+  emulator assumption.
 - Single processor only; no SMP, IOMMU, KPTI, demand paging or copy-on-write.
 
 ## Storage test priorities

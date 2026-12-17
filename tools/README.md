@@ -1,7 +1,11 @@
-# Local Development Tools
+# Tracked Boot Payloads and Host Tool Notes
 
-This directory holds the boot and development tools that the NOVA build
-pipeline uses. It does not contain NOVA's kernel.
+This directory holds protected third-party boot payloads (Limine and OVMF)
+and a NOVA-written note about host tool requirements. It does not contain
+NOVA's kernel or NOVA-owned development tools; future NOVA-owned tools belong
+in `devtools/`. Host tools such as Rust, QEMU and xorriso are installed on the
+development host, not stored here. The previously empty category folders under
+this directory were removed with owner approval.
 
 ## x86-64 UEFI boot dependencies
 
@@ -16,7 +20,8 @@ pipeline uses. It does not contain NOVA's kernel.
 The required OVMF files are `code.fd`, `vars.fd`, and `shell.efi`. The x64
 files come from the prebuilt EDK II release
 [`edk2-stable202605-r1`](https://github.com/rust-osdev/ovmf-prebuilt/releases/tag/edk2-stable202605-r1)
-and are stored in `tools/ovmf/x64/`.
+and are stored in `tools/ovmf/x64/`. Rust, QEMU and xorriso are host-installed
+tools; only the OVMF/Limine payloads are tracked here.
 
 The Limine payloads and the host utility in `tools/limine/` are from the
 Limine 12.11.3 binary package. Keep the extracted package together. Obtain it
@@ -27,21 +32,25 @@ The expected MSYS2 executable is `C:\msys64\usr\bin\xorriso.exe`.
 
 ## Tracked boot payloads
 
-The Limine binaries and the OVMF firmware files are tracked project inputs,
-because `scripts/windows/Build-NOVA.ps1` and `scripts/windows/Test-NOVA.ps1` need them. The
-root `.gitignore` does not exclude `*.efi`, `*.fd`, or `*.bin`, and it must not
-start to: a fresh clone must be able to build and boot-test the ISO without
-extra downloads. Do not commit a modified OVMF `vars.fd`; the boot test copies
-the template to a temporary file for every run.
+The Limine binaries and the OVMF firmware files are tracked project inputs
+required by the shared build and boot-test tooling (`core/cli.py` through
+either platform entry point). The root `.gitignore` does not exclude `*.efi`,
+`*.fd`, or `*.bin`, and it must not start to: a fresh clone must be able to
+build and boot-test the ISO without extra downloads. Do not commit a modified
+OVMF `vars.fd`; the boot test copies the template to a temporary file for
+every run.
 
-## Scripts that use these tools
+## Entry points that use these tools
 
-- `scripts/windows/Check-Environment.ps1` checks the tools, the firmware payloads and
-  the required source files.
-- `scripts/windows/Build-NOVA.ps1` builds the kernel and writes
-  `build/candidate/nova-os-uefi-candidate.iso` with a SHA-256 checksum.
-- `scripts/windows/Test-NOVA.ps1` boots the candidate ISO in QEMU with OVMF and checks
-  the kernel's serial output.
+- `scripts/windows/nova.ps1` and `scripts/unix/nova.sh` forward to the shared
+  `core/cli.py`. The Windows task scripts (`Check-Environment.ps1`,
+  `Build-NOVA.ps1`, `Test-NOVA.ps1` and the other thin wrappers) forward to
+  `nova.ps1` and the shared CLI.
+- `python core/cli.py env` checks the host tools, firmware payloads and
+  required source files; `build` builds and writes
+  `build/candidate/nova-os-uefi-candidate.iso` with a SHA-256 checksum and
+  manifest; `boot-test --all` boots all six QEMU entries with OVMF and checks
+  the kernel markers.
 
 ## Safe use
 
@@ -50,4 +59,4 @@ Limine's disk installation command or a kernel image at the Windows system
 disk. OVMF's `vars.fd` is writable virtual-machine state; keep a working copy
 for each VM rather than editing the firmware code image.
 
-[Back to top](#local-development-tools)
+[Back to top](#tracked-boot-payloads-and-host-tool-notes)

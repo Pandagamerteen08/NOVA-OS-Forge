@@ -86,9 +86,13 @@ Normal QEMU boot prints:
 [MEMORY] Heap self-test passed: 1048576 bytes free.
 ```
 
-![Historical Windows host memory test excerpt showing allocator failure injection, page-table cleanup retries and 311 passing tests](../../media/evidence/test-results/memory-failure-injection-tests.png)
-
-*Historical Windows host `cargo test -p nova-memory` excerpt from the pre-final 2026-12-15/16 worktree (not QEMU, not physical-hardware evidence and not the current candidate). It shows selected passing failure-injection tests and ends with `311 passed; 0 failed`; current test counts are validated by the repository test suite.*
+The pre-final 2026-12-15/16 Windows host `cargo test -p nova-memory` excerpt
+was removed from the working tree under the visual-only media policy; its
+history remains in Git. It is historical host evidence, not QEMU,
+physical-hardware or current-candidate evidence. It showed selected passing
+failure-injection tests (allocator failure injection and page-table cleanup
+retries) and ended with `311 passed; 0 failed`; current test counts are
+validated by the repository test suite.
 
 - Host memory tests cover heap marker validation, failure paths, allocator
   capacity, tracked-frame release retry and page-table cleanup retry.

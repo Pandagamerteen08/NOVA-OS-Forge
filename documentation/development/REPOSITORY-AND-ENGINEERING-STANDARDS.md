@@ -1,7 +1,6 @@
 # NOVA OS Repository and Engineering Standards
 
-**Status:** Draft for owner review. This document defines how the repository
-is organized and how work is accepted.
+**Status:** Active repository standards. This document defines how the repository is organized and how work is accepted.
 **Last updated:** 2026-12-16
 
 Where this document and a script disagree, the script is the enforced rule and
@@ -18,32 +17,28 @@ diverge.
 | --- | --- | --- |
 | `kernel/` | Kernel library and executable, linker script | Real |
 | `crates/` | Reusable Rust subsystems | 23 workspace members; several with working code, the rest scaffolds |
-| `assets/` | Branding, custom badges and distributable runtime assets | Branding plus custom badge SVGs (`static/` and `generated/`); runtime categories are scaffolds |
-| `media/` | Project screenshots, videos, diagrams and evidence | Screenshots, conceptual diagrams and labeled historical/validation evidence under the documented categories |
+| `assets/` | Branding, custom badges, fonts and future real runtime assets | Branding, custom badge SVGs (`static/` and `generated/`) and the Spleen font are real; no empty asset category placeholders remain |
+| `media/` | Project screenshots, videos and conceptual diagrams (visual media only) | Four genuine QEMU screenshots, six conceptual diagrams and `media/README.md`; no logs, evidence files or empty placeholders |
+| `userland/` | Native userland application sources | `terminal/` and `terminal-security/` (embedded in the kernel at build time) |
 | `boot/limine/` | Bootloader configuration | Real |
-| `tools/` | Limine and OVMF payloads, tool notes | Protected |
+| `tools/` | Protected Limine and OVMF payloads and notes | Protected; no empty category placeholders |
 | `core/` | Shared Python host tooling used by both platform folders | Real |
-| `scripts/` | Platform launchers in `unix/` and `windows/` | Real |
+| `scripts/` | Thin platform launchers in `unix/` and `windows/` | Real; all Windows task scripts forward to the shared CLI |
 | `documentation/` | Architecture, standards, research, plans | Real |
-| `architecture/` | CPU-port boundary notes | Real |
+| `third-party/` | Third-party inventory and notices | Real; `INVENTORY.md`; no empty `licenses/` placeholder |
 | `licenses/` | License texts referenced by `LICENSES.md` | Real |
 | `.github/workflows/` | CI | Real |
 
-### Reserved directories
+### Repository directories
 
-These directories are planned but contain no tracked files. They are listed
-here so nobody is surprised that a clone does not contain them:
-
-```text
-applications/  audio/      benchmarks/  compatibility/
-configuration/ desktop/    drivers/    engines/     examples/
-formats/       graphics/   input/      installer/   networking/
-recovery/      runtime/    sdk/        storage/     system/
-tests/         third-party/
-```
-
-Do not create an empty directory in Git to "make the tree match". Empty
-directories are not tracked. Create the directory when it has content.
+The previous empty placeholder trees and their 372 `.gitkeep` files were
+removed with owner approval (including empty placeholders under protected
+`tools/` and `boot/`). Do not create an empty directory in Git to "make the
+tree match" or retain `.gitkeep` placeholders. Create a directory with its
+first real file. Future directories appear only when real content exists:
+`applications/<app>/` for end-user applications, `services/<area>/` for
+services, `devtools/` for NOVA-owned development tools, `tests/` for
+cross-component fixtures and `sdk/` when public SDK content exists.
 
 ### Naming rules
 
@@ -58,9 +53,9 @@ directories are not tracked. Create the directory when it has content.
 
 - `assets/` holds NOVA-owned runtime or distributable assets: branding,
   cursors, fonts, icons, sounds, themes and wallpapers.
-- `media/` holds project evidence and visual material: screenshots, videos,
-  diagrams and rendered log/test excerpts. It is not a home for branding or
-  badge artwork.
+- `media/` holds visual media only: screenshots, videos and conceptual
+  diagrams. It is not a home for branding, badge artwork, logs, test output,
+  JSON records or rendered log/test excerpts.
 - `assets/badges/` is the canonical home for custom NOVA badge SVGs, their
   machine-readable snapshot and the badge guide. Every badge must be a custom
   NOVA design; do not use Shields.io, GitHub badge endpoints or other generic
@@ -77,10 +72,11 @@ directories are not tracked. Create the directory when it has content.
   categories `architecture`, `boot`, `kernel`, `memory`, `processes`,
   `storage`, `graphics` and `networking`. Label conceptual diagrams as
   conceptual and record provenance and licence.
-- Log excerpts, test-result excerpts and validation evidence go under
-  `media/evidence/logs/`, `media/evidence/test-results/` and
-  `media/evidence/validation/`. Do not store log excerpts in screenshot
-  directories.
+- Do not store logs, test output, diagnostic text, JSON validation records or
+  rendered log/test excerpts under `media/`. Routine diagnostics use terminal
+  output or temporary system files; the machine-readable validation record is
+  `build/candidate/nova-os-uefi-candidate.validation.json`, and historical
+  tracked evidence remains in Git history.
 - Do not duplicate an image. Keep one canonical copy and link it. Genuine QEMU
   screenshots must be labeled QEMU/OVMF evidence, never physical-hardware
   evidence. Provenance and licensing are recorded in `media/README.md` and
@@ -89,8 +85,8 @@ directories are not tracked. Create the directory when it has content.
   version suffixes.
 - A binary asset is tracked only when something uses it or a documented plan
   names its purpose. Do not add a build pipeline before the consumer exists.
-- `.gitkeep` may keep a documented asset or media category that has no files
-  yet. It is not a licence to create arbitrary empty directories.
+- Empty category directories are not tracked. Do not add `.gitkeep`
+  placeholders; create a category directory with its first real file.
 
 ### Documentation roots
 
@@ -177,27 +173,32 @@ in a nearby unprotected document. Do not fix it in place without approval.
 Run the smallest set that covers the change. For any change to Rust code or
 workspace configuration, the full set is:
 
-```powershell
-cargo fmt --all
+```bash
 cargo fmt --all -- --check
 cargo test --workspace --exclude nova-kernel
 cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings
-cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
-cargo check --workspace --exclude nova-kernel
 cargo check --workspace --target x86_64-unknown-none
-./scripts/windows/Verify-Project.ps1
-./scripts/windows/Build-NOVA.ps1
-./scripts/windows/Test-NOVA.ps1 -All
+cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
+cargo clippy -p nova-kernel --features block-test --target x86_64-unknown-none -- -D warnings
+cargo clippy -p nova-kernel --features exception-test --target x86_64-unknown-none -- -D warnings
+cargo clippy -p nova-kernel --features page-fault-test --target x86_64-unknown-none -- -D warnings
+python core/cli.py verify
+python core/cli.py links
+python -m unittest discover -s core -p 'test_*.py'
 ```
+
+Run `cargo check --workspace --exclude nova-kernel` when host compile coverage
+is needed. For boot-affecting, kernel-runtime, harness or ISO-build changes,
+also run `python core/cli.py build` and `python core/cli.py boot-test --all`.
 
 For documentation-only changes:
 
-```powershell
+```bash
 git diff --check
-./scripts/windows/Verify-Project.ps1
+python core/cli.py verify
+python core/cli.py links
+npx --yes markdownlint-cli2@0.24.2
 ```
-
-plus a relative-link check over the changed Markdown.
 
 A graphical change also needs a graphical check. A serial log proves the kernel
 ran; it does not prove the screen is correct.
@@ -271,8 +272,18 @@ metadata without owner approval.
 - `build/ovmf-vars.fd` and `tools/ovmf/x64/vars.fd` are never modified by a
   test; every run uses a temporary copy.
 - The build writes a SHA-256 next to the candidate.
-- `Clean.ps1` removes disposable staging only. It does not remove candidates,
-  known-good images, reports or the OVMF variable store unless asked.
+- Routine local diagnostics use terminal output or temporary system files
+  cleaned after the run; no persistent logs are created in `build/` or
+  `media/`. `build` and `promote-known-good` accept an optional
+  `--report PATH`; `boot-test` accepts `--report-dir DIR`; `vm` accepts
+  `--serial-log PATH`; `capture_evidence.py` accepts an explicit
+  `--serial-log PATH`.
+- The machine-readable validation record is
+  `build/candidate/nova-os-uefi-candidate.validation.json`.
+- `Clean.ps1` forwards to shared `nova clean`: it removes disposable staging
+  and legacy logs/reports by default while preserving candidates, known-good
+  images, checksums, manifests, validation records, previous backups, OVMF
+  variables and real boot inputs.
 
 ---
 
@@ -289,7 +300,9 @@ request and manual dispatch. It has these jobs:
   tests, host Clippy and freestanding Clippy with `-D warnings`. Ubuntu also
   runs the offline custom badge check and Markdown lint.
 - Consolidated QEMU boot validation on Windows and Linux: build the four-entry
-  ISO and run all six boot tests through `boot-test --all`.
+  ISO and run all six boot tests through `boot-test --all`. These jobs upload
+  the candidate manifest, checksum and validation JSON; routine logs rely on
+  GitHub Actions step output.
 - An advisory FreeBSD tooling check inside a VM. It is not a Rust build or a
   QEMU boot on FreeBSD.
 

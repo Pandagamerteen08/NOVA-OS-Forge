@@ -65,7 +65,7 @@ only independent reviewer.
 | **Independent reviewer** | Reviews the changed code and tests against the request and repository rules. Checks correctness, failure paths, resource cleanup, interrupt-state and memory-safety assumptions, test quality and documentation claims. Must not approve their own change. |
 | **Security reviewer** | Reviews changes touching `unsafe`, syscall entry, user pointers, privilege levels, page tables, heap locking, parsers, interrupt routing, DMA or other trust boundaries. Reports findings by severity. Can be combined with the independent reviewer role only when the review is sufficiently independent; high-risk changes should have a dedicated security review. |
 | **Test owner** | Owns the tests and harness changes for the task: markers, assertions, fixtures, negative cases and evidence output. Ensures tests check meaningful behavior and independently validate results. Does not weaken tests to obtain a pass. |
-| **Documentation owner** | Owns the affected canonical documents, links, generated summaries and evidence labels. Keeps implemented, host-tested, QEMU-tested, CI-verified, physically tested and deferred claims separate. |
+| **Documentation owner** | Owns the affected canonical documents, links, evidence labels and repository metadata. Keeps implemented, host-tested, QEMU-tested, CI-verified, physically tested and deferred claims separate. |
 
 The coordinator owns all shared files unless explicitly delegated:
 `README.md`, `PROJECT-STATUS.md`, `ROADMAP.md`, `CHANGELOG.md`,
@@ -91,7 +91,9 @@ not a fixed quota.
    coupled source files.
 4. **Sequence dependent work.** Implement source changes before final test
    evidence; run tests before writing evidence documents; update generated
-   language counts after staging source changes; integrate before final review.
+   language classification metadata and documentation claims after staging source
+   changes (GitHub Linguist remains authoritative for repository statistics);
+   integrate before final review.
 5. **Integrate centrally.** The coordinator applies or merges all work, checks
    the combined diff, and runs checks on the combined tree.
 6. **Review and finalize.** Independent review happens after integration (and

@@ -1,13 +1,15 @@
-//! Single-core scheduler tasks and the boot self-test.
+//! Single-core scheduler boot tests and legacy kernel-task support.
 //!
-//! `nova-sched` owns the round-robin policy. This module owns the kernel task
-//! records, the reserved stacks and the boot test. The calibrated timer calls
-//! [`on_tick`] from the interrupt handler.
+//! `nova-sched` owns the round-robin policy. This module owns the legacy
+//! kernel-task test records, reserved stacks and boot tests. While the
+//! concurrent user scheduler is inactive, the calibrated timer calls
+//! [`on_tick`] and the legacy preemption path from the interrupt handler.
 //!
-//! K4.6 proved the policy and the calibrated tick. K4.7 added a cooperative
-//! context switch: two tasks on reserved stacks alternate through the scheduler
-//! and return to the boot context. K4.8 adds interrupt-driven preemption: the
-//! timer handler switches between the two running tasks.
+//! The active user scheduling, blocking/wait, idle and user timer-preemption
+//! paths live in [`super::user_sched`]. K4.6 proved the policy and calibrated
+//! tick; K4.7 proved cooperative kernel context switches; K4.8 proved
+//! interrupt-driven kernel-task preemption; the concurrent user path now
+//! performs validated ring-3 preemption with CR3 and eager FPU switching.
 
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -113,15 +115,20 @@ fn scheduler() -> *mut Scheduler {
     core::ptr::addr_of_mut!(SCHEDULER)
 }
 
-/// Advances the scheduler by one tick. Called from the timer interrupt.
+/// Records one timer tick while the concurrent user scheduler is active.
 ///
-/// Returns the selected task so the interrupt path can preempt to it.
+/// The user scheduler owns its own monotonic tick counter and selection path;
+/// this counter remains the shared boot-test observation counter.
+pub fn record_timer_tick() {
+    TICK_COUNT.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Advances the legacy kernel scheduler by one tick.
+///
+/// Used only by the kernel-task boot tests while the concurrent user scheduler
+/// is inactive. Returns the selected task so the interrupt path can preempt.
 pub fn on_tick() -> Option<TaskId> {
     TICK_COUNT.fetch_add(1, Ordering::SeqCst);
-
-    if crate::user_sched::active() {
-        return crate::user_sched::tick();
-    }
 
     // Safety: the kernel is single-core, timer entry clears IF and the boot
     // code reads the scheduler only with interrupts disabled.
@@ -606,13 +613,12 @@ fn preempt_abort(from: *mut Context, reason: &'static str) -> ! {
     }
 }
 
-/// Routes a timer tick to the concurrent user scheduler or kernel preemption.
+/// Routes a legacy kernel-scheduler timer tick to kernel preemption.
+///
+/// The concurrent user scheduler uses `user_sched::prepare_timer_tick` and
+/// `finish_timer_tick` directly from the timer handler.
 pub fn preempt_interrupt(selected: Option<TaskId>) {
-    if crate::user_sched::active() {
-        crate::user_sched::preempt(selected);
-    } else {
-        preempt(selected);
-    }
+    preempt(selected);
 }
 
 /// Switches to another task from the timer interrupt.

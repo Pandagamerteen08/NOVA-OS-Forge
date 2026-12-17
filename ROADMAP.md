@@ -2,7 +2,7 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-16
-**Repository baseline:** `main` at `1af5432f6aa6b4a5372efe6d13533295a985ce08` (Terminal read-only information commands, custom NOVA badge system, per-language documentation and conceptual diagrams). The previous CI-verified baseline `226c515` passed all six GitHub Actions jobs in run `49840335323`; the current pushed commit's CI result is tracked by the validation badges and GitHub Actions. The clean candidate ISO built from `1af5432` (23,191,552 bytes, SHA-256 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`) passed the six-entry QEMU suite on 2026-12-16 and remains unpromoted; the known-good ISO is unchanged. Earlier closeout and milestone CI runs below are historical records for their own commits. The native Terminal is implemented as a full-screen ring-3 process with ten built-in commands, ABI `0x0410`, a kernel-owned bounded surface/present boundary, persistent keyboard service and Ctrl+Alt+T single-instance focus; it is host-tested and QEMU/OVMF-verified (see [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md)). Scrollback paging, tabs, desktop integration, `date`, `reboot`, `shutdown` and external command loading are not implemented. See [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md), [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) and [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
+**Repository baseline:** `main` at `4444bd0a774fd5337da655a0fdbbb3b1ff35b590` (automatic badge-refresh commits on top of implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260`). Implementation commit `1e72a6b` passed all six GitHub Actions jobs in run `49893573628`; earlier baselines `226c515` (run `49840335323`) and `7be787a` (run `49870248564`) remain historical records. The clean candidate ISO built from `1af5432` (23,191,552 bytes, SHA-256 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`) passed the six-entry QEMU suite on 2026-12-16 and remains unpromoted; the known-good ISO is unchanged. Earlier closeout and milestone CI runs below are historical records for their own commits. The native Terminal is implemented as a full-screen ring-3 process with ten built-in commands, ABI `0x0410`, a kernel-owned bounded surface/present boundary, persistent keyboard service and Ctrl+Alt+T single-instance focus; it is host-tested and QEMU/OVMF-verified (see [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md)). Scrollback paging, tabs, desktop integration, `date`, `reboot`, `shutdown` and external command loading are not implemented. See [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md), [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) and [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
@@ -905,8 +905,9 @@ Validation:
 - QEMU prints `NOVA-ELF-A` from ring 3 and the ABI version `0x40d`.
 - `nova-syscall`: 9 host tests. Full workspace: 522 tests pass.
 
-Limits: no copy-out syscall, no terminal object, no signals, no errno table,
-no per-process privileges, one processor.
+Limits at this K4.13 milestone (later ABI `0x0410` added checked copy-out for
+surface, keyboard and information calls): no copy-out syscall, no terminal
+object, no signals, no errno table, no per-process privileges, one processor.
 
 Milestone complete. K4.14 followed.
 
@@ -1479,10 +1480,14 @@ Prerequisites:
 
 The next user-facing development priority is the NOVA-native terminal as a
 user-space application with its own command language and registry. It is
-designed but not implemented; prerequisites, architecture, the F10/Ctrl+Alt+T
-shortcut analysis, the staged plan and open owner questions are in
-[documentation/terminal/TERMINAL-DESIGN.md](documentation/terminal/TERMINAL-DESIGN.md).
-Do not start the compositor or unrelated applications before the terminal
+implemented as a full-screen ring-3 process with ten built-in commands and is
+QEMU/OVMF-tested; scrollback paging/UI, tabs, desktop integration, `date`,
+`reboot`, `shutdown` and external command loading remain future work.
+Prerequisites, architecture, shortcut decisions and the staged plan are in
+[documentation/terminal/TERMINAL-DESIGN.md](documentation/terminal/TERMINAL-DESIGN.md),
+and the implemented details are in
+[documentation/terminal/TERMINAL-IMPLEMENTATION.md](documentation/terminal/TERMINAL-IMPLEMENTATION.md).
+Do not start the compositor or unrelated applications before the remaining
 prerequisites and owner decisions are complete.
 
 A multi-language application ecosystem is a long-term product goal, not a kernel prerequisite.

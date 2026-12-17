@@ -3,12 +3,18 @@
 **Status:** Implemented and locally QEMU-verified. Two ring-3 processes run
 concurrently on one processor in separate address spaces and are switched by
 the timer interrupt. This is a bounded kernel self-test path, not a general
-multitasking process service. Local evidence was recorded on 2026-12-15/16;
+multitasking process service. The 2026-12-16 scheduler blocking pass adds
+validated `Blocked`/`Sleeping` waits, a dedicated idle stack, keyboard IRQ
+wake-only wakeup, resume-context keyboard copy, cleanup of waiting descendants,
+MXCSR validation and the blocking, sleep, idle and cleanup QEMU tests. ABI
+`0x0410` is unchanged. Local evidence was recorded on 2026-12-15/16;
 the historical candidate `6bc1900` passed the six-entry QEMU suite and CI run
-`49692611748`. The verified Terminal-hardening baseline `226c515` passed CI run
-`49840335323` (all six jobs). The serial excerpts in section 4 are labeled
-historical evidence from the pre-final worktree, not current-candidate proof
-or physical-hardware evidence.
+`49692611748`. The verified freestanding build/linker commit `1e72a6b` passed
+GitHub Actions run `49893573628` (all six jobs); remote `main` also contains
+automatic badge-only commits. The earlier Terminal-hardening baseline `226c515`
+passed historical run `49840335323`. The historical serial evidence described
+in section 4 was removed from the working tree under the visual-only media
+policy; it is not current-candidate proof or physical-hardware evidence.
 
 ## 1. Purpose and ownership
 
@@ -22,8 +28,8 @@ loader, isolation and fault tests. The normal kernel scheduler delegates:
 - `SYS_EXIT` and contained user faults call `user_sched::exit_current` or
   `fault_current`.
 
-Each task slot holds the PID, the process CR3 root, lifecycle flags and the
-saved 22-word interrupt frame.
+Each task slot holds the PID, the process CR3 root, lifecycle flags, the saved
+22-word interrupt frame, a fixed `WaitDescriptor` and a per-task `FxSaveArea`.
 
 ![Conceptual process lifecycle and cleanup diagram](../../media/diagrams/processes/process-lifecycle.svg)
 
@@ -37,10 +43,15 @@ saved 22-word interrupt frame.
    shared assembly saves a 22-word frame: 15 general-purpose registers, vector,
    error code, `RIP`, `CS`, `RFLAGS`, `RSP` and `SS`. The frame pointer is
    passed to the dispatcher (`CURRENT_INTERRUPT_FRAME`).
-3. The timer handler counts the tick, selects the next task, sends local APIC
-   EOI, then calls `preempt_interrupt(selected)`.
-4. `user_sched::preempt` saves the current frame, switches CR3 through
-   `process::enter`/`process::restore`, and resumes the selected frame with
+3. The timer handler calls `user_sched::prepare_timer_tick`, which validates the
+   live ring-3 frame and slot, saves the frame and `FxSaveArea`, advances time,
+   expires sleepers and selects the next task. The handler then sends local APIC
+   EOI and calls `user_sched::finish_timer_tick(selected)` to switch tasks or
+   contain an invalid current slot. EOI happens before any switch or containment
+   action.
+4. `finish_timer_tick` switches CR3 through `process::enter`/`process::restore`,
+   and `resume_slot` revalidates the saved frame and MXCSR before it restores
+   the per-task FPU state and resumes the selected frame with
    `nova_resume_user_frame` (pops all 15 registers, skips vector/error,
    executes `iretq`).
 5. The local APIC MMIO window root entry (PML4 index for
@@ -49,10 +60,16 @@ saved 22-word interrupt frame.
    kernel and HHDM entries. Without it, a timer EOI from a user address space
    would fault. `AddressSpace::verify` checks all three shared entries.
 
-The single TSS `RSP0` stack is reused safely only because every interrupt and
-syscall gate clears `IF`. A syscall runs with interrupts disabled, so it cannot
-be preempted by the timer in the middle of kernel work. There is no nested
-kernel preemption and no second ring-0 stack per task.
+Ring-0 syscall and interrupt paths stay non-preemptible because every gate
+clears `IF` and bounded kernel work never enables interrupts. A blocking syscall
+saves its frame and FPU state, records a fixed wait descriptor, marks the task
+`Blocked` or `Sleeping`, and abandons the shared TSS ring-0 stack by scheduling
+the next ready task, entering idle, or returning to boot when no waiting task
+remains. The only kernel sequence that enables interrupts is a contiguous
+`sti; hlt; cli` block on the dedicated 16 KiB idle stack, entered only when no
+ready task exists and waiting tasks remain; timer interrupts from ring 0 are
+accepted only while that idle loop is active. There is no nested kernel
+preemption and no second ring-0 stack per task.
 
 ## 3. Exit and fault path
 
@@ -65,13 +82,18 @@ checks that the kernel root is active and destroys both processes, releasing all
 user and table frames.
 
 Parent exit or fault reaps the descendant subtree, and `ProcessTable::destroy`
-rejects a process that still has children (`HasChildren`). Finished-child
-cleanup uses `destroy_for_cleanup`. If address-space destroy fails, the process
-record and slot stay intact and the PID is queued for cleanup retry; a missing
-PID is not queued. `try_destroy_cleanup` releases the scheduler task slot
-through `user_sched::release_task_for_cleanup` before calling `destroy` again.
-`user_sched::run` attempts cleanup of both test processes even if one destroy
-fails.
+rejects a process that still has children (`HasChildren`). Before a descendant
+is destroyed, `reap_descendants` releases its capabilities and pending wait,
+terminates the orphan and clears its scheduler slot; a simulated late timer
+expiry proves the cleaned slot cannot be woken. Parent exit or fault also wakes
+a parent blocked in `SYS_WAIT`. Finished-child cleanup uses
+`destroy_for_cleanup`. If address-space destroy fails, the process record and
+slot stay intact and the PID is queued for cleanup retry; a missing PID is not
+queued. `try_destroy_cleanup` releases the scheduler task slot through
+`user_sched::release_task_for_cleanup` before calling `destroy` again.
+`cleanup_processes` attempts cleanup of both test processes even if one destroy
+fails, and quarantine cleans the process owners of an invalid slot before
+releasing it.
 
 ## 4. Test programs and evidence
 
@@ -85,7 +107,7 @@ keep the PID stable in a callee-saved register, loop 500,000 times calling
 exit with `PID + 10`. A failed check exits with `0xff`.
 
 The test requires at least six timer preemptions, both tasks `Exited` with the
-expected exit codes, all scheduler tasks finished, zero user faults in the
+expected exit codes, all task slots released to Empty after cleanup, zero user faults in the
 normal concurrent test, the kernel root active, and exact frame reclamation
 back to the baseline allocation count. The host harness independently reads the
 two process creation lines (entries `0x6003a00000` and `0x6003b00000`), parses
@@ -96,9 +118,38 @@ A separate bounded saved-slot test uses image index 18 (`PROGRAM_Z_BASE` and
 `IMAGE_Z` in `kernel/src/user_images.rs`). A `CORRUPT_SAVED_FRAME` hook in
 `yield_current` corrupts its saved resume frame. `resume_slot` rejects the frame
 before restoring it, marks a contained user fault, logs
-`[SCHED] Saved slot frame rejected before resume.`, and reclaims the frames. The
-normal boot observes two contained concurrent-user faults in total: the invalid
-live timer-frame stack pointer and the invalid saved-slot resume frame.
+`[SCHED] Saved slot frame rejected before resume.`, and reclaims the frames.
+The normal boot observes four contained concurrent-user faults in the scheduler
+tests: the invalid live timer-frame stack pointer, the invalid saved-slot resume
+frame, the corrupted blocked resume frame and the corrupted saved MXCSR state,
+plus the explicit vector-0xe Terminal fault test when the Terminal security
+probe runs.
+
+A second set of bounded tests runs on the normal entry after the concurrent
+test and before the security probe:
+
+- **Immediate key read:** a pre-queued event completes `SYS_KEY_READ` without a
+  wait.
+- **Blocking input:** the reader blocks with a `KeyboardInput` wait; a survivor
+  task runs while the reader is parked; injected keyboard IRQ input wakes the
+  exact blocked owner; the event is copied in resume context. A test-only
+  fallback after 250 ticks keeps manual boots from hanging if no key is
+  injected; the harness rejects the `[SCHED] Blocking input timeout fallback.`
+  marker so QEMU runs require real injected input.
+- **Keyboard copy fault:** an invalid user destination returns `ERROR_FAULT`,
+  keeps the event queued and exits with code 11.
+- **Keyboard revocation:** revoking ownership before completion returns
+  `ERROR_PERMISSION` and exits with code 12.
+- **Blocked frame corruption:** a corrupted saved frame of a blocked task is
+  rejected before resume as one contained vector-0xd fault.
+- **Sleep timer:** the test-only timed wait wakes after its deadline while the
+  survivor yields; the timer interrupt expires the sleeper.
+- **Wait idle:** a parent waiting on its child enters the dedicated idle loop
+  until the child exits.
+- **Cleanup while sleeping:** parent exit cancels a sleeping descendant's wait,
+  clears the slot and rejects a simulated late expiry.
+- **FPU state rejection:** a corrupted saved MXCSR value is rejected before
+  restore as one contained vector-0xd fault.
 
 One observed local QEMU normal boot on 2026-12-15/16 after the lifecycle and
 memory fixes (the preemption count varies per run):
@@ -113,13 +164,14 @@ memory fixes (the preemption count varies per run):
 [SCHED] Concurrent user process test passed.
 ```
 
-![Historical QEMU serial excerpt of concurrent ring-3 process creation, timer preemption and cleanup](../../media/evidence/logs/process-scheduling-log.png)
-
-*Historical QEMU/OVMF serial-log excerpt from the pre-final 2026-12-15/16 normal entry, not the current candidate and not physical-hardware evidence. It shows two concurrent PIDs, DF=1 syscall regression output, user preemptions, exit codes 24/25, frame reclamation and FPU/SSE isolation.*
-
-![Historical QEMU serial excerpt of process lifecycle, orphan cleanup and contained fault tests](../../media/evidence/logs/process-lifecycle-log.png)
-
-*Historical QEMU/OVMF serial-log excerpt from the same pre-final normal-entry run. It shows bounded spawn/wait counters, four orphan lifecycle cycles with four reaped descendants, and invalid timer-frame and corrupted saved-slot tests with frame reclamation.*
+The historical pre-final QEMU/OVMF serial excerpts from the 2026-12-15/16 normal
+entry were removed from the working tree under the visual-only media policy;
+their history remains in Git. They are historical evidence, not current-candidate
+or physical-hardware evidence. They showed two concurrent PIDs, DF=1 syscall
+regression output, user preemptions, exit codes 24/25, frame reclamation and
+FPU/SSE isolation, plus bounded spawn/wait counters, four orphan lifecycle
+cycles with four reaped descendants, and invalid timer-frame and corrupted
+saved-slot tests with frame reclamation.
 
 Existing sequential ring-3, ELF loader, isolation, context-switch, kernel
 preemption, syscall and tick tests still run before this test.
@@ -145,6 +197,25 @@ preemption, syscall and tick tests still run before this test.
   frame reclamation. `finish_to_boot` terminates and detaches a still-`Running`
   active user task, and no-runnable yield/wait paths contain the fault through
   `fault_current`.
+- Keyboard waits use one fixed descriptor per slot. The keyboard IRQ only
+  queues the event and calls `notify_keyboard_event(owner)`, which changes only
+  the exact live `Blocked` owner with a `KeyboardInput` wait to `Ready`; it does
+  not copy user memory, switch CR3, touch FPU state or resume a task. The
+  resumed syscall path revalidates owner PID, process state, address-space root
+  and writable range, peeks the event, copies it to user memory and pops it
+  only after a successful copy. A copy failure clears the wait, returns
+  `ERROR_FAULT` and keeps the event queued; a lost owner returns
+  `ERROR_PERMISSION`; an empty queue re-blocks a still-valid owner; an invalid
+  process or space quarantines the slot and cleans its process owners.
+- Saved MXCSR state is validated before every resume. An invalid value is a
+  contained vector-0xd task fault before `FXRSTOR`; `fpu::restore` also refuses
+  invalid state. The QEMU test corrupts saved MXCSR and requires one contained
+  fault with frame reclamation.
+- Blocking and sleeping tasks are cleaned safely. Parent-exit cleanup releases
+  capabilities and waits, destroys descendants through the retryable path and
+  clears their scheduler slots before slot reuse; a late timer expiry cannot
+  wake a cleaned slot. `Blocked` and `Sleeping` states are only entered from
+  `Running` with an active frame and validated process/space state.
 - `process::destroy` rejects a running process or one with children,
   `ProcessTable::destroy` rejects `HasChildren`, and failed address-space
   cleanup is queued for retry with the process record and slot intact.
@@ -191,19 +262,21 @@ preemption, syscall and tick tests still run before this test.
   has no dedicated QEMU test.
 - Single bootstrap processor only. No SMP, TLB shootdown or cross-CPU
   scheduling.
-- One shared TSS `RSP0` stack. Safe only while gates clear `IF` and kernel code
-  never enables interrupts during a syscall/exception; nested kernel preemption
-  would require per-task kernel stacks.
-- Round-robin with fixed task slots and `Blocked`/wake support used by
-  `SYS_WAIT`; bounded `SYS_YIELD`, `SYS_SPAWN`, `SYS_WAIT` and `SYS_GETPPID`
-  exist. No priorities, idle service, signals or thread API.
-- The current Terminal keyboard wait (`kernel/src/user_sched.rs`
-  `input_wait`) keeps the task `Running` and suppresses scheduler mutation via
-  `KEY_WAIT_ACTIVE`/`tick()` while looping in `sti; hlt`, so other ready user
-  tasks cannot run during that wait. This limitation is retained for the
-  single-Terminal milestone. The true `Blocked` input-wait design in
-  [PS2-KEYBOARD](../input/PS2-KEYBOARD.md#41-input-wait-architecture-and-limitation)
-  is a future proposal, not implemented.
+- One shared TSS `RSP0` stack, used only while a task is running in ring 0.
+  Gates clear `IF`, syscall and interrupt paths keep interrupts disabled, and a
+  task that parks a wait abandons the TSS stack. The only interrupt-enabled
+  kernel sequence is the contiguous `sti; hlt; cli` on the dedicated 16 KiB
+  idle stack while no ready task exists. There is no nested kernel preemption.
+- Round-robin with fixed task slots and fixed wait descriptors (`ChildExit`,
+  `KeyboardInput`, `Timed`). Bounded `SYS_YIELD`, `SYS_SPAWN`, `SYS_WAIT` and
+  `SYS_GETPPID` exist; `SYS_WAIT` and `SYS_KEY_READ` block and wake. `Sleeping`
+  is internal and reached only through test hooks; there is no user sleep or
+  timeout syscall, priority, signals or thread API.
+- Cleanup-while-waiting QEMU coverage uses a `Sleeping` descendant. Cleanup of
+  a descendant blocked on another wait kind is covered by the same
+  `reap_descendants` path and host wait-policy tests, not by a separate QEMU
+  case. The test-only blocking-input timeout fallback is rejected by the QEMU
+  harness.
 - ABI `0x0410` adds read-only `SYS_SYSTEM_INFO`, `SYS_MEMORY_INFO`,
   `SYS_PROCESS_INFO` and `SYS_UPTIME_INFO` (13-16). They validate length, active
   ring-3 process and writable user range before copying fixed records; they do
@@ -216,9 +289,15 @@ preemption, syscall and tick tests still run before this test.
 
 ## 7. Code and tests
 
-- `kernel/src/user_sched.rs`: concurrent scheduler slots, frame save/restore,
-  `nova_resume_user_frame`, exit/fault handling, cleanup retry, task-slot
-  release and tests, including the corrupt saved-slot image.
+- `kernel/src/user_sched.rs`: concurrent scheduler slots, frame and FPU
+  save/restore, fixed wait descriptors, blocking/sleeping/idle scheduling,
+  keyboard wait completion, `nova_resume_user_frame`, exit/fault handling,
+  cleanup retry, task-slot release and quarantine, and tests including the
+  blocking, sleep, idle, cleanup-while-sleeping, blocked-frame, MXCSR and
+  corrupt saved-slot cases.
+- `crates/sched/src/wait.rs`: host-tested wait descriptors, keyboard wake
+  matching and completion policy (stale wakes, copy failure, ownership
+  revocation and re-blocking).
 - `kernel/src/arch/x86_64/{idt.rs,interrupts.rs}`: frame pointer, timer delegate
   and `dispatch_with_frame`.
 - `kernel/src/arch/x86_64/process.rs`: kernel/HHDM/APIC shared root entries.

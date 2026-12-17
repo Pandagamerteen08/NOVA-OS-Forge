@@ -131,11 +131,12 @@ checking. Its schema is version 1:
   is either an object with `name`, `status` and `conclusion`, or `null` when
   that job is absent from the latest run.
 
-The initial tracked snapshot records the verified baseline: 1 star, 0 forks,
-0 open issues, GPL-3.0, last commit `226c515` on 2026-12-16, no release, and
-validation run `49840335323` completed successfully with all six jobs
-successful. The refresh workflow replaces these values with live GitHub data
-after the baseline is pushed.
+The initial tracked snapshot recorded the 2026-12-16 baseline: 1 star, 0 forks,
+0 open issues, GPL-3.0, last commit `226c515`, no release, and validation run
+`49840335323` with all six jobs successful. That paragraph is historical;
+`data.json` and the refresh workflow are the live source. The latest recorded
+validation is run `49893573628` at `1e72a6b`, and remote `main` is at
+`4444bd0a` plus later badge-refresh commits.
 
 ### API sources and edge cases
 

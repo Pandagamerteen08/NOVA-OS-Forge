@@ -45,7 +45,7 @@ keeps them. A removed document is not current guidance.
 | Current evidence index | [reports/EVIDENCE-INDEX](reports/EVIDENCE-INDEX.md) |
 | Security model | [SECURITY-BASELINE](security/SECURITY-BASELINE.md) |
 | Public security policy | [SECURITY](../SECURITY.md) |
-| Media layout, evidence rules and provenance | [media/README](../media/README.md) |
+| Visual media layout, provenance and licence | [media/README](../media/README.md) |
 
 ## Design and subsystems
 
@@ -137,14 +137,14 @@ programming languages.
 | [reports/KERNEL-COMPLETION-REPORT](reports/KERNEL-COMPLETION-REPORT.md) | Current kernel foundation completion decision, evidence and owner decisions |
 | [reports/KERNEL-COMPLETION-CRITERIA](reports/KERNEL-COMPLETION-CRITERIA.md) | Kernel foundation capability inventory, boundary and criteria |
 | [reports/KERNEL-ARCHITECTURE-SCOPE](reports/KERNEL-ARCHITECTURE-SCOPE.md) | Approved uniprocessor foundation scope, deferred features and scope direction |
-| [reports/EVIDENCE-INDEX](reports/EVIDENCE-INDEX.md) | Genuine QEMU/OVMF framebuffer captures (boot and Terminal), conceptual diagrams, and labeled verbatim host/QEMU evidence records |
+| [reports/EVIDENCE-INDEX](reports/EVIDENCE-INDEX.md) | Genuine QEMU/OVMF framebuffer captures (boot and Terminal), conceptual diagrams, validation provenance and historical notes |
 | [reports/KERNEL-HARDWARE-VALIDATION-PLAN](reports/KERNEL-HARDWARE-VALIDATION-PLAN.md) | Owner-assisted physical-hardware validation procedure |
 | [reports/KERNEL-V1-READINESS](reports/KERNEL-V1-READINESS.md) | Kernel v1 target, subsystem inventory, evidence, gaps and conclusion |
 | [reports/K4-COMPLETION-REPORT](reports/K4-COMPLETION-REPORT.md) | Historical K4.12 to K4.15 completion, evidence, limits and next milestone at close-out |
 | [reports/PHASE-3-CLOSEOUT](reports/PHASE-3-CLOSEOUT.md) | Phase 3 review findings, evidence and limits |
 | [reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT](reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT.md) | Linker, build, K4 and graphics validation evidence |
 | [reports/CI-REPAIR-REPORT](reports/CI-REPAIR-REPORT.md) | The six failing CI checks, the root causes, the fixes, the regression guards and the GitHub language rules |
-| [reports/ASSET-MEDIA-ORGANIZATION-REPORT](reports/ASSET-MEDIA-ORGANIZATION-REPORT.md) | Asset and media organization audit, path decisions and validation |
+| [reports/ASSET-MEDIA-ORGANIZATION-REPORT](reports/ASSET-MEDIA-ORGANIZATION-REPORT.md) | Historical asset/media pass and current visual-only provenance |
 
 ## Licensing
 
@@ -178,6 +178,9 @@ state, or planned far-future work in too much detail:
 - The redundant generated language summary page, generator, CLI command, shell
   wrapper and CI check. GitHub Linguist supplies repository language
   statistics; per-language status lives in the language documentation and plan.
+- The nonvisual `media/evidence/` tree and all placeholder-only directory trees.
+  `media/` is visual-only; genuine screenshots and diagrams remain, while
+  historical records stay in Git history and CI.
 
 Git history keeps every removed file. Do not restore one as current guidance
 without a review.

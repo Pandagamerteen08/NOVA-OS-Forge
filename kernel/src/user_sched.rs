@@ -7,28 +7,33 @@
     allow(dead_code)
 )]
 
-//! Concurrent user-process preemption on one processor.
+//! Concurrent user scheduling, blocking waits, idle scheduling and timer preemption.
 //!
-//! Two loaded user processes run in separate address spaces. Each user frame
-//! keeps maskable interrupts enabled, so the calibrated local APIC timer can
-//! interrupt ring 3. The interrupt entry saves the complete 22-word hardware
-//! and general-purpose frame on the TSS ring-0 stack. The timer handler then
-//! saves that frame in the current task record, advances the round-robin
-//! scheduler, switches CR3 and resumes the selected task with `iretq`.
+//! One fixed-capacity scheduler owns user tasks on the bootstrap processor.
+//! Every slot keeps its CR3 root, a validated 22-word ring-3 frame and an eager
+//! `FxSaveArea`; switching saves and restores all three. Ring-3 timer entry
+//! validates and saves the live frame before any scheduler mutation, sends EOI
+//! before a switch or containment action, and keeps bounded ring-0 syscall and
+//! interrupt paths non-preemptible.
 //!
-//! A user system call runs with interrupts disabled. `SYS_EXIT` and a
-//! contained user fault mark the current task finished and either resume the
-//! next ready task or restore the kernel root and return to the boot test.
-//!
-//! The test owns its own scheduler instance and its own task slots, so it
-//! does not change the existing sequential loader and isolation tests. Each
-//! user slot owns an `FxSaveArea`; the concurrent path switches the complete
-//! general-purpose frame and x87/SSE state with `FXSAVE`/`FXRSTOR`.
+//! Syscalls park a task with a fixed wait descriptor (`Blocked` or `Sleeping`)
+//! and abandon the shared TSS ring-0 stack; the task resumes later through its
+//! saved ring-3 frame. When no ready task exists, a dedicated idle stack runs a
+//! contiguous `sti; hlt; cli` loop while waiting tasks remain. Keyboard IRQ
+//! handling only queues an event and wakes the exact blocked owner; user-memory
+//! copy and completion run in scheduler/resume context. Cleanup clears waits and
+//! capabilities before releasing slots, and contained faults quiesce all state
+//! before returning to boot.
 
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use nova_sched::{MAX_TASKS, Scheduler, TaskId, TaskKind, TaskState, task_state};
-use nova_syscall::{ERROR_ARGUMENT, ERROR_FAULT, ERROR_PERMISSION, ERROR_STATE};
+use nova_sched::{
+    KeyboardWaitDecision, MAX_TASKS, Scheduler, TaskId, TaskKind, TaskState, WaitDescriptor,
+    keyboard_completion_decision, keyboard_wake_matches, task_state,
+};
+use nova_syscall::{
+    ERROR_ARGUMENT, ERROR_FAULT, ERROR_PERMISSION, ERROR_STATE, KEY_EVENT_BYTES, KeyEventRecord,
+};
 
 use super::arch::x86_64::context::{self, Context};
 use super::arch::x86_64::fpu::{self, FxSaveArea};
@@ -38,6 +43,9 @@ use super::arch::x86_64::{interrupts, process};
 
 /// Size of the kernel stack used to launch the first user task.
 const LAUNCH_STACK_SIZE: usize = 16 * 1024;
+
+/// Size of the dedicated idle kernel stack.
+const IDLE_STACK_SIZE: usize = 16 * 1024;
 
 /// Number of words in one hardware and general-purpose interrupt frame.
 const FRAME_WORDS: usize = 22;
@@ -79,6 +87,10 @@ const EXIT_STATUS_OFFSET: u64 = 10;
 /// Minimum number of timer-driven user switches required by the test.
 const MIN_USER_PREEMPTIONS: u64 = 6;
 
+/// Test-only ticks before a manual boot synthesizes a key wake for the
+/// blocking-input self-test when QEMU/OVMF did not inject a real key.
+const BLOCKING_FALLBACK_TICKS: u64 = 250;
+
 /// Task identifier for the first concurrent user process.
 const TASK_USER_A: TaskId = 1;
 
@@ -91,6 +103,16 @@ struct LaunchStack([u8; LAUNCH_STACK_SIZE]);
 
 /// Launch stack for the concurrent test.
 static mut LAUNCH_STACK: LaunchStack = LaunchStack([0; LAUNCH_STACK_SIZE]);
+
+/// A 16-byte-aligned idle stack, reset to its top on every idle entry.
+#[repr(align(16))]
+struct IdleStack([u8; IDLE_STACK_SIZE]);
+
+/// Dedicated idle stack, separate from the single TSS ring-0 stack.
+static mut IDLE_STACK: IdleStack = IdleStack([0; IDLE_STACK_SIZE]);
+
+/// True while the processor is running the dedicated idle loop.
+static IDLE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Scheduler instance owned by the concurrent test.
 static mut USER_SCHEDULER: Scheduler = Scheduler::new();
@@ -131,6 +153,67 @@ static ORPHAN_FAILED: AtomicU64 = AtomicU64::new(0);
 /// True when the next saved yield frame is corrupted to test resume validation.
 static CORRUPT_SAVED_FRAME: AtomicBool = AtomicBool::new(false);
 
+/// Test-only: corrupt the next saved MXCSR value before resume validation.
+static CORRUPT_SAVED_MXCSR: AtomicBool = AtomicBool::new(false);
+
+/// Test-only: make the next keyboard wait completion use an invalid address.
+static CORRUPT_KEY_DESTINATION: AtomicBool = AtomicBool::new(false);
+
+/// Test-only: revoke keyboard ownership before the next wait completion.
+static REVOKE_KEY_OWNER_ON_WAKE: AtomicBool = AtomicBool::new(false);
+
+/// Test-only: task that sleeps during `SYS_YIELD`, or zero for any task.
+static SLEEP_TEST_TASK: AtomicU64 = AtomicU64::new(0);
+
+/// Test-only: tick count for a yield-sleep, or zero when disabled.
+static SLEEP_TEST_TICKS: AtomicU64 = AtomicU64::new(0);
+
+/// True while the test-only blocking keyboard reader path is active.
+static BLOCKING_TEST_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// True after the test-only survivor made progress while the reader blocked.
+static BLOCKING_SURVIVOR_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+/// Test-only: queue one synthetic keyboard event from the survivor's yield.
+static SYNTHETIC_KEY_WAKE: AtomicBool = AtomicBool::new(false);
+
+/// Test-only: tick deadline for the manual-boot blocking-input fallback.
+static BLOCKING_FALLBACK_DEADLINE: AtomicU64 = AtomicU64::new(0);
+
+/// Test-only: true when the blocking-input timeout fallback woke the reader.
+static BLOCKING_FALLBACK_USED: AtomicBool = AtomicBool::new(false);
+
+/// Test-only: observe and cancel a blocked/sleeping descendant during cleanup.
+static CLEANUP_SLEEP_TEST_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Test-only: cleanup reaped a descendant that was still waiting or sleeping.
+static CLEANUP_WAIT_OBSERVED: AtomicBool = AtomicBool::new(false);
+
+/// Test-only: the cleaned slot and wait were cleared before slot reuse.
+static CLEANUP_WAIT_CLEARED: AtomicBool = AtomicBool::new(false);
+
+/// Test-only: a late timer expiry did not wake the cleaned task slot.
+static CLEANUP_STALE_WAKE_REJECTED: AtomicBool = AtomicBool::new(false);
+
+/// Test-only: corrupt the saved frame when waking a blocked keyboard task.
+static CORRUPT_BLOCKED_FRAME: AtomicBool = AtomicBool::new(false);
+
+/// Test-only: records that the current saved-frame rejection came from the
+/// blocked-frame corruption hook rather than the yield corruption test.
+static BLOCKED_FRAME_WAS_CORRUPTED: AtomicBool = AtomicBool::new(false);
+
+/// Test-only observation: a keyboard copy fault kept the event queued.
+static KEY_EVENT_PRESERVED: AtomicBool = AtomicBool::new(false);
+
+/// Test-only observation: a blocked keyboard wait delivered one event.
+static KEY_EVENT_DELIVERED: AtomicBool = AtomicBool::new(false);
+
+/// Test-only observation: yields before a sleeping task woke.
+static SLEEP_WAKE_YIELDS: AtomicU64 = AtomicU64::new(0);
+
+/// Number of entries into the dedicated idle loop during boot tests.
+static IDLE_ENTRIES: AtomicU64 = AtomicU64::new(0);
+
 /// Boot context resumed when the concurrent test finishes or aborts.
 static mut RETURN_CONTEXT: Context = Context::new();
 
@@ -151,8 +234,8 @@ struct UserSlot {
     used: bool,
     /// The process has entered its first ring-3 instruction.
     started: bool,
-    /// Child PID this task is blocked waiting for, or zero.
-    waiting_for: u64,
+    /// What this task is blocked or sleeping for.
+    wait: WaitDescriptor,
     /// Saved interrupt or syscall frame.
     frame: [u64; FRAME_WORDS],
     /// Saved x87 and SSE state owned by this task.
@@ -165,7 +248,7 @@ const EMPTY_SLOT: UserSlot = UserSlot {
     root: 0,
     used: false,
     started: false,
-    waiting_for: 0,
+    wait: WaitDescriptor::None,
     frame: [0; FRAME_WORDS],
     fpu: FxSaveArea::zeroed(),
 };
@@ -233,11 +316,20 @@ core::arch::global_asm!(
         pop rax
         add rsp, 16
         iretq
+
+    .global nova_run_idle
+    nova_run_idle:
+        mov rsp, rdi
+        xor rbp, rbp
+        cld
+        call nova_idle_loop
+        ud2
 "#
 );
 
 unsafe extern "C" {
     fn nova_resume_user_frame(frame: *const u64) -> !;
+    fn nova_run_idle(stack_top: u64) -> !;
 }
 
 /// Returns the scheduler pointer.
@@ -370,77 +462,109 @@ fn save_frame(task_id: TaskId, frame_pointer: u64) {
     }
 }
 
-/// Reports an internal failure and returns to the boot test.
-fn abort(reason: &'static str) -> ! {
-    unsafe {
-        crate::serial::write_string("[SCHED] Concurrent user failure: ");
-        crate::serial::write_line(reason);
-    }
-
-    finish_to_boot()
-}
-
-/// Restores the kernel page tables and resumes the boot test.
-///
-/// If execution is abandoned while a task is still marked Running, the task
-/// is terminated and detached before the switch back. A Running process is
-/// rejected by cleanup teardown, so leaving it Running would keep its address
-/// space and frames live forever. Every exit, fault and normal abort path
-/// already records its state first; this is the last-resort containment path.
-fn finish_to_boot() -> ! {
+/// Restores the saved kernel page tables when a user root may be active.
+fn restore_kernel_root() {
     let kernel_cr3 = KERNEL_CR3.load(Ordering::SeqCst);
 
     if kernel_cr3 != 0 {
         // Safety: the value was the active kernel root before the first user
-        // switch and the CPU has left every user address space.
+        // switch and the CPU is leaving or has left every user address space.
         unsafe {
             process::restore(kernel_cr3);
         }
     }
+}
 
-    let active_pid = crate::process::active_pid();
+/// Returns true when at least one blocked or sleeping task still waits.
+fn scheduler_has_waiting_tasks() -> bool {
+    // Safety: the scheduler is static and single-core.
+    unsafe { (*scheduler()).has_waiting_tasks() }
+}
 
-    if active_pid != 0 {
-        release_process_capabilities(active_pid);
-        let _ = reap_descendants(active_pid);
-        let _ = crate::process::record_fault(13, 0, 0, 0);
+/// Selects one ready task while entering from the idle loop.
+fn select_ready_from_idle() -> Option<TaskId> {
+    // Safety: the scheduler is static, interrupts are disabled and the idle
+    // loop owns scheduler mutation.
+    unsafe { (*scheduler()).select_ready() }
+}
 
-        if crate::process::detach_task(active_pid).is_err() {
-            unsafe {
-                crate::serial::write_line("[SCHED] Failed to detach an abandoned process task.");
-            }
+/// Enters the dedicated idle stack with the kernel root active.
+fn enter_idle() -> ! {
+    IDLE_ENTRIES.fetch_add(1, Ordering::SeqCst);
+    IDLE_ACTIVE.store(true, Ordering::SeqCst);
+    let stack_top = unsafe {
+        core::ptr::addr_of_mut!(IDLE_STACK.0).cast::<u8>() as u64 + IDLE_STACK_SIZE as u64
+    };
+
+    // Safety: interrupts are disabled, the kernel root is active, the FPU is
+    // reset and the idle stack is reserved static storage.
+    unsafe { nova_run_idle(stack_top) }
+}
+
+/// Dedicated idle kernel loop.
+///
+/// Scheduler state is inspected with IF clear. The single contiguous
+/// `sti; hlt; cli` sequence is the only place kernel code enables interrupts;
+/// no Rust code runs between the halt return and `cli`.
+#[unsafe(no_mangle)]
+pub extern "C" fn nova_idle_loop() -> ! {
+    loop {
+        if let Some(next) = select_ready_from_idle() {
+            IDLE_ACTIVE.store(false, Ordering::SeqCst);
+            resume_slot(next);
         }
-    }
 
-    let current_value = CURRENT_TASK.swap(0, Ordering::SeqCst);
+        if !scheduler_has_waiting_tasks() {
+            IDLE_ACTIVE.store(false, Ordering::SeqCst);
+            finish_to_boot_normal();
+        }
 
-    if current_value != 0
-        && (current_value as usize) < MAX_TASKS
-        && !discard_task_slot(current_value as TaskId)
-    {
+        // Safety: IF is clear, the idle stack is live and `sti; hlt; cli` is
+        // one contiguous assembly block. It acts as a compiler barrier.
         unsafe {
-            crate::serial::write_line("[SCHED] Failed to release an abandoned task slot.");
+            core::arch::asm!("sti; hlt; cli", options(nostack));
         }
     }
+}
 
+/// Selects the next ready user task, enters idle, or returns to boot.
+fn schedule_next_or_idle() -> ! {
+    restore_kernel_root();
+    CURRENT_TASK.store(0, Ordering::SeqCst);
+    crate::process::set_active_pid(0);
+
+    // Safety: the scheduler is static and single-core.
+    let next = unsafe { (*scheduler()).select_ready() };
+
+    if let Some(task_id) = next {
+        resume_slot(task_id);
+    }
+
+    if scheduler_has_waiting_tasks() {
+        // Safety: interrupts are disabled, the kernel root is active and no
+        // user FPU state may leak into the idle context.
+        unsafe {
+            fpu::reset_current();
+        }
+
+        enter_idle();
+    }
+
+    finish_to_boot_normal();
+}
+
+/// Resets CPU state and switches from the abandoned kernel stack to boot.
+fn return_to_boot_context() -> ! {
+    IDLE_ACTIVE.store(false, Ordering::SeqCst);
     ACTIVE.store(false, Ordering::SeqCst);
+    CURRENT_TASK.store(0, Ordering::SeqCst);
     crate::process::set_active_pid(0);
 
     // Safety: interrupts are disabled and the FPU was initialized before any
     // user task ran. The boot context must not inherit a user FPU state.
     unsafe {
         fpu::reset_current();
-    }
-
-    // Safety: the caller runs in a syscall, fault or timer handler with
-    // interrupts disabled. Leave them disabled while returning to boot.
-    unsafe {
         core::arch::asm!("cli", options(nomem, nostack));
-    }
-
-    // Safety: the boot context is live and the current kernel stack is
-    // abandoned. Interrupts are disabled.
-    unsafe {
         context::switch(
             core::ptr::addr_of_mut!(SCRATCH_CONTEXT),
             core::ptr::addr_of!(RETURN_CONTEXT),
@@ -452,17 +576,186 @@ fn finish_to_boot() -> ! {
     }
 }
 
+/// Returns to boot when no ready, running, blocked or sleeping task remains.
+///
+/// Finished/exited/faulted process records stay in the lifecycle table so the
+/// boot test can inspect them and destroy them through the normal retryable
+/// cleanup path.
+fn finish_to_boot_normal() -> ! {
+    restore_kernel_root();
+
+    for index in 1..MAX_TASKS {
+        let task_id = index as TaskId;
+        let (used, state, pid) = unsafe {
+            let slot = &(*slots())[index];
+            (slot.used, task_state(&*scheduler(), task_id), slot.pid)
+        };
+
+        if pid != 0 {
+            release_process_capabilities(pid);
+        }
+
+        if (used || state != TaskState::Empty) && !discard_task_slot(task_id) {
+            unsafe {
+                crate::serial::write_line("[SCHED] Failed to release a finished task slot.");
+            }
+        }
+    }
+
+    return_to_boot_context()
+}
+
+/// Quiesces every remaining task and process before returning to boot.
+fn finish_to_boot_abort(reason: &'static str) -> ! {
+    restore_kernel_root();
+
+    let active_pid = crate::process::active_pid();
+
+    if active_pid != 0 {
+        let _ = crate::process::record_fault(13, 0, 0, 0);
+    }
+
+    // Repeated passes handle parent/child destroy ordering and retry failed
+    // address-space releases. Stop when no live record remains or no progress
+    // is possible.
+    for _pass in 0..(crate::process::MAX_PROCESSES * 3 + 2) {
+        for index in 1..MAX_TASKS {
+            let task_id = index as TaskId;
+            let (used, state, pid) = unsafe {
+                let slot = &(*slots())[index];
+                (slot.used, task_state(&*scheduler(), task_id), slot.pid)
+            };
+
+            if pid != 0 {
+                release_process_capabilities(pid);
+            }
+
+            if used || state != TaskState::Empty {
+                let _ = discard_task_slot(task_id);
+            }
+        }
+
+        let snapshot = crate::process::process_snapshot();
+        let count = snapshot.count as usize;
+        let mut live = 0usize;
+        let mut progressed = false;
+
+        for record in snapshot.records.iter().take(count) {
+            if record.pid == 0 {
+                continue;
+            }
+
+            live += 1;
+            release_process_capabilities(record.pid);
+
+            if crate::process::state(record.pid) == crate::process::ProcessState::Running {
+                if record.pid == crate::process::active_pid() {
+                    let _ = crate::process::record_fault(13, 0, 0, 0);
+                } else {
+                    let _ = crate::process::terminate_orphan(record.pid);
+                }
+            }
+
+            if record.task_id != 0 {
+                let _ = crate::process::detach_task(record.pid);
+            }
+
+            if crate::process::destroy_for_cleanup(record.pid).is_ok() {
+                progressed = true;
+            }
+        }
+
+        if live == 0 || !progressed {
+            break;
+        }
+    }
+
+    let _ = release_all_task_slots();
+    let live = crate::process::live_count();
+    let pending = !crate::process::retry_pending_cleanups();
+    let slots_remaining = unsafe {
+        (&(*slots()))[1..].iter().any(|slot| slot.used) || (*scheduler()).task_count() != 0
+    };
+
+    if live != 0 || pending || slots_remaining {
+        unsafe {
+            crate::serial::write_string("[SCHED] Abort cleanup incomplete: live=");
+            crate::write_number(live as u64);
+            crate::serial::write_string(", slots=");
+            crate::write_number(if slots_remaining { 1 } else { 0 });
+            crate::serial::write_string(", pending=");
+            crate::write_number(if pending { 1 } else { 0 });
+            crate::serial::write_string(", reason=");
+            crate::serial::write_line(reason);
+        }
+    }
+
+    // Safety: the boot path owns both statics again and returns to boot with
+    // no stale task that a later interrupt could wake.
+    unsafe {
+        scheduler().write(Scheduler::new());
+        let array = &mut *slots();
+        array.fill(EMPTY_SLOT);
+    }
+
+    return_to_boot_context()
+}
+
+/// Reports an internal failure and quiesces all remaining state.
+fn abort(reason: &'static str) -> ! {
+    unsafe {
+        crate::serial::write_string("[SCHED] Concurrent user failure: ");
+        crate::serial::write_line(reason);
+    }
+
+    finish_to_boot_abort(reason)
+}
+
 /// Rejects an inconsistent task slot without entering its address space.
 ///
 /// The scheduler never resumes a slot whose process record and saved root do
 /// not agree. A still-running record is faulted through the normal containment
 /// path; any other inconsistent record is removed from the scheduler and left
 /// for its parent or boot cleanup. The remaining ready task, if any, runs next.
+/// Cleans live process records that still reference one inconsistent task.
+///
+/// A live record must not keep a task identifier after containment has
+/// released the scheduler slot. Running records are marked exited through the
+/// same descendant path, then every owner is destroyed through the retryable
+/// cleanup route. Returning false tells the caller to abort and quiesce the
+/// entire kernel state instead of leaving an orphaned record.
+fn cleanup_task_owners(task_id: TaskId, exclude_pid: u64) -> bool {
+    let mut owners = [0u64; crate::process::MAX_PROCESSES];
+    let count = crate::process::task_owners(task_id, &mut owners);
+
+    for &owner_pid in &owners[..count] {
+        if owner_pid == 0 || owner_pid == exclude_pid {
+            continue;
+        }
+
+        release_process_capabilities(owner_pid);
+
+        if crate::process::state(owner_pid) == crate::process::ProcessState::Running
+            && !crate::process::terminate_orphan(owner_pid)
+        {
+            return false;
+        }
+
+        if !destroy_finished_child(owner_pid) {
+            return false;
+        }
+    }
+
+    true
+}
+
 fn quarantine_task_slot(task_id: TaskId, reason: &'static str) -> ! {
     unsafe {
         crate::serial::write_string("[SCHED] Concurrent user slot rejected: ");
         crate::serial::write_line(reason);
     }
+
+    restore_kernel_root();
 
     let index = usize::from(task_id);
 
@@ -476,11 +769,18 @@ fn quarantine_task_slot(task_id: TaskId, reason: &'static str) -> ! {
     };
 
     if !used || pid == 0 {
+        CURRENT_TASK.store(0, Ordering::SeqCst);
+        crate::process::set_active_pid(0);
+
+        if !cleanup_task_owners(task_id, 0) {
+            abort("an inconsistent task slot left an un-cleanable process owner");
+        }
+
         if !discard_task_slot(task_id) {
             abort("the inconsistent task slot could not be released");
         }
 
-        continue_with_next();
+        schedule_next_or_idle();
     }
 
     if crate::process::state(pid) == crate::process::ProcessState::Running {
@@ -488,6 +788,8 @@ fn quarantine_task_slot(task_id: TaskId, reason: &'static str) -> ! {
         crate::process::set_active_pid(pid);
         fault_current(13, 0, 0, 0);
     }
+
+    release_process_capabilities(pid);
 
     if !discard_task_slot(task_id) {
         abort("the inconsistent task slot could not be released");
@@ -499,7 +801,226 @@ fn quarantine_task_slot(task_id: TaskId, reason: &'static str) -> ! {
         }
     }
 
-    continue_with_next()
+    if !cleanup_task_owners(task_id, pid) {
+        abort("an inconsistent task slot left an un-cleanable process owner");
+    }
+
+    schedule_next_or_idle()
+}
+
+/// Result of completing a wait descriptor before resuming a task.
+enum WaitResumeAction {
+    /// Continue into the saved ring-3 frame.
+    Continue,
+    /// Keep the wait and park the task again.
+    ReBlock(WaitDescriptor),
+    /// The process or address space is inconsistent; contain the task.
+    Quarantine(&'static str),
+}
+
+/// Completes one wait in scheduler/resume context before entering ring 3.
+///
+/// The CPU is at CPL0 with interrupts disabled. Keyboard copies happen here,
+/// never in the keyboard interrupt handler; user memory is reached through the
+/// owning address space and HHDM page walk.
+fn complete_wait_on_resume(task_id: TaskId, pid: u64, root: u64) -> WaitResumeAction {
+    let index = usize::from(task_id);
+    // Safety: the slot array is static and interrupts are disabled.
+    let wait = unsafe { (*slots())[index].wait };
+
+    match wait {
+        WaitDescriptor::None => WaitResumeAction::Continue,
+        WaitDescriptor::Timed { deadline } => {
+            // Safety: the scheduler is static and single-core.
+            let now = unsafe { (*scheduler()).now() };
+
+            if now >= deadline {
+                if SLEEP_TEST_TICKS.load(Ordering::SeqCst) != 0 {
+                    SLEEP_WAKE_YIELDS.store(YIELD_COUNT.load(Ordering::SeqCst), Ordering::SeqCst);
+                }
+                unsafe {
+                    (*slots())[index].wait = WaitDescriptor::None;
+                }
+                WaitResumeAction::Continue
+            } else {
+                WaitResumeAction::ReBlock(wait)
+            }
+        }
+        WaitDescriptor::ChildExit { child_pid } => {
+            match crate::process::wait_status(pid, child_pid) {
+                Ok(Some(status)) => {
+                    restore_kernel_root();
+                    let reaped = destroy_finished_child(child_pid);
+                    let result = if reaped { status } else { ERROR_STATE };
+
+                    unsafe {
+                        let slot = &mut (*slots())[index];
+                        slot.wait = WaitDescriptor::None;
+                        slot.frame[FRAME_RAX] = result;
+                    }
+                    WaitResumeAction::Continue
+                }
+                Ok(None) => WaitResumeAction::ReBlock(wait),
+                Err(crate::process::ProcessError::NotAChild) => {
+                    unsafe {
+                        let slot = &mut (*slots())[index];
+                        slot.wait = WaitDescriptor::None;
+                        slot.frame[FRAME_RAX] = ERROR_PERMISSION;
+                    }
+                    WaitResumeAction::Continue
+                }
+                Err(crate::process::ProcessError::MissingProcess) => {
+                    unsafe {
+                        let slot = &mut (*slots())[index];
+                        slot.wait = WaitDescriptor::None;
+                        slot.frame[FRAME_RAX] = ERROR_ARGUMENT;
+                    }
+                    WaitResumeAction::Continue
+                }
+                Err(_) => {
+                    unsafe {
+                        let slot = &mut (*slots())[index];
+                        slot.wait = WaitDescriptor::None;
+                        slot.frame[FRAME_RAX] = ERROR_STATE;
+                    }
+                    WaitResumeAction::Continue
+                }
+            }
+        }
+        WaitDescriptor::KeyboardInput { address } => {
+            let mut target = address;
+
+            if CORRUPT_KEY_DESTINATION.swap(false, Ordering::SeqCst) {
+                target = USER_ADDRESS_LIMIT;
+            }
+
+            let owner_matches = if REVOKE_KEY_OWNER_ON_WAKE.swap(false, Ordering::SeqCst) {
+                let _ = crate::drivers::keyboard::release_input_owner(pid);
+                false
+            } else {
+                crate::drivers::keyboard::input_owner() == pid
+            };
+            let process_running =
+                crate::process::state(pid) == crate::process::ProcessState::Running;
+            let space = crate::process::space(pid);
+            let space_valid = space.is_some_and(|space| space.root() == root);
+            let range_valid = owner_matches
+                && process_running
+                && space_valid
+                && space.is_some_and(|space| {
+                    space
+                        .validate_user_range(target, KEY_EVENT_BYTES, true)
+                        .is_ok()
+                });
+            let event = if owner_matches && process_running && space_valid && range_valid {
+                crate::drivers::keyboard::peek_service_event_for(pid)
+            } else {
+                None
+            };
+            let mut copy_ok = false;
+
+            if let (Some(space), Some(event)) = (space, event) {
+                let record = KeyEventRecord {
+                    code: event.code,
+                    pressed: if event.pressed { 1 } else { 0 },
+                    modifiers: event.modifiers,
+                    reserved: 0,
+                };
+                let bytes = record_bytes(&record);
+                copy_ok = space.copy_to_user(target, &bytes).is_ok();
+            }
+
+            let decision = keyboard_completion_decision(
+                owner_matches,
+                process_running,
+                space_valid,
+                range_valid,
+                event.is_some(),
+                copy_ok,
+            );
+
+            if !matches!(decision, KeyboardWaitDecision::ReBlock) {
+                BLOCKING_FALLBACK_DEADLINE.store(0, Ordering::SeqCst);
+            }
+
+            match decision {
+                KeyboardWaitDecision::Complete => {
+                    let popped = crate::drivers::keyboard::pop_service_event_for(pid).is_some();
+                    let delivered = popped && owner_matches;
+                    if delivered {
+                        KEY_EVENT_DELIVERED.store(true, Ordering::SeqCst);
+                        if BLOCKING_TEST_ACTIVE.load(Ordering::SeqCst) {
+                            unsafe {
+                                crate::serial::write_line(
+                                    "[SCHED] Blocking reader event delivered.",
+                                );
+                            }
+                        }
+                    }
+                    unsafe {
+                        let slot = &mut (*slots())[index];
+                        slot.wait = WaitDescriptor::None;
+                        slot.frame[FRAME_RAX] = if popped { KEY_EVENT_BYTES } else { ERROR_STATE };
+                    }
+                    WaitResumeAction::Continue
+                }
+                KeyboardWaitDecision::FaultKeepEvent => {
+                    if crate::drivers::keyboard::peek_service_event_for(pid).is_some() {
+                        KEY_EVENT_PRESERVED.store(true, Ordering::SeqCst);
+                        unsafe {
+                            crate::serial::write_line(
+                                "[SCHED] Keyboard copy fault preserved event.",
+                            );
+                        }
+                    }
+                    unsafe {
+                        let slot = &mut (*slots())[index];
+                        slot.wait = WaitDescriptor::None;
+                        slot.frame[FRAME_RAX] = ERROR_FAULT;
+                    }
+                    WaitResumeAction::Continue
+                }
+                KeyboardWaitDecision::Permission => {
+                    unsafe {
+                        let slot = &mut (*slots())[index];
+                        slot.wait = WaitDescriptor::None;
+                        slot.frame[FRAME_RAX] = ERROR_PERMISSION;
+                    }
+                    WaitResumeAction::Continue
+                }
+                KeyboardWaitDecision::ReBlock => WaitResumeAction::ReBlock(wait),
+                KeyboardWaitDecision::State => WaitResumeAction::Quarantine(
+                    "keyboard wait process or address space state is invalid",
+                ),
+            }
+        }
+    }
+}
+
+/// Parks the selected task again when a wait cannot complete yet.
+fn park_current_for_wait(task_id: TaskId, wait: WaitDescriptor) -> ! {
+    let index = usize::from(task_id);
+    // Safety: the scheduler is static and single-core; the task is Running.
+    let parked = unsafe {
+        let schedule = &mut *scheduler();
+
+        match wait {
+            WaitDescriptor::Timed { deadline } => schedule.sleep(task_id, deadline),
+            _ => schedule.block(task_id),
+        }
+    };
+
+    if parked.is_err() {
+        unsafe {
+            (*slots())[index].wait = WaitDescriptor::None;
+        }
+        abort("failed to park a task for a pending wait");
+    }
+
+    CURRENT_TASK.store(0, Ordering::SeqCst);
+    crate::process::set_active_pid(0);
+    restore_kernel_root();
+    schedule_next_or_idle()
 }
 
 /// Loads one task address space and enters ring 3 with its saved frame.
@@ -519,6 +1040,16 @@ fn resume_slot(task_id: TaskId) -> ! {
 
     if !used || pid == 0 || root == 0 {
         quarantine_task_slot(task_id, "task slot metadata is invalid");
+    }
+
+    // Safety: the scheduler is static and single-core.
+    let (selected, schedule_current) = unsafe {
+        let schedule = &*scheduler();
+        (task_state(schedule, task_id), schedule.current())
+    };
+
+    if selected != TaskState::Running || schedule_current != Some(task_id) {
+        quarantine_task_slot(task_id, "task scheduler state does not match selection");
     }
 
     let process_state = crate::process::state(pid);
@@ -556,15 +1087,37 @@ fn resume_slot(task_id: TaskId) -> ! {
     // contained fault of this task only; the boot context and other tasks must
     // survive a corrupted or stale saved slot.
     let invalid_frame = unsafe { sanitize_frame(&mut (*slot_pointer).frame).is_err() };
+    let saved_rip = unsafe { (*slot_pointer).frame[FRAME_RIP] };
 
     if invalid_frame {
-        let saved_rip = unsafe { (*slot_pointer).frame[FRAME_RIP] };
-
+        let blocked_corruption = BLOCKED_FRAME_WAS_CORRUPTED.swap(false, Ordering::SeqCst);
         unsafe {
-            crate::serial::write_line("[SCHED] Saved slot frame rejected before resume.");
+            if blocked_corruption {
+                crate::serial::write_line("[SCHED] Blocked saved frame rejected before resume.");
+            } else {
+                crate::serial::write_line("[SCHED] Saved slot frame rejected before resume.");
+            }
         }
 
+        restore_kernel_root();
         fault_current(13, 0, saved_rip, 0);
+    }
+
+    let invalid_fpu = unsafe { (*slot_pointer).fpu.validate_mxcsr().is_err() };
+
+    if invalid_fpu {
+        unsafe {
+            crate::serial::write_line("[SCHED] Saved slot FPU state rejected before resume.");
+        }
+
+        restore_kernel_root();
+        fault_current(13, 0, saved_rip, 0);
+    }
+
+    match complete_wait_on_resume(task_id, pid, root) {
+        WaitResumeAction::Continue => {}
+        WaitResumeAction::ReBlock(wait) => park_current_for_wait(task_id, wait),
+        WaitResumeAction::Quarantine(reason) => quarantine_task_slot(task_id, reason),
     }
 
     // Safety: the loader verified the user root and the kernel mappings are
@@ -576,8 +1129,8 @@ fn resume_slot(task_id: TaskId) -> ! {
     }
 
     // Safety: interrupts are disabled, the FPU is initialized and the slot's
-    // state was produced by FXSAVE or FxSaveArea::default_state. The frame was
-    // validated above and points into the static slot.
+    // state was produced by FXSAVE or FxSaveArea::default_state. The frame and
+    // MXCSR were validated above and the FPU wrapper declares XMM clobbers.
     unsafe {
         let slot = &*slot_pointer;
         fpu::restore(&slot.fpu);
@@ -585,128 +1138,179 @@ fn resume_slot(task_id: TaskId) -> ! {
     }
 }
 
-/// Advances the user scheduler by one timer tick.
-///
-/// No scheduler state changes while a task is blocked in the kernel keyboard
-/// wait: the wait path keeps interrupts enabled only around `hlt`, so a timer
-/// tick must not move the still-`Running` task to Ready or select another task
-/// for a ring-0 frame that cannot be switched.
-pub fn tick() -> Option<TaskId> {
-    // Safety: the timer gate clears IF and only this single-core kernel
-    // accesses the concurrent scheduler.
-    if KEY_WAIT_ACTIVE.load(Ordering::SeqCst) {
-        return unsafe { (*scheduler()).current() };
-    }
-
-    unsafe { (*scheduler()).tick() }
+/// Action chosen by the timer path before EOI and task switch.
+pub enum TimerDecision {
+    /// Resume the interrupted task or return to idle.
+    Stay,
+    /// Switch to another ready user task after EOI.
+    Switch(TaskId),
+    /// Contain an invalid live user frame as a task fault.
+    FaultCurrent {
+        /// Saved instruction pointer for diagnostics.
+        rip: u64,
+    },
+    /// Reject the current slot without trusting the scheduler/CPU mapping.
+    RejectCurrent {
+        /// Current task identifier when it is a valid table index.
+        task_id: Option<TaskId>,
+        /// Short reason for the containment log.
+        reason: &'static str,
+    },
+    /// Fatal scheduler invariant failure without mutating scheduler state.
+    Abort(&'static str),
 }
 
-/// Switches from the interrupted user task to the selected task.
+/// Validates and saves the interrupted frame before committing a switch.
 ///
-/// Called by the timer handler after it sends the local APIC end-of-interrupt.
-/// The switch resumes the selected task with `iretq` and never returns on a
-/// successful switch.
-pub fn preempt(selected: Option<TaskId>) {
-    if !active() {
-        return;
+/// Called from the timer interrupt with IF clear. No scheduler state changes
+/// on a failed validation. EOI is sent by the caller after this function
+/// returns and before any switch or cleanup action.
+pub fn prepare_timer_tick(frame: u64) -> TimerDecision {
+    if frame == 0 {
+        return TimerDecision::Abort("timer interrupt frame pointer is missing");
     }
 
-    let frame_pointer = interrupts::current_interrupt_frame();
-    let current_value = CURRENT_TASK.load(Ordering::SeqCst);
+    // Safety: FRAME_CS lies in every interrupt frame (ring 0 or ring 3).
+    let saved_cs = unsafe { core::ptr::read_volatile((frame as *const u64).add(FRAME_CS)) };
+    let privilege = saved_cs & 3;
 
-    if frame_pointer == 0 || current_value == 0 {
-        return;
+    if privilege == 3 {
+        let current_value = CURRENT_TASK.load(Ordering::SeqCst);
+
+        if current_value == 0 || current_value as usize >= MAX_TASKS {
+            return TimerDecision::Abort("timer tick without a current user task");
+        }
+
+        let current = current_value as TaskId;
+
+        if current == 0 {
+            return TimerDecision::Abort("timer tick selected the reserved idle task");
+        }
+
+        let index = usize::from(current);
+        let (used, slot_pid, slot_root) = unsafe {
+            let slot = &(*slots())[index];
+            (slot.used, slot.pid, slot.root)
+        };
+        // Safety: the scheduler is static and single-core.
+        let (state, selected) = unsafe {
+            let schedule = &*scheduler();
+            (task_state(schedule, current), schedule.current())
+        };
+
+        if !used
+            || slot_pid == 0
+            || slot_root == 0
+            || state != TaskState::Running
+            || selected != Some(current)
+        {
+            return TimerDecision::RejectCurrent {
+                task_id: Some(current),
+                reason: "current user task slot is inconsistent",
+            };
+        }
+
+        if crate::process::state(slot_pid) != crate::process::ProcessState::Running
+            || crate::process::space(slot_pid).map(|space| space.root()) != Some(slot_root)
+        {
+            return TimerDecision::RejectCurrent {
+                task_id: Some(current),
+                reason: "current user process state does not match the slot",
+            };
+        }
+
+        // Safety: CS has RPL 3, so the CPU pushed the five-word privilege frame.
+        let saved_ss = unsafe { core::ptr::read_volatile((frame as *const u64).add(FRAME_SS)) };
+        let saved_rip = unsafe { core::ptr::read_volatile((frame as *const u64).add(FRAME_RIP)) };
+        let saved_rsp = unsafe { core::ptr::read_volatile((frame as *const u64).add(FRAME_RSP)) };
+        let expected_cs = u64::from(USER_CODE_SELECTOR | 3);
+        let expected_ss = u64::from(USER_DATA_SELECTOR | 3);
+
+        if saved_cs != expected_cs
+            || saved_ss != expected_ss
+            || saved_rip >= USER_ADDRESS_LIMIT
+            || saved_rsp >= USER_ADDRESS_LIMIT
+        {
+            return TimerDecision::FaultCurrent { rip: saved_rip };
+        }
+
+        // Normalize the live frame before it can return through iretq.
+        unsafe {
+            let flags_pointer = (frame as *mut u64).add(FRAME_RFLAGS);
+            let flags = core::ptr::read_volatile(flags_pointer);
+            core::ptr::write_volatile(flags_pointer, sanitize_user_rflags(flags));
+        }
+
+        // Save the outgoing task state before any scheduler mutation.
+        unsafe {
+            let slot = &mut (*slots())[index];
+            fpu::save(&mut slot.fpu);
+        }
+        save_frame(current, frame);
+
+        // Safety: the scheduler is static and single-core; the frame and slot
+        // were validated and saved above.
+        let now = unsafe {
+            let schedule = &mut *scheduler();
+            let now = schedule.advance_time();
+            let _ = schedule.expire_sleepers(now);
+            now
+        };
+        maybe_complete_blocking_timeout(now);
+
+        // Safety: the scheduler is static and single-core.
+        let next = unsafe { (*scheduler()).rotate() };
+
+        let Some(next) = next else {
+            return TimerDecision::Abort("no runnable task after timer preemption");
+        };
+
+        if next == current {
+            TimerDecision::Stay
+        } else {
+            TimerDecision::Switch(next)
+        }
+    } else if privilege == 0 {
+        if !IDLE_ACTIVE.load(Ordering::SeqCst) {
+            return TimerDecision::Abort("timer interrupt in non-idle kernel context");
+        }
+
+        // Safety: the scheduler is static and single-core.
+        let now = unsafe {
+            let schedule = &mut *scheduler();
+            let now = schedule.advance_time();
+            let _ = schedule.expire_sleepers(now);
+            now
+        };
+        maybe_complete_blocking_timeout(now);
+        TimerDecision::Stay
+    } else {
+        TimerDecision::Abort("timer interrupt from an invalid privilege level")
     }
+}
 
-    let current = current_value as TaskId;
-
-    if usize::from(current) >= MAX_TASKS {
-        return;
+/// Applies the timer decision after EOI has been sent.
+pub fn finish_timer_tick(decision: TimerDecision) {
+    match decision {
+        TimerDecision::Stay => {}
+        TimerDecision::Switch(task_id) => {
+            USER_PREEMPTIONS.fetch_add(1, Ordering::SeqCst);
+            resume_slot(task_id);
+        }
+        TimerDecision::FaultCurrent { rip } => {
+            restore_kernel_root();
+            fault_current(13, 0, rip, 0);
+        }
+        TimerDecision::RejectCurrent {
+            task_id: Some(task_id),
+            reason,
+        } => quarantine_task_slot(task_id, reason),
+        TimerDecision::RejectCurrent {
+            task_id: None,
+            reason,
+        }
+        | TimerDecision::Abort(reason) => abort(reason),
     }
-
-    // Only a ring-3 interrupt frame carries the CS, RFLAGS, RSP and SS
-    // fields that this path saves and restores. Read and check CS first: a
-    // ring-0 interrupt frame ends after RFLAGS, so SS must not be read unless
-    // CS proves this is a user frame.
-    //
-    // This check depends on the invariant that no kernel path enables
-    // maskable interrupts while ACTIVE is true; all kernel gates clear IF.
-    // Safety: FRAME_CS lies inside every interrupt frame (ring 0 or ring 3)
-    // while IF is clear.
-    let saved_cs = unsafe { core::ptr::read_volatile((frame_pointer as *const u64).add(FRAME_CS)) };
-
-    if (saved_cs & 3) != 3 {
-        return;
-    }
-
-    // Safety: this is a ring-3 frame, interrupts are disabled, and the current
-    // slot is live.
-    let slot_used = unsafe { (*slots())[usize::from(current)].used };
-
-    if !slot_used {
-        return;
-    }
-
-    // Safety: CS has RPL 3, so the processor pushed the five-word
-    // privilege-change frame including SS.
-    let saved_ss = unsafe { core::ptr::read_volatile((frame_pointer as *const u64).add(FRAME_SS)) };
-    let saved_rip =
-        unsafe { core::ptr::read_volatile((frame_pointer as *const u64).add(FRAME_RIP)) };
-    let saved_rsp =
-        unsafe { core::ptr::read_volatile((frame_pointer as *const u64).add(FRAME_RSP)) };
-    let expected_cs = u64::from(USER_CODE_SELECTOR | 3);
-    let expected_ss = u64::from(USER_DATA_SELECTOR | 3);
-
-    // A ring-3 task can change its own RSP (for example to a non-canonical
-    // value) and wait for a timer tick without touching the stack. Validate
-    // the live frame here, before saving or returning through `iretq`; an
-    // invalid frame terminates only the offending task.
-    if saved_cs != expected_cs
-        || saved_ss != expected_ss
-        || saved_rip >= USER_ADDRESS_LIMIT
-        || saved_rsp >= USER_ADDRESS_LIMIT
-    {
-        fault_current(13, 0, saved_rip, 0);
-    }
-
-    // Normalize the live hardware frame before any path can return through
-    // `iretq`, including the no-switch path. A user-controlled NT bit would
-    // otherwise make `iretq` fault in ring 0.
-    // Safety: CS and SS prove the five-word privilege frame is present.
-    unsafe {
-        let flags_pointer = (frame_pointer as *mut u64).add(FRAME_RFLAGS);
-        let flags = core::ptr::read_volatile(flags_pointer);
-        core::ptr::write_volatile(flags_pointer, sanitize_user_rflags(flags));
-    }
-
-    // Safety: this is a ring-3 frame with a live slot, interrupts are
-    // disabled, and the x87/SSE state is saved before writing the frame.
-    unsafe {
-        let slot = &mut (*slots())[usize::from(current)];
-        fpu::save(&mut slot.fpu);
-    }
-
-    save_frame(current, frame_pointer);
-
-    let Some(next) = selected else {
-        return;
-    };
-
-    if next == current || usize::from(next) >= MAX_TASKS {
-        return;
-    }
-
-    // Safety: the slot array is static and the current execution context
-    // holds no references into it.
-    let next_used = unsafe { (*slots())[usize::from(next)].used };
-
-    if !next_used {
-        return;
-    }
-
-    USER_PREEMPTIONS.fetch_add(1, Ordering::SeqCst);
-
-    resume_slot(next)
 }
 
 /// Finishes the running user task after `SYS_EXIT`.
@@ -724,7 +1328,7 @@ pub fn exit_current(code: u64) -> ! {
 
     let status = crate::process::exit_code(pid).unwrap_or(code);
     finish_for_waiter(pid, status);
-    continue_with_next()
+    schedule_next_or_idle()
 }
 
 /// Finishes the running user task after a contained user fault.
@@ -756,7 +1360,7 @@ pub fn fault_current(vector: u64, error: u64, instruction_pointer: u64, address:
     }
 
     finish_for_waiter(pid, status);
-    continue_with_next()
+    schedule_next_or_idle()
 }
 
 /// Marks the current scheduler task finished and releases its slot.
@@ -799,27 +1403,18 @@ fn release_process_capabilities(pid: u64) {
 
     let _ = crate::display_service::release_owner(pid);
     let _ = crate::drivers::keyboard::release_input_owner(pid);
-    clear_key_wait(pid);
-}
 
-/// Selects the next ready user task or returns to boot.
-fn continue_with_next() -> ! {
-    let next = tick();
+    // Safety: the slot array is static and interrupts are disabled on every
+    // cleanup path.
+    unsafe {
+        let array = &mut *slots();
 
-    if let Some(task_id) = next {
-        let index = usize::from(task_id);
-
-        if index < MAX_TASKS {
-            // Safety: the static slot array is read with interrupts disabled.
-            let used = unsafe { (*slots())[index].used };
-
-            if used {
-                resume_slot(task_id);
+        for slot in &mut array[1..] {
+            if slot.used && slot.pid == pid {
+                slot.wait = WaitDescriptor::None;
             }
         }
     }
-
-    finish_to_boot()
 }
 
 /// Returns the PID of the currently running slot, or zero.
@@ -849,11 +1444,16 @@ fn waiting_parent_task(child_pid: u64) -> Option<TaskId> {
         return None;
     }
 
-    // Safety: the slot array is static and interrupts are disabled.
+    // Safety: the slot array and scheduler are static and single-core.
     unsafe {
         let slot = &(*slots())[index];
+        let schedule = &*scheduler();
 
-        if slot.used && slot.waiting_for == child_pid {
+        if slot.used
+            && slot.pid == parent_pid
+            && slot.wait.matches_child(child_pid)
+            && task_state(schedule, parent_task) == TaskState::Blocked
+        {
             Some(parent_task)
         } else {
             None
@@ -878,6 +1478,7 @@ fn discard_task_slot(task_id: TaskId) -> bool {
 
     // Safety: the scheduler and slot array are static and single-core.
     unsafe {
+        (*slots())[index].wait = WaitDescriptor::None;
         let schedule = &mut *scheduler();
 
         match task_state(schedule, task_id) {
@@ -947,6 +1548,26 @@ pub(crate) fn release_task_for_cleanup(pid: u64) -> bool {
         return true;
     };
 
+    let index = usize::from(task_id);
+
+    if index == 0 || index >= MAX_TASKS {
+        return false;
+    }
+
+    let (used, slot_pid) = unsafe {
+        let slot = &(*slots())[index];
+        (slot.used, slot.pid)
+    };
+
+    if used && slot_pid != pid {
+        unsafe {
+            crate::serial::write_line("[SCHED] Cleanup task slot PID mismatch.");
+        }
+        return false;
+    }
+
+    release_process_capabilities(pid);
+
     if !discard_task_slot(task_id) {
         return false;
     }
@@ -998,6 +1619,38 @@ fn reap_descendants(parent_pid: u64) -> (u64, u64) {
     let mut failed = 0u64;
 
     for &child_pid in &descendants[..count] {
+        let mut cleanup_task = 0usize;
+        let mut cleanup_observed_wait = false;
+
+        if CLEANUP_SLEEP_TEST_ACTIVE.load(Ordering::SeqCst)
+            && let Some(task_id) = crate::process::task_id(child_pid)
+        {
+            let index = usize::from(task_id);
+
+            if index > 0 && index < MAX_TASKS {
+                // Safety: the scheduler and slots are static and single-core;
+                // interrupts are disabled on the parent-exit cleanup path.
+                unsafe {
+                    let schedule = &*scheduler();
+                    let slot = &(*slots())[index];
+                    let state = task_state(schedule, task_id);
+                    let waiting = matches!(state, TaskState::Blocked | TaskState::Sleeping)
+                        && !matches!(slot.wait, WaitDescriptor::None);
+
+                    if slot.used && slot.pid == child_pid && waiting {
+                        cleanup_task = index;
+                        cleanup_observed_wait = true;
+                    }
+                }
+            }
+        }
+
+        if cleanup_observed_wait && !CLEANUP_WAIT_OBSERVED.swap(true, Ordering::SeqCst) {
+            unsafe {
+                crate::serial::write_line("[SCHED] Cleanup canceled blocked/sleeping wait.");
+            }
+        }
+
         release_process_capabilities(child_pid);
 
         if !crate::process::terminate_orphan(child_pid) {
@@ -1008,6 +1661,26 @@ fn reap_descendants(parent_pid: u64) -> (u64, u64) {
         if !destroy_finished_child(child_pid) {
             failed += 1;
             continue;
+        }
+
+        if cleanup_observed_wait && cleanup_task > 0 {
+            // Safety: the cleaned slot must now be absent; simulate a much
+            // later timer expiry to prove a stale wake cannot re-enter it.
+            let stale_rejected = unsafe {
+                let schedule = &mut *scheduler();
+                let now = schedule.now();
+                let _ = schedule.expire_sleepers(now.saturating_add(10_000));
+                let slot = &(*slots())[cleanup_task];
+
+                !slot.used
+                    && matches!(slot.wait, WaitDescriptor::None)
+                    && task_state(schedule, cleanup_task as TaskId) == TaskState::Empty
+            };
+
+            if stale_rejected {
+                CLEANUP_WAIT_CLEARED.store(true, Ordering::SeqCst);
+                CLEANUP_STALE_WAKE_REJECTED.store(true, Ordering::SeqCst);
+            }
         }
 
         reaped += 1;
@@ -1036,15 +1709,7 @@ fn finish_for_waiter(child_pid: u64, status: u64) {
         return;
     };
 
-    let kernel_cr3 = KERNEL_CR3.load(Ordering::SeqCst);
-
-    if kernel_cr3 != 0 {
-        // Safety: the value was the active kernel root before the first user
-        // switch. Leave the child root before releasing its page tables.
-        unsafe {
-            process::restore(kernel_cr3);
-        }
-    }
+    restore_kernel_root();
 
     let reaped = destroy_finished_child(child_pid);
 
@@ -1057,22 +1722,25 @@ fn finish_for_waiter(child_pid: u64, status: u64) {
     let index = usize::from(parent_task);
 
     if index >= MAX_TASKS {
-        return;
+        abort("waiting parent task identifier out of range");
     }
 
     // Safety: the parent slot is static and the parent is blocked. The return
     // slot is the saved rax word of its wait syscall frame.
-    unsafe {
+    let woke = unsafe {
         let slot = &mut (*slots())[index];
 
-        if slot.used && slot.waiting_for == child_pid {
-            slot.waiting_for = 0;
+        if !slot.used || !slot.wait.matches_child(child_pid) {
+            false
+        } else {
+            slot.wait = WaitDescriptor::None;
             slot.frame[FRAME_RAX] = if reaped { status } else { ERROR_STATE };
-
-            if (*scheduler()).wake(parent_task).is_err() {
-                crate::serial::write_line("[PROCESS] Wait wake failed.");
-            }
+            (*scheduler()).wake(parent_task).is_ok()
         }
+    };
+
+    if !woke {
+        abort("waking a parent with ready wait status failed");
     }
 }
 
@@ -1181,6 +1849,7 @@ pub fn yield_current(frame: *mut u64) -> ! {
             abort("yield without a live task slot");
         }
 
+        slot.wait = WaitDescriptor::None;
         fpu::save(&mut slot.fpu);
     }
 
@@ -1196,16 +1865,58 @@ pub fn yield_current(frame: *mut u64) -> ! {
         }
     }
 
-    // Safety: the slot is static and the saved frame was just written.
-    let saved_rip = unsafe { (*slots())[usize::from(current)].frame[FRAME_RIP] };
+    // Test-only corruption of the just-saved MXCSR value. Resume validation
+    // must contain the invalid FPU state as a task fault.
+    if CORRUPT_SAVED_MXCSR.swap(false, Ordering::SeqCst) {
+        unsafe {
+            (*slots())[usize::from(current)].fpu.set_mxcsr(0xffff_0000);
+        }
+    }
 
-    let Some(next) = tick() else {
-        fault_current(13, 0, saved_rip, 0);
+    let sleep_ticks = SLEEP_TEST_TICKS.load(Ordering::SeqCst);
+    let sleep_task = SLEEP_TEST_TASK.load(Ordering::SeqCst);
+
+    if sleep_ticks != 0 && (sleep_task == 0 || sleep_task == u64::from(current)) {
+        // Safety: the scheduler is static and single-core.
+        let deadline = unsafe { (*scheduler()).now().saturating_add(sleep_ticks) };
+        block_current(WaitDescriptor::Timed { deadline }, frame);
+    }
+
+    if SYNTHETIC_KEY_WAKE.swap(false, Ordering::SeqCst) {
+        let owner = crate::drivers::keyboard::input_owner();
+
+        if owner != 0
+            && crate::drivers::keyboard::queue_test_event_for(
+                owner,
+                crate::drivers::keyboard::ServiceEvent {
+                    code: 0,
+                    pressed: true,
+                    modifiers: 0,
+                },
+            )
+        {
+            notify_keyboard_event(owner);
+        }
+    }
+
+    if BLOCKING_TEST_ACTIVE.load(Ordering::SeqCst)
+        && !BLOCKING_SURVIVOR_PROGRESS.swap(true, Ordering::SeqCst)
+    {
+        unsafe {
+            crate::serial::write_line("[SCHED] Blocking survivor progress.");
+        }
+    }
+
+    // Safety: the scheduler is static and single-core; the current task is
+    // Running and the saved frame is ready.
+    let next = unsafe { (*scheduler()).rotate() };
+    let Some(next) = next else {
+        abort("yield selected no ready task");
     };
 
     let index = usize::from(next);
 
-    if index >= MAX_TASKS {
+    if index == 0 || index >= MAX_TASKS {
         abort("yield selected an invalid task");
     }
 
@@ -1255,53 +1966,8 @@ pub fn wait_current(child_pid: u64, frame: *mut u64) -> Result<u64, WaitError> {
         Err(_) => return Err(WaitError::State),
     }
 
-    let current = current_value as TaskId;
     WAIT_COUNT.fetch_add(1, Ordering::SeqCst);
-
-    // Safety: the slot array is static, the current slot is live and
-    // interrupts are disabled.
-    unsafe {
-        let slot = &mut (*slots())[usize::from(current)];
-
-        if !slot.used {
-            return Err(WaitError::State);
-        }
-
-        slot.waiting_for = child_pid;
-        fpu::save(&mut slot.fpu);
-    }
-
-    save_frame(current, frame as u64);
-
-    // Safety: the scheduler is single-core and interrupts are disabled.
-    if unsafe { (*scheduler()).block(current) }.is_err() {
-        unsafe {
-            (*slots())[usize::from(current)].waiting_for = 0;
-        }
-
-        return Err(WaitError::State);
-    }
-
-    let saved_rip = unsafe { core::ptr::read_volatile(frame.add(FRAME_RIP)) };
-
-    let Some(next) = tick() else {
-        fault_current(13, 0, saved_rip, 0);
-    };
-
-    let index = usize::from(next);
-
-    if index >= MAX_TASKS {
-        abort("wait selected an invalid task");
-    }
-
-    // Safety: the slot array is static and interrupts are disabled.
-    let used = unsafe { (*slots())[index].used };
-
-    if !used {
-        abort("wait selected an empty task");
-    }
-
-    resume_slot(next)
+    block_current(WaitDescriptor::ChildExit { child_pid }, frame)
 }
 
 /// Reaps one already-finished child and releases any leftover task state.
@@ -1313,123 +1979,106 @@ fn reap_child(child_pid: u64) -> Result<(), WaitError> {
     }
 }
 
-/// Blocks the current terminal task until a keyboard event is available.
-///
-/// The caller is the `SYS_KEY_READ` syscall handler with interrupts disabled.
-/// The task frame and FPU state are saved, the kernel page tables are restored
-/// and the processor halts with interrupts enabled until the keyboard
-/// interrupt queues an event. No busy-wait loop is used. The event is copied
-/// to user memory while still in the kernel, the saved return register gets
-/// the result and the task resumes at its saved ring-3 frame.
-///
-pub fn input_wait(frame: *mut u64, pid: u64) -> ! {
+/// Saves the current user frame and parks the task on one wait descriptor.
+fn block_current(wait: WaitDescriptor, frame: *mut u64) -> ! {
     if !active() || frame.is_null() {
-        abort("keyboard wait without an active user frame");
+        abort("blocking wait without an active user frame");
     }
 
     let current_value = CURRENT_TASK.load(Ordering::SeqCst);
 
     if current_value == 0 || current_value as usize >= MAX_TASKS {
-        abort("keyboard wait without a current task");
+        abort("blocking wait without a current task");
     }
 
     let current = current_value as TaskId;
-    let index = usize::from(current);
 
-    // Safety: the slot array is static, the current slot is live and
-    // interrupts are disabled.
+    if current == 0 {
+        abort("blocking wait selected the reserved idle task");
+    }
+
+    let index = usize::from(current);
+    let (used, pid) = unsafe {
+        let slot = &(*slots())[index];
+        (slot.used, slot.pid)
+    };
+
+    if !used || pid == 0 {
+        abort("blocking wait without a live task slot");
+    }
+
+    // Safety: the slot is live, interrupts are disabled and the frame is the
+    // live syscall frame for this task.
     unsafe {
         let slot = &mut (*slots())[index];
-
-        if !slot.used {
-            abort("keyboard wait without a live task slot");
-        }
-
+        slot.wait = wait;
         fpu::save(&mut slot.fpu);
     }
-
     save_frame(current, frame as u64);
 
-    let kernel_cr3 = KERNEL_CR3.load(Ordering::SeqCst);
+    if BLOCKING_TEST_ACTIVE.load(Ordering::SeqCst)
+        && matches!(wait, WaitDescriptor::KeyboardInput { .. })
+    {
+        // Safety: the scheduler is static and single-core; interrupts are off.
+        let now = unsafe { (*scheduler()).now() };
+        BLOCKING_FALLBACK_DEADLINE.store(
+            now.saturating_add(BLOCKING_FALLBACK_TICKS),
+            Ordering::SeqCst,
+        );
 
-    if kernel_cr3 != 0 {
-        // Safety: the kernel root was saved before the first user switch.
         unsafe {
-            process::restore(kernel_cr3);
+            crate::serial::write_string("[SCHED] Blocking wait active: PID ");
+            crate::write_number(pid);
+            crate::serial::write_string(", task ");
+            crate::write_number(u64::from(current));
+            crate::serial::write_line("");
         }
     }
 
-    KEY_WAIT_ACTIVE.store(true, Ordering::SeqCst);
+    // Safety: the scheduler is static and single-core; the current task is
+    // Running and its frame/FPU state is saved above.
+    let parked = unsafe {
+        let schedule = &mut *scheduler();
 
-    loop {
-        if crate::drivers::keyboard::input_owner() != pid {
-            break;
+        match wait {
+            WaitDescriptor::Timed { deadline } => schedule.sleep(current, deadline),
+            _ => schedule.block(current),
         }
+    };
 
-        if crate::drivers::keyboard::service_queue_len() > 0 {
-            break;
-        }
-
-        // Safety: `sti; hlt` is one interrupt-enabling halt sequence. A
-        // pending keyboard or timer interrupt wakes the processor without a
-        // busy-wait loop, and the following `cli` restores the kernel rule
-        // that syscall-side state is touched with IF clear. `tick` suppresses
-        // scheduler mutation while this flag is set.
+    if parked.is_err() {
         unsafe {
-            core::arch::asm!("sti; hlt", options(nomem, nostack));
-            core::arch::asm!("cli", options(nomem, nostack));
+            (*slots())[index].wait = WaitDescriptor::None;
         }
+        abort("the current task could not enter its wait state");
     }
 
-    KEY_WAIT_ACTIVE.store(false, Ordering::SeqCst);
-
-    let result = deliver_key_event(pid);
-
-    // Safety: the slot array is static, interrupts are disabled and the task
-    // was not removed while it was the only blocked task.
-    unsafe {
-        (*slots())[index].frame[FRAME_RAX] = result;
-    }
-
-    resume_slot(current)
+    CURRENT_TASK.store(0, Ordering::SeqCst);
+    crate::process::set_active_pid(0);
+    restore_kernel_root();
+    schedule_next_or_idle()
 }
 
-/// Pops one keyboard service event for the owner and copies its ABI record.
-fn deliver_key_event(pid: u64) -> u64 {
-    use nova_syscall::{KEY_EVENT_BYTES, KeyEventRecord};
-
-    if crate::drivers::keyboard::input_owner() != pid {
-        return ERROR_PERMISSION;
+/// Blocks the current terminal task until a keyboard event is available.
+///
+/// The caller is the `SYS_KEY_READ` syscall handler with interrupts disabled.
+/// The task frame and FPU state are saved, the task becomes `Blocked`, and the
+/// scheduler runs another ready task or idle. Completion and the user-memory
+/// copy happen later in scheduler/resume context.
+pub fn input_wait(frame: *mut u64, pid: u64, address: u64) -> ! {
+    if !active() || frame.is_null() {
+        abort("keyboard wait without an active user frame");
     }
 
-    let Some(event) = crate::drivers::keyboard::pop_service_event_for(pid) else {
-        return ERROR_STATE;
-    };
-
-    let record = KeyEventRecord {
-        code: event.code,
-        pressed: if event.pressed { 1 } else { 0 },
-        modifiers: event.modifiers,
-        reserved: 0,
-    };
-
-    let bytes = record_bytes(&record);
-
-    let Some(space) = crate::process::active_space() else {
-        return ERROR_STATE;
-    };
-
-    let address = pending_key_pointer();
-
-    if pending_key_pid() != pid || space.copy_to_user(address, &bytes).is_err() {
-        return ERROR_FAULT;
+    if current_pid() != pid {
+        abort("keyboard wait PID does not match the current task");
     }
 
-    KEY_EVENT_BYTES
+    block_current(WaitDescriptor::KeyboardInput { address }, frame)
 }
 
 /// Serializes one key event record into little-endian bytes.
-fn record_bytes(record: &nova_syscall::KeyEventRecord) -> [u8; 8] {
+fn record_bytes(record: &KeyEventRecord) -> [u8; 8] {
     let code = record.code.to_le_bytes();
     let reserved = record.reserved.to_le_bytes();
     [
@@ -1444,39 +2093,123 @@ fn record_bytes(record: &nova_syscall::KeyEventRecord) -> [u8; 8] {
     ]
 }
 
-/// True while a task is inside the kernel keyboard wait loop.
-static KEY_WAIT_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Wakes the exact blocked keyboard owner from the keyboard interrupt.
+///
+/// Runs with IF clear in the keyboard IRQ; it only changes the matching task
+/// from `Blocked` to `Ready`. It must not copy user memory, switch CR3,
+/// restore FPU state or resume a task.
+pub fn notify_keyboard_event(pid: u64) {
+    if !active() || pid == 0 {
+        return;
+    }
 
-/// User destination of the current blocking keyboard read.
-static KEY_WAIT_POINTER: AtomicU64 = AtomicU64::new(0);
+    // Safety: the scheduler and slots are static and single-core; the keyboard
+    // interrupt gate clears IF before this function runs.
+    unsafe {
+        let schedule = &mut *scheduler();
 
-/// PID that owns the current blocking keyboard read destination.
-static KEY_WAIT_PID: AtomicU64 = AtomicU64::new(0);
+        for index in 1..MAX_TASKS {
+            let task_id = index as TaskId;
+            let (used, slot_pid, wait) = {
+                let slot = &(*slots())[index];
+                (slot.used, slot.pid, slot.wait)
+            };
+            let state = task_state(schedule, task_id);
 
-fn pending_key_pointer() -> u64 {
-    KEY_WAIT_POINTER.load(Ordering::SeqCst)
+            if keyboard_wake_matches(used, slot_pid, pid, wait, state) {
+                if BLOCKING_TEST_ACTIVE.load(Ordering::SeqCst) {
+                    BLOCKING_FALLBACK_DEADLINE.store(0, Ordering::SeqCst);
+                }
+
+                if CORRUPT_BLOCKED_FRAME.swap(false, Ordering::SeqCst) {
+                    (*slots())[index].frame[FRAME_RIP] = USER_ADDRESS_LIMIT.saturating_add(0x1000);
+                    BLOCKED_FRAME_WAS_CORRUPTED.store(true, Ordering::SeqCst);
+                }
+                let _ = schedule.wake(task_id);
+            }
+        }
+    }
 }
 
-fn pending_key_pid() -> u64 {
-    KEY_WAIT_PID.load(Ordering::SeqCst)
-}
+/// Manual-boot-safe timeout for the test-only blocking keyboard reader.
+///
+/// QEMU injects a real PS/2 key at the survivor marker, which cancels this
+/// deadline through `notify_keyboard_event`. If no key arrives (manual or
+/// physical boot), the timer handler queues a synthetic test event and wakes
+/// the blocked owner once. The caller prints a fallback marker after the test
+/// so the QEMU harness can reject runs that did not use injected input.
+fn maybe_complete_blocking_timeout(now: u64) {
+    if !BLOCKING_TEST_ACTIVE.load(Ordering::SeqCst) {
+        return;
+    }
 
-/// Records the validated destination of a blocking keyboard read.
-pub fn set_key_wait_pointer(pid: u64, address: u64) {
-    KEY_WAIT_PID.store(pid, Ordering::SeqCst);
-    KEY_WAIT_POINTER.store(address, Ordering::SeqCst);
-}
+    let deadline = BLOCKING_FALLBACK_DEADLINE.load(Ordering::SeqCst);
 
-/// Clears the saved keyboard wait destination for one PID.
-fn clear_key_wait(pid: u64) {
-    if KEY_WAIT_PID.load(Ordering::SeqCst) == pid {
-        KEY_WAIT_PID.store(0, Ordering::SeqCst);
-        KEY_WAIT_POINTER.store(0, Ordering::SeqCst);
+    if deadline == 0 || now < deadline {
+        return;
+    }
+
+    let owner = crate::drivers::keyboard::input_owner();
+
+    if owner == 0 {
+        BLOCKING_FALLBACK_DEADLINE.store(0, Ordering::SeqCst);
+        return;
+    }
+
+    let mut waiter_blocked = false;
+
+    // Safety: the scheduler and slots are static and single-core; interrupts
+    // are disabled in the timer handler.
+    unsafe {
+        let schedule = &*scheduler();
+
+        for index in 1..MAX_TASKS {
+            let task_id = index as TaskId;
+            let slot = &(*slots())[index];
+
+            if slot.used
+                && slot.pid == owner
+                && matches!(slot.wait, WaitDescriptor::KeyboardInput { .. })
+                && task_state(schedule, task_id) == TaskState::Blocked
+            {
+                waiter_blocked = true;
+                break;
+            }
+        }
+    }
+
+    if !waiter_blocked {
+        BLOCKING_FALLBACK_DEADLINE.store(0, Ordering::SeqCst);
+        return;
+    }
+
+    if crate::drivers::keyboard::queue_test_event_for(
+        owner,
+        crate::drivers::keyboard::ServiceEvent {
+            code: 0,
+            pressed: true,
+            modifiers: 0,
+        },
+    ) {
+        BLOCKING_FALLBACK_DEADLINE.store(0, Ordering::SeqCst);
+        BLOCKING_FALLBACK_USED.store(true, Ordering::SeqCst);
+        notify_keyboard_event(owner);
     }
 }
 
 /// Kernel entry that starts the first user task.
 extern "C" fn launch_entry() -> ! {
+    // Clear inherited FS/GS, SYSCALL and unowned CR4 state explicitly before
+    // any concurrent user launch instead of relying on an earlier sequential
+    // test to have done it.
+    // Safety: interrupts are disabled, the kernel root is active and the
+    // caller refuses to enter ring 3 on failure.
+    unsafe {
+        if let Err(reason) = crate::arch::x86_64::user::clear_user_entry_state() {
+            abort(reason);
+        }
+    }
+
     // Safety: the scheduler was started with one user task before launch.
     let current = unsafe { (*scheduler()).current() };
 
@@ -1501,11 +2234,29 @@ fn reset_state() {
     ORPHAN_REAPED.store(0, Ordering::SeqCst);
     ORPHAN_FAILED.store(0, Ordering::SeqCst);
     CORRUPT_SAVED_FRAME.store(false, Ordering::SeqCst);
+    CORRUPT_SAVED_MXCSR.store(false, Ordering::SeqCst);
+    CORRUPT_KEY_DESTINATION.store(false, Ordering::SeqCst);
+    REVOKE_KEY_OWNER_ON_WAKE.store(false, Ordering::SeqCst);
+    SLEEP_TEST_TASK.store(0, Ordering::SeqCst);
+    SLEEP_TEST_TICKS.store(0, Ordering::SeqCst);
+    BLOCKING_TEST_ACTIVE.store(false, Ordering::SeqCst);
+    BLOCKING_SURVIVOR_PROGRESS.store(false, Ordering::SeqCst);
+    SYNTHETIC_KEY_WAKE.store(false, Ordering::SeqCst);
+    BLOCKING_FALLBACK_DEADLINE.store(0, Ordering::SeqCst);
+    BLOCKING_FALLBACK_USED.store(false, Ordering::SeqCst);
+    CLEANUP_SLEEP_TEST_ACTIVE.store(false, Ordering::SeqCst);
+    CLEANUP_WAIT_OBSERVED.store(false, Ordering::SeqCst);
+    CLEANUP_WAIT_CLEARED.store(false, Ordering::SeqCst);
+    CLEANUP_STALE_WAKE_REJECTED.store(false, Ordering::SeqCst);
+    CORRUPT_BLOCKED_FRAME.store(false, Ordering::SeqCst);
+    BLOCKED_FRAME_WAS_CORRUPTED.store(false, Ordering::SeqCst);
+    KEY_EVENT_PRESERVED.store(false, Ordering::SeqCst);
+    KEY_EVENT_DELIVERED.store(false, Ordering::SeqCst);
+    SLEEP_WAKE_YIELDS.store(0, Ordering::SeqCst);
+    IDLE_ENTRIES.store(0, Ordering::SeqCst);
     CURRENT_TASK.store(0, Ordering::SeqCst);
     KERNEL_CR3.store(0, Ordering::SeqCst);
-    KEY_WAIT_ACTIVE.store(false, Ordering::SeqCst);
-    KEY_WAIT_PID.store(0, Ordering::SeqCst);
-    KEY_WAIT_POINTER.store(0, Ordering::SeqCst);
+    IDLE_ACTIVE.store(false, Ordering::SeqCst);
 
     // Safety: the boot path owns both statics and interrupts are disabled.
     unsafe {
@@ -1569,7 +2320,7 @@ fn register_task(task_id: TaskId, pid: u64, loaded: &LoadedProgram) -> Result<()
             root: space.root(),
             used: true,
             started: false,
-            waiting_for: 0,
+            wait: WaitDescriptor::None,
             frame: user_frame(loaded.entry, loaded.stack_top),
             fpu: FxSaveArea::default_state(),
         };
@@ -1828,6 +2579,21 @@ const ORPHAN_TEST_CYCLES: u64 = 4;
 /// Image index of the invalid saved-slot resume frame test program.
 const INVALID_SAVED_FRAME_IMAGE: usize = 18;
 
+/// Image index alias used to corrupt the saved MXCSR of the yield test image.
+const CORRUPT_MXCSR_IMAGE: usize = 19;
+
+/// Image index of the blocking keyboard reader test program.
+const KB_READER_IMAGE: usize = 20;
+
+/// Image index of the yielding survivor test program.
+const KB_SURVIVOR_IMAGE: usize = 21;
+
+/// Image index of the parent that spawns and waits for a sleeping child.
+const WAIT_PARENT_IMAGE: usize = 22;
+
+/// Image index of the parent that exits while a spawned child sleeps.
+const CLEANUP_PARENT_IMAGE: usize = 23;
+
 /// Evidence captured after one isolated root user-program run.
 struct UserProgramRun {
     state: crate::process::ProcessState,
@@ -1885,6 +2651,10 @@ fn run_user_program(image_index: usize) -> Result<UserProgramRun, &'static str> 
 
     if image_index == INVALID_SAVED_FRAME_IMAGE {
         CORRUPT_SAVED_FRAME.store(true, Ordering::SeqCst);
+    }
+
+    if image_index == CORRUPT_MXCSR_IMAGE {
+        CORRUPT_SAVED_MXCSR.store(true, Ordering::SeqCst);
     }
 
     let baseline_frames = crate::process::allocated_frames();
@@ -2599,4 +3369,455 @@ pub fn run_spawn_test() -> bool {
     };
 
     spawn_passed && orphan_passed && invalid_frame_passed && invalid_saved_frame_passed
+}
+
+/// Observations captured after one two-root scheduler test run.
+struct TwoRootRun {
+    state_a: crate::process::ProcessState,
+    state_b: crate::process::ProcessState,
+    exit_a: u64,
+    exit_b: u64,
+    faults: u64,
+    kernel_active: bool,
+    task_released: bool,
+    cleanup_ok: bool,
+    reclaimed: bool,
+    ownership_released: bool,
+    blocking_progress: bool,
+    event_delivered: bool,
+    event_preserved: bool,
+    sleep_wake_yields: u64,
+    idle_entries: u64,
+    cleanup_wait_observed: bool,
+    cleanup_wait_cleared: bool,
+    cleanup_stale_wake_rejected: bool,
+    blocking_fallback_used: bool,
+}
+
+/// Runs two isolated root processes with test-owned hooks and captures state.
+fn run_two_roots<F: FnOnce(u64, u64) -> bool>(
+    image_a: usize,
+    image_b: Option<usize>,
+    setup: F,
+) -> Result<TwoRootRun, &'static str> {
+    if active() {
+        return Err("the concurrent scheduler is already active");
+    }
+
+    if !crate::process::retry_pending_cleanups() {
+        return Err("pending process cleanup failed");
+    }
+
+    if crate::process::live_count() != 0 {
+        return Err("the process table is not empty");
+    }
+
+    if !scheduler_is_clean() {
+        return Err("scheduler task slots are not released");
+    }
+
+    if display_service_has_owner() || keyboard_has_owner() {
+        return Err("surface or keyboard ownership was not released before test setup");
+    }
+
+    reset_state();
+
+    let baseline_frames = crate::process::allocated_frames();
+    let image_bytes_a = crate::user_images::image(image_a).ok_or("the test image is missing")?;
+    let (handle_a, loaded_a) =
+        crate::process::create(image_bytes_a).map_err(crate::process::CreateError::description)?;
+
+    let mut handle_b = None;
+    let mut loaded_b = None;
+
+    if let Some(index_b) = image_b {
+        let image_bytes_b =
+            crate::user_images::image(index_b).ok_or("the second test image is missing")?;
+
+        match crate::process::create(image_bytes_b) {
+            Ok((handle, loaded)) => {
+                handle_b = Some(handle);
+                loaded_b = Some(loaded);
+            }
+            Err(error) => {
+                cleanup_processes(handle_a.pid, 0);
+                return Err(error.description());
+            }
+        }
+    }
+
+    let pid_b = handle_b.map_or(0, |handle| handle.pid);
+
+    if let Err(reason) = register_task(1, handle_a.pid, &loaded_a) {
+        cleanup_processes(handle_a.pid, pid_b);
+        return Err(reason);
+    }
+
+    if let (Some(handle), Some(loaded)) = (handle_b, loaded_b.as_ref())
+        && let Err(reason) = register_task(2, handle.pid, loaded)
+    {
+        cleanup_processes(handle_a.pid, pid_b);
+        return Err(reason);
+    }
+
+    if !setup(handle_a.pid, pid_b) {
+        cleanup_processes(handle_a.pid, pid_b);
+        return Err("test setup failed");
+    }
+
+    // Safety: the scheduler is single-core and the boot path owns it.
+    if unsafe { (*scheduler()).start(1) }.is_err() {
+        cleanup_processes(handle_a.pid, pid_b);
+        return Err("the first test task did not start");
+    }
+
+    if let Err(reason) = interrupts::start_scheduler_tick() {
+        cleanup_processes(handle_a.pid, pid_b);
+        return Err(reason);
+    }
+
+    let launch_stack_top = unsafe { core::ptr::addr_of_mut!(LAUNCH_STACK.0).cast::<u8>() as u64 }
+        + LAUNCH_STACK_SIZE as u64;
+
+    if let Err(reason) = context::prepare(
+        core::ptr::addr_of_mut!(LAUNCH_CONTEXT),
+        launch_stack_top,
+        launch_entry,
+    ) {
+        interrupts::stop_scheduler_tick();
+        cleanup_processes(handle_a.pid, pid_b);
+        return Err(reason);
+    }
+
+    ACTIVE.store(true, Ordering::SeqCst);
+
+    unsafe {
+        // Safety: the test tasks and launch context are ready. The boot stack
+        // remains live in `RETURN_CONTEXT`.
+        context::switch(
+            core::ptr::addr_of_mut!(RETURN_CONTEXT),
+            core::ptr::addr_of!(LAUNCH_CONTEXT),
+        );
+    }
+
+    unsafe {
+        core::arch::asm!("cli", options(nomem, nostack));
+    }
+
+    interrupts::stop_scheduler_tick();
+    ACTIVE.store(false, Ordering::SeqCst);
+    CURRENT_TASK.store(0, Ordering::SeqCst);
+    crate::process::set_active_pid(0);
+
+    let state_a = crate::process::state(handle_a.pid);
+    let state_b = handle_b.map_or(crate::process::ProcessState::Empty, |handle| {
+        crate::process::state(handle.pid)
+    });
+    let exit_a = crate::process::exit_code(handle_a.pid).unwrap_or(u64::MAX);
+    let exit_b = handle_b
+        .and_then(|handle| crate::process::exit_code(handle.pid))
+        .unwrap_or(0);
+    let faults = USER_FAULTS.load(Ordering::SeqCst);
+    let kernel_active = process::kernel_root_active();
+    let task_released = scheduler_is_clean()
+        && crate::process::task_id(handle_a.pid).is_none()
+        && handle_b.is_none_or(|handle| crate::process::task_id(handle.pid).is_none());
+    let ownership_released_before_fallback = !display_service_has_owner() && !keyboard_has_owner();
+    let blocking_progress = BLOCKING_SURVIVOR_PROGRESS.load(Ordering::SeqCst);
+    let event_delivered = KEY_EVENT_DELIVERED.load(Ordering::SeqCst);
+    let event_preserved = KEY_EVENT_PRESERVED.load(Ordering::SeqCst);
+    let sleep_wake_yields = SLEEP_WAKE_YIELDS.load(Ordering::SeqCst);
+    let idle_entries = IDLE_ENTRIES.load(Ordering::SeqCst);
+    let cleanup_wait_observed = CLEANUP_WAIT_OBSERVED.load(Ordering::SeqCst);
+    let cleanup_wait_cleared = CLEANUP_WAIT_CLEARED.load(Ordering::SeqCst);
+    let cleanup_stale_wake_rejected = CLEANUP_STALE_WAKE_REJECTED.load(Ordering::SeqCst);
+    let blocking_fallback_used = BLOCKING_FALLBACK_USED.load(Ordering::SeqCst);
+
+    let cleanup_ok = cleanup_processes(handle_a.pid, pid_b);
+    let ownership_released =
+        ownership_released_before_fallback && !display_service_has_owner() && !keyboard_has_owner();
+    let reclaimed = crate::process::allocated_frames() == baseline_frames
+        && crate::process::live_count() == 0
+        && process::kernel_root_active()
+        && scheduler_is_clean();
+
+    reset_state();
+
+    Ok(TwoRootRun {
+        state_a,
+        state_b,
+        exit_a,
+        exit_b,
+        faults,
+        kernel_active,
+        task_released,
+        cleanup_ok,
+        reclaimed,
+        ownership_released,
+        blocking_progress,
+        event_delivered,
+        event_preserved,
+        sleep_wake_yields,
+        idle_entries,
+        cleanup_wait_observed,
+        cleanup_wait_cleared,
+        cleanup_stale_wake_rejected,
+        blocking_fallback_used,
+    })
+}
+
+/// Prints one blocking/timer test result marker.
+fn report_blocking_result(ok: bool, name: &'static str) -> bool {
+    unsafe {
+        crate::serial::write_string("[SCHED] ");
+        crate::serial::write_string(name);
+        crate::serial::write_line(if ok { " passed." } else { " FAILED." });
+    }
+
+    ok
+}
+
+/// Runs the blocking, wake-up, timer, cleanup and fault tests.
+///
+pub fn run_blocking_tests() -> bool {
+    unsafe {
+        crate::serial::write_line("[SCHED] Blocking and timer tests started.");
+    }
+
+    let mut all_ok = true;
+
+    let immediate_ok = match run_two_roots(KB_READER_IMAGE, None, |pid_a, _| {
+        if crate::drivers::keyboard::set_input_owner(pid_a).is_err() {
+            return false;
+        }
+
+        crate::drivers::keyboard::queue_test_event_for(
+            pid_a,
+            crate::drivers::keyboard::ServiceEvent {
+                code: 0x41,
+                pressed: true,
+                modifiers: 0,
+            },
+        )
+    }) {
+        Ok(run) => {
+            run.state_a == crate::process::ProcessState::Exited
+                && run.exit_a == 10
+                && run.faults == 0
+                && run.kernel_active
+                && run.task_released
+                && run.cleanup_ok
+                && run.reclaimed
+                && run.ownership_released
+        }
+        Err(_) => false,
+    };
+    all_ok &= report_blocking_result(immediate_ok, "Immediate key read test");
+
+    unsafe {
+        crate::serial::write_line("[SCHED] Blocking input test started.");
+    }
+
+    let (blocking_ok, blocking_fallback_used) =
+        match run_two_roots(KB_READER_IMAGE, Some(KB_SURVIVOR_IMAGE), |pid_a, _| {
+            if crate::drivers::keyboard::set_input_owner(pid_a).is_err() {
+                return false;
+            }
+
+            BLOCKING_TEST_ACTIVE.store(true, Ordering::SeqCst);
+            BLOCKING_SURVIVOR_PROGRESS.store(false, Ordering::SeqCst);
+            true
+        }) {
+            Ok(run) => {
+                let fallback_used = run.blocking_fallback_used;
+                let ok = run.state_a == crate::process::ProcessState::Exited
+                    && run.state_b == crate::process::ProcessState::Exited
+                    && run.exit_a == 10
+                    && run.exit_b == 0
+                    && run.faults == 0
+                    && run.kernel_active
+                    && run.task_released
+                    && run.cleanup_ok
+                    && run.reclaimed
+                    && run.ownership_released
+                    && run.blocking_progress
+                    && run.event_delivered;
+                (ok, fallback_used)
+            }
+            Err(_) => (false, false),
+        };
+
+    if blocking_fallback_used {
+        unsafe {
+            crate::serial::write_line("[SCHED] Blocking input timeout fallback.");
+        }
+    }
+    all_ok &= report_blocking_result(blocking_ok, "Blocking input test");
+
+    let copy_fault_ok = match run_two_roots(KB_READER_IMAGE, Some(KB_SURVIVOR_IMAGE), |pid_a, _| {
+        if crate::drivers::keyboard::set_input_owner(pid_a).is_err() {
+            return false;
+        }
+
+        CORRUPT_KEY_DESTINATION.store(true, Ordering::SeqCst);
+        SYNTHETIC_KEY_WAKE.store(true, Ordering::SeqCst);
+        true
+    }) {
+        Ok(run) => {
+            run.state_a == crate::process::ProcessState::Exited
+                && run.state_b == crate::process::ProcessState::Exited
+                && run.exit_a == 11
+                && run.exit_b == 0
+                && run.faults == 0
+                && run.event_preserved
+                && run.kernel_active
+                && run.task_released
+                && run.cleanup_ok
+                && run.reclaimed
+                && run.ownership_released
+        }
+        Err(_) => false,
+    };
+    all_ok &= report_blocking_result(copy_fault_ok, "Keyboard copy fault test");
+
+    let revocation_ok = match run_two_roots(KB_READER_IMAGE, Some(KB_SURVIVOR_IMAGE), |pid_a, _| {
+        if crate::drivers::keyboard::set_input_owner(pid_a).is_err() {
+            return false;
+        }
+
+        REVOKE_KEY_OWNER_ON_WAKE.store(true, Ordering::SeqCst);
+        SYNTHETIC_KEY_WAKE.store(true, Ordering::SeqCst);
+        true
+    }) {
+        Ok(run) => {
+            run.state_a == crate::process::ProcessState::Exited
+                && run.state_b == crate::process::ProcessState::Exited
+                && run.exit_a == 12
+                && run.exit_b == 0
+                && run.faults == 0
+                && run.kernel_active
+                && run.task_released
+                && run.cleanup_ok
+                && run.reclaimed
+                && run.ownership_released
+        }
+        Err(_) => false,
+    };
+    all_ok &= report_blocking_result(revocation_ok, "Keyboard revocation test");
+
+    let blocked_frame_ok =
+        match run_two_roots(KB_READER_IMAGE, Some(KB_SURVIVOR_IMAGE), |pid_a, _| {
+            if crate::drivers::keyboard::set_input_owner(pid_a).is_err() {
+                return false;
+            }
+
+            CORRUPT_BLOCKED_FRAME.store(true, Ordering::SeqCst);
+            SYNTHETIC_KEY_WAKE.store(true, Ordering::SeqCst);
+            true
+        }) {
+            Ok(run) => {
+                run.state_a == crate::process::ProcessState::Faulted
+                    && run.state_b == crate::process::ProcessState::Exited
+                    && run.exit_a == (nova_process::FAULT_EXIT_BASE | 13)
+                    && run.exit_b == 0
+                    && run.faults == 1
+                    && run.kernel_active
+                    && run.task_released
+                    && run.cleanup_ok
+                    && run.reclaimed
+                    && run.ownership_released
+            }
+            Err(_) => false,
+        };
+    all_ok &= report_blocking_result(blocked_frame_ok, "Blocked frame corruption test");
+
+    let sleep_ok = match run_two_roots(
+        INVALID_SAVED_FRAME_IMAGE,
+        Some(KB_SURVIVOR_IMAGE),
+        |_, _| {
+            SLEEP_TEST_TASK.store(1, Ordering::SeqCst);
+            SLEEP_TEST_TICKS.store(5, Ordering::SeqCst);
+            true
+        },
+    ) {
+        Ok(run) => {
+            run.state_a == crate::process::ProcessState::Exited
+                && run.state_b == crate::process::ProcessState::Exited
+                && run.exit_a == 0
+                && run.exit_b == 0
+                && run.faults == 0
+                && run.sleep_wake_yields >= 1
+                && run.kernel_active
+                && run.task_released
+                && run.cleanup_ok
+                && run.reclaimed
+                && run.ownership_released
+        }
+        Err(_) => false,
+    };
+    all_ok &= report_blocking_result(sleep_ok, "Sleep timer test");
+
+    let wait_idle_ok = match run_two_roots(WAIT_PARENT_IMAGE, None, |_, _| {
+        SLEEP_TEST_TASK.store(2, Ordering::SeqCst);
+        SLEEP_TEST_TICKS.store(4, Ordering::SeqCst);
+        true
+    }) {
+        Ok(run) => {
+            run.state_a == crate::process::ProcessState::Exited
+                && run.exit_a == 0
+                && run.faults == 0
+                && run.sleep_wake_yields >= 1
+                && run.idle_entries >= 1
+                && run.kernel_active
+                && run.task_released
+                && run.cleanup_ok
+                && run.reclaimed
+                && run.ownership_released
+        }
+        Err(_) => false,
+    };
+    all_ok &= report_blocking_result(wait_idle_ok, "Wait idle test");
+
+    let cleanup_sleep_ok =
+        match run_two_roots(CLEANUP_PARENT_IMAGE, Some(KB_SURVIVOR_IMAGE), |_, _| {
+            SLEEP_TEST_TASK.store(3, Ordering::SeqCst);
+            SLEEP_TEST_TICKS.store(4, Ordering::SeqCst);
+            CLEANUP_SLEEP_TEST_ACTIVE.store(true, Ordering::SeqCst);
+            true
+        }) {
+            Ok(run) => {
+                run.state_a == crate::process::ProcessState::Exited
+                    && run.state_b == crate::process::ProcessState::Exited
+                    && run.exit_a == 90
+                    && run.exit_b == 0
+                    && run.faults == 0
+                    && run.cleanup_wait_observed
+                    && run.cleanup_wait_cleared
+                    && run.cleanup_stale_wake_rejected
+                    && run.kernel_active
+                    && run.task_released
+                    && run.cleanup_ok
+                    && run.reclaimed
+                    && run.ownership_released
+            }
+            Err(_) => false,
+        };
+    all_ok &= report_blocking_result(cleanup_sleep_ok, "Cleanup while sleeping test");
+
+    let fpu_rejection_ok = match run_user_program(CORRUPT_MXCSR_IMAGE) {
+        Ok(run) => {
+            run.state == crate::process::ProcessState::Faulted
+                && run.exit_code == (nova_process::FAULT_EXIT_BASE | 13)
+                && run.faults == 1
+                && run.yielded == 1
+                && run.kernel_active
+                && run.task_released
+                && run.cleanup_ok
+                && run.reclaimed
+        }
+        Err(_) => false,
+    };
+    all_ok &= report_blocking_result(fpu_rejection_ok, "FPU state rejection test");
+
+    report_blocking_result(all_ok, "Blocking and timer tests")
 }

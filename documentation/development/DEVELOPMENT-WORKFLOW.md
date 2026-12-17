@@ -35,11 +35,13 @@ verify      check repository structure and references
 links       validate internal Markdown links and heading anchors
 badges      write or check the custom NOVA badge SVGs (--check)
 report      report installed host toolchains
-clean       remove disposable staging; --preview shows the plan
+clean       remove disposable staging and legacy logs/reports; --preview shows the plan
 ```
 
-The Windows scripts in `scripts/windows/` still work on Windows. The
-shared implementation is in `core/`.
+The Windows scripts in `scripts/windows/` forward to `nova.ps1` and the shared
+implementation in `core/`; the task scripts are thin wrappers that preserve
+arguments and exit status. Local diagnostics use terminal output or temporary
+files; optional explicit report paths are documented by `--help`.
 
 ## Editor analysis and target selection
 
