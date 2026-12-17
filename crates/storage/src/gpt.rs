@@ -626,7 +626,7 @@ struct ValidCopy {
     array_crc: u32,
 }
 
-#[repr(align(4096))]
+#[repr(align(8))]
 struct BlockBuffer([u8; MAX_BLOCK_SIZE]);
 
 /// Validates a GPT and fills a caller-provided bounded partition list.
@@ -650,6 +650,7 @@ struct BlockBuffer([u8; MAX_BLOCK_SIZE]);
 /// When neither copy can be validated, a transport error is reported instead
 /// of [`GptError::NoValidCopy`]. A device fault is therefore never hidden
 /// behind an ordinary malformed-table result.
+#[inline(never)]
 pub fn parse<D: BlockDevice>(
     reader: &mut BlockReader<D>,
     partitions: &mut PartitionList,
@@ -733,6 +734,7 @@ fn defect_of<E>(error: &GptError<E>) -> CopyDefect {
     }
 }
 
+#[inline(never)]
 fn read_valid_copy<D: BlockDevice>(
     reader: &mut BlockReader<D>,
     expected_current: u64,
@@ -749,6 +751,7 @@ fn read_valid_copy<D: BlockDevice>(
     Ok(ValidCopy { header, array_crc })
 }
 
+#[inline(never)]
 fn validate_mbr<D: BlockDevice>(
     reader: &mut BlockReader<D>,
     block_count: u64,
@@ -800,6 +803,7 @@ fn validate_mbr<D: BlockDevice>(
     Ok(())
 }
 
+#[inline(never)]
 fn parse_header<D: BlockDevice>(
     reader: &mut BlockReader<D>,
     expected_current: u64,
@@ -962,6 +966,7 @@ impl ArrayCache {
     }
 
     /// Copies `offset .. offset + output.len()` of the declared array.
+    #[inline(never)]
     fn read<D: BlockDevice>(
         &mut self,
         reader: &mut BlockReader<D>,
@@ -1009,6 +1014,7 @@ impl ArrayCache {
 ///
 /// Returns the CRC32 of exactly the bytes used for the entries, so the caller
 /// can compare it with the header value. On error the caller clears the list.
+#[inline(never)]
 fn collect_entries<D: BlockDevice>(
     reader: &mut BlockReader<D>,
     header: &Header,
@@ -1103,6 +1109,7 @@ impl EntryDefect {
     }
 }
 
+#[inline(never)]
 fn parse_entry(
     header: &Header,
     index: u32,
@@ -1160,6 +1167,7 @@ fn parse_name(bytes: &[u8]) -> Result<PartitionName, NameError> {
     PartitionName::from_units(units)
 }
 
+#[inline(never)]
 fn entry_array_crc<D: BlockDevice>(
     reader: &mut BlockReader<D>,
     header: &Header,
@@ -1190,6 +1198,7 @@ fn entry_array_crc<D: BlockDevice>(
     Ok(crc.finish())
 }
 
+#[inline(never)]
 fn read_block<D: BlockDevice>(
     reader: &mut BlockReader<D>,
     lba: u64,

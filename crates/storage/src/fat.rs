@@ -593,7 +593,11 @@ impl<D: BlockDevice> BlockDevice for ViewDevice<'_, D> {
     }
 }
 
-#[repr(align(4096))]
+// BlockDevice tests request up to 8-byte alignment. A power-of-two
+// request above 8 is allowed by the trait, so keep this internal buffer at
+// the conventional 8-byte alignment instead of a page alignment that would
+// realign the whole user stack frame.
+#[repr(align(8))]
 struct BlockBuffer([u8; MAX_BLOCK_SIZE]);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -620,6 +624,7 @@ struct Layout {
 /// [`FatError`] and no volume value. An unreadable sector returns the original
 /// transport error with the region, the partition-relative LBA and the
 /// absolute LBA.
+#[inline(never)]
 pub fn validate<D: BlockDevice>(
     view: &mut PartitionView<D>,
 ) -> Result<FatVolume, FatError<D::Error>> {
@@ -843,28 +848,27 @@ pub fn validate<D: BlockDevice>(
                 &mut block_buffer.0[..block_size],
             )?;
 
-            let mut fsinfo = [0u8; 512];
-            fsinfo.copy_from_slice(&block_buffer.0[..512]);
+            let fsinfo = &block_buffer.0[..512];
 
-            if read_u32(&fsinfo, 0) != FSINFO_LEAD_SIGNATURE {
+            if read_u32(fsinfo, 0) != FSINFO_LEAD_SIGNATURE {
                 return Err(FatError::InvalidFsInfoSignature {
                     field: FsInfoSignatureField::Lead,
                 });
             }
 
-            if read_u32(&fsinfo, 484) != FSINFO_STRUCTURE_SIGNATURE {
+            if read_u32(fsinfo, 484) != FSINFO_STRUCTURE_SIGNATURE {
                 return Err(FatError::InvalidFsInfoSignature {
                     field: FsInfoSignatureField::Structure,
                 });
             }
 
-            if read_u32(&fsinfo, 508) != FSINFO_TRAIL_SIGNATURE {
+            if read_u32(fsinfo, 508) != FSINFO_TRAIL_SIGNATURE {
                 return Err(FatError::InvalidFsInfoSignature {
                     field: FsInfoSignatureField::Trail,
                 });
             }
 
-            let raw_free = read_u32(&fsinfo, 488);
+            let raw_free = read_u32(fsinfo, 488);
             let free_count = if raw_free == FSINFO_UNKNOWN {
                 None
             } else {
@@ -878,7 +882,7 @@ pub fn validate<D: BlockDevice>(
                 Some(raw_free)
             };
 
-            let raw_next = read_u32(&fsinfo, 492);
+            let raw_next = read_u32(fsinfo, 492);
             let next_free_cluster = if raw_next == FSINFO_UNKNOWN {
                 None
             } else {
@@ -919,8 +923,7 @@ pub fn validate<D: BlockDevice>(
                 &mut block_buffer.0[..block_size],
             )?;
 
-            let mut backup = [0u8; 512];
-            backup.copy_from_slice(&block_buffer.0[..512]);
+            let backup = &block_buffer.0[..512];
 
             if backup[510] != 0x55 || backup[511] != 0xaa {
                 return Err(FatError::BackupBootSectorSignature);

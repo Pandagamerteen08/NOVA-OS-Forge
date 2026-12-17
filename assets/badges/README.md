@@ -6,11 +6,13 @@ root README and subsystem documentation is a NOVA-authored SVG rendered by
 URL, external image, external font or third-party icon set is used. The badges
 are a permanent part of the NOVA visual identity, not temporary placeholders.
 
-Dynamic badges show live repository metrics and real GitHub Actions results.
-The data comes from the GitHub API and is rendered into tracked SVG files by
-the workflow in [`.github/workflows/badges.yml`](../../.github/workflows/badges.yml).
-The presentation, palette, geometry, typography and accessibility metadata are
-all NOVA designs.
+Dynamic badges show live repository metrics, real GitHub Actions results and
+the complete GitHub Languages API inventory. The data comes from the GitHub
+API and is rendered into tracked SVG files by the workflow in
+[`.github/workflows/badges.yml`](../../.github/workflows/badges.yml). The
+language panel lists every detected language, including languages below
+GitHub's 1% native display threshold. The presentation, palette, geometry,
+typography and accessibility metadata are all NOVA designs.
 
 ## Layout
 
@@ -19,7 +21,7 @@ assets/badges/
 ├── README.md          this design, inventory and maintenance guide
 ├── data.json          machine-readable repository and validation snapshot
 ├── static/            static project facts rendered by core/badges.py
-└── generated/         GitHub-backed repository and validation badges
+└── generated/         GitHub-backed repository, validation and language badges
 ```
 
 Both `static/` and `generated/` are rendered from the manifest in
@@ -30,6 +32,11 @@ refresh workflow from the GitHub API.
 ## Design system
 
 - **Standard badge:** 340 x 56, `viewBox="0 0 340 56"`, 10 px rounded corners.
+- **Language panel:** 460 px wide and 210 px tall for the current five
+  languages, with a 26 px row per language and a 24 px footer. It uses the same
+  navy background, border, icon tile, font stack, palette and accessibility
+  metadata as the standard badges. The height grows with the complete language
+  list so no detected language is omitted.
 - **Background and border:** navy `#101C3D` with a 1 px `#2A3B6B` border.
 - **Icon tile:** 40 x 40 at `x=8 y=8`, category accent at 20% fill and a 2 px
   accent stroke. The 24 x 24 icon is centred with a 2 px round stroke.
@@ -70,6 +77,19 @@ use in Markdown, for example in the root README.
 | `assets/badges/generated/repo-license.svg` | LICENSE / SPDX licence identifier or `none` | Repository | GitHub repository API | `LICENSE` |
 | `assets/badges/generated/repo-last-commit.svg` | LAST COMMIT / short SHA and date of the latest non-badge commit | Repository | GitHub commits API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/commits/main` |
 | `assets/badges/generated/repo-release.svg` | RELEASE / latest release tag or `unreleased` | Repository | GitHub releases API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/releases` |
+
+### Language inventory (generated)
+
+| Badge file | Label / value | Category | Data source | Link target |
+| --- | --- | --- | --- | --- |
+| `assets/badges/generated/languages.svg` | LANGUAGES / count, total bytes and every detected language with exact bytes and percentage | Repository | GitHub Languages API (`/repos/{owner}/{repo}/languages`) | `documentation/languages/README.md` |
+
+The language panel is a NOVA-authored SVG, not a GitHub native language bar.
+It includes every language returned by the API, including PowerShell, Shell
+and Linker Script below 1%. Percentages are calculated from the returned byte
+counts; below-1% values use three decimal places and very small values use
+`<0.001%` so they never appear as `0.00%`. If the API request fails, the panel
+shows `unavailable` instead of stale data.
 
 ### Validation (generated)
 
@@ -125,6 +145,10 @@ checking. Its schema is version 1:
   (`sha`, `short`, `date`) and `release`. A `null` value means the API did not
   provide usable data and renders as the grey `unavailable` word, never as a
   number or a success.
+- `languages`: complete mapping of GitHub Linguist language name to byte count
+  from `/repos/{owner}/{repo}/languages`, or `null` when the API request failed.
+  The panel renders all entries, including below-1% languages, and calculates
+  percentages from these bytes.
 - `validation`: `workflow`, `run_id`, `status`, `conclusion`, `head_sha` and
   `jobs`. `jobs` has exactly the keys `host_windows`, `host_linux`,
   `host_macos`, `qemu_windows`, `qemu_linux` and `freebsd_advisory`. Each job
@@ -151,13 +175,17 @@ validation is run `49893573628` at `1e72a6b`, and remote `main` is at
   makes the last-commit badge chase its own commit.
 - **Release:** `/releases/latest`. HTTP 404 means `unreleased`; a prerelease
   tag is annotated `(pre-release)`; an API failure renders `unavailable`.
+- **Languages:** `/repos/{owner}/{repo}/languages`. The complete response is
+  stored in `data.json` and rendered into `generated/languages.svg`. A failed
+  request renders the panel as `unavailable`; it never keeps stale language
+  percentages.
 - **Validation:** the latest run of `rust-check.yml` on `main`, then all jobs
   for that run. The job badges use exact job names from the validation
   workflow. If the jobs request fails, the affected job badges render
   `unavailable`; the overall badge still reports the run state. If no run
   exists, badges show `not run`. The workflow always fetches the latest run
   from the API instead of trusting an older event payload.
-- **Rate limits:** a run uses about eight to ten authenticated API requests
+- **Rate limits:** a run uses about nine to eleven authenticated API requests
   against the built-in token's 5,000-request-per-hour limit. A 403 with zero
   remaining or a 429 is retried once after a bounded `Retry-After` delay; if it
   still fails, the affected values become `unavailable` and the error is
@@ -188,15 +216,19 @@ unavailable or cancelled; a partial success is never shown as green.
 
 `.github/workflows/badges.yml` refreshes the badges automatically:
 
-- **Triggers:** daily schedule (repository metrics), `workflow_run` for
-  `NOVA OS Validation` with `requested`, `in_progress` and `completed` events
-  (filtered to `push` runs on `main`), and manual `workflow_dispatch`.
+- **Triggers:** daily schedule (repository metrics and languages),
+  `workflow_run` for `NOVA OS Validation` with `requested`, `in_progress` and
+  `completed` events (filtered to `push` runs on `main`), and manual
+  `workflow_dispatch`. A push to `main` runs validation, and its `workflow_run`
+  refreshes the language panel from the new tree; the daily schedule also
+  refreshes it when no validation run occurs.
 - **Permissions:** no top-level write access. The single refresh job gets
   `contents: write`, `actions: read` and `issues: read`; no other secrets are
   used beyond the built-in `GITHUB_TOKEN`.
 - **Concurrency:** one `nova-custom-badges` group with
   `cancel-in-progress: true`, so overlapping refreshes cannot race.
-- **Steps:** check out `main`, run `--update`, run `--check` and the badge
+- **Steps:** check out `main`, run `--update` (repository metrics, validation
+  and the complete GitHub Languages API list), run `--check` and the badge
   tests, then commit only when `assets/badges` changed. The commit message is
   `chore(badges): refresh custom badge data [skip ci]` and is pushed to
   `origin/main` after a rebase pull.
@@ -221,7 +253,8 @@ python -m unittest discover -s core -p 'test_badges.py'
 `--check` verifies:
 
 - the manifest has unique slugs and filenames and every expected badge exists;
-- `data.json` has valid types and all required job keys;
+- `data.json` has valid types, all required job keys and a valid `languages`
+  object or `null`;
 - every SVG matches the deterministic rendering from the manifest and data;
 - every SVG is valid XML with `role="img"`, `aria-labelledby`, one non-empty
   `<title>`, one non-empty `<desc>`, no forbidden elements or attributes, no
@@ -247,6 +280,7 @@ instead of repeating a number or status that changes:
 ```markdown
 [![NOVA OS repository stars](assets/badges/generated/repo-stars.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge)
 [![NOVA OS validation status](assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+[![NOVA OS complete language inventory](assets/badges/generated/languages.svg)](documentation/languages/README.md)
 [![NOVA OS architecture: x86-64](assets/badges/static/platform-architecture.svg)](#current-target)
 ```
 
@@ -262,12 +296,13 @@ that uses it.
 `core/test_badges.py` covers all state mappings (success, failure, timed out,
 startup failure, action required, cancelled, skipped, neutral, stale, queued,
 requested, in progress, waiting, pending, missing job, missing run and API
-failure), combined host/QEMU states, fixture API payload collection,
-deterministic rendering, inactive-write behavior, XML escaping of hostile
-labels and values, SVG safety rejection, `--check` failure for stale, missing
-or unexpected files, README inventory coverage, and the refresh workflow's
-triggers, permissions, loop guards and commit guard. Tests never use the
-network.
+failure), combined host/QEMU states, fixture API payload collection, complete
+language fetch and percentage rendering including below-1% languages and the
+unavailable state, deterministic rendering, inactive-write behavior, XML
+escaping of hostile labels and values, SVG safety rejection, `--check` failure
+for stale, missing or unexpected files, README inventory coverage, and the
+refresh workflow's triggers, permissions, loop guards and commit guard. Tests
+never use the network.
 
 No badge SVG embeds a raster image, external stylesheet, web font, script,
 animation or link. The only URL-looking string in an SVG is the standard XML

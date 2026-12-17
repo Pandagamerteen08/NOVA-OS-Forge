@@ -14,6 +14,11 @@ partition view is in [PARTITION-VIEW.md](PARTITION-VIEW.md), FAT metadata is in
 [FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md), the mount
 boundary is in [FAT-MOUNT](../filesystems/FAT-MOUNT.md), and the QEMU evidence
 is in [hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
+**Updated 2026-12-17:** ordinary boot now includes the read-only ATA transport,
+but access is restricted to the trusted ring-3 storage service behind a
+kernel-granted read-only block capability. Ordinary applications use the
+versioned storage-service IPC protocol and never receive block handles. See
+[Ring-3 storage service and ordinary-boot access](#32-ring-3-storage-service-and-ordinary-boot-access-2026-12-17).
 **Last reviewed:** 2026-12-15
 
 [![NOVA OS storage: read-only ATA and FAT](../../assets/badges/static/storage-read-only.svg)](STORAGE-ARCHITECTURE.md)
@@ -105,9 +110,12 @@ alignment before it calls the transport. All capacity arithmetic is checked.
 The crate does not allocate and has no write method.
 
 The ATA PIO transport in `kernel/src/drivers/ata.rs` implements the contract
-only in the `block-test` build. The test reads its first, middle and last
-sector through `BlockReader`; it does not use a separate test-only read path.
-Ordinary boot contains no ATA code.
+in ordinary and `block-test` builds. The test entry reads its first, middle and
+last sector through `BlockReader`; it does not use a separate test-only read
+path. The legacy report strings are compiled only in `block-test` so ordinary
+normal-boot output preserves its no-legacy-ATA-marker assertions. The ordinary
+normal boot accesses the read-only transport only through the trusted storage
+service described below; ordinary applications never get a block handle.
 
 The interface is read-only because writes need power-loss, cache-flush,
 partial-write and corruption tests that do not exist. The GPT validator uses
@@ -156,10 +164,11 @@ validated view, volume and a fixed table of up to eight generation-tagged
 handles. It resolves absolute paths, validates a complete file chain before a
 slot changes, and serves reads by reopening, skipping to the stored offset and
 returning at most the bytes left in the current logical sector. A failed read
-leaves the offset unchanged; a stale or full handle is rejected explicitly. It
-has no raw-device access, no caching, no write method and no VFS/application
-interface. The kernel block test exercises all three mounts; see
-[FAT-MOUNT.md](../filesystems/FAT-MOUNT.md).
+leaves the offset unchanged; a stale or full handle is rejected explicitly. It has no raw-device access, no caching, no write method and no writable VFS.
+The kernel block test exercises all three mounts; see
+[FAT-MOUNT.md](../filesystems/FAT-MOUNT.md). Ordinary boot now exposes
+read-only file access through the storage-service IPC protocol described
+below.
 
 `nova_filesystem::fat::FatTable` consumes the same view and validated volume.
 It selects copy 0 for FAT12, FAT16 and mirrored FAT32, and the validated active
@@ -180,6 +189,78 @@ and `..`, and bounds every fixed-root and data-cluster read by the validated
 geometry and partition view. It does not read file content, mount a volume or
 write. See
 [FAT-DIRECTORIES](../filesystems/FAT-DIRECTORIES.md).
+
+## 3.2 Ring-3 storage service and ordinary-boot access (2026-12-17)
+
+This section records the approved hybrid architecture now implemented for the
+ordinary-boot read-only storage path:
+
+| Layer | Owner | Responsibility |
+| --- | --- | --- |
+| Block transport | Kernel | Read-only ATA PIO, geometry/LBA/bounds checks, 4 KiB static scratch buffer, capability checks |
+| Storage capability | Kernel | `BlockDevice` handle with `BLOCK_READ`/`BLOCK_INFO`; granted only to the trusted storage service |
+| Storage/filesystem service | Trusted ring-3 process | GPT parsing, FAT12/16/32 validation, mount table, path normalization, namespace, generation-tagged file/directory handles, versioned IPC replies |
+| Ordinary clients | Ring-3 applications | Endpoint capability only; bounded read-only requests over synchronous copy-through IPC |
+
+### Kernel boundary
+
+`SYS_BLOCK_INFO` (24) and `SYS_BLOCK_READ` (25) are four-argument record calls
+in ABI `0x0410`. They require a live `BlockDevice` handle and the matching
+right; invalid type, missing rights, malformed geometry, out-of-range LBAs,
+oversized requests and invalid user buffers fail without changing state. One
+read is capped at `MAX_BLOCK_READ_BYTES = 4096` bytes. The kernel copies through
+its single 4 KiB scratch buffer and the ATA transport has no write operation.
+
+On ordinary boot the kernel starts a minimal ring-3 supervisor from an
+embedded ELF with one `ServiceControl` handle. The supervisor calls
+`SYS_SERVICE_START` for the embedded storage service; the kernel installs a
+block handle in slot 0 (`0x10001`) and a receive endpoint handle in slot 1
+(`0x10002`) for that service only, and returns a send/call endpoint handle to
+the supervisor. The supervisor then starts an ordinary probe with a
+rights-limited duplicate of the endpoint, waits for the probe to exit 0, and
+starts the existing Terminal. Neither the supervisor, probe nor Terminal
+receives a block handle. The normal-boot q35 profile attaches the disposable
+read-only disk to an explicit PIIX3 IDE function; the `block-test` entry keeps
+its i440fx legacy IDE path.
+
+### Service protocol and limits
+
+The trusted service (`userland/storage-service`) reuses `nova-storage`
+and `nova-filesystem` rather than duplicating GPT/FAT parsers. It discovers
+up to `MAX_STORAGE_VOLUMES = 5` valid FAT GPT partitions on the read-only
+disk, mounts them read-only, and serves fixed-size records carried inside
+`MAX_IPC_PAYLOAD_BYTES = 512`-byte IPC payloads. The protocol records live in
+`crates/syscall/src/storage.rs` and define opcodes 1-9: `VOLUMES`, `MOUNT_INFO`,
+`OPEN_DIR`, `LIST_DIR`, `STAT`, `OPEN`, `READ`, `CLOSE` and `CLOSE_DIR`. Paths
+are limited to 128 bytes and normalized by the service; names are limited to
+64 bytes; a directory reply returns at most four entries; a file read returns
+at most 256 bytes. The service owns 8 open-file slots, 8 open-directory slots
+and a 64-entry bounded directory cache, all in static `.bss`/`.data` inside
+its ELF image pages (29 image pages plus 8 stack pages, no heap allocation).
+Generation-tagged service handles reject stale close/read/stat/list requests.
+
+### Verification and limits
+
+The ordinary-boot storage probe runs as an ordinary ring-3 process with only
+one endpoint capability. It exercises volume discovery, mount information,
+directory enumeration, stat, open, bounded reads (including offset and EOF),
+stale/closed handles, invalid paths, invalid volumes, invalid IPC pointers,
+call timeout and unauthorized block/service-start requests. The QEMU harness
+requires the probe summary `volumes=3 dirs=3 reads=10 negative=21`, the passed
+marker, clean supervisor/probe termination and an unchanged disposable disk
+hash. The separate `block-test` entry still runs the exhaustive malformed
+GPT/FAT metadata and FAT12/16/32 fixture checks, and all entries retain their
+previous strict negative assertions.
+
+The filesystem remains read-only. There is no kernel VFS, no application file
+syscall, no write path, no caching layer beyond the service's bounded
+directory table and no disk-backed executable loader yet. The storage service
+exposes the read-only file-open/read IPC boundary required for a future
+loader; kernel-side executable loading from that boundary remains the Stage E
+dependency documented in [PROCESS-MODEL](../processes/PROCESS-MODEL.md). A
+completed loader must keep ELF validation, address-space isolation, W^X and
+resource limits in the kernel/trusted path and must not let an ordinary client
+grant itself executable authority.
 
 ## 4. Partitioning
 

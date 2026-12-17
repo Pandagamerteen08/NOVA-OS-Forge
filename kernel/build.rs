@@ -45,6 +45,20 @@ fn main() {
         root.join("userland/terminal/src/main.rs"),
         root.join("userland/terminal-security/src/main.rs"),
         root.join("userland/terminal/linker.ld"),
+        root.join("userland/storage-service/src/main.rs"),
+        root.join("userland/storage-probe/src/main.rs"),
+        root.join("userland/supervisor/src/main.rs"),
+        root.join("crates/storage/src/lib.rs"),
+        root.join("crates/storage/src/fat.rs"),
+        root.join("crates/storage/src/gpt.rs"),
+        root.join("crates/storage/src/partition.rs"),
+        root.join("crates/storage/src/range.rs"),
+        root.join("crates/filesystem/src/lib.rs"),
+        root.join("crates/filesystem/src/fat.rs"),
+        root.join("crates/filesystem/src/fat/directory.rs"),
+        root.join("crates/filesystem/src/fat/file.rs"),
+        root.join("crates/filesystem/src/fat/mount.rs"),
+        root.join("crates/filesystem/src/fat/path.rs"),
     ] {
         println!("cargo:rerun-if-changed={}", path.display());
     }
@@ -59,6 +73,7 @@ fn main() {
         "nova_syscall",
         &root.join("crates/syscall/src/lib.rs"),
         &remap,
+        &[],
     );
     build_rlib(
         &rustc,
@@ -68,10 +83,33 @@ fn main() {
         "nova_terminal",
         &root.join("crates/terminal/src/lib.rs"),
         &remap,
+        &[],
+    );
+    build_rlib(
+        &rustc,
+        FREESTANDING_TARGET,
+        &root,
+        &out,
+        "nova_storage",
+        &root.join("crates/storage/src/lib.rs"),
+        &remap,
+        &[],
+    );
+    let storage_rlib = out.join("libnova_storage.rlib");
+    build_rlib(
+        &rustc,
+        FREESTANDING_TARGET,
+        &root,
+        &out,
+        "nova_filesystem",
+        &root.join("crates/filesystem/src/lib.rs"),
+        &remap,
+        &[("nova_storage", storage_rlib.as_path())],
     );
 
     let syscall_rlib = out.join("libnova_syscall.rlib");
     let terminal_rlib = out.join("libnova_terminal.rlib");
+    let filesystem_rlib = out.join("libnova_filesystem.rlib");
     let linker = root.join("userland/terminal/linker.ld");
 
     // Build the probe and survivor first: the exit-test Terminal variant
@@ -139,6 +177,107 @@ fn main() {
         &["--cfg", "terminal_test_fault"],
         &remap,
     );
+    build_service_elf(
+        &rustc,
+        FREESTANDING_TARGET,
+        &root,
+        &out,
+        &linker,
+        &syscall_rlib,
+        &[
+            ("nova_storage", storage_rlib.as_path()),
+            ("nova_filesystem", filesystem_rlib.as_path()),
+        ],
+        "storage_service.elf",
+        "nova_storage_service",
+        root.join("userland/storage-service/src/main.rs"),
+        &remap,
+    );
+    build_service_elf(
+        &rustc,
+        FREESTANDING_TARGET,
+        &root,
+        &out,
+        &linker,
+        &syscall_rlib,
+        &[],
+        "storage_probe.elf",
+        "nova_storage_probe",
+        root.join("userland/storage-probe/src/main.rs"),
+        &remap,
+    );
+    build_service_elf(
+        &rustc,
+        FREESTANDING_TARGET,
+        &root,
+        &out,
+        &linker,
+        &syscall_rlib,
+        &[],
+        "supervisor.elf",
+        "nova_supervisor",
+        root.join("userland/supervisor/src/main.rs"),
+        &remap,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_service_elf(
+    rustc: &str,
+    target: &str,
+    _root: &Path,
+    out: &Path,
+    linker: &Path,
+    syscall_rlib: &Path,
+    externs: &[(&str, &Path)],
+    output_name: &str,
+    crate_name: &str,
+    source: PathBuf,
+    remap: &str,
+) {
+    let elf = out.join(output_name);
+    let mut command = Command::new(rustc);
+    command
+        .arg("--edition=2024")
+        .arg("--target")
+        .arg(target)
+        .args(["-C", "opt-level=2"])
+        .args(["-C", "debuginfo=0"])
+        .args(["-C", "strip=symbols"])
+        .args(["-C", "panic=abort"])
+        .args(["-C", "relocation-model=static"])
+        .args(["-C", "code-model=large"])
+        .args(["-C", "linker=rust-lld"])
+        .args(["-C", "codegen-units=1"])
+        .arg(remap)
+        .arg("-C")
+        .arg(format!("link-arg=-T{}", linker.display()))
+        .args(["-C", "link-arg=-nostdlib"])
+        .arg("--crate-name")
+        .arg(crate_name)
+        .arg("--crate-type")
+        .arg("bin")
+        .arg("--extern")
+        .arg(format!("nova_syscall={}", syscall_rlib.display()));
+
+    for (name, path) in externs {
+        command
+            .arg("--extern")
+            .arg(format!("{name}={}", path.display()));
+    }
+
+    let status = command
+        .arg("-L")
+        .arg(format!("dependency={}", out.display()))
+        .arg("-o")
+        .arg(&elf)
+        .arg(source)
+        .status()
+        .expect("run rustc for a service userland ELF");
+
+    assert!(status.success(), "service userland ELF build failed");
+
+    check_elf_image(&elf, output_name);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -294,6 +433,7 @@ fn check_image_size(elf: &Path, output_name: &str) {
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_rlib(
     rustc: &str,
     target: &str,
@@ -302,9 +442,11 @@ fn build_rlib(
     name: &str,
     source: &Path,
     remap: &str,
+    externs: &[(&str, &Path)],
 ) {
     let output = out.join(format!("lib{name}.rlib"));
-    let status = Command::new(rustc)
+    let mut command = Command::new(rustc);
+    command
         .arg("--edition=2024")
         .arg("--target")
         .arg(target)
@@ -316,7 +458,17 @@ fn build_rlib(
         .arg("--crate-name")
         .arg(name)
         .arg("--crate-type")
-        .arg("rlib")
+        .arg("rlib");
+
+    for (extern_name, path) in externs {
+        command
+            .arg("--extern")
+            .arg(format!("{extern_name}={}", path.display()));
+    }
+
+    let status = command
+        .arg("-L")
+        .arg(format!("dependency={}", out.display()))
         .arg("-o")
         .arg(&output)
         .arg(source)

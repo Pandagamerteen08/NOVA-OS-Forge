@@ -17,7 +17,7 @@ use nova_process::ProcessTable;
 pub use nova_process::{MAX_PROCESSES, ProcessError, ProcessHandle, ProcessState};
 
 use crate::arch::x86_64::loader::{self, LoadError, LoadedProgram};
-use crate::arch::x86_64::process::{self, AddressSpace, SpaceError};
+use crate::arch::x86_64::process::{self, AddressSpace, SpaceError, USER_STACK_PAGES};
 
 /// Process table for the boot tests.
 static mut PROCESS_TABLE: ProcessTable = ProcessTable::new();
@@ -172,6 +172,11 @@ fn try_destroy_cleanup(pid: u64) -> Result<(), SpaceError> {
         return Err(SpaceError::ReleaseFailed);
     }
 
+    // Handles and IPC state are released on every teardown path, including a
+    // failed creation that never had a scheduler task identifier.
+    let _ = crate::capability::release_process(pid);
+    crate::ipc::release_process(pid);
+
     destroy(pid)
 }
 
@@ -189,12 +194,26 @@ pub fn create_child(
     image: &[u8],
     parent_pid: u64,
 ) -> Result<(ProcessHandle, LoadedProgram), CreateError> {
+    create_child_with_stack(image, parent_pid, USER_STACK_PAGES)
+}
+
+/// Creates and loads one process with an explicit user stack page count.
+///
+/// Only the kernel service launcher uses a count other than the ordinary
+/// [`USER_STACK_PAGES`] value. The loader still enforces the fixed stack top,
+/// segment overlap, and the address-space frame limits.
+pub fn create_child_with_stack(
+    image: &[u8],
+    parent_pid: u64,
+    stack_pages: usize,
+) -> Result<(ProcessHandle, LoadedProgram), CreateError> {
     if !retry_pending_cleanups() {
         return Err(CreateError::Cleanup(SpaceError::ReleaseFailed));
     }
 
     let handle = unsafe { (*table()).create_child(parent_pid) }.map_err(CreateError::Table)?;
     let slot = handle.slot;
+    crate::capability::on_process_created(slot, handle.pid);
 
     let space = match process::create() {
         Ok(space) => space,
@@ -217,7 +236,7 @@ pub fn create_child(
 
     // Safety: the slot was just initialized and this boot path owns it.
     let space = unsafe { &mut *core::ptr::addr_of_mut!(SPACES[slot]) };
-    let loaded = match loader::load(space, image) {
+    let loaded = match loader::load_with_stack(space, image, stack_pages) {
         Ok(loaded) => loaded,
         Err(error) => {
             return match destroy_for_cleanup(handle.pid) {

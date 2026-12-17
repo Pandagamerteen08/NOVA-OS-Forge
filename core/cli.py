@@ -15,7 +15,6 @@ import environment
 import format as format_command
 import links
 import project
-import report_toolchains
 import test
 import test_boot
 import verify
@@ -34,7 +33,6 @@ COMMANDS = {
     "env": (environment.main, "check host tools, payloads and source files"),
     "format": (format_command.main, "check or apply Rust formatting"),
     "links": (links.main, "validate internal Markdown links and heading anchors"),
-    "report": (report_toolchains.main, "report installed host toolchains"),
     "test": (test.main, "run the host-side workspace tests"),
     "verify": (verify.main, "verify repository structure and references"),
     "vm": (vm.main, "launch the graphical QEMU virtual machine"),
@@ -59,7 +57,6 @@ Commands:
   env         check host tools, payloads and source files
   format      check or apply Rust formatting (--fix)
   links       validate internal Markdown links and heading anchors
-  report      report installed host toolchains
   test        run the host-side workspace tests
   verify      verify repository structure and references
   vm          launch the graphical QEMU virtual machine

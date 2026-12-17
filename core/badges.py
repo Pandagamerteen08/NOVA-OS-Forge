@@ -52,6 +52,11 @@ API_BASE = "https://api.github.com"
 # typography so the collection reads as one NOVA visual language.
 BADGE_WIDTH = 340
 BADGE_HEIGHT = 56
+LANGUAGE_PANEL_FILENAME = "generated/languages.svg"
+LANGUAGE_PANEL_SLUG = "languages"
+LANGUAGE_PANEL_WIDTH = 460
+LANGUAGE_ROW_HEIGHT = 26
+LANGUAGE_FOOTER_HEIGHT = 24
 PALETTE = {
     "navy": "#101C3D",
     "panel": "#16264F",
@@ -820,6 +825,193 @@ def _format_last_commit(value: Any) -> str:
     return clean_short
 
 
+def _language_entries(data: Dict[str, Any]) -> Optional[List[Tuple[str, int]]]:
+    """Return sorted language byte counts, or None when data is unavailable."""
+    languages = data.get("languages") if isinstance(data, dict) else None
+    if not isinstance(languages, dict):
+        return None
+    entries: List[Tuple[str, int]] = []
+    for name, value in languages.items():
+        if not isinstance(name, str) or not name.strip():
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            continue
+        entries.append((name.strip(), value))
+    entries.sort(key=lambda item: (-item[1], item[0].lower()))
+    return entries
+
+
+def _format_language_percent(byte_count: int, total: int) -> str:
+    if total <= 0:
+        return "unavailable"
+    percent = byte_count * 100.0 / total
+    if percent == 0:
+        return "0%"
+    if percent < 0.001:
+        return "<0.001%"
+    if percent < 1:
+        return "{:.3f}%".format(percent)
+    return "{:.2f}%".format(percent)
+
+
+def build_languages_svg(data: Dict[str, Any]) -> str:
+    """Render the complete GitHub Languages API list as one NOVA panel."""
+    entries = _language_entries(data)
+    unavailable = entries is None
+    if entries is None:
+        entries = []
+    total = sum(value for _name, value in entries)
+    accent_hex = _accent_hex("grey" if unavailable else "blue")
+    if unavailable:
+        value_text = "unavailable"
+        height = 104
+    elif not entries:
+        value_text = "0 detected"
+        height = 104
+    else:
+        value_text = "{} detected \u00b7 {:,} bytes".format(len(entries), total)
+        height = BADGE_HEIGHT + len(entries) * LANGUAGE_ROW_HEIGHT + LANGUAGE_FOOTER_HEIGHT
+    title_text = "NOVA OS languages: " + value_text
+    if unavailable:
+        desc_text = (
+            "Custom NOVA SVG language panel. GitHub Languages API data is "
+            "unavailable. Data source: GitHub Languages API."
+        )
+    elif not entries:
+        desc_text = (
+            "Custom NOVA SVG language panel. No language data was returned. "
+            "Data source: GitHub Languages API."
+        )
+    else:
+        details = "; ".join(
+            "{} {:,} bytes ({})".format(
+                name, byte_count, _format_language_percent(byte_count, total)
+            )
+            for name, byte_count in entries
+        )
+        desc_text = (
+            "Custom NOVA SVG language panel. All detected languages: "
+            + details
+            + ". Data source: GitHub Languages API."
+        )
+    font_family = "Verdana, Geneva, DejaVu Sans, Arial, sans-serif"
+    icon_markup = ICONS["book"].replace("{accent}", accent_hex)
+    lines = [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="'
+        + str(LANGUAGE_PANEL_WIDTH)
+        + '" height="'
+        + str(height)
+        + '" viewBox="0 0 '
+        + str(LANGUAGE_PANEL_WIDTH)
+        + " "
+        + str(height)
+        + '" role="img" aria-labelledby="'
+        + LANGUAGE_PANEL_SLUG
+        + "-title "
+        + LANGUAGE_PANEL_SLUG
+        + '-desc">',
+        '  <title id="' + LANGUAGE_PANEL_SLUG + '-title">' + _text_xml(title_text) + "</title>",
+        '  <desc id="' + LANGUAGE_PANEL_SLUG + '-desc">' + _text_xml(desc_text) + "</desc>",
+        '  <rect x="0.5" y="0.5" width="'
+        + str(LANGUAGE_PANEL_WIDTH - 1)
+        + '" height="'
+        + str(height - 1)
+        + '" rx="10" fill="#101C3D" stroke="#2A3B6B"/>',
+        '  <rect x="8" y="8" width="40" height="40" rx="8" fill="'
+        + accent_hex
+        + '" fill-opacity="0.20" stroke="'
+        + accent_hex
+        + '" stroke-width="2"/>',
+        '  <g transform="translate(16 16)" fill="none" stroke="'
+        + accent_hex
+        + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        + icon_markup
+        + "</g>",
+        '  <text x="60" y="22" fill="#A9B8E8" font-family="'
+        + font_family
+        + '" font-size="10" font-weight="700" letter-spacing="1.2">LANGUAGES</text>',
+        '  <text x="60" y="41" fill="#FFFFFF" font-family="'
+        + font_family
+        + '" font-size="16" font-weight="700">'
+        + _text_xml(value_text)
+        + "</text>",
+    ]
+    if unavailable or not entries:
+        message = (
+            "GitHub Languages API data is unavailable."
+            if unavailable
+            else "No language data was returned."
+        )
+        lines.append(
+            '  <text x="60" y="74" fill="#A9B8E8" font-family="'
+            + font_family
+            + '" font-size="11">'
+            + _text_xml(message)
+            + "</text>"
+        )
+    else:
+        for index, (name, byte_count) in enumerate(entries):
+            top = BADGE_HEIGHT + index * LANGUAGE_ROW_HEIGHT
+            baseline = top + 18
+            percent = _format_language_percent(byte_count, total)
+            lines.extend(
+                [
+                    '  <line x1="16" y1="'
+                    + str(top)
+                    + '" x2="'
+                    + str(LANGUAGE_PANEL_WIDTH - 16)
+                    + '" y2="'
+                    + str(top)
+                    + '" stroke="#2A3B6B" stroke-width="1"/>',
+                    '  <text x="60" y="'
+                    + str(baseline)
+                    + '" fill="#FFFFFF" font-family="'
+                    + font_family
+                    + '" font-size="12" font-weight="700">'
+                    + _text_xml(name)
+                    + "</text>",
+                    '  <text x="300" y="'
+                    + str(baseline)
+                    + '" fill="#A9B8E8" font-family="'
+                    + font_family
+                    + '" font-size="11" text-anchor="end">'
+                    + _text_xml("{:,} B".format(byte_count))
+                    + "</text>",
+                    '  <text x="'
+                    + str(LANGUAGE_PANEL_WIDTH - 16)
+                    + '" y="'
+                    + str(baseline)
+                    + '" fill="'
+                    + accent_hex
+                    + '" font-family="'
+                    + font_family
+                    + '" font-size="11" font-weight="700" text-anchor="end">'
+                    + _text_xml(percent)
+                    + "</text>",
+                ]
+            )
+    footer_line = height - 22
+    lines.extend(
+        [
+            '  <line x1="16" y1="'
+            + str(footer_line)
+            + '" x2="'
+            + str(LANGUAGE_PANEL_WIDTH - 16)
+            + '" y2="'
+            + str(footer_line)
+            + '" stroke="#2A3B6B" stroke-width="1"/>',
+            '  <text x="60" y="'
+            + str(height - 8)
+            + '" fill="#A9B8E8" font-family="'
+            + font_family
+            + '" font-size="9">Source: GitHub Languages API \u00b7 all detected languages shown</text>',
+            "</svg>",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def _metric_values(data: Dict[str, Any]) -> Dict[str, str]:
     metrics = data.get("metrics") if isinstance(data, dict) else {}
     if not isinstance(metrics, dict):
@@ -876,6 +1068,7 @@ def expected_badges(data: Dict[str, Any]) -> Dict[str, str]:
             badge.category,
             badge.source,
         )
+    expected[LANGUAGE_PANEL_FILENAME] = build_languages_svg(data)
     return expected
 
 
@@ -924,6 +1117,27 @@ def validate_data(data: Any) -> List[str]:
                     issues.append("metrics.last_commit.sha must not be empty")
                 if not str(commit.get("short", "")).strip():
                     issues.append("metrics.last_commit.short must not be empty")
+    if "languages" not in data:
+        issues.append("languages is missing")
+    else:
+        languages = data.get("languages")
+        if languages is not None:
+            if not isinstance(languages, dict):
+                issues.append("languages must be an object or null")
+            else:
+                for name, value in languages.items():
+                    if not isinstance(name, str) or not name.strip():
+                        issues.append("languages keys must be non-empty strings")
+                    if (
+                        isinstance(value, bool)
+                        or not isinstance(value, int)
+                        or value < 0
+                    ):
+                        issues.append(
+                            "languages."
+                            + str(name)
+                            + " must be a non-negative integer"
+                        )
     validation = data.get("validation")
     if not isinstance(validation, dict):
         issues.append("validation must be an object")
@@ -987,12 +1201,27 @@ def validate_svg(svg_text: str, expected_slug: Optional[str] = None) -> List[str
         issues.append("root element must be svg")
     if root.attrib.get("role") != "img":
         issues.append("root svg must have role=\"img\"")
-    if root.attrib.get("width") != str(BADGE_WIDTH):
-        issues.append("root svg width must be " + str(BADGE_WIDTH))
-    if root.attrib.get("height") != str(BADGE_HEIGHT):
-        issues.append("root svg height must be " + str(BADGE_HEIGHT))
-    if root.attrib.get("viewBox") != "0 0 {} {}".format(BADGE_WIDTH, BADGE_HEIGHT):
-        issues.append("root svg viewBox must be 0 0 340 56")
+    is_language_panel = expected_slug == LANGUAGE_PANEL_SLUG or (
+        expected_slug is None
+        and root.attrib.get("width") == str(LANGUAGE_PANEL_WIDTH)
+    )
+    if is_language_panel:
+        if root.attrib.get("width") != str(LANGUAGE_PANEL_WIDTH):
+            issues.append("language panel width must be " + str(LANGUAGE_PANEL_WIDTH))
+        height_text = root.attrib.get("height", "")
+        if not height_text.isdigit() or int(height_text) < BADGE_HEIGHT:
+            issues.append("language panel height must be at least " + str(BADGE_HEIGHT))
+        if root.attrib.get("viewBox") != "0 0 {} {}".format(
+            LANGUAGE_PANEL_WIDTH, height_text
+        ):
+            issues.append("language panel viewBox must match its width and height")
+    else:
+        if root.attrib.get("width") != str(BADGE_WIDTH):
+            issues.append("root svg width must be " + str(BADGE_WIDTH))
+        if root.attrib.get("height") != str(BADGE_HEIGHT):
+            issues.append("root svg height must be " + str(BADGE_HEIGHT))
+        if root.attrib.get("viewBox") != "0 0 {} {}".format(BADGE_WIDTH, BADGE_HEIGHT):
+            issues.append("root svg viewBox must be 0 0 340 56")
     ids: Dict[str, str] = {}
     title_elements: List[ET.Element] = []
     desc_elements: List[ET.Element] = []
@@ -1103,6 +1332,10 @@ def _manifest_issues() -> List[str]:
             issues.append("badge source must not be empty: " + badge.slug)
         if FORBIDDEN_URL in badge.link.lower():
             issues.append("badge link must not use a third-party badge service: " + badge.slug)
+    if LANGUAGE_PANEL_FILENAME in filenames:
+        issues.append("language panel filename collides with a manifest badge")
+    if LANGUAGE_PANEL_SLUG in slugs:
+        issues.append("language panel slug collides with a manifest badge")
     if len(STATIC_BADGES) != 15:
         issues.append("static badge inventory must contain 15 badges")
     if len(DYNAMIC_BADGES) != 15:
@@ -1492,6 +1725,24 @@ def _fetch_validation(
     return validation, []
 
 
+def _fetch_languages(client: Any, repository: str) -> Dict[str, int]:
+    """Fetch the complete GitHub Languages API byte-count mapping."""
+    path = "/repos/" + repository + "/languages"
+    response = client.get(path)
+    if not isinstance(response, dict):
+        raise GitHubApiError(path, "response is not an object")
+    languages: Dict[str, int] = {}
+    for name, value in response.items():
+        if not isinstance(name, str) or not name.strip():
+            raise GitHubApiError(path, "language name is not a non-empty string")
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise GitHubApiError(
+                path, "language byte count for " + name + " is not a non-negative integer"
+            )
+        languages[name.strip()] = value
+    return languages
+
+
 def collect_snapshot(
     client: Any, repository: str = REPOSITORY
 ) -> Tuple[Dict[str, Any], List[str]]:
@@ -1559,6 +1810,11 @@ def collect_snapshot(
             )
     except GitHubApiError as error:
         errors.append("release: " + str(error))
+    languages: Optional[Dict[str, int]] = None
+    try:
+        languages = _fetch_languages(client, repository)
+    except GitHubApiError as error:
+        errors.append("languages: " + str(error))
     try:
         validation, validation_errors = _fetch_validation(client, repository)
         errors.extend(validation_errors)
@@ -1576,6 +1832,7 @@ def collect_snapshot(
         "schema": 1,
         "repository": repository,
         "metrics": metrics,
+        "languages": languages,
         "validation": validation,
     }
     return snapshot, errors
@@ -1648,7 +1905,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             for issue in issues:
                 print(" - " + issue, file=sys.stderr)
             return 1
-        print("Custom badge check passed: 30 badges are current and safe.")
+        print("Custom badge check passed: 31 badges are current and safe.")
         return 0
     if args.render:
         try:

@@ -4,20 +4,32 @@
 //! machine. It issues IDENTIFY and READ SECTOR commands only. No write command
 //! exists in this module.
 
+// The read-only transport API is consumed by the kernel storage capability in
+// ordinary builds and by the dedicated block-test report. Keeping the module
+// compiled in both configurations without duplicating the PIO code means one
+// of the two consumers may not reference the public transport in a given build.
+#![cfg_attr(not(feature = "block-test"), allow(dead_code))]
+
 use core::arch::asm;
 
 use nova_drivers::ata::{
     Identify, MAX_READ_SECTORS, SECTOR_BYTES, SECTOR_WORDS, parse_identify, validate_read,
 };
+#[cfg(feature = "block-test")]
 use nova_filesystem::fat::{
     ChainError, DirectoryEntry, DirectoryError, DirectorySlot, DirectorySummary, FatEntry,
     FatEntryKind, FatTable, FileError, FileHandle, LongNameError, MAX_OPEN_FILES, MountError,
     PathError, PathSyntaxError, ReadOnlyFatMount, ResolvedPath,
 };
+#[cfg(feature = "block-test")]
 use nova_storage::fat::{self, BackupBootSectorStatus, FatVariant, FatVolume, FsInfoStatus};
+#[cfg(feature = "block-test")]
 use nova_storage::gpt::{self, CopyStatus, Guid, PartitionEntry, PartitionList};
+#[cfg(feature = "block-test")]
 use nova_storage::partition::{PartitionReadError, PartitionView};
+#[cfg(feature = "block-test")]
 use nova_storage::range::BlockRange;
+#[cfg(feature = "block-test")]
 use nova_storage::{BlockDevice, BlockReader, Geometry, ReadError};
 
 use crate::arch::x86_64::interrupts;
@@ -73,29 +85,57 @@ const CMD_IDENTIFY: u8 = 0xec;
 /// Primary master drive/head value.
 const DRIVE_MASTER: u8 = 0xa0;
 
+/// Geometry of the read-only primary-master transport.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockGeometry {
+    /// Logical block size in bytes.
+    pub block_size: u32,
+    /// Number of addressable logical blocks.
+    pub block_count: u64,
+    /// Largest number of blocks accepted by one request.
+    pub max_transfer_blocks: u32,
+}
+
+/// Primary-master sector count tracked by the transport.
+///
+/// The transport uses LBA28 commands, so the value is capped at 2^28 sectors
+/// even when the drive reports a larger capacity.
+#[allow(dead_code)]
+static mut CACHED_DISK: Option<Disk> = None;
+
 /// Entry index of the partition used by the bounded partition-view test.
+#[cfg(feature = "block-test")]
 const PARTITION_INDEX: u32 = 1;
 
 /// Entry indexes of the three disposable FAT test volumes.
+#[cfg(feature = "block-test")]
 const FAT12_PARTITION_INDEX: u32 = 2;
+#[cfg(feature = "block-test")]
 const FAT16_PARTITION_INDEX: u32 = 3;
+#[cfg(feature = "block-test")]
 const FAT32_PARTITION_INDEX: u32 = 4;
 
 /// Bounded storage for one validated partition set.
 ///
 /// 128 entries of about 136 bytes do not fit comfortably on the 32 KiB kernel
 /// stack, so the list lives in `.bss`. Only the block-test path reaches it.
+#[cfg(feature = "block-test")]
 static mut PARTITIONS: PartitionList = PartitionList::new();
 
 /// Timeout in timestamp-counter cycles.
 const TIMEOUT_CYCLES: u64 = 2_000_000_000;
 
 /// One probed read-only disk.
+#[derive(Clone, Copy)]
 struct Disk {
     identify: Identify,
+    sectors: u64,
+    #[cfg(feature = "block-test")]
     geometry: Geometry,
 }
 
+#[cfg(feature = "block-test")]
 impl BlockDevice for Disk {
     type Error = &'static str;
 
@@ -117,10 +157,12 @@ impl BlockDevice for Disk {
 /// The storage views take ownership of their transport. This adapter lends the
 /// one probed disk to each view in turn without adding a second transport or
 /// exposing the parent geometry to the FAT layer.
+#[cfg(feature = "block-test")]
 struct BorrowedDisk<'a> {
     disk: &'a mut Disk,
 }
 
+#[cfg(feature = "block-test")]
 impl BlockDevice for BorrowedDisk<'_> {
     type Error = &'static str;
 
@@ -133,10 +175,85 @@ impl BlockDevice for BorrowedDisk<'_> {
     }
 }
 
+/// Returns the geometry of the read-only primary master.
+///
+/// The device is identified on first use and cached for later calls. This
+/// function emits no serial output, so ordinary boot does not produce the
+/// block-test diagnostic markers. An absent or non-ATA device returns an
+/// error without changing the rest of boot.
+#[allow(dead_code)]
+pub fn block_info() -> Result<BlockGeometry, &'static str> {
+    let disk = cached_disk()?;
+
+    Ok(BlockGeometry {
+        block_size: SECTOR_BYTES as u32,
+        block_count: disk.sectors,
+        max_transfer_blocks: MAX_READ_SECTORS as u32,
+    })
+}
+
+/// Reads a bounded run of 512-byte blocks from the primary master.
+///
+/// The request is validated against the device geometry and the output slice
+/// before any hardware command is issued. Blocks are read one at a time into
+/// a 512-byte stack buffer; data is copied to `out` only after that sector's
+/// read succeeds. No write command exists in this transport.
+#[allow(dead_code)]
+pub fn read_blocks(lba: u64, count: u32, out: &mut [u8]) -> Result<(), &'static str> {
+    let disk = cached_disk()?;
+    let count_usize = usize::try_from(count).map_err(|_| "the block count is invalid")?;
+    validate_read(lba, count_usize, disk.sectors).map_err(|error| error.description())?;
+
+    let expected = count_usize
+        .checked_mul(SECTOR_BYTES)
+        .ok_or("the block buffer length overflows")?;
+
+    if out.len() != expected {
+        return Err("the block buffer length does not match the request");
+    }
+
+    let mut sector = [0u8; SECTOR_BYTES];
+
+    for offset in 0..count_usize {
+        let sector_lba = lba
+            .checked_add(offset as u64)
+            .ok_or("the block address overflows")?;
+        read_sector(&disk, sector_lba, &mut sector)?;
+        let start = offset * SECTOR_BYTES;
+        out[start..start + SECTOR_BYTES].copy_from_slice(&sector);
+    }
+
+    Ok(())
+}
+
+/// Returns the cached primary master, identifying it once on first use.
+#[allow(dead_code)]
+fn cached_disk() -> Result<Disk, &'static str> {
+    // Safety: the kernel is single-core and the storage capability calls this
+    // path with interrupts disabled. The cache holds plain copied metadata
+    // only and no borrowed references.
+    unsafe {
+        if let Some(disk) = CACHED_DISK {
+            return Ok(disk);
+        }
+    }
+
+    let disk = probe()?;
+
+    // Safety: the single-core path initializes the cache after a successful
+    // IDENTIFY. A failed probe leaves the cache empty for a later retry.
+    unsafe {
+        CACHED_DISK = Some(disk);
+    }
+
+    Ok(disk)
+}
+
 /// Probes the primary master and reports bounded read-only results.
 ///
 /// The function is safe to skip: an absent or non-ATA primary master leaves
 /// the rest of boot unchanged.
+#[cfg(feature = "block-test")]
 pub fn report() {
     unsafe {
         crate::serial::write_line("[ATA] Primary master probe started.");
@@ -255,6 +372,7 @@ pub fn report() {
 /// Returns the entry selected for the partition-view test. The parser writes
 /// into one bounded list and publishes nothing when validation fails, so a
 /// partial table can never be reported as a success.
+#[cfg(feature = "block-test")]
 fn report_gpt(
     reader: &mut BlockReader<Disk>,
     partitions: &mut PartitionList,
@@ -341,6 +459,7 @@ fn report_gpt(
 /// The range starts at LBA 2, which holds the primary GPT entry array. A
 /// partition view cannot do that: it accepts only a parser-produced entry, and
 /// the parser keeps every partition inside the usable range.
+#[cfg(feature = "block-test")]
 fn report_generic_range(disk: Disk) -> Option<Disk> {
     let mut range = match BlockRange::new(disk, 2, 511) {
         Ok(range) => range,
@@ -375,6 +494,7 @@ fn report_generic_range(disk: Disk) -> Option<Disk> {
 /// The kernel prints checksums only. The QEMU harness compares them with the
 /// disposable image it generated, so a wrong relative-to-absolute mapping
 /// fails the boot test.
+#[cfg(feature = "block-test")]
 fn report_partition_view(disk: &mut Disk, entry: &PartitionEntry) -> bool {
     let view = match PartitionView::new(BorrowedDisk { disk }, entry) {
         Ok(view) => view,
@@ -485,6 +605,7 @@ fn report_partition_view(disk: &mut Disk, entry: &PartitionEntry) -> bool {
 /// The three target entries come from the same parser-validated list as the
 /// partition-view test. Each view borrows the one read-only disk in turn, so
 /// the FAT layer never sees an absolute device LBA or the parent geometry.
+#[cfg(feature = "block-test")]
 fn report_fat_volumes(disk: &mut Disk, partitions: &PartitionList) -> bool {
     let mut fat12 = None;
     let mut fat16 = None;
@@ -520,6 +641,7 @@ fn report_fat_volumes(disk: &mut Disk, partitions: &PartitionList) -> bool {
 /// validates the volume itself, so the view and volume are not passed
 /// separately. All files are read through handles and every byte is checked by
 /// the host harness against the independent fixture checksum.
+#[cfg(feature = "block-test")]
 fn report_fat_mounts(disk: &mut Disk, partitions: &PartitionList) -> bool {
     let mut fat12 = None;
     let mut fat16 = None;
@@ -550,6 +672,7 @@ fn report_fat_mounts(disk: &mut Disk, partitions: &PartitionList) -> bool {
 }
 
 /// Resolves a mount failure to the same stable reason strings as the path API.
+#[cfg(feature = "block-test")]
 fn mount_reason(error: &MountError<&'static str>) -> &'static str {
     match error {
         MountError::Table(_) => "table-error",
@@ -562,6 +685,7 @@ fn mount_reason(error: &MountError<&'static str>) -> &'static str {
     }
 }
 
+#[cfg(feature = "block-test")]
 fn write_fat_mount_stage_failure(variant: FatVariant, stage: &'static str, reason: &'static str) {
     unsafe {
         crate::serial::write_string("[FAT] ");
@@ -574,6 +698,7 @@ fn write_fat_mount_stage_failure(variant: FatVariant, stage: &'static str, reaso
     }
 }
 
+#[cfg(feature = "block-test")]
 fn write_fat_mount_error(
     variant: FatVariant,
     stage: &'static str,
@@ -583,6 +708,7 @@ fn write_fat_mount_error(
 }
 
 /// Opens, interleaves and closes files through one validated FAT mount.
+#[cfg(feature = "block-test")]
 fn report_fat_mount(disk: &mut Disk, entry: &PartitionEntry, expected: FatVariant) -> bool {
     let view = match PartitionView::new(BorrowedDisk { disk }, entry) {
         Ok(view) => view,
@@ -1010,6 +1136,7 @@ fn report_fat_mount(disk: &mut Disk, entry: &PartitionEntry, expected: FatVarian
 }
 
 /// Validates one FAT volume and prints the geometry for the host harness.
+#[cfg(feature = "block-test")]
 fn report_fat_volume(disk: &mut Disk, entry: &PartitionEntry, expected: FatVariant) -> bool {
     let mut view = match PartitionView::new(BorrowedDisk { disk }, entry) {
         Ok(view) => view,
@@ -1078,6 +1205,7 @@ fn report_fat_volume(disk: &mut Disk, entry: &PartitionEntry, expected: FatVaria
 }
 
 /// Reads representative FAT entries and validates bounded chains.
+#[cfg(feature = "block-test")]
 fn report_fat_table(view: &mut PartitionView<BorrowedDisk<'_>>, volume: FatVolume) -> bool {
     let mut table = match FatTable::new(view, volume) {
         Ok(table) => table,
@@ -1172,6 +1300,7 @@ fn report_fat_table(view: &mut PartitionView<BorrowedDisk<'_>>, volume: FatVolum
 }
 
 /// Enumerates the root directory and one fixture subdirectory.
+#[cfg(feature = "block-test")]
 fn report_fat_directories(table: &mut FatTable<'_, BorrowedDisk<'_>>, variant: FatVariant) -> bool {
     if !report_fat_root_directory(table, variant) {
         return false;
@@ -1213,6 +1342,7 @@ fn report_fat_directories(table: &mut FatTable<'_, BorrowedDisk<'_>>, variant: F
     }
 }
 
+#[cfg(feature = "block-test")]
 fn report_fat_root_directory(
     table: &mut FatTable<'_, BorrowedDisk<'_>>,
     variant: FatVariant,
@@ -1239,6 +1369,7 @@ fn report_fat_root_directory(
 ///
 /// A correct parser rejects the checksum mismatch and the block entry reports
 /// the stable reason. The function returns false when the fixture is accepted.
+#[cfg(feature = "block-test")]
 fn report_fat_malformed_directory(
     table: &mut FatTable<'_, BorrowedDisk<'_>>,
     variant: FatVariant,
@@ -1293,6 +1424,7 @@ fn report_fat_malformed_directory(
 }
 
 /// Names of the four readable file fixtures in the root directory.
+#[cfg(feature = "block-test")]
 const FAT_FILE_NAMES: [&[u8; 11]; 4] = [
     b"SMALL   BIN",
     b"MULTI   BIN",
@@ -1301,6 +1433,7 @@ const FAT_FILE_NAMES: [&[u8; 11]; 4] = [
 ];
 
 /// Name of the deliberately malformed file-chain fixture.
+#[cfg(feature = "block-test")]
 const FAT_BAD_FILE_NAME: &[u8; 11] = b"BADCHAINBIN";
 
 /// Streams each readable file fixture and rejects the malformed chain.
@@ -1310,6 +1443,7 @@ const FAT_BAD_FILE_NAME: &[u8; 11] = b"BADCHAINBIN";
 /// first sixteen bytes are printed so the harness can compare them with
 /// independent expected content. The malformed file must fail at open time,
 /// before any data sector is read.
+#[cfg(feature = "block-test")]
 fn report_fat_files(table: &mut FatTable<'_, BorrowedDisk<'_>>, variant: FatVariant) -> bool {
     for name in FAT_FILE_NAMES {
         let Some(entry) = fat_root_entry(table, name) else {
@@ -1426,12 +1560,14 @@ fn report_fat_files(table: &mut FatTable<'_, BorrowedDisk<'_>>, variant: FatVari
     }
 }
 
+#[cfg(feature = "block-test")]
 struct PathFileFixture {
     label: &'static str,
     path: &'static str,
     name: &'static [u8; 11],
 }
 
+#[cfg(feature = "block-test")]
 const FAT_PATH_FILES: [PathFileFixture; 6] = [
     PathFileFixture {
         label: "root-short",
@@ -1465,11 +1601,13 @@ const FAT_PATH_FILES: [PathFileFixture; 6] = [
     },
 ];
 
+#[cfg(feature = "block-test")]
 struct PathFailureFixture {
     label: &'static str,
     path: &'static str,
 }
 
+#[cfg(feature = "block-test")]
 const FAT_PATH_FAILURES: [PathFailureFixture; 7] = [
     PathFailureFixture {
         label: "missing",
@@ -1509,6 +1647,7 @@ const FAT_PATH_FAILURES: [PathFailureFixture; 7] = [
 /// Failed paths print a stable reason so the harness can verify missing,
 /// non-directory, directory-open, malformed directory chain, invalid syntax
 /// and malformed file chain results.
+#[cfg(feature = "block-test")]
 fn report_fat_paths(table: &mut FatTable<'_, BorrowedDisk<'_>>, variant: FatVariant) -> bool {
     for fixture in &FAT_PATH_FILES {
         let resolved = match table.resolve_path(fixture.path) {
@@ -1627,6 +1766,7 @@ fn report_fat_paths(table: &mut FatTable<'_, BorrowedDisk<'_>>, variant: FatVari
     true
 }
 
+#[cfg(feature = "block-test")]
 fn write_fat_path_failure(variant: FatVariant, label: &'static str, reason: &'static str) {
     unsafe {
         crate::serial::write_string("[FAT] ");
@@ -1639,6 +1779,7 @@ fn write_fat_path_failure(variant: FatVariant, label: &'static str, reason: &'st
     }
 }
 
+#[cfg(feature = "block-test")]
 fn path_reason(error: &PathError<&'static str>) -> &'static str {
     match error {
         PathError::InvalidPath { kind } => match kind {
@@ -1679,6 +1820,7 @@ fn path_reason(error: &PathError<&'static str>) -> &'static str {
     }
 }
 
+#[cfg(feature = "block-test")]
 fn directory_path_reason(error: &DirectoryError<&'static str>) -> &'static str {
     match error {
         DirectoryError::WrongVolume { .. } => "directory-wrong-volume",
@@ -1700,6 +1842,7 @@ fn directory_path_reason(error: &DirectoryError<&'static str>) -> &'static str {
     }
 }
 
+#[cfg(feature = "block-test")]
 fn fat_root_entry(
     table: &mut FatTable<'_, BorrowedDisk<'_>>,
     name: &[u8; 11],
@@ -1716,6 +1859,7 @@ fn fat_root_entry(
     }
 }
 
+#[cfg(feature = "block-test")]
 fn report_fat_file_failure(
     variant: FatVariant,
     name: &[u8; 11],
@@ -1735,6 +1879,7 @@ fn report_fat_file_failure(
     }
 }
 
+#[cfg(feature = "block-test")]
 fn file_reason(error: &FileError<&'static str>) -> &'static str {
     match error {
         FileError::Chain(chain) => chain_reason(chain),
@@ -1750,6 +1895,7 @@ fn file_reason(error: &FileError<&'static str>) -> &'static str {
     }
 }
 
+#[cfg(feature = "block-test")]
 fn write_fat_raw_name(name: &[u8; 11]) {
     unsafe {
         let mut base_end = 8;
@@ -1778,6 +1924,7 @@ fn write_fat_raw_name(name: &[u8; 11]) {
     }
 }
 
+#[cfg(feature = "block-test")]
 fn write_fat_head(head: &[u8]) {
     if head.is_empty() {
         unsafe {
@@ -1797,6 +1944,7 @@ fn write_fat_head(head: &[u8]) {
     }
 }
 
+#[cfg(feature = "block-test")]
 fn write_fat_directory_entry(
     variant: FatVariant,
     directory_start: Option<u32>,
@@ -1842,6 +1990,7 @@ fn write_fat_directory_entry(
 }
 
 /// Writes four lowercase hexadecimal digits for one UTF-16 code unit.
+#[cfg(feature = "block-test")]
 fn write_fat_utf16_unit(unit: u16) {
     unsafe {
         for shift in [12u8, 8, 4, 0] {
@@ -1856,6 +2005,7 @@ fn write_fat_utf16_unit(unit: u16) {
     }
 }
 
+#[cfg(feature = "block-test")]
 fn write_fat_directory_summary(
     variant: FatVariant,
     directory_start: Option<u32>,
@@ -1891,6 +2041,7 @@ fn write_fat_directory_summary(
     }
 }
 
+#[cfg(feature = "block-test")]
 fn write_fat_short_name(entry: &DirectoryEntry) {
     unsafe {
         for byte in entry.name().base() {
@@ -1908,6 +2059,7 @@ fn write_fat_short_name(entry: &DirectoryEntry) {
 }
 
 /// Prints one decoded entry using the harness's stable vocabulary.
+#[cfg(feature = "block-test")]
 fn write_fat_entry(variant: FatVariant, entry: &FatEntry) {
     unsafe {
         crate::serial::write_string("[FAT] ");
@@ -1939,6 +2091,7 @@ fn write_fat_entry(variant: FatVariant, entry: &FatEntry) {
     }
 }
 
+#[cfg(feature = "block-test")]
 fn report_fat_entry_failure(variant: FatVariant, index: u32, reason: &'static str) {
     unsafe {
         crate::serial::write_string("[FAT] ");
@@ -1950,6 +2103,7 @@ fn report_fat_entry_failure(variant: FatVariant, index: u32, reason: &'static st
     }
 }
 
+#[cfg(feature = "block-test")]
 fn long_name_reason(error: &LongNameError) -> &'static str {
     match error {
         LongNameError::MissingLastEntry { .. } => "long-name-last-entry",
@@ -1974,6 +2128,7 @@ fn long_name_reason(error: &LongNameError) -> &'static str {
     }
 }
 
+#[cfg(feature = "block-test")]
 fn chain_reason(error: &ChainError<&'static str>) -> &'static str {
     match error {
         ChainError::FreeCluster { .. } => "free-cluster",
@@ -1986,6 +2141,7 @@ fn chain_reason(error: &ChainError<&'static str>) -> &'static str {
 }
 
 /// Prints the FAT32-only metadata that was actually validated.
+#[cfg(feature = "block-test")]
 fn write_fat_extensions(volume: &FatVolume) {
     unsafe {
         crate::serial::write_string("[FAT] ");
@@ -2043,6 +2199,7 @@ fn write_fat_extensions(volume: &FatVolume) {
 }
 
 /// Returns the transport message for a FAT read failure, or the FAT error text.
+#[cfg(feature = "block-test")]
 fn describe_fat_error(error: &fat::FatError<&'static str>) -> &'static str {
     match error {
         fat::FatError::Read {
@@ -2061,6 +2218,7 @@ fn describe_fat_error(error: &fat::FatError<&'static str>) -> &'static str {
 }
 
 /// Reports one failed FAT volume check.
+#[cfg(feature = "block-test")]
 fn report_fat_failure(entry: &PartitionEntry, reason: &'static str) {
     unsafe {
         crate::serial::write_string("[FAT] Validation failed for partition ");
@@ -2071,6 +2229,7 @@ fn report_fat_failure(entry: &PartitionEntry, reason: &'static str) {
 }
 
 /// Writes a partition name, or `<invalid>` when it cannot be decoded.
+#[cfg(feature = "block-test")]
 fn write_partition_name(entry: &PartitionEntry) {
     let mut name = [0u8; 144];
     let length = entry.name().to_utf8(&mut name).unwrap_or(0);
@@ -2084,6 +2243,7 @@ fn write_partition_name(entry: &PartitionEntry) {
     }
 }
 
+#[cfg(feature = "block-test")]
 fn report_partition(entry: &PartitionEntry) {
     unsafe {
         crate::serial::write_string("[GPT] Partition ");
@@ -2108,6 +2268,7 @@ fn report_partition(entry: &PartitionEntry) {
     }
 }
 
+#[cfg(feature = "block-test")]
 fn write_guid(guid: &Guid) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
 
@@ -2172,10 +2333,17 @@ fn probe() -> Result<Disk, &'static str> {
     // This path issues only LBA28 commands. Do not advertise blocks beyond
     // the 28-bit transport limit even when a larger drive reports more.
     let transport_sectors = identify.sectors.min(0x1000_0000);
+
+    #[cfg(feature = "block-test")]
     let geometry = Geometry::new(SECTOR_BYTES, transport_sectors, MAX_READ_SECTORS, 1)
         .map_err(|error| error.description())?;
 
-    Ok(Disk { identify, geometry })
+    Ok(Disk {
+        identify,
+        sectors: transport_sectors,
+        #[cfg(feature = "block-test")]
+        geometry,
+    })
 }
 
 /// Reads one sector by LBA28 into `buffer`.
@@ -2184,7 +2352,7 @@ fn read_sector(disk: &Disk, lba: u64, buffer: &mut [u8; SECTOR_BYTES]) -> Result
         return Err("the LBA is above the LBA28 limit");
     }
 
-    validate_read(lba, 1, disk.identify.sectors).map_err(|error| error.description())?;
+    validate_read(lba, 1, disk.sectors).map_err(|error| error.description())?;
 
     wait_until_ready()?;
 
@@ -2205,11 +2373,14 @@ fn read_sector(disk: &Disk, lba: u64, buffer: &mut [u8; SECTOR_BYTES]) -> Result
     let status = wait_until_ready()?;
 
     if status & STATUS_ERR != 0 {
-        let error = unsafe { inb(IO_BASE + REG_ERROR) };
-        unsafe {
-            crate::serial::write_string("[ATA] Device error register: ");
-            crate::write_hex_u64(u64::from(error));
-            crate::serial::write_line("");
+        #[cfg(feature = "block-test")]
+        {
+            let error = unsafe { inb(IO_BASE + REG_ERROR) };
+            unsafe {
+                crate::serial::write_string("[ATA] Device error register: ");
+                crate::write_hex_u64(u64::from(error));
+                crate::serial::write_line("");
+            }
         }
         return Err("the READ SECTOR command failed");
     }
@@ -2264,6 +2435,7 @@ fn io_delay() {
 }
 
 /// Returns the best available diagnostic for a failed generic read.
+#[cfg(feature = "block-test")]
 fn describe_read_error(error: &ReadError<&'static str>) -> &'static str {
     match error {
         ReadError::Device { error, .. } => error,
@@ -2272,6 +2444,7 @@ fn describe_read_error(error: &ReadError<&'static str>) -> &'static str {
 }
 
 /// Returns the best available diagnostic for a failed partition read.
+#[cfg(feature = "block-test")]
 fn describe_partition_error(error: &ReadError<PartitionReadError<&'static str>>) -> &'static str {
     match error {
         ReadError::Device {
@@ -2284,6 +2457,7 @@ fn describe_partition_error(error: &ReadError<PartitionReadError<&'static str>>)
 }
 
 /// Reports one failed read-only check.
+#[cfg(feature = "block-test")]
 fn report_failure(reason: &'static str) {
     unsafe {
         crate::serial::write_string("[ATA] Read-only test failed: ");
@@ -2292,6 +2466,7 @@ fn report_failure(reason: &'static str) {
 }
 
 /// Reports one failed bounded partition-view check.
+#[cfg(feature = "block-test")]
 fn report_partition_failure(reason: &'static str) {
     unsafe {
         crate::serial::write_string("[PARTITION] Partition view check failed: ");
@@ -2300,11 +2475,13 @@ fn report_partition_failure(reason: &'static str) {
 }
 
 /// Returns a 32-bit FNV-1a checksum of one sector.
+#[cfg(feature = "block-test")]
 fn fnv1a(bytes: &[u8; SECTOR_BYTES]) -> u32 {
     fnv1a_update(0x811c_9dc5, bytes)
 }
 
 /// Adds bytes to a 32-bit FNV-1a checksum.
+#[cfg(feature = "block-test")]
 fn fnv1a_update(mut hash: u32, bytes: &[u8]) -> u32 {
     for byte in bytes {
         hash ^= u32::from(*byte);

@@ -178,27 +178,6 @@
             "problemMatcher": []
         },
         {
-            "label": "NOVA: Report Toolchains",
-            "type": "shell",
-            "command": "sh",
-            "args": [
-                "${workspaceFolder}/scripts/unix/nova.sh",
-                "report"
-            ],
-            "windows": {
-                "command": "powershell.exe",
-                "args": [
-                    "-NoProfile",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-File",
-                    "${workspaceFolder}\\scripts\\windows\\nova.ps1",
-                    "report"
-                ]
-            },
-            "problemMatcher": []
-        },
-        {
             "label": "NOVA: Clean Build Output",
             "type": "shell",
             "command": "sh",

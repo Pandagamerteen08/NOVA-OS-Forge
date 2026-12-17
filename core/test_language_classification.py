@@ -329,6 +329,39 @@ class LanguageClassificationTests(unittest.TestCase):
                 self.assertIn("eol=lf", tokens)
                 self.assertNotIn("eol=crlf", tokens)
 
+    def test_actual_source_extensions_are_classified(self):
+        skipped = {".git", "target", "build", "__pycache__", ".freebuff"}
+        actual = {}
+        for path in ROOT.rglob("*"):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(ROOT).as_posix()
+            if any(part in skipped for part in path.relative_to(ROOT).parts):
+                continue
+            if relative.startswith("tools/limine/"):
+                continue
+            if path.suffix in (".rs", ".py", ".ps1", ".sh", ".ld"):
+                actual.setdefault(path.suffix, []).append(relative)
+        self.assertEqual(
+            set(actual),
+            {".rs", ".py", ".ps1", ".sh", ".ld"},
+            "unexpected or missing actual source extensions: " + repr(sorted(actual)),
+        )
+        expected_languages = {
+            ".rs": "Rust",
+            ".py": "Python",
+            ".ps1": "PowerShell",
+            ".sh": "Shell",
+            ".ld": "Linker-Script",
+        }
+        for suffix, language in expected_languages.items():
+            with self.subTest(suffix=suffix):
+                self.assertEqual(language_for("*" + suffix), language)
+                self.assertNotIn("linguist-detectable=false", rule_tokens("*" + suffix))
+        for suffix in (".s", ".S", ".asm", ".nasm", ".c", ".cc", ".cpp", ".cxx", ".glsl", ".hlsl", ".wgsl"):
+            with self.subTest(absent=suffix):
+                self.assertNotIn(suffix, actual)
+
 
 if __name__ == "__main__":
     unittest.main()

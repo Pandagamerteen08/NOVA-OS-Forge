@@ -32,7 +32,6 @@ Most files are small wrappers around `nova.sh`. Two orchestration scripts invoke
 | `env.sh` | Check host tools and files |
 | `format.sh` | Check or apply Rust formatting |
 | `promote.sh` | Promote a validated candidate |
-| `report.sh` | Report host toolchains |
 | `run-host-checks.sh` | Run Cargo formatting, host tests, host/freestanding/feature Clippy, freestanding check, Python compileall/unittest and `git diff --check` directly |
 | `test.sh` | Run the workspace tests |
 | `verify.sh` | Verify the repository structure |

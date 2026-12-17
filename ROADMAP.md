@@ -1324,11 +1324,15 @@ entry and bounded cluster-chain validation, short and long directory
 enumeration with name validation, read-only file-content streaming and
 read-only path resolution are complete and hosted at their milestones. A
 read-only mount boundary with a fixed table of eight bounded file handles is
-implemented and QEMU-tested in the block entry. At the historical `6bc1900`
-completion pass, all six GitHub Actions jobs passed in run `49692611748`; current
-CI evidence is tracked in [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md).
-No general VFS, file syscall interface or write path exists. Phase 4 items 1 to 4 and these FAT submilestones are
-complete.
+implemented and QEMU-tested in the block entry. Ordinary boot now includes the
+read-only ATA transport behind a kernel-granted block capability held only by
+the trusted ring-3 storage service, a minimal ring-3 supervisor, and a versioned
+read-only storage IPC protocol; ordinary clients never receive block handles.
+At the historical `6bc1900` completion pass, all six GitHub Actions jobs passed
+in run `49692611748`; current CI evidence is tracked in
+[EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). No general kernel
+VFS, kernel file syscall interface, writable path or disk-backed ELF loader
+exists. Phase 4 items 1 to 4 and these FAT submilestones are complete.
 
 Sequence:
 
@@ -1372,8 +1376,10 @@ Sequence:
    (`ReadOnlyFatMount`) with eight generation-checked file handles, validated
    opens, bounded reads and stale-handle rejection. The block QEMU entry mounts
    FAT12, FAT16 and FAT32 and verifies two-call, empty long-name, interleaved,
-   failure, table-full and stale-handle behavior. A general VFS and file
-   syscalls are next.
+   failure, table-full and stale-handle behavior. The trusted ring-3 storage
+   service exposes read-only volume, mount, directory, stat, open, read and
+   close operations over bounded IPC; a general kernel VFS, kernel file
+   syscalls, writable storage and disk-backed executable loading remain next.
 8. Write support only after power-loss and corruption behaviour are tested.
    Not started.
 9. NOVA-native filesystem only after requirements are established. Not
@@ -1485,9 +1491,10 @@ Prerequisites:
 - Scheduler, user/kernel boundary and syscalls. Exists through K4.
 - Storage and filesystem interfaces. The read-only block interface, GPT
   validator, bounded partition view, FAT metadata, FAT table/chain, directory
-  enumeration, file-content streaming, path resolution and read-only mount
-  boundary exist; a general VFS, file syscalls, disk-backed ELF loading and a
-  writable interface are missing.
+  enumeration, file-content streaming, path resolution, read-only mount
+  boundary and trusted ring-3 storage-service IPC protocol exist; a general
+  kernel VFS, kernel file syscalls, disk-backed ELF loading and a writable
+  interface are missing.
 - Input and display abstractions. Only a PS/2 keyboard driver and firmware
   framebuffer exist; pointer input, display abstraction beyond the framebuffer
   and GPU acceleration are missing.

@@ -1,4 +1,11 @@
 {
+  "languages": {
+    "Linker Script": 3970,
+    "PowerShell": 9989,
+    "Python": 425647,
+    "Rust": 2531760,
+    "Shell": 4835
+  },
   "metrics": {
     "forks": 0,
     "last_commit": {

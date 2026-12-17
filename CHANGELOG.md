@@ -7,11 +7,44 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
-## Current state (2026-12-16)
+## Current state (2026-12-17)
 
 NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
 usable general-purpose OS. Kernel v1 targets its declared single-processor,
 QEMU-supported profile. Physical-hardware verification is outstanding.
+
+### Capability, IPC, read-only storage service and complete language reporting (2026-12-17)
+
+- Added ABI `0x0410` calls 17-27 with versioned four-argument records:
+  per-process generation-tagged handles, explicit object types and rights,
+  bounded synchronous copy-through IPC (Option A), one-shot reply handles,
+  timeout/cancellation/peer-death handling, read-only block access and trusted
+  service start. Calls 0-16, fixed layouts and the four-entry process snapshot
+  are unchanged; `SYS_EXIT` now rejects top-five error-range statuses so exit
+  and error values cannot collide.
+- Added the minimal ring-3 supervisor, trusted ring-3 storage service and
+  ordinary storage probe on ordinary boot. The kernel grants a read-only block
+  handle only to the storage service; the probe exercises 3 volumes, 3
+  directories, 10 reads and 21 negative checks over IPC, and ordinary clients
+  never receive block handles. The filesystem remains read-only; disk-backed
+  ELF loading is not implemented.
+- Reconciled the memory budget from the candidate ELF and QEMU logs: 1,060-page
+  kernel image including embedded ELFs, 256 separately allocated heap frames,
+  280-frame baseline and 398-frame normal steady state. Only the trusted
+  storage service uses an explicit 8-page stack; existing process, task,
+  frame, table, heap and loader limits are unchanged.
+- Added a generated language panel (`assets/badges/generated/languages.svg`)
+  rendered from the complete GitHub Languages API byte counts by the existing
+  badge workflow. It lists every detected language, including PowerShell,
+  Shell and Linker Script below GitHub's 1% threshold.
+- Removed redundant host tooling: the `report` toolchain command and its
+  launchers/tests, plus `core/test_repository.py` whose `.gitkeep` check moved
+  into `core/verify.py`. Kept capture, media, link, badge, reporting and
+  language-classification tooling with their unique NOVA responsibilities.
+
+Validation on the current tree: see [PROJECT-STATUS.md](PROJECT-STATUS.md) for
+the exact candidate ISO size, SHA-256, local check counts and six-entry
+QEMU/OVMF results. Physical hardware is **NOT RUN**.
 
 ### Scheduler blocking and sleeping milestone (2026-12-16)
 
@@ -64,7 +97,7 @@ Physical hardware is **NOT RUN**.
   variants.
 - Removed the obsolete tracked-file reporting tool, its CLI command, tests,
   generated report, CI step and documentation references. The unrelated
-  `.gitkeep` placeholder invariant is preserved in `core/test_repository.py`.
+  `.gitkeep` placeholder invariant is preserved in `core/verify.py`.
 
 Validation at that milestone: 1,201 workspace tests, 94 Python tooling tests,
 formatting, host/freestanding/feature Clippy, Windows security-probe ELF build,

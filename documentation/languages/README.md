@@ -10,6 +10,25 @@ A rule in `.gitattributes` only records how GitHub Linguist classifies a file
 type. It does **not** mean that NOVA supports or uses that language. Only the
 status on each page describes adoption.
 
+## Complete repository language inventory
+
+GitHub's native language bar groups languages below 1% under "Other" and does
+not show them by name. The root README therefore shows a generated NOVA panel
+from `assets/badges/generated/languages.svg`. It reads the complete GitHub
+Languages API byte counts through the existing badge system
+(`core/badges.py`, `assets/badges/data.json`) and lists every detected language
+with its exact byte count and percentage, including languages below 1%.
+`.github/workflows/badges.yml` refreshes the panel on the daily schedule and
+after validation runs for pushes to `main`; no percentage is hardcoded.
+
+The current tracked source inventory is detected as Rust, Python, PowerShell,
+Shell and Linker Script. Rust inline/global assembly is part of Rust source;
+there are no standalone assembly, C, C++ or shader source files. The vendored
+Limine C source and Makefile, documentation, configuration, generated badge
+SVGs and media data are excluded by `.gitattributes`; see
+[`LANGUAGE-AND-TOOLCHAIN-PLAN.md`](../development/LANGUAGE-AND-TOOLCHAIN-PLAN.md)
+for the adoption status of every language.
+
 ## Status vocabulary
 
 | Status | Meaning |

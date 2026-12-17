@@ -722,6 +722,48 @@
       "description": "Terminal security self-tests completed before real Terminal"
     }
   ],
+  "service": [
+    {
+      "text": "[SVC] Supervisor started.",
+      "description": "minimal ring-3 supervisor started"
+    },
+    {
+      "text": "[SVC] Supervisor started storage service PID ",
+      "description": "supervisor started trusted storage service through ServiceControl"
+    },
+    {
+      "text": "[SVC] Storage service starting.",
+      "description": "trusted ring-3 storage service started"
+    },
+    {
+      "text": "[SVC] Storage service volumes: 3",
+      "description": "storage service discovered three valid read-only FAT volumes"
+    },
+    {
+      "text": "[SVC] Storage service ready.",
+      "description": "storage service entered its request loop"
+    },
+    {
+      "text": "[SVC] Supervisor started storage probe PID ",
+      "description": "supervisor started ordinary storage probe client"
+    },
+    {
+      "text": "[IPC] Storage probe started.",
+      "description": "ordinary ring-3 storage probe started"
+    },
+    {
+      "text": "[IPC] Storage probe: volumes=3",
+      "description": "storage probe exercised volume, directory and file operations"
+    },
+    {
+      "text": "[IPC] Storage probe passed.",
+      "description": "storage probe passed positive and negative IPC/FAT checks"
+    },
+    {
+      "text": "[SVC] Supervisor observed storage probe exit 0.",
+      "description": "supervisor reaped the storage probe with exit status zero"
+    }
+  ],
   "exception": [
     {
       "text": "[TEST] Controlled CPU exception test build.",

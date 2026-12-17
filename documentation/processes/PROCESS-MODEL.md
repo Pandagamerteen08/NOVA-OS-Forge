@@ -1,6 +1,16 @@
 # User process model (K4.11 to K4.15)
 
 **Status:** K4.11 through K4.15 complete and QEMU-verified on 2026-12-12.
+**Updated 2026-12-17:** Per-process generation-tagged handle tables, bounded
+synchronous copy-through IPC, and a minimal ring-3 supervisor/storage-service
+bootstrap now run on this process foundation. Ordinary processes keep the
+16 KiB stack; the trusted storage service receives an explicit 8-page (32 KiB)
+stack through `loader::load_with_stack`/`process::create_child_with_stack`.
+`ServiceControl` handles are kernel-granted only to the supervisor; block
+handles are granted only to the trusted storage service, and IPC state is
+released deterministically on exit/fault/cleanup. The kernel still loads all
+images from embedded in-memory ELF bytes; there is no disk-backed executable
+loader yet (Stage E boundary only).
 **Current state (2026-12-16):** A bounded two-process timer-preemptive test runs
 on top of this foundation (see
 [CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md)).
@@ -60,11 +70,15 @@ The approved user window is 64 MiB:
 | Range | Contents | Permissions |
 | --- | --- | --- |
 | `0x0000_0060_0000_0000` to `+64 MiB` | ELF load segments | Per segment, user accessible |
-| Last 4 pages of the window | User stack | Read/write, no execute |
+| Last 4 pages of the window | Default user stack | Read/write, no execute |
+| Last 8 pages of the window (storage service only) | Trusted service stack | Read/write, no execute |
 | Everything else in the window | Unmapped unless loaded | Not present |
 
-The stack top is `0x0000_0060_0400_0000`. The stack is 16 KiB, and the initial
-`rsp` is 16-byte aligned. The stack is not growable. An access beyond it faults.
+The stack top is `0x0000_0060_0400_0000`. The default stack is 4 pages (16 KiB)
+and the trusted storage service uses 8 pages (32 KiB), still ending at the
+fixed stack top and checked against loaded segments by the loader. The initial
+`rsp` is 16-byte aligned. The stack is not growable. An access beyond its mapped
+pages faults.
 
 Each process root copies the kernel, HHDM and APIC MMIO root entries from the
 active kernel tree. The APIC MMIO entry is required so a timer interrupt can
@@ -108,12 +122,24 @@ so bytes beyond `p_filesz` are zero even when a segment shares a page with file
 data. It creates the non-executable stack and requires the entry page to be
 non-writable and executable.
 
-The executable source is an explicit in-memory `&[u8]`. The boot test builds
-small valid ELF images from machine-code blocks. A read-only FAT mount boundary
-now exists in `nova-filesystem` and is exercised by the block-test build (see
-[FAT-MOUNT](../filesystems/FAT-MOUNT.md)), but there is no application file
-syscall and no filesystem-backed ELF loader; the process tests are still
-in-memory test support.
+The executable source is an explicit in-memory `&[u8]`. The normal boot
+embeds the supervisor, storage-service, storage-probe and Terminal ELF files in
+kernel `.rodata` and loads them through the same validated loader. The loader
+has `load_with_stack` so the kernel-only service spawn path can give the
+trusted storage service its 8-page stack; ordinary `SYS_SPAWN` and all other
+processes use the default 4-page stack. `MAX_IMAGE_BYTES = 512 KiB` for kernel
+service loading; `SYS_SPAWN` keeps its existing 16 KiB cap.
+
+**Stage E status (partial):** the trusted ring-3 storage service now owns the
+read-only mount, namespace and bounded file-read IPC interface (open, read,
+close, stat, directory listing), and the ordinary probe exercises it. The
+kernel still has no executable loader that consumes that interface. A secure
+disk-backed loader still needs a kernel/trusted path that streams a bounded
+ELF image from the service over IPC (or a trusted loader service), keeps the
+current `nova-elf` validation, W^X, address-space isolation and 512 KiB image
+cap, and grants only explicitly authorized object capabilities to the loaded
+process; the open filesystem protocol alone does not grant execution
+authority. No disk-backed execution is claimed.
 
 ## Lifecycle
 
@@ -308,8 +334,16 @@ preemption counts vary per run.
 
 ## Limits
 
-- Four process slots, 40 table frames and 128 user data frames per space.
-  Limits fail with an explicit error.
+- Four process slots, 8 task slots, 40 table frames and 128 user data frames
+  per space. Limits fail with an explicit error. The normal steady service set
+  is 3 processes (supervisor, storage service, Terminal; the probe is reaped
+  before Terminal starts) using 118 user/table frames plus the 280-frame kernel
+  baseline. See [KERNEL-VIRTUAL-LAYOUT](../memory/KERNEL-VIRTUAL-LAYOUT.md).
+- Per-process handle tables have 32 generation-tagged slots; kernel tables
+  have 8 endpoints and 8 one-shot replies. Only endpoints transfer, and a
+  transfer can only pass a rights subset. The storage service owns 8 open-file
+  slots, 8 open-directory slots and a 64-entry directory cache in its image
+  pages, with no heap allocation.
 - The sequential tests still run one process at a time. A separate bounded
   concurrent path runs two ring-3 processes under timer preemption with saved
   frames, separate CR3 roots, per-task `FxSaveArea` x87/SSE state and frame
@@ -319,10 +353,12 @@ preemption counts vary per run.
   clear IF, a blocked task abandons that stack, and the only interrupt-enabled
   kernel sequence is the contiguous `sti; hlt; cli` on the dedicated 16 KiB
   idle stack when no ready task exists.
-- No loader from a filesystem; images are in-memory test data. A read-only FAT
-  mount exists only in the block-test build (see
-  [FAT-MOUNT](../filesystems/FAT-MOUNT.md)); there is no file syscall or
-  filesystem-backed ELF loader.
+- No loader from a filesystem; all spawned/service images come from
+  embedded or user-supplied in-memory bytes. The read-only FAT mount and
+  storage-service file-read protocol exist in ordinary boot (see
+  [STORAGE-ARCHITECTURE](../storage/STORAGE-ARCHITECTURE.md)), but there is no
+  kernel file syscall and no filesystem-backed ELF loader; Stage E remains
+  boundary-only.
 - No dynamic linking, shared libraries, ASLR, demand paging or copy-on-write.
 - Bounded `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD`/`SYS_GETPPID` exist for the current user task table; there are no signals, threads, priorities or a general application process service. Per-task x87/SSE state is saved/restored eagerly; AVX and wider state remain disabled.
 - The kernel is mapped in every user space. KPTI is not implemented.

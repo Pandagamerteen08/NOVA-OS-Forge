@@ -23,6 +23,7 @@ MARKER_MANIFEST = p.ROOT / "core" / "boot_markers.json"
 MARKER_SECTIONS = (
     "normal",
     "terminal",
+    "service",
     "exception",
     "page_fault",
     "driver",
@@ -83,6 +84,7 @@ def load_markers():
 MARKERS = load_markers()
 REQUIRED_MARKERS = MARKERS["normal"]
 TERMINAL_MARKERS = MARKERS["terminal"]
+SERVICE_MARKERS = MARKERS["service"]
 EXCEPTION_MARKERS = MARKERS["exception"]
 PAGE_FAULT_MARKERS = MARKERS["page_fault"]
 DRIVER_MARKERS = MARKERS["driver"]
@@ -1135,15 +1137,32 @@ def _command(
         command.extend(["-device", "edu"])
 
     if block_disk is not None:
-        # A disposable raw image on the i440fx primary IDE channel.
-        command.extend(
-            [
-                "-drive",
-                "file="
-                + block_disk.as_posix()
-                + ",format=raw,if=ide,index=0,media=disk",
-            ]
-        )
+        # A disposable raw image on a legacy IDE channel. q35 has no built-in
+        # legacy IDE function, so the normal entry adds the compatible PIIX3
+        # IDE device while keeping the q35 ECAM/ACPI hardware profile. The
+        # dedicated block entry keeps using the i440fx built-in channel.
+        if machine == "q35":
+            # Attach the disk explicitly to the added PIIX3 IDE function; the
+            # built-in q35 AHCI controller owns the default ide.0 bus.
+            command.extend(
+                [
+                    "-device",
+                    "piix3-ide,id=novaide",
+                    "-drive",
+                    "file=" + block_disk.as_posix() + ",format=raw,if=none,id=novadisk",
+                    "-device",
+                    "ide-hd,drive=novadisk,bus=novaide.0",
+                ]
+            )
+        else:
+            command.extend(
+                [
+                    "-drive",
+                    "file="
+                    + block_disk.as_posix()
+                    + ",format=raw,if=ide,index=0,media=disk",
+                ]
+            )
 
     if display:
         command.extend(["-display", display])
@@ -2818,6 +2837,85 @@ def _check_fat_mounts(text, missing):
             p.ok(variant + " mount completion markers matched")
 
 
+STORAGE_PROBE_SUMMARY = re.compile(
+    r"\[IPC\] Storage probe: volumes=(\d+) dirs=(\d+) reads=(\d+) negative=(\d+)"
+)
+
+
+def _check_service(text, missing, block_disk, before_hash):
+    """Independently check ordinary-boot storage service and IPC evidence."""
+    summary = STORAGE_PROBE_SUMMARY.search(text)
+
+    if summary is None:
+        p.failed("The ordinary storage probe did not print its validated summary.")
+        missing.append("storage probe summary")
+    else:
+        volumes = int(summary.group(1))
+        directories = int(summary.group(2))
+        reads = int(summary.group(3))
+        negatives = int(summary.group(4))
+
+        if volumes != 3 or directories != 3 or reads != 10 or negatives != 21:
+            p.failed(
+                "The ordinary storage probe counts do not match the fixture expectations: "
+                + summary.group(0)
+            )
+            missing.append("storage probe positive and negative counts")
+        else:
+            p.ok(
+                "Storage service verified through copy-through IPC: volumes="
+                + str(volumes)
+                + ", dirs="
+                + str(directories)
+                + ", reads="
+                + str(reads)
+                + ", negative="
+                + str(negatives)
+            )
+
+    failures = (
+        "[SVC] Supervisor FAILED",
+        "[SVC] Storage service FAILED",
+        "[SVC] Storage service handle grant invalid.",
+        "[IPC] Storage probe FAILED",
+        "[IPC] Storage probe PANIC",
+        "[SVC] PANIC",
+    )
+    bad = [item for item in failures if item in text]
+
+    if bad:
+        p.failed("Storage service or probe reported a failure: " + "; ".join(bad))
+        missing.append("clean storage service/probe completion")
+    else:
+        p.ok("No storage service, probe or supervisor failure markers.")
+
+    legacy_markers = (
+        ATA_ACCESS_MARKER,
+        STORAGE_ACCESS_MARKER,
+        GPT_ACCESS_MARKER,
+        PARTITION_ACCESS_MARKER,
+        FAT_ACCESS_MARKER,
+    )
+    legacy_found = [item for item in legacy_markers if item in text]
+    if legacy_found:
+        p.failed(
+            "Ordinary boot emitted legacy storage-test markers: "
+            + "; ".join(legacy_found)
+        )
+        missing.append("no legacy storage-test markers on ordinary boot")
+    else:
+        p.ok("No legacy ATA, storage, GPT, partition or FAT test markers on ordinary boot.")
+
+    if block_disk is not None:
+        after_hash = hashlib.sha256(block_disk.read_bytes()).hexdigest()
+
+        if after_hash != before_hash:
+            p.failed("The ordinary-boot disposable disk changed during the read-only test.")
+            missing.append("unchanged ordinary-boot disposable disk image")
+        else:
+            p.ok("Ordinary-boot disposable disk unchanged: " + after_hash)
+
+
 def _check_block(text, missing, expected, image, before_hash):
     capacity = BLOCK_CAPACITY.search(text)
 
@@ -3032,6 +3130,7 @@ def _run_one_impl(argv, run_temp):
             if not marker[0].startswith(SCHED_BLOCKING_MARKER_PREFIXES)
         ]
     if mode_key == "normal":
+        markers.extend(SERVICE_MARKERS)
         markers.extend(TERMINAL_MARKERS)
     if args.exception_test:
         markers.extend(EXCEPTION_MARKERS)
@@ -3054,7 +3153,7 @@ def _run_one_impl(argv, run_temp):
     selection_error = None
     monitor_pipe = None
 
-    if args.block_test:
+    if args.block_test or mode_key == "normal":
         block_disk, block_expected = _create_block_disk(run_temp)
         block_hash = hashlib.sha256(block_disk.read_bytes()).hexdigest()
         p.info("Disposable disk: temporary (removed after the test)")
@@ -3326,6 +3425,8 @@ def _run_one_impl(argv, run_temp):
 
     if args.block_test and block_disk is not None and block_expected is not None:
         _check_block(serial, missing, block_expected, block_disk, block_hash)
+    elif mode_key == "normal" and block_disk is not None:
+        _check_service(serial, missing, block_disk, block_hash)
     elif (
         ATA_ACCESS_MARKER in serial
         or STORAGE_ACCESS_MARKER in serial

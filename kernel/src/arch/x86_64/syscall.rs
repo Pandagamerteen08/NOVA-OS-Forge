@@ -13,13 +13,20 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use nova_syscall::{
-    ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID, ERROR_PERMISSION, ERROR_STATE, KEY_EVENT_BYTES,
-    MAX_SPAWN_IMAGE_BYTES, MAX_WRITE_BYTES, MEMORY_FLAG_FRAMES, MEMORY_FLAG_HEAP,
-    MEMORY_INFO_BYTES, PROCESS_INFO_BYTES, PROCESS_SNAPSHOT_BYTES, SURFACE_INFO_BYTES,
-    SURFACE_PRESENT_BYTES, SYS_EXIT, SYS_GETPID, SYS_GETPPID, SYS_KEY_READ, SYS_MEMORY_INFO,
-    SYS_PROCESS_INFO, SYS_SPAWN, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT, SYS_SYSTEM_INFO,
-    SYS_UPTIME_INFO, SYS_WAIT, SYS_WRITE, SYS_YIELD, SYSTEM_INFO_BYTES, UPTIME_INFO_BYTES,
-    dispatch, is_error, is_valid_exit_status,
+    ABI_RECORD_VERSION, BlockInfoRequest, BlockInfoResponse, BlockReadRequest, BlockReadResponse,
+    ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID, ERROR_PERMISSION, ERROR_STATE,
+    EndpointCreateRequest, EndpointCreateResponse, HandleCloseRequest, HandleCloseResponse,
+    HandleInfoRequest, HandleInfoResponse, IpcCallRequest, IpcCallResponse, IpcCancelRequest,
+    IpcCancelResponse, IpcReceiveRequest, IpcReceiveResponse, IpcReplyRequest, IpcReplyResponse,
+    IpcSendRequest, IpcSendResponse, KEY_EVENT_BYTES, MAX_SPAWN_IMAGE_BYTES, MAX_WRITE_BYTES,
+    MEMORY_FLAG_FRAMES, MEMORY_FLAG_HEAP, MEMORY_INFO_BYTES, PROCESS_INFO_BYTES,
+    PROCESS_SNAPSHOT_BYTES, ResponseHeader, STATUS_INVALID_ARGUMENT, SURFACE_INFO_BYTES,
+    SURFACE_PRESENT_BYTES, SYS_BLOCK_INFO, SYS_BLOCK_READ, SYS_ENDPOINT_CREATE, SYS_EXIT,
+    SYS_GETPID, SYS_GETPPID, SYS_HANDLE_CLOSE, SYS_HANDLE_INFO, SYS_IPC_CALL, SYS_IPC_CANCEL,
+    SYS_IPC_RECEIVE, SYS_IPC_REPLY, SYS_IPC_SEND, SYS_KEY_READ, SYS_MEMORY_INFO, SYS_PROCESS_INFO,
+    SYS_SERVICE_START, SYS_SPAWN, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT, SYS_SYSTEM_INFO,
+    SYS_UPTIME_INFO, SYS_WAIT, SYS_WRITE, SYS_YIELD, SYSTEM_INFO_BYTES, ServiceStartRequest,
+    ServiceStartResponse, UPTIME_INFO_BYTES, dispatch, is_error, is_valid_exit_status,
 };
 
 use super::idt;
@@ -44,6 +51,9 @@ const FRAME_ARG_B: usize = 10;
 
 /// Frame index of the saved third argument (`rdx`).
 const FRAME_ARG_C: usize = 11;
+
+/// Frame index of the saved fourth argument (`r10`).
+const FRAME_ARG_D: usize = 5;
 
 /// Frame index of the saved return register (`rax`).
 const FRAME_RESULT: usize = 14;
@@ -228,12 +238,13 @@ pub extern "C" fn nova_syscall_handler(frame: *mut u64) -> u64 {
     // Safety: the assembly stub built a valid 22-word frame for a ring-3
     // caller, or a valid 20-word frame for a ring-0 caller. Normal calls only
     // read the saved general registers at indices below 17.
-    let (number, a, b, c) = unsafe {
+    let (number, a, b, c, d) = unsafe {
         (
             *frame.add(FRAME_RESULT),
             *frame.add(FRAME_ARG_A),
             *frame.add(FRAME_ARG_B),
             *frame.add(FRAME_ARG_C),
+            *frame.add(FRAME_ARG_D),
         )
     };
 
@@ -270,9 +281,19 @@ pub extern "C" fn nova_syscall_handler(frame: *mut u64) -> u64 {
         SYS_MEMORY_INFO if from_user => memory_info_user(a, b),
         SYS_PROCESS_INFO if from_user => process_info_user(a, b),
         SYS_UPTIME_INFO if from_user => uptime_info_user(a, b),
+        SYS_HANDLE_CLOSE | SYS_HANDLE_INFO | SYS_ENDPOINT_CREATE | SYS_IPC_SEND
+        | SYS_IPC_RECEIVE | SYS_IPC_REPLY | SYS_IPC_CANCEL | SYS_BLOCK_INFO | SYS_BLOCK_READ
+        | SYS_SERVICE_START | SYS_IPC_CALL
+            if from_user =>
+        {
+            extended_user_call(number, frame, a, b, c, d)
+        }
         SYS_GETPID | SYS_GETPPID | SYS_WRITE | SYS_YIELD | SYS_SPAWN | SYS_WAIT
         | SYS_SURFACE_INFO | SYS_SURFACE_PRESENT | SYS_KEY_READ | SYS_SYSTEM_INFO
-        | SYS_MEMORY_INFO | SYS_PROCESS_INFO | SYS_UPTIME_INFO => ERROR_STATE,
+        | SYS_MEMORY_INFO | SYS_PROCESS_INFO | SYS_UPTIME_INFO | SYS_HANDLE_CLOSE
+        | SYS_HANDLE_INFO | SYS_ENDPOINT_CREATE | SYS_IPC_SEND | SYS_IPC_RECEIVE
+        | SYS_IPC_REPLY | SYS_IPC_CANCEL | SYS_BLOCK_INFO | SYS_BLOCK_READ | SYS_SERVICE_START
+        | SYS_IPC_CALL => ERROR_STATE,
         _ => dispatch(number, a, b, c),
     };
 
@@ -296,6 +317,192 @@ pub extern "C" fn nova_syscall_handler(frame: *mut u64) -> u64 {
     }
 
     result
+}
+
+/// Handles one versioned four-argument capability, IPC or service syscall.
+///
+/// The request and response lengths must exactly match the selected ABI
+/// record. The complete request is copied from user memory before any kernel
+/// action, and the complete response range is validated writable before any
+/// side effect. A malformed record header writes a versioned error response
+/// with `STATUS_INVALID_ARGUMENT`; a failed pointer or length check returns the
+/// matching legacy `ERROR_*` value and changes no state.
+fn extended_user_call(
+    number: u64,
+    frame: *mut u64,
+    req_ptr: u64,
+    req_len: u64,
+    resp_ptr: u64,
+    resp_len: u64,
+) -> u64 {
+    let pid = crate::process::active_pid();
+
+    if !is_running_process(pid) {
+        return ERROR_STATE;
+    }
+
+    let Some(space) = crate::process::active_space() else {
+        return ERROR_STATE;
+    };
+
+    match number {
+        SYS_HANDLE_CLOSE => with_record::<HandleCloseRequest, HandleCloseResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::ipc::syscall_handle_close(pid, request, response),
+        ),
+        SYS_HANDLE_INFO => with_record::<HandleInfoRequest, HandleInfoResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::ipc::syscall_handle_info(pid, request, response),
+        ),
+        SYS_ENDPOINT_CREATE => with_record::<EndpointCreateRequest, EndpointCreateResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::ipc::syscall_endpoint_create(pid, request, response),
+        ),
+        SYS_IPC_SEND => with_record::<IpcSendRequest, IpcSendResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::ipc::syscall_send(pid, frame, request, response),
+        ),
+        SYS_IPC_CALL => with_record::<IpcCallRequest, IpcCallResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::ipc::syscall_call(pid, frame, request, response),
+        ),
+        SYS_IPC_RECEIVE => with_record::<IpcReceiveRequest, IpcReceiveResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::ipc::syscall_receive(pid, frame, request, response),
+        ),
+        SYS_IPC_REPLY => with_record::<IpcReplyRequest, IpcReplyResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::ipc::syscall_reply(pid, request, response),
+        ),
+        SYS_IPC_CANCEL => with_record::<IpcCancelRequest, IpcCancelResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::ipc::syscall_cancel(pid, request, response),
+        ),
+        SYS_BLOCK_INFO => with_record::<BlockInfoRequest, BlockInfoResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::service::syscall_block_info(pid, request, response),
+        ),
+        SYS_BLOCK_READ => with_record::<BlockReadRequest, BlockReadResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::service::syscall_block_read(pid, request, response),
+        ),
+        SYS_SERVICE_START => with_record::<ServiceStartRequest, ServiceStartResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::service::syscall_service_start(pid, request, response),
+        ),
+        _ => ERROR_INVALID,
+    }
+}
+
+/// Copies, validates and dispatches one fixed request/response record.
+fn with_record<Req: Copy, Resp: Copy, F>(
+    space: &crate::arch::x86_64::process::AddressSpace,
+    req_ptr: u64,
+    req_len: u64,
+    resp_ptr: u64,
+    resp_len: u64,
+    handler: F,
+) -> u64
+where
+    F: FnOnce(&Req, u64) -> u64,
+{
+    let req_size = core::mem::size_of::<Req>();
+    let resp_size = core::mem::size_of::<Resp>();
+
+    if req_len != req_size as u64 || resp_len != resp_size as u64 {
+        return ERROR_ARGUMENT;
+    }
+
+    // Safety: every ABI request record is `repr(C)` plain integer and array
+    // data with no references. Zeroed bytes are a valid placeholder before the
+    // complete user copy overwrites every byte.
+    let mut request = unsafe { core::mem::MaybeUninit::<Req>::zeroed().assume_init() };
+    // Safety: the local request value is live and its byte view is exactly
+    // `req_size` bytes.
+    let request_bytes = unsafe {
+        core::slice::from_raw_parts_mut((&mut request as *mut Req).cast::<u8>(), req_size)
+    };
+
+    if space.copy_from_user(req_ptr, request_bytes).is_err() {
+        return ERROR_FAULT;
+    }
+
+    let version = read_u32(request_bytes, 0);
+    let length = read_u32(request_bytes, 4);
+
+    if space
+        .validate_user_range(resp_ptr, resp_size as u64, true)
+        .is_err()
+    {
+        return ERROR_FAULT;
+    }
+
+    if version != ABI_RECORD_VERSION || length != req_size as u32 {
+        // Safety: the response record is `repr(C)` plain data. Zeroing it
+        // initializes any padding before the two header words are written.
+        let mut response = unsafe { core::mem::MaybeUninit::<Resp>::zeroed().assume_init() };
+        // Safety: the local response value is live and its byte view is
+        // exactly `resp_size` bytes, at least the eight-byte header.
+        let response_bytes = unsafe {
+            core::slice::from_raw_parts_mut((&mut response as *mut Resp).cast::<u8>(), resp_size)
+        };
+        let header = ResponseHeader::new(STATUS_INVALID_ARGUMENT);
+        let _ = header;
+        write_u32(response_bytes, 0, ABI_RECORD_VERSION);
+        write_u32(response_bytes, 4, STATUS_INVALID_ARGUMENT as u32);
+
+        return if space.copy_to_user(resp_ptr, response_bytes).is_ok() {
+            0
+        } else {
+            ERROR_FAULT
+        };
+    }
+
+    handler(&request, resp_ptr)
 }
 
 /// Returns true when PID names the running process record.

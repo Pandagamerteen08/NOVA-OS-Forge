@@ -78,6 +78,7 @@ dependencies = [
  "nova-memory",
  "nova-process",
  "nova-sched",
+ "nova-security",
  "nova-storage",
  "nova-syscall",
  "nova-time",

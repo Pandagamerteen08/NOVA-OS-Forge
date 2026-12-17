@@ -1,10 +1,10 @@
 # NOVA OS Repository Structure
 
 **Status:** Owner-approved cleanup applied; future layout changes remain proposals.
-**Assessment:** Current working tree on 2026-12-16 at the scheduler
-blocking/sleeping milestone (`2080ca0` built the current candidate ISO; `1e72a6b`
-and `1af5432` remain historical CI and screenshot-capture records).
-**Last updated:** 2026-12-16
+**Assessment:** Current working tree on 2026-12-17 at the capability, IPC and
+read-only storage-service milestone (based on `68f3677`; the historical
+`2080ca0` candidate and `1e72a6b`/`1af5432` CI records remain unchanged).
+**Last updated:** 2026-12-17
 **Owner decisions applied:** all placeholder trees removed, `media/` made
 visual-only, empty root trees removed and Terminal location deferred.
 
@@ -31,14 +31,14 @@ physical-hardware evidence. Architecture text documents remain authoritative.
 | Path | Tracked content in the assessed tree | State |
 | --- | --- | --- |
 | `kernel/` | `kernel/src/main.rs`, `lib.rs`, `arch/x86_64/` modules, `src/drivers/` (`ata`, `edu`, `keyboard`, `pci`), scheduler, user scheduler, syscall handlers (ABI `0x0410`), user images, heap, logging, `kernel/linker.ld`, feature flags for test kernels | Implemented, QEMU-tested |
-| `crates/` | 23 workspace libraries (24 workspace members with `kernel/`): 18 with real implementations (`acpi`, `apic`, `boot-protocol`, `cpu`, `drivers`, `elf`, `filesystem`, `graphics`, `input`, `irq`, `logging`, `memory`, `process`, `sched`, `storage`, `syscall`, `terminal`, `time`) and 5 four-line scaffolds (`audio`, `networking`, `hal`, `device-manager`, `security`) | Mixed: real libraries and scaffolds |
-| `core/` | Shared Python modules (`build.py`, `test_boot.py`, `verify.py`, `links.py`, `badges.py`, `capture_evidence.py`, `cli.py`, `project.py`, ...) and tests (`test_badges.py`, `test_language_classification.py`, `test_links.py`, `test_boot.py`, `test_build.py`, ...), plus `boot_markers.json` and `README.md` | Implemented host tooling |
+| `crates/` | 23 workspace libraries (24 workspace members with `kernel/`): 19 with real implementations (`acpi`, `apic`, `boot-protocol`, `cpu`, `drivers`, `elf`, `filesystem`, `graphics`, `input`, `irq`, `logging`, `memory`, `process`, `sched`, `security`, `storage`, `syscall`, `terminal`, `time`) and 4 four-line scaffolds (`audio`, `networking`, `hal`, `device-manager`) | Mixed: real libraries and scaffolds |
+| `core/` | Shared Python modules (`build.py`, `test_boot.py`, `verify.py`, `links.py`, `media.py`, `badges.py`, `capture_evidence.py`, `cli.py`, `project.py`, ...) and tests (`test_badges.py`, `test_language_classification.py`, `test_links.py`, `test_media.py`, `test_reporting.py`, `test_boot.py`, `test_build.py`, ...), plus `boot_markers.json` and `README.md`; the redundant `report` command, `report_toolchains.py`, `test_report_toolchains.py` and `test_repository.py` were removed | Implemented host tooling |
 | `scripts/` | `unix/` POSIX launchers and `windows/` PowerShell launchers; all delegate to `core/cli.py` (`nova.ps1` plus task-script wrappers) | Implemented |
-| `userland/` | `terminal/` and `terminal-security/` sources, embedded into the kernel at build time | Implemented, QEMU-tested |
+| `userland/` | `terminal/`, `terminal-security/`, `supervisor/`, `storage-service/` and `storage-probe/` sources, embedded into the kernel at build time | Implemented, QEMU-tested (probe and Terminal lifecycle) |
 | `boot/limine/` | `limine.conf` | Implemented |
 | `tools/` | Protected tracked Limine and OVMF payloads plus `README.md`; empty category folders removed | Payloads real; no empty placeholders |
 | `documentation/` | Architecture, subsystem, development, testing, report and language documents, including `languages/README.md` with 18 per-language pages and `reports/KERNEL-ARCHITECTURE-SCOPE.md`; the architecture diagram document remains removed | Implemented |
-| `assets/` | Temporary branding mark; custom badge system under `assets/badges/` (`README.md`, `data.json`, 15 static SVGs under `static/` and 15 generated SVGs under `generated/`); Spleen font under `assets/fonts/spleen/`; empty category placeholders removed | Branding, badges and font real |
+| `assets/` | Temporary branding mark; custom badge system under `assets/badges/` (`README.md`, `data.json`, 15 static SVGs under `static/`, 15 generated badges and the generated `languages.svg` panel under `generated/`); Spleen font under `assets/fonts/spleen/`; empty category placeholders removed | Branding, badges, language panel and font real |
 | `media/` | Visual-only media: four genuine QEMU/OVMF captures under `media/screenshots/`, six conceptual SVG diagrams under `media/diagrams/`, `media/README.md`; `media/evidence/` retired and empty placeholders removed | Visual media only |
 | `licenses/` | Canonical licence texts and notes | Implemented |
 | `third-party/` | `INVENTORY.md`; empty `licenses/` placeholder removed | Implemented inventory |
@@ -90,9 +90,11 @@ empty category placeholders. See [`media/README.md`](../../media/README.md).
 5. **Empty `tests/` root — resolved.** Host and QEMU tests stay colocated in
    crates and `core/`; create `tests/` only for cross-component fixtures with a
    real owner.
-6. **Scaffold Cargo members — still present.** Five workspace crates
-   (`audio`, `networking`, `hal`, `device-manager`, `security`) contain only a
-   `MODULE_NAME` constant and remain for a later owner-approved decision.
+6. **Scaffold Cargo members — reduced.** Four workspace crates (`audio`,
+   `networking`, `hal`, `device-manager`) contain only a `MODULE_NAME`
+   constant and remain for a later owner-approved decision. `security` is now a
+   real implementation: the generation-tagged handle table, object types,
+   rights masks and privilege-nonincreasing transfer policy.
 
 ## 2. Principles for the future structure
 
@@ -210,11 +212,40 @@ IPC) and never imports service policy.
 - Keep the deleted architecture document removed. Keep conceptual diagrams
   under `media/diagrams/` labeled conceptual; do not add placeholder diagrams.
 
+### Next-stage structure (2026-12-17)
+
+The current milestone adds real ring-3 services without moving existing trees:
+`userland/supervisor/`, `userland/storage-service/` and
+`userland/storage-probe/` are built by `kernel/build.rs` beside Terminal and
+share the validated loader. The kernel-side service registry and block
+capability boundary live in `kernel/src/service.rs`; the portable handle policy
+is in `crates/security`; IPC records are in `crates/syscall`.
+
+The smallest safe next-stage rule is to use existing real crates as homes for
+portable policy before creating new trees:
+
+- device policy → `crates/device-manager` when its first real implementation
+  lands;
+- display, input, network and audio policy → the existing `graphics`, `input`,
+  `networking` and `audio` crates;
+- service request/reply records → `crates/syscall` (as with
+  `crates/syscall/src/storage.rs`);
+- privileged ring-3 services stay under `userland/<service>/` until an
+  owner-approved move map exists.
+
+Do not create empty `services/`, `applications/`, `sdk/`, `devtools/`,
+`settings/`, `file-manager/`, `system-monitor/`, `text-editor/`, `installer/`
+or `recovery/` directories. The following choices need owner decisions before
+implementation: (1) whether trusted services move to a `services/` tree or stay
+under `userland/`; (2) whether scaffold crates are filled in place or retired;
+(3) whether native applications use `applications/<app>/` or stay under
+`userland/`.
+
 ### Deferred — requires owner approval and a move map
 
 - Moving Terminal to `applications/terminal/` and deciding the probe path.
 - Retiring or relocating scaffold-only workspace crates (`audio`,
-  `networking`, `hal`, `device-manager`, `security`) when their first real
+  `networking`, `hal`, `device-manager`) when their first real
   implementations or interfaces are designed.
 - Moving real kernel drivers out of `kernel/src/drivers/` or real tooling out
   of `core/` and `scripts/`.

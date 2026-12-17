@@ -137,6 +137,7 @@ impl<D: BlockDevice> ReadOnlyFatMount<D> {
     /// the caller does not pass a separate volume value. The mount is ready
     /// with no open handles. A validation failure returns the unchanged
     /// [`FatError`] and creates no mount.
+    #[inline(never)]
     pub fn new(mut view: PartitionView<D>) -> Result<Self, FatError<D::Error>> {
         let volume = validate(&mut view)?;
 
@@ -277,6 +278,121 @@ impl<D: BlockDevice> ReadOnlyFatMount<D> {
             .ok_or(MountError::ArithmeticOverflow)?;
 
         Ok(count)
+    }
+
+    /// Reads bytes from one handle at an explicit byte offset.
+    ///
+    /// This is the random-access counterpart of [`Self::read`]. It validates
+    /// the handle, the chain and the requested offset on every call and does
+    /// not change the stored sequential offset. An offset at or past the
+    /// declared size returns zero without reading a data sector.
+    pub fn read_at(
+        &mut self,
+        handle: FileHandle,
+        offset: u64,
+        out: &mut [u8],
+    ) -> Result<usize, MountError<D::Error>> {
+        let index = self.lookup(handle)?;
+
+        let entry = {
+            let Some(file) = self.slots[index].file else {
+                return Err(MountError::StaleHandle);
+            };
+            file.entry
+        };
+
+        if out.is_empty() {
+            return Ok(0);
+        }
+
+        let size = u64::from(entry.file_size());
+
+        if offset >= size {
+            return Ok(0);
+        }
+
+        let block_size = u64::from(self.volume.bytes_per_sector());
+
+        if block_size == 0 {
+            return Err(MountError::ArithmeticOverflow);
+        }
+
+        let remaining = size - offset;
+        let sector_offset = offset % block_size;
+        let sector_room = block_size - sector_offset;
+        let out_len = u64::try_from(out.len()).map_err(|_| MountError::ArithmeticOverflow)?;
+        let wanted = out_len.min(remaining).min(sector_room);
+        let wanted = usize::try_from(wanted).map_err(|_| MountError::ArithmeticOverflow)?;
+
+        let mut table = self.table()?;
+        let mut reader = table.open_file(&entry).map_err(MountError::File)?;
+        let skipped = reader.skip(offset).map_err(MountError::File)?;
+
+        if skipped != offset {
+            return Err(MountError::File(FileError::ChainChanged {
+                cluster: entry.first_cluster_number(),
+            }));
+        }
+
+        reader.read(&mut out[..wanted]).map_err(MountError::File)
+    }
+
+    /// Resolves one absolute UTF-8 path through the mount's validated view.
+    ///
+    /// The result is the same parser-validated
+    /// [`ResolvedPath`](super::ResolvedPath) used by the path resolver. It is
+    /// the read-only namespace lookup behind the storage service's stat and
+    /// open-directory requests.
+    pub fn resolve_path(&mut self, path: &str) -> Result<ResolvedPath, MountError<D::Error>> {
+        let mut table = self.table()?;
+        table.resolve_path(path).map_err(MountError::Path)
+    }
+
+    /// Enumerates one directory path and passes each validated entry slot to
+    /// the visitor.
+    ///
+    /// The root directory and cluster-chain directories are both supported.
+    /// The visitor receives the short entry and optional validated long name,
+    /// exactly as the directory parser produced them; the borrowed long name
+    /// is valid only during the callback. A path naming a regular file returns
+    /// the existing path error through [`MountError::Path`].
+    pub fn enumerate_directory_path<F>(
+        &mut self,
+        path: &str,
+        visitor: F,
+    ) -> Result<super::DirectorySummary, MountError<D::Error>>
+    where
+        F: for<'slot> FnMut(super::directory::DirectorySlot<'slot>),
+    {
+        let mut table = self.table()?;
+        let resolved = table.resolve_path(path).map_err(MountError::Path)?;
+
+        match resolved {
+            ResolvedPath::Root => table
+                .enumerate_root_directory_with_long_names(visitor)
+                .map_err(|error| {
+                    MountError::Path(PathError::Directory {
+                        component: 0,
+                        error,
+                    })
+                }),
+            ResolvedPath::Entry(entry) if entry.is_directory() => {
+                let cluster = entry.first_cluster().ok_or(MountError::Path(
+                    PathError::DirectoryWithoutCluster { component: 0 },
+                ))?;
+                table
+                    .enumerate_cluster_directory_with_long_names(cluster, visitor)
+                    .map_err(|error| {
+                        MountError::Path(PathError::Directory {
+                            component: 0,
+                            error,
+                        })
+                    })
+            }
+            ResolvedPath::Entry(_) => {
+                Err(MountError::Path(PathError::NotDirectory { component: 0 }))
+            }
+        }
     }
 
     /// Returns the stored byte offset of one live handle.

@@ -42,6 +42,7 @@ nova-logging = { path = "../crates/logging" }
 nova-memory = { path = "../crates/memory" }
 nova-filesystem = { path = "../crates/filesystem", optional = true }
 nova-sched = { path = "../crates/sched" }
+nova-security = { path = "../crates/security" }
 nova-storage = { path = "../crates/storage", optional = true }
 nova-syscall = { path = "../crates/syscall" }
 nova-time = { path = "../crates/time" }

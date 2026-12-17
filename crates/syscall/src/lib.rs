@@ -21,6 +21,8 @@
 
 #![no_std]
 
+pub mod storage;
+
 /// Returns a fixed marker value.
 pub const SYS_PING: u64 = 0;
 
@@ -432,6 +434,395 @@ pub mod key {
     pub const SHORTCUT_FOCUS_TERMINAL: u16 = 0x0100;
 }
 
+// ============================================================
+// ABI 0x0410 ADDITIVE CAPABILITY, IPC AND STORAGE EXTENSION
+// ============================================================
+//
+// Calls 17 and above use four arguments `(req_ptr, req_len, resp_ptr,
+// resp_len)`. The fourth argument is passed in `r10`. Every new call writes a
+// versioned response record and returns zero from `rax` whenever that record
+// was written, even when `ResponseHeader::status` reports an error. The legacy
+// top-five `u64` error values remain reserved for syscall-level failures such
+// as a malformed record length, an invalid user pointer or a wrong caller
+// state. This keeps detailed handle/IPC errors separate from the legacy error
+// range, so high process exit statuses and fault statuses can never collide
+// with a new response status.
+
+/// Close one per-process handle.
+pub const SYS_HANDLE_CLOSE: u64 = 17;
+/// Query the type and rights of one per-process handle.
+pub const SYS_HANDLE_INFO: u64 = 18;
+/// Create a synchronous IPC endpoint and install a handle for it.
+pub const SYS_ENDPOINT_CREATE: u64 = 19;
+/// Send one bounded one-way message to an endpoint.
+pub const SYS_IPC_SEND: u64 = 20;
+/// Receive one bounded message from an endpoint.
+pub const SYS_IPC_RECEIVE: u64 = 21;
+/// Reply once to a pending call through a one-shot reply handle.
+pub const SYS_IPC_REPLY: u64 = 22;
+/// Cancel a pending call through its one-shot reply handle.
+pub const SYS_IPC_CANCEL: u64 = 23;
+/// Query the read-only block-device geometry through a block capability.
+pub const SYS_BLOCK_INFO: u64 = 24;
+/// Read bounded blocks through a read-only block capability.
+pub const SYS_BLOCK_READ: u64 = 25;
+/// Start one kernel-registered trusted service through a control capability.
+pub const SYS_SERVICE_START: u64 = 26;
+/// Send one synchronous call request and block for its one-shot reply.
+pub const SYS_IPC_CALL: u64 = 27;
+
+/// Version stored in the header of every new request and response record.
+pub const ABI_RECORD_VERSION: u32 = 1;
+
+/// Status code for a successful new response record.
+pub const STATUS_OK: i32 = 0;
+pub const STATUS_INVALID_ARGUMENT: i32 = 1;
+pub const STATUS_FAULT: i32 = 2;
+pub const STATUS_PERMISSION: i32 = 3;
+pub const STATUS_STATE: i32 = 4;
+pub const STATUS_INVALID_HANDLE: i32 = 5;
+pub const STATUS_STALE_HANDLE: i32 = 6;
+pub const STATUS_WRONG_TYPE: i32 = 7;
+pub const STATUS_INSUFFICIENT_RIGHTS: i32 = 8;
+pub const STATUS_TABLE_FULL: i32 = 9;
+pub const STATUS_NOT_TRANSFERABLE: i32 = 10;
+pub const STATUS_INVALID_RIGHTS: i32 = 11;
+pub const STATUS_TIMEOUT: i32 = 12;
+pub const STATUS_CANCELED: i32 = 13;
+pub const STATUS_PEER_DEAD: i32 = 14;
+pub const STATUS_BUSY: i32 = 15;
+pub const STATUS_NOT_FOUND: i32 = 16;
+pub const STATUS_NOT_SUPPORTED: i32 = 17;
+pub const STATUS_IO: i32 = 18;
+pub const STATUS_END_OF_FILE: i32 = 19;
+pub const STATUS_NOT_DIRECTORY: i32 = 20;
+pub const STATUS_IS_DIRECTORY: i32 = 21;
+pub const STATUS_NAME_TOO_LONG: i32 = 22;
+pub const STATUS_NO_DEVICE: i32 = 23;
+pub const STATUS_PATH_INVALID: i32 = 24;
+
+/// Object type codes reported by [`HandleInfoResponse`].
+pub const OBJECT_TYPE_ENDPOINT: u32 = 1;
+pub const OBJECT_TYPE_REPLY: u32 = 2;
+pub const OBJECT_TYPE_BLOCK_DEVICE: u32 = 3;
+pub const OBJECT_TYPE_SERVICE_CONTROL: u32 = 4;
+
+/// Capability rights bits. These match `nova-security` exactly.
+pub const RIGHT_SEND: u32 = 1 << 0;
+pub const RIGHT_RECEIVE: u32 = 1 << 1;
+pub const RIGHT_CALL: u32 = 1 << 2;
+pub const RIGHT_REPLY: u32 = 1 << 3;
+pub const RIGHT_TRANSFER: u32 = 1 << 4;
+pub const RIGHT_BLOCK_READ: u32 = 1 << 5;
+pub const RIGHT_SERVICE_START: u32 = 1 << 6;
+pub const RIGHT_BLOCK_INFO: u32 = 1 << 7;
+
+/// Largest bounded IPC payload copied between two address spaces.
+pub const MAX_IPC_PAYLOAD_BYTES: usize = 512;
+/// Largest number of handle-transfer descriptors in one send or call.
+pub const MAX_TRANSFER_HANDLES: usize = 4;
+/// Largest block-read request accepted by one block syscall.
+pub const MAX_BLOCK_READ_BYTES: usize = 4096;
+/// Largest service path accepted in one fixed record.
+pub const MAX_SERVICE_PATH_BYTES: usize = 128;
+/// Maximum discovered FAT volumes in one storage reply.
+pub const MAX_STORAGE_VOLUMES: usize = 5;
+
+/// Kernel-registered trusted service identifiers for [`SYS_SERVICE_START`].
+pub const SERVICE_ID_STORAGE: u32 = 1;
+pub const SERVICE_ID_TERMINAL: u32 = 2;
+pub const SERVICE_ID_STORAGE_PROBE: u32 = 3;
+
+/// Kernel-granted block-device object identifier.
+pub const BLOCK_DEVICE_ATA: u32 = 1;
+
+/// Storage filesystem codes.
+pub const STORAGE_FS_UNKNOWN: u32 = 0;
+pub const STORAGE_FS_FAT12: u32 = 1;
+pub const STORAGE_FS_FAT16: u32 = 2;
+pub const STORAGE_FS_FAT32: u32 = 3;
+
+/// Fixed header at the start of every new request record.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecordHeader {
+    /// Record format version, [`ABI_RECORD_VERSION`].
+    pub version: u32,
+    /// Total record length in bytes.
+    pub length: u32,
+}
+
+impl RecordHeader {
+    /// Builds a header for a record of exactly `length` bytes.
+    pub const fn new(length: u32) -> Self {
+        Self {
+            version: ABI_RECORD_VERSION,
+            length,
+        }
+    }
+}
+
+/// Fixed header at the start of every new response record.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ResponseHeader {
+    /// Record format version, [`ABI_RECORD_VERSION`].
+    pub version: u32,
+    /// Detailed status, one of `STATUS_*`.
+    pub status: i32,
+}
+
+impl ResponseHeader {
+    /// Builds a response header carrying one `STATUS_*` value.
+    pub const fn new(status: i32) -> Self {
+        Self {
+            version: ABI_RECORD_VERSION,
+            status,
+        }
+    }
+}
+
+/// Handle-close request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HandleCloseRequest {
+    pub header: RecordHeader,
+    pub handle: u64,
+    pub reserved: u64,
+}
+
+/// Handle-close response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HandleCloseResponse {
+    pub header: ResponseHeader,
+}
+
+/// Handle-information request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HandleInfoRequest {
+    pub header: RecordHeader,
+    pub handle: u64,
+}
+
+/// Handle-information response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HandleInfoResponse {
+    pub header: ResponseHeader,
+    pub object_type: u32,
+    pub rights: u32,
+    pub object_id: u32,
+    pub reserved: u32,
+}
+
+/// Endpoint-create request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EndpointCreateRequest {
+    pub header: RecordHeader,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+/// Endpoint-create response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EndpointCreateResponse {
+    pub header: ResponseHeader,
+    pub endpoint_handle: u64,
+}
+
+/// One handle-transfer descriptor carried by send or call.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HandleTransfer {
+    /// Source handle in the sender's handle table.
+    pub handle: u64,
+    /// Requested rights; must be a non-empty subset of the source rights.
+    pub rights: u32,
+    /// Reserved, must be zero.
+    pub reserved: u32,
+}
+
+/// One-way send request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IpcSendRequest {
+    pub header: RecordHeader,
+    pub flags: u32,
+    pub handle_count: u32,
+    pub endpoint_handle: u64,
+    pub payload_ptr: u64,
+    pub payload_len: u32,
+    pub reserved: u32,
+    pub timeout_ticks: u64,
+    pub transfers: [HandleTransfer; MAX_TRANSFER_HANDLES],
+}
+
+/// One-way send response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IpcSendResponse {
+    pub header: ResponseHeader,
+    pub bytes_transferred: u32,
+    pub reserved: u32,
+}
+
+/// Synchronous call request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IpcCallRequest {
+    pub header: RecordHeader,
+    pub flags: u32,
+    pub handle_count: u32,
+    pub endpoint_handle: u64,
+    pub payload_ptr: u64,
+    pub payload_len: u32,
+    pub reserved: u32,
+    pub timeout_ticks: u64,
+    pub transfers: [HandleTransfer; MAX_TRANSFER_HANDLES],
+    pub reply_ptr: u64,
+    pub reply_capacity: u32,
+    pub reserved2: u32,
+}
+
+/// Synchronous call response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IpcCallResponse {
+    pub header: ResponseHeader,
+    pub reply_len: u32,
+    pub reserved: u32,
+}
+
+/// Receive request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IpcReceiveRequest {
+    pub header: RecordHeader,
+    pub flags: u32,
+    pub reserved: u32,
+    pub endpoint_handle: u64,
+    pub payload_ptr: u64,
+    pub payload_len: u32,
+    pub reserved2: u32,
+    pub timeout_ticks: u64,
+}
+
+/// Receive response. Transferred handles are installed in the receiver and
+/// their new handle values are returned here.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IpcReceiveResponse {
+    pub header: ResponseHeader,
+    pub reply_handle: u64,
+    pub sender_pid: u64,
+    pub payload_len: u32,
+    pub handle_count: u32,
+    pub installed_handles: [u64; MAX_TRANSFER_HANDLES],
+}
+
+/// One-shot reply request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IpcReplyRequest {
+    pub header: RecordHeader,
+    pub flags: u32,
+    pub reserved: u32,
+    pub reply_handle: u64,
+    pub payload_ptr: u64,
+    pub payload_len: u32,
+    pub reserved2: u32,
+}
+
+/// One-shot reply response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IpcReplyResponse {
+    pub header: ResponseHeader,
+    pub delivered: u32,
+    pub reserved: u32,
+}
+
+/// Cancel a pending call through its one-shot reply handle.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IpcCancelRequest {
+    pub header: RecordHeader,
+    pub reserved: u32,
+    pub flags: u32,
+    pub reply_handle: u64,
+}
+
+/// Cancellation response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IpcCancelResponse {
+    pub header: ResponseHeader,
+}
+
+/// Block-device geometry request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockInfoRequest {
+    pub header: RecordHeader,
+}
+
+/// Block-device geometry response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockInfoResponse {
+    pub header: ResponseHeader,
+    pub block_size: u32,
+    pub read_only: u32,
+    pub block_count: u64,
+    pub max_transfer_blocks: u32,
+    pub reserved: u32,
+}
+
+/// Bounded block-read request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockReadRequest {
+    pub header: RecordHeader,
+    pub block_device_handle: u64,
+    pub lba: u64,
+    pub count: u32,
+    pub buffer_len: u32,
+    pub buffer_ptr: u64,
+}
+
+/// Block-read response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockReadResponse {
+    pub header: ResponseHeader,
+    pub reserved: u32,
+}
+
+/// Trusted-service start request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ServiceStartRequest {
+    pub header: RecordHeader,
+    pub service_id: u32,
+    pub flags: u32,
+    pub control_handle: u64,
+    pub arg_handle: u64,
+    pub reserved: u64,
+}
+
+/// Trusted-service start response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ServiceStartResponse {
+    pub header: ResponseHeader,
+    pub pid: u64,
+    pub endpoint_handle: u64,
+}
+
 /// Handles one syscall and returns its result.
 ///
 /// Process-specific calls are handled by the kernel because they need the live
@@ -448,7 +839,10 @@ pub fn dispatch(number: u64, a: u64, b: u64, _c: u64) -> u64 {
         SYS_EXIT => 0,
         SYS_GETPID | SYS_WRITE | SYS_YIELD | SYS_SPAWN | SYS_WAIT | SYS_GETPPID
         | SYS_SURFACE_INFO | SYS_SURFACE_PRESENT | SYS_KEY_READ | SYS_SYSTEM_INFO
-        | SYS_MEMORY_INFO | SYS_PROCESS_INFO | SYS_UPTIME_INFO => ERROR_STATE,
+        | SYS_MEMORY_INFO | SYS_PROCESS_INFO | SYS_UPTIME_INFO | SYS_HANDLE_CLOSE
+        | SYS_HANDLE_INFO | SYS_ENDPOINT_CREATE | SYS_IPC_SEND | SYS_IPC_RECEIVE
+        | SYS_IPC_REPLY | SYS_IPC_CANCEL | SYS_BLOCK_INFO | SYS_BLOCK_READ | SYS_SERVICE_START
+        | SYS_IPC_CALL => ERROR_STATE,
         _ => ERROR_INVALID,
     }
 }
@@ -673,7 +1067,7 @@ mod tests {
 
     #[test]
     fn unknown_numbers_include_out_of_range_and_error_values() {
-        for number in [17, 99, ERROR_PERMISSION, ERROR_INVALID, u64::MAX] {
+        for number in [28, 99, ERROR_PERMISSION, ERROR_INVALID, u64::MAX] {
             assert_eq!(dispatch(number, 0, 0, 0), ERROR_INVALID);
         }
     }
@@ -690,5 +1084,320 @@ mod tests {
         for result in results {
             assert!(!is_error(result));
         }
+    }
+}
+
+#[cfg(test)]
+mod extension_tests {
+    use super::*;
+    use core::mem::size_of;
+
+    #[test]
+    fn new_syscall_numbers_match_the_approved_abi() {
+        assert_eq!(SYS_HANDLE_CLOSE, 17);
+        assert_eq!(SYS_HANDLE_INFO, 18);
+        assert_eq!(SYS_ENDPOINT_CREATE, 19);
+        assert_eq!(SYS_IPC_SEND, 20);
+        assert_eq!(SYS_IPC_RECEIVE, 21);
+        assert_eq!(SYS_IPC_REPLY, 22);
+        assert_eq!(SYS_IPC_CANCEL, 23);
+        assert_eq!(SYS_BLOCK_INFO, 24);
+        assert_eq!(SYS_BLOCK_READ, 25);
+        assert_eq!(SYS_SERVICE_START, 26);
+        assert_eq!(SYS_IPC_CALL, 27);
+    }
+
+    #[test]
+    fn all_call_numbers_remain_distinct_and_legacy_abi_is_unchanged() {
+        let numbers = [
+            SYS_PING,
+            SYS_ADD,
+            SYS_VERSION,
+            SYS_EXIT,
+            SYS_GETPID,
+            SYS_WRITE,
+            SYS_YIELD,
+            SYS_SPAWN,
+            SYS_WAIT,
+            SYS_GETPPID,
+            SYS_SURFACE_INFO,
+            SYS_SURFACE_PRESENT,
+            SYS_KEY_READ,
+            SYS_SYSTEM_INFO,
+            SYS_MEMORY_INFO,
+            SYS_PROCESS_INFO,
+            SYS_UPTIME_INFO,
+            SYS_HANDLE_CLOSE,
+            SYS_HANDLE_INFO,
+            SYS_ENDPOINT_CREATE,
+            SYS_IPC_SEND,
+            SYS_IPC_RECEIVE,
+            SYS_IPC_REPLY,
+            SYS_IPC_CANCEL,
+            SYS_BLOCK_INFO,
+            SYS_BLOCK_READ,
+            SYS_SERVICE_START,
+            SYS_IPC_CALL,
+        ];
+
+        for (index, first) in numbers.iter().enumerate() {
+            for second in &numbers[index + 1..] {
+                assert_ne!(first, second);
+            }
+        }
+
+        assert_eq!(VERSION_VALUE, 0x0410);
+        assert_eq!(dispatch(SYS_VERSION, 0, 0, 0), 0x0410);
+        assert_eq!(size_of::<ProcessSnapshot>(), 176);
+        assert_eq!(MAX_PROCESS_SNAPSHOT, 4);
+        assert_eq!(size_of::<ProcessInfo>(), 40);
+    }
+
+    #[test]
+    fn new_calls_need_kernel_dispatch_and_unknown_numbers_stay_invalid() {
+        for number in [
+            SYS_HANDLE_CLOSE,
+            SYS_HANDLE_INFO,
+            SYS_ENDPOINT_CREATE,
+            SYS_IPC_SEND,
+            SYS_IPC_RECEIVE,
+            SYS_IPC_REPLY,
+            SYS_IPC_CANCEL,
+            SYS_BLOCK_INFO,
+            SYS_BLOCK_READ,
+            SYS_SERVICE_START,
+            SYS_IPC_CALL,
+        ] {
+            assert_eq!(dispatch(number, 0, 0, 0), ERROR_STATE);
+        }
+
+        for number in [28, 99, ERROR_PERMISSION, u64::MAX] {
+            assert_eq!(dispatch(number, 0, 0, 0), ERROR_INVALID);
+        }
+    }
+
+    #[test]
+    fn record_and_response_headers_have_the_documented_layout() {
+        assert_eq!(size_of::<RecordHeader>(), 8);
+        assert_eq!(size_of::<ResponseHeader>(), 8);
+        assert_eq!(ABI_RECORD_VERSION, 1);
+
+        let request = RecordHeader::new(112);
+        assert_eq!(request.version, 1);
+        assert_eq!(request.length, 112);
+
+        let response = ResponseHeader::new(STATUS_TIMEOUT);
+        assert_eq!(response.version, 1);
+        assert_eq!(response.status, STATUS_TIMEOUT);
+    }
+
+    #[test]
+    fn capability_record_layouts_match_the_abi() {
+        assert_eq!(size_of::<HandleCloseRequest>(), 24);
+        assert_eq!(size_of::<HandleCloseResponse>(), 8);
+        assert_eq!(size_of::<HandleInfoRequest>(), 16);
+        assert_eq!(size_of::<HandleInfoResponse>(), 24);
+        assert_eq!(size_of::<EndpointCreateRequest>(), 16);
+        assert_eq!(size_of::<EndpointCreateResponse>(), 16);
+        assert_eq!(size_of::<HandleTransfer>(), 16);
+        assert_eq!(size_of::<BlockInfoRequest>(), 8);
+        assert_eq!(size_of::<BlockInfoResponse>(), 32);
+        assert_eq!(size_of::<BlockReadRequest>(), 40);
+        assert_eq!(size_of::<BlockReadResponse>(), 12);
+        assert_eq!(size_of::<ServiceStartRequest>(), 40);
+        assert_eq!(size_of::<ServiceStartResponse>(), 24);
+    }
+
+    #[test]
+    fn ipc_record_layouts_match_the_abi() {
+        assert_eq!(size_of::<IpcSendRequest>(), 112);
+        assert_eq!(size_of::<IpcSendResponse>(), 16);
+        assert_eq!(size_of::<IpcCallRequest>(), 128);
+        assert_eq!(size_of::<IpcCallResponse>(), 16);
+        assert_eq!(size_of::<IpcReceiveRequest>(), 48);
+        assert_eq!(size_of::<IpcReceiveResponse>(), 64);
+        assert_eq!(size_of::<IpcReplyRequest>(), 40);
+        assert_eq!(size_of::<IpcReplyResponse>(), 16);
+        assert_eq!(size_of::<IpcCancelRequest>(), 24);
+        assert_eq!(size_of::<IpcCancelResponse>(), 8);
+    }
+
+    #[test]
+    fn key_field_offsets_are_stable() {
+        let send = IpcSendRequest {
+            header: RecordHeader::new(size_of::<IpcSendRequest>() as u32),
+            flags: 0,
+            handle_count: 0,
+            endpoint_handle: 0,
+            payload_ptr: 0,
+            payload_len: 0,
+            reserved: 0,
+            timeout_ticks: 0,
+            transfers: [HandleTransfer {
+                handle: 0,
+                rights: 0,
+                reserved: 0,
+            }; MAX_TRANSFER_HANDLES],
+        };
+        let base = core::ptr::addr_of!(send) as usize;
+
+        assert_eq!(core::ptr::addr_of!(send.header) as usize - base, 0);
+        assert_eq!(core::ptr::addr_of!(send.handle_count) as usize - base, 12);
+        assert_eq!(
+            core::ptr::addr_of!(send.endpoint_handle) as usize - base,
+            16
+        );
+        assert_eq!(core::ptr::addr_of!(send.payload_ptr) as usize - base, 24);
+        assert_eq!(core::ptr::addr_of!(send.payload_len) as usize - base, 32);
+        assert_eq!(core::ptr::addr_of!(send.timeout_ticks) as usize - base, 40);
+        assert_eq!(core::ptr::addr_of!(send.transfers) as usize - base, 48);
+
+        let call = IpcCallRequest {
+            header: RecordHeader::new(size_of::<IpcCallRequest>() as u32),
+            flags: 0,
+            handle_count: 0,
+            endpoint_handle: 0,
+            payload_ptr: 0,
+            payload_len: 0,
+            reserved: 0,
+            timeout_ticks: 0,
+            transfers: [HandleTransfer {
+                handle: 0,
+                rights: 0,
+                reserved: 0,
+            }; MAX_TRANSFER_HANDLES],
+            reply_ptr: 0,
+            reply_capacity: 0,
+            reserved2: 0,
+        };
+        let base = core::ptr::addr_of!(call) as usize;
+
+        assert_eq!(core::ptr::addr_of!(call.transfers) as usize - base, 48);
+        assert_eq!(core::ptr::addr_of!(call.reply_ptr) as usize - base, 112);
+        assert_eq!(
+            core::ptr::addr_of!(call.reply_capacity) as usize - base,
+            120
+        );
+    }
+
+    #[test]
+    fn limits_object_types_and_rights_match_the_contract() {
+        assert_eq!(MAX_IPC_PAYLOAD_BYTES, 512);
+        assert_eq!(MAX_TRANSFER_HANDLES, 4);
+        assert_eq!(MAX_BLOCK_READ_BYTES, 4096);
+        assert_eq!(MAX_SERVICE_PATH_BYTES, 128);
+        assert_eq!(MAX_STORAGE_VOLUMES, 5);
+
+        assert_eq!(OBJECT_TYPE_ENDPOINT, 1);
+        assert_eq!(OBJECT_TYPE_REPLY, 2);
+        assert_eq!(OBJECT_TYPE_BLOCK_DEVICE, 3);
+        assert_eq!(OBJECT_TYPE_SERVICE_CONTROL, 4);
+
+        assert_eq!(RIGHT_SEND, 1);
+        assert_eq!(RIGHT_RECEIVE, 2);
+        assert_eq!(RIGHT_CALL, 4);
+        assert_eq!(RIGHT_REPLY, 8);
+        assert_eq!(RIGHT_TRANSFER, 16);
+        assert_eq!(RIGHT_BLOCK_READ, 32);
+        assert_eq!(RIGHT_SERVICE_START, 64);
+        assert_eq!(RIGHT_BLOCK_INFO, 128);
+
+        assert_eq!(SERVICE_ID_STORAGE, 1);
+        assert_eq!(SERVICE_ID_TERMINAL, 2);
+        assert_eq!(SERVICE_ID_STORAGE_PROBE, 3);
+        assert_eq!(BLOCK_DEVICE_ATA, 1);
+        assert_eq!(STORAGE_FS_UNKNOWN, 0);
+        assert_eq!(STORAGE_FS_FAT12, 1);
+        assert_eq!(STORAGE_FS_FAT16, 2);
+        assert_eq!(STORAGE_FS_FAT32, 3);
+    }
+
+    #[test]
+    fn response_statuses_are_distinct_and_independent_of_legacy_errors() {
+        let statuses = [
+            STATUS_OK,
+            STATUS_INVALID_ARGUMENT,
+            STATUS_FAULT,
+            STATUS_PERMISSION,
+            STATUS_STATE,
+            STATUS_INVALID_HANDLE,
+            STATUS_STALE_HANDLE,
+            STATUS_WRONG_TYPE,
+            STATUS_INSUFFICIENT_RIGHTS,
+            STATUS_TABLE_FULL,
+            STATUS_NOT_TRANSFERABLE,
+            STATUS_INVALID_RIGHTS,
+            STATUS_TIMEOUT,
+            STATUS_CANCELED,
+            STATUS_PEER_DEAD,
+            STATUS_BUSY,
+            STATUS_NOT_FOUND,
+            STATUS_NOT_SUPPORTED,
+            STATUS_IO,
+            STATUS_END_OF_FILE,
+            STATUS_NOT_DIRECTORY,
+            STATUS_IS_DIRECTORY,
+            STATUS_NAME_TOO_LONG,
+            STATUS_NO_DEVICE,
+            STATUS_PATH_INVALID,
+        ];
+
+        for (index, first) in statuses.iter().enumerate() {
+            for second in &statuses[index + 1..] {
+                assert_ne!(first, second);
+            }
+        }
+
+        assert_eq!(STATUS_OK, 0);
+        assert_eq!(STATUS_INVALID_ARGUMENT, 1);
+        assert_eq!(STATUS_PATH_INVALID, 24);
+        assert!(!is_error(STATUS_OK as u64));
+        assert_ne!(STATUS_OK as u64, ERROR_PERMISSION);
+        assert_ne!(STATUS_PERMISSION, STATUS_INVALID_HANDLE);
+    }
+
+    #[test]
+    fn exit_status_collision_policy_is_explicit_and_stable() {
+        // High values, including the fault-status base, remain valid exit
+        // statuses. Only the legacy top-five u64 error values are rejected.
+        let high_fault_like = 0x8000_0000_0000_0000;
+        assert!(is_valid_exit_status(high_fault_like));
+        assert!(is_valid_exit_status(high_fault_like | 14));
+        assert!(!is_error(high_fault_like));
+
+        for error in [
+            ERROR_PERMISSION,
+            ERROR_STATE,
+            ERROR_ARGUMENT,
+            ERROR_FAULT,
+            ERROR_INVALID,
+        ] {
+            assert!(!is_valid_exit_status(error));
+            assert!(is_error(error));
+        }
+
+        // New detailed errors use signed i32 response statuses. They never
+        // change the reserved u64 error range and cannot be mistaken for a
+        // process exit code returned by SYS_WAIT.
+        assert_eq!(size_of::<i32>(), 4);
+        assert_ne!(STATUS_OK as u64, u64::MAX);
+        assert!(!is_error(STATUS_OK as u64));
+    }
+
+    #[test]
+    fn status_typed_structs_preserve_response_header_offsets() {
+        let response = HandleInfoResponse {
+            header: ResponseHeader::new(STATUS_STALE_HANDLE),
+            object_type: OBJECT_TYPE_ENDPOINT,
+            rights: RIGHT_SEND | RIGHT_RECEIVE,
+            object_id: 7,
+            reserved: 0,
+        };
+        let base = core::ptr::addr_of!(response) as usize;
+        assert_eq!(core::ptr::addr_of!(response.header) as usize - base, 0);
+        assert_eq!(core::ptr::addr_of!(response.object_type) as usize - base, 8);
+        assert_eq!(core::ptr::addr_of!(response.rights) as usize - base, 12);
+        assert_eq!(core::ptr::addr_of!(response.object_id) as usize - base, 16);
+        assert_eq!(core::ptr::addr_of!(response.reserved) as usize - base, 20);
     }
 }

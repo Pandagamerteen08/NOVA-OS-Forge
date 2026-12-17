@@ -45,7 +45,6 @@ REQUIRED_FILES = [
     "scripts/unix/env.sh",
     "scripts/unix/format.sh",
     "scripts/unix/promote.sh",
-    "scripts/unix/report.sh",
     "scripts/unix/run-host-checks.sh",
     "scripts/unix/test.sh",
     "scripts/unix/verify.sh",
@@ -57,7 +56,6 @@ REQUIRED_FILES = [
     "scripts/windows/Check-Workspace.ps1",
     "scripts/windows/Clean.ps1",
     "scripts/windows/Format.ps1",
-    "scripts/windows/Report-Toolchains.ps1",
     "scripts/windows/Run-NOVA-VM.ps1",
     "scripts/windows/Test.ps1",
     "scripts/windows/Test-NOVA.ps1",
@@ -126,6 +124,29 @@ def _wrong_platform_launchers():
     return problems
 
 
+def _redundant_placeholders():
+    """Return tracked .gitkeep files that sit beside real tracked content."""
+    tracked = p.tracked_files()
+    placeholders = sorted(
+        path
+        for path in tracked
+        if path == ".gitkeep" or path.endswith("/.gitkeep")
+    )
+    redundant = []
+    for placeholder in placeholders:
+        directory = placeholder.rsplit("/", 1)[0] if "/" in placeholder else ""
+        prefix = directory + "/" if directory else ""
+        meaningful = [
+            path
+            for path in tracked
+            if path.startswith(prefix)
+            and os.path.basename(path) not in (".gitkeep", ".gitignore")
+        ]
+        if meaningful:
+            redundant.append(placeholder)
+    return redundant
+
+
 def _uppercase_directories():
     offenders = []
     for current, directories, _files in os.walk(p.ROOT):
@@ -177,6 +198,7 @@ MARKER_MANIFEST = p.ROOT / "core" / "boot_markers.json"
 MARKER_SECTIONS = (
     "normal",
     "terminal",
+    "service",
     "exception",
     "page_fault",
     "driver",
@@ -299,6 +321,15 @@ def main(argv=None):
         problems.append("directory naming")
     else:
         p.ok("Directory names follow the lowercase convention.")
+
+    placeholders = _redundant_placeholders()
+    if placeholders:
+        p.failed("Tracked .gitkeep placeholders exist beside real content:")
+        for placeholder in placeholders:
+            p.failed(" - " + placeholder)
+        problems.append("redundant placeholders")
+    else:
+        p.ok("No redundant .gitkeep placeholders are tracked.")
 
     tasks_path = p.ROOT / ".vscode" / "tasks.json"
     tasks_text = tasks_path.read_text(encoding="utf-8")

@@ -26,13 +26,17 @@ use nova_memory::{
 };
 
 mod arch;
+mod capability;
 mod display_service;
 mod drivers;
 mod heap;
+mod ipc;
 mod logging;
 mod process;
 mod sched;
 mod serial;
+mod service;
+mod service_images;
 mod terminal_image;
 mod user_images;
 mod user_sched;
@@ -976,17 +980,13 @@ pub extern "C" fn _start() -> ! {
         }
 
         if security_ok {
-            let terminal_ok = user_sched::run_terminal(terminal_image::TERMINAL_ELF);
+            let supervisor_ok = user_sched::run_supervisor(service_images::SUPERVISOR_ELF);
 
             unsafe {
-                if terminal_ok {
-                    serial::write_line(
-                        "[TERMINAL] Persistent Terminal ended; kernel remains intact.",
-                    );
+                if supervisor_ok {
+                    serial::write_line("[SVC] Supervisor completed; kernel remains intact.");
                 } else {
-                    serial::write_line(
-                        "[TERMINAL] Persistent Terminal ended without a clean cleanup check.",
-                    );
+                    serial::write_line("[SVC] Supervisor ended without a clean cleanup check.");
                 }
             }
         }

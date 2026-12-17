@@ -798,7 +798,7 @@ impl<D: BlockDevice> BlockDevice for ViewDevice<'_, D> {
     }
 }
 
-#[repr(align(4096))]
+#[repr(align(8))]
 struct BlockBuffer([u8; MAX_BLOCK_SIZE]);
 
 fn classify(variant: FatVariant, value: u32, last_cluster: u32) -> (FatEntryKind, Option<Cluster>) {

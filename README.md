@@ -5,12 +5,13 @@
 </p>
 
 NOVA OS is an experimental x86-64 operating system written in Rust. It boots
-through UEFI and Limine, runs preemptive concurrent ring-3 processes, has a
-read-only FAT mount boundary with bounded file handles, and launches a native
-full-screen ring-3 Terminal with its own NOVA command language, ten native
-commands and a Ctrl+Alt+T focus shortcut. It is not yet a general-purpose OS.
+through UEFI and Limine, runs preemptive concurrent ring-3 processes, has
+per-process capability handles and synchronous copy-through IPC, exposes a
+read-only FAT stack through a trusted ring-3 storage service, and launches a
+native full-screen ring-3 Terminal with its own NOVA command language, ten
+native commands and a Ctrl+Alt+T focus shortcut. It is not yet a general-purpose OS.
 
-UEFI + Limine · read-only FAT mount boundary · pre-1.0
+UEFI + Limine · capability handles and IPC · read-only storage service · pre-1.0
 
 The current mark is temporary; a logo designer will create the final mark.
 
@@ -112,6 +113,13 @@ or shader languages are not adopted. A `.gitattributes` classification records
 how GitHub Linguist counts a file type; it does not mean NOVA supports or uses
 that language. GitHub Linguist reports repository-wide language statistics.
 
+[![NOVA OS complete language inventory](assets/badges/generated/languages.svg)](documentation/languages/README.md)
+
+The language panel lists every language detected by GitHub Linguist, including
+PowerShell, Shell and Linker Script below GitHub's 1% native display threshold.
+It is refreshed automatically from the GitHub Languages API by the existing
+badge workflow; the numeric data is in `assets/badges/data.json`.
+
 The canonical language index, status definitions and one dedicated page per
 language are in [documentation/languages/README.md](documentation/languages/README.md).
 The adoption policy and gates are in the
@@ -188,10 +196,14 @@ The kernel owns its page tables, runs isolated ELF64 test processes in ring 3,
 and preempts two independent user processes from the local APIC timer. Its
 read-only storage path runs from ATA through GPT, a bounded partition view,
 FAT12/FAT16/FAT32 validation, tables, directories, files, absolute paths and a
-validated mount boundary with bounded file handles. It also has a PS/2 keyboard
-driver and a bounded kernel logging sink. NOVA OS is not usable yet: there is no
-general VFS, file syscall interface, disk-backed ELF loader, writable storage,
-network stack, audio, GPU acceleration, pointer input or desktop.
+validated mount boundary with bounded file handles. On ordinary boot the kernel
+grants a read-only block capability only to a trusted ring-3 storage service;
+a minimal ring-3 supervisor starts that service, an ordinary probe and the
+Terminal, and ordinary applications reach files only through bounded IPC
+requests. It also has a PS/2 keyboard driver and a bounded kernel logging sink.
+NOVA OS is not usable yet: there is no kernel VFS, kernel file syscall
+interface, disk-backed ELF loader, writable storage, network stack, audio, GPU
+acceleration, pointer input or desktop.
 
 The detailed capability table, evidence and limits are in
 [PROJECT-STATUS.md](PROJECT-STATUS.md).
@@ -212,25 +224,39 @@ The detailed capability table, evidence and limits are in
   task while other tasks and a dedicated idle loop run, and the keyboard IRQ
   wakes only the exact blocked owner.
 - Enumerates PCI and PCI Express ECAM devices; has one QEMU `edu` driver with MSI
-  and constrained DMA, a read-only ATA PIO path used only by the block-test
-  entry, a PS/2 keyboard driver over i8042 IRQ1 with a bounded key queue, and a
-  kernel logging sink at boot.
+  and constrained DMA, a read-only ATA PIO path used by the block-test entry and
+  by the trusted storage service on ordinary boot, a PS/2 keyboard driver over
+  i8042 IRQ1 with a bounded key queue, and a kernel logging sink at boot.
 - Validates GPT, exposes one bounded partition view, and validates
   FAT12/FAT16/FAT32 metadata, allocation-table entries, bounded cluster chains,
   directory entries with short 8.3 names and validated long filenames, file
   contents and absolute paths. A read-only mount with a fixed table of eight
-  generation-checked file handles is exercised by the block-test entry. All
-  storage paths are read-only.
+  generation-checked file handles is exercised by the block-test entry. On
+  ordinary boot the trusted ring-3 storage service owns GPT/FAT mounts, path
+  normalization and file/directory handles and serves versioned read-only IPC
+  requests; ordinary applications never receive block handles. All storage
+  paths are read-only.
+- ABI `0x0410` adds calls 17-27 for per-process generation-tagged handles,
+  explicit object types and rights, bounded synchronous copy-through IPC
+  (Option A), one-shot reply handles, timeout/cancellation/peer-death handling,
+  read-only block access and trusted-service start. Calls 0-16 and the
+  four-entry process snapshot are unchanged. A minimal ring-3 supervisor starts
+  the storage service, an ordinary storage probe and the Terminal with explicit
+  kernel-granted capabilities.
 - The six-entry QEMU suite (normal, exception, page-fault, block, driver and
   DMA) and the six-job GitHub Actions workflow define the required validation.
-  The current clean candidate ISO was built from `2080ca0` (23,678,976 bytes,
-  SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`);
-  all six QEMU entries passed on 2026-12-16, including the scheduler blocking
-  and blocked/sleeping descendant cleanup tests. The candidate is unpromoted
-  and the known-good ISO is unchanged. Implementation commit `1e72a6b` passed
-  all six jobs in GitHub Actions run `49893573628`; later commits have their
-  own runs tracked by the validation workflow. Historical baseline `226c515`
-  passed run `49840335323`. Current evidence is in
+  The last recorded clean candidate ISO was built from `2080ca0` (23,678,976
+  bytes, SHA-256
+  `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`); all six
+  QEMU entries passed on 2026-12-16 for that historical candidate. The current
+  capability/IPC/storage-service candidate ISO is 26,587,136 bytes, SHA-256
+  `acef814c9f918d64003daef98e7d454121ad847bc3972bb22a6af52a606a2a55`; all six
+  QEMU entries passed on 2026-12-17 against it. The candidate is unpromoted
+  and the known-good ISO is unchanged; full local evidence is in
+  [PROJECT-STATUS.md](PROJECT-STATUS.md). Implementation commit `1e72a6b` passed all six
+  jobs in GitHub Actions run `49893573628`; later commits have their own runs
+  tracked by the validation workflow. Historical baseline `226c515` passed run
+  `49840335323`. Current evidence is in
   [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). Physical hardware
   has not been tested.
 
@@ -280,11 +306,13 @@ and availability flags. It is not a runtime capture.*
 
 ## Known limitations
 
-- The read-only FAT mount boundary and its file handles exist in the kernel
-  block-test path; there is no general VFS, file syscall interface, path
-  namespace, permission model or disk-backed ELF loading. Mount reads reopen and
-  skip from offset zero on each call, so I/O grows with the offset and nothing
-  is cached.
+- The read-only FAT stack is exercised by the block-test entry and exposed on
+  ordinary boot through the trusted ring-3 storage service's bounded IPC
+  protocol (volumes, mounts, directories, stat, open, read, close). There is no
+  kernel VFS, kernel file syscall interface, writable filesystem, general
+  permission model or disk-backed ELF loading. The service has a bounded
+  directory cache; mount reads still skip from offset zero on each call, so I/O
+  grows with the offset.
 - No writable storage, formatting, repair or FAT copy comparison. The ATA path is
   read-only.
 - QEMU and OVMF only; physical hardware has not been validated.

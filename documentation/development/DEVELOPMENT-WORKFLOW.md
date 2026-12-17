@@ -34,7 +34,6 @@ vm          open the graphical virtual machine
 verify      check repository structure and references
 links       validate internal Markdown links and heading anchors
 badges      write or check the custom NOVA badge SVGs (--check)
-report      report installed host toolchains
 clean       remove disposable staging and legacy logs/reports; --preview shows the plan
 ```
 

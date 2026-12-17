@@ -41,9 +41,6 @@ pub const USER_STACK_TOP: u64 = USER_WINDOW_END;
 /// Number of pages in the user stack.
 pub const USER_STACK_PAGES: usize = 4;
 
-/// First page of the user stack.
-pub const USER_STACK_BASE: u64 = USER_STACK_TOP - USER_STACK_PAGES as u64 * PAGE_BYTES;
-
 /// Maximum number of page-table frames that one space may own.
 ///
 /// The window spans 64 MiB inside one 1 GiB PDPT entry, so it needs at most
@@ -1031,6 +1028,74 @@ impl AddressSpace {
             }
 
             copied += length;
+        }
+
+        Ok(())
+    }
+
+    /// Copies bytes directly from one address space into this address space.
+    ///
+    /// Both complete ranges are validated before the first byte moves: the
+    /// source range must be user-readable and the destination range must be
+    /// user-writable. A failed validation exposes no partial data. The copy
+    /// walks both page tables directly through the HHDM and uses no persistent
+    /// intermediate buffer.
+    pub fn copy_from_space(
+        &self,
+        destination_address: u64,
+        source: &AddressSpace,
+        source_address: u64,
+        bytes: u64,
+    ) -> Result<(), SpaceError> {
+        if bytes == 0 {
+            return Ok(());
+        }
+
+        self.validate_user_range(destination_address, bytes, true)?;
+        source.validate_user_range(source_address, bytes, false)?;
+
+        if self.hhdm == 0 || source.hhdm == 0 {
+            return Err(SpaceError::NoHhdm);
+        }
+
+        if self.hhdm != source.hhdm {
+            return Err(SpaceError::CorruptedEntry);
+        }
+
+        let mut copied = 0u64;
+
+        while copied < bytes {
+            let source_current = source_address
+                .checked_add(copied)
+                .ok_or(SpaceError::LengthOverflow)?;
+            let destination_current = destination_address
+                .checked_add(copied)
+                .ok_or(SpaceError::LengthOverflow)?;
+            let (source_frame, _) = source
+                .translate(source_current & !0xfff)
+                .ok_or(SpaceError::NotMapped)?;
+            let (destination_frame, _) = self
+                .translate(destination_current & !0xfff)
+                .ok_or(SpaceError::NotMapped)?;
+            let source_offset = (source_current & 0xfff) as usize;
+            let destination_offset = (destination_current & 0xfff) as usize;
+            let page_left =
+                (PAGE_BYTES as usize - source_offset).min(PAGE_BYTES as usize - destination_offset);
+            let remaining = (bytes - copied) as usize;
+            let length = page_left.min(remaining);
+
+            // Safety: both full ranges were validated above, so both pages
+            // are present user frames owned by their spaces and mapped by the
+            // shared HHDM. `ptr::copy` tolerates a same-space overlapping copy.
+            unsafe {
+                ptr::copy(
+                    frame_ptr(source.hhdm, source_frame).add(source_offset),
+                    frame_ptr(self.hhdm, destination_frame).add(destination_offset),
+                    length,
+                );
+            }
+
+            copied += length as u64;
         }
 
         Ok(())

@@ -1,7 +1,10 @@
 # Kernel Heap and Allocator Safety
 
 **Status:** The fixed 1 MiB bootstrap heap is implemented, host-tested and
-QEMU-verified. The kernel access path now uses an interrupt-safe atomic lock
+QEMU-verified. The 1 MiB heap is 256 separately allocated and mapped data
+frames; the kernel image `.bss` holds only the allocator object and its
+2,048-byte bitmap. The corrected accounting is in
+[KERNEL-VIRTUAL-LAYOUT.md](KERNEL-VIRTUAL-LAYOUT.md). The kernel access path now uses an interrupt-safe atomic lock
 guard and closure-scoped access. Aggregate heap totals are exposed through the
 read-only `SYS_MEMORY_INFO` call (ABI `0x0410`), with an availability flag that
 distinguishes unavailable statistics from a real zero. This is still a

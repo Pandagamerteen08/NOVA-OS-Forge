@@ -41,6 +41,13 @@ def sample_data():
             },
             "release": "v1.2.3",
         },
+        "languages": {
+            "Rust": 2531760,
+            "Python": 425647,
+            "PowerShell": 9989,
+            "Shell": 4835,
+            "Linker Script": 3970,
+        },
         "validation": {
             "workflow": "NOVA OS Validation",
             "run_id": 321,
@@ -155,6 +162,13 @@ def baseline_responses():
             },
         ],
         "/repos/" + REPO + "/releases/latest": None,
+        "/repos/" + REPO + "/languages": {
+            "Rust": 2531760,
+            "Python": 425647,
+            "PowerShell": 9989,
+            "Shell": 4835,
+            "Linker Script": 3970,
+        },
         "/repos/"
         + REPO
         + "/actions/workflows/rust-check.yml/runs?branch=main&per_page=1": {
@@ -411,6 +425,8 @@ class FixtureCollectionTests(unittest.TestCase):
         self.assertEqual(data["metrics"]["last_commit"]["short"], "abcdef1")
         self.assertEqual(data["metrics"]["last_commit"]["date"], "2026-12-16")
         self.assertEqual(data["metrics"]["release"], "unreleased")
+        self.assertEqual(data["languages"]["Rust"], 2531760)
+        self.assertEqual(data["languages"]["Linker Script"], 3970)
         self.assertEqual(data["validation"]["run_id"], 321)
         self.assertEqual(data["validation"]["status"], "completed")
         self.assertEqual(data["validation"]["conclusion"], "success")
@@ -458,6 +474,7 @@ class FixtureCollectionTests(unittest.TestCase):
         self.assertIsNone(data["metrics"]["license"])
         self.assertIsNone(data["metrics"]["last_commit"])
         self.assertIsNone(data["metrics"]["release"])
+        self.assertIsNone(data["languages"])
         self.assertEqual(data["validation"]["status"], "unavailable")
         for key in badges.JOB_KEYS:
             self.assertEqual(data["validation"]["jobs"][key]["status"], "unavailable")
@@ -466,6 +483,9 @@ class FixtureCollectionTests(unittest.TestCase):
         self.assertIn("#6B7280", svgs["generated/repo-stars.svg"])
         self.assertEqual(svg_value(svgs["generated/validation-overall.svg"]), "unavailable")
         self.assertNotIn("#2EA043", svgs["generated/validation-overall.svg"])
+        self.assertEqual(svg_value(svgs["generated/languages.svg"]), "unavailable")
+        self.assertIn("GitHub Languages API data is unavailable.", svgs["generated/languages.svg"])
+        self.assertNotIn("Rust", svgs["generated/languages.svg"])
 
     def test_jobs_api_failure_marks_jobs_unavailable_but_keeps_run_failure(self):
         responses = baseline_responses()
@@ -490,6 +510,17 @@ class FixtureCollectionTests(unittest.TestCase):
         states = badges.resolve_validation_states(data)
         self.assertEqual(states["overall"], "failure")
         self.assertEqual(states["host_windows"], "unavailable")
+
+    def test_invalid_language_payload_becomes_unavailable(self):
+        for payload in (["Rust"], {"Rust": -1}, {"Rust": True}, {"": 1}):
+            with self.subTest(payload=payload):
+                responses = baseline_responses()
+                responses["/repos/" + REPO + "/languages"] = payload
+                data, errors = badges.collect_snapshot(FakeClient(responses), REPO)
+                self.assertTrue(any("languages:" in error for error in errors))
+                self.assertIsNone(data["languages"])
+                svg = badges.expected_badges(data)["generated/languages.svg"]
+                self.assertEqual(svg_value(svg), "unavailable")
 
     def test_no_workflow_runs_is_missing_not_unavailable(self):
         responses = baseline_responses()
@@ -546,11 +577,11 @@ class RenderingTests(unittest.TestCase):
         first = badges.expected_badges(data)
         second = badges.expected_badges(copy.deepcopy(data))
         self.assertEqual(first, second)
-        self.assertEqual(len(first), 30)
+        self.assertEqual(len(first), 31)
         static = [path for path in first if path.startswith("static/")]
         generated = [path for path in first if path.startswith("generated/")]
         self.assertEqual(len(static), 15)
-        self.assertEqual(len(generated), 15)
+        self.assertEqual(len(generated), 16)
         for relative, svg in first.items():
             slug = Path(relative).stem
             self.assertEqual(badges.validate_svg(svg, slug), [], relative)
@@ -575,6 +606,61 @@ class RenderingTests(unittest.TestCase):
             svg_value(svgs["static/status-experimental.svg"]),
             "pre-1.0 / experimental",
         )
+
+    def test_language_panel_lists_every_language_with_bytes_and_percentages(self):
+        data = sample_data()
+        svg = badges.expected_badges(data)["generated/languages.svg"]
+        self.assertEqual(badges.validate_svg(svg, "languages"), [])
+        texts = svg_texts(svg)
+        self.assertIn("LANGUAGES", texts)
+        self.assertIn("5 detected \u00b7 2,976,201 bytes", texts)
+        for name, byte_text, percent in (
+            ("Rust", "2,531,760 B", "85.07%"),
+            ("Python", "425,647 B", "14.30%"),
+            ("PowerShell", "9,989 B", "0.336%"),
+            ("Shell", "4,835 B", "0.162%"),
+            ("Linker Script", "3,970 B", "0.133%"),
+        ):
+            with self.subTest(language=name):
+                self.assertIn(name, texts)
+                self.assertIn(byte_text, texts)
+                self.assertIn(percent, texts)
+        self.assertIn("PowerShell", svg)
+        self.assertIn("Shell", svg)
+        self.assertIn("Linker Script", svg)
+        self.assertIn("all detected languages shown", svg)
+
+    def test_language_panel_unavailable_and_empty_states(self):
+        data = sample_data()
+        data["languages"] = None
+        svg = badges.expected_badges(data)["generated/languages.svg"]
+        self.assertEqual(svg_value(svg), "unavailable")
+        self.assertIn("GitHub Languages API data is unavailable.", svg)
+        self.assertIn("#6B7280", svg)
+        self.assertEqual(badges.validate_svg(svg, "languages"), [])
+        data["languages"] = {}
+        svg = badges.expected_badges(data)["generated/languages.svg"]
+        self.assertEqual(svg_value(svg), "0 detected")
+        self.assertIn("No language data was returned.", svg)
+        self.assertEqual(badges.validate_svg(svg, "languages"), [])
+
+    def test_language_panel_tiny_percentage_never_rounds_to_zero(self):
+        data = sample_data()
+        data["languages"] = {"Rust": 999999, "Tiny": 1}
+        svg = badges.expected_badges(data)["generated/languages.svg"]
+        self.assertIn("<0.001%", svg_texts(svg))
+        self.assertNotIn("0.00%", svg_texts(svg))
+        self.assertEqual(badges.validate_svg(svg, "languages"), [])
+
+    def test_language_panel_percentages_sum_to_one_hundred(self):
+        data = sample_data()
+        total = sum(data["languages"].values())
+        percentages = [
+            badges._format_language_percent(value, total)
+            for value in data["languages"].values()
+        ]
+        numeric = [float(value.rstrip("%")) for value in percentages]
+        self.assertAlmostEqual(sum(numeric), 100.0, delta=0.01)
 
     def test_validation_badges_show_queued_running_failing_and_cancelled(self):
         data = sample_data()
@@ -619,7 +705,7 @@ class RenderingTests(unittest.TestCase):
             badges_dir = Path(directory) / "assets" / "badges"
             data = sample_data()
             first = badges.write_badges(badges_dir, data)
-            self.assertEqual(len(first), 30)
+            self.assertEqual(len(first), 31)
             self.assertEqual(badges.write_badges(badges_dir, data), [])
             target = badges_dir / "generated" / "repo-stars.svg"
             target.write_bytes(b"stale\n")
@@ -795,6 +881,24 @@ class CheckTests(unittest.TestCase):
             issues = badges.check_badges(badges_dir, data, require_readme=True)
             self.assertTrue(any("unexpected or unused badge file" in issue for issue in issues))
 
+    def test_check_fails_for_stale_language_panel(self):
+        with tempfile.TemporaryDirectory() as directory:
+            badges_dir, data = make_temp_repo(directory)
+            target = badges_dir / "generated" / "languages.svg"
+            target.write_text(
+                target.read_text(encoding="utf-8").replace("85.07%", "0.00%"),
+                encoding="utf-8",
+            )
+            issues = badges.check_badges(badges_dir, data, require_readme=True)
+            self.assertTrue(any("languages.svg" in issue and "stale" in issue for issue in issues))
+
+    def test_language_panel_rejects_script_injection(self):
+        data = sample_data()
+        svg = badges.expected_badges(data)["generated/languages.svg"]
+        broken = svg.replace("</svg>", "  <script>alert(1)</script>\n</svg>")
+        issues = badges.validate_svg(broken, "languages")
+        self.assertTrue(any("forbidden SVG element: script" in issue for issue in issues))
+
     def test_check_fails_for_unsafe_svg_and_bad_readme(self):
         with tempfile.TemporaryDirectory() as directory:
             badges_dir, data = make_temp_repo(directory)
@@ -847,12 +951,29 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(
             any("host_linux is missing" in issue for issue in badges.validate_data(data))
         )
+        data = sample_data()
+        del data["languages"]
+        self.assertTrue(any("languages is missing" in issue for issue in badges.validate_data(data)))
+        data = sample_data()
+        data["languages"]["Rust"] = -1
+        self.assertTrue(any("languages.Rust" in issue for issue in badges.validate_data(data)))
+        data = sample_data()
+        data["languages"]["Rust"] = True
+        self.assertTrue(any("languages.Rust" in issue for issue in badges.validate_data(data)))
+        data = sample_data()
+        data["languages"] = []
+        self.assertTrue(any("languages must be" in issue for issue in badges.validate_data(data)))
 
     def test_manifest_inventory_is_unique_and_complete(self):
         self.assertEqual(badges._manifest_issues(), [])
         slugs = [badge.slug for badge in badges.STATIC_BADGES + badges.DYNAMIC_BADGES]
         self.assertEqual(len(slugs), 30)
         self.assertEqual(len(set(slugs)), 30)
+        self.assertNotIn(badges.LANGUAGE_PANEL_SLUG, slugs)
+        self.assertNotIn(
+            badges.LANGUAGE_PANEL_FILENAME,
+            [badge.filename for badge in badges.STATIC_BADGES + badges.DYNAMIC_BADGES],
+        )
 
     def test_no_third_party_badge_urls_in_assets(self):
         badges_dir = ROOT / "assets" / "badges"
@@ -885,6 +1006,8 @@ class WorkflowAndCliTests(unittest.TestCase):
             "cancel-in-progress: true",
             "ref: main",
             "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+            "Refresh badge and language snapshot and SVGs",
+            "GitHub Languages API",
             "python3 core/badges.py --update",
             "python3 core/badges.py --check",
             "python3 -m unittest discover -s core -p 'test_badges.py'",
@@ -912,7 +1035,7 @@ class WorkflowAndCliTests(unittest.TestCase):
             data = sample_data()
             self.assertTrue(badges.write_data(badges_dir / "data.json", data))
             self.assertEqual(badges.write_data(badges_dir / "data.json", data), False)
-            self.assertEqual(len(badges.write_badges(badges_dir, data)), 30)
+            self.assertEqual(len(badges.write_badges(badges_dir, data)), 31)
             self.assertEqual(badges.write_badges(badges_dir, data), [])
             client = FakeClient(baseline_responses())
             updated, errors, changed = badges.update_repository(
@@ -935,7 +1058,7 @@ class WorkflowAndCliTests(unittest.TestCase):
                 "builtins.print"
             ):
                 self.assertEqual(badges.main(["--render"]), 0)
-            self.assertEqual(len(list((badges_dir / "generated").glob("*.svg"))), 15)
+            self.assertEqual(len(list((badges_dir / "generated").glob("*.svg"))), 16)
             self.assertEqual(len(list((badges_dir / "static").glob("*.svg"))), 15)
 
 

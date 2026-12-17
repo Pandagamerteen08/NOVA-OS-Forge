@@ -1,11 +1,75 @@
 # NOVA OS Project Status
 
-**Status date:** 2026-12-16
+**Status date:** 2026-12-17
 **Validated source baseline:** the recorded CI-verified baseline is implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260` (GitHub Actions run `49893573628`, all six jobs); later commits have their own tracked runs. **Candidate ISO source commit:** `2080ca0e45302996b35405928d58b90e018296da` (scheduler blocking/sleeping milestone, blocked and sleeping descendant cleanup tests and MSI destination APIC fix). Earlier baselines `7be787a` (run `49870248564`), `226c515` (run `49840335323`) and the `6bc1900`/`08e70d8` closeout records remain historical.
-**Evidence state:** the current tree passed 1,214 workspace tests, 114 Python tooling tests, host/freestanding/block-test/exception-test/page-fault-test and kernel Clippy, freestanding check, formatting, `nova verify`, links, badge check, Markdown lint and `git diff --check`. The six-entry QEMU/OVMF suite passed on 2026-12-16 against the clean candidate ISO built from `2080ca0` (23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`), including the 43-check ring-3 security probe, live-owner denial, Terminal exit/fault containment, survivor scheduling, orphan subtree reaping, scheduler blocking and blocked/sleeping descendant cleanup, saved-slot frame containment, FPU/SSE isolation, FAT mount checks and all ten Terminal commands. Physical hardware is **NOT RUN**. The native Terminal is a full-screen persistent ring-3 process with ten built-in commands (`about`, `clear`, `echo`, `help`, `history`, `memory`, `processes`, `system`, `uptime`, `version`), ABI `0x0410`, kernel-granted surface and keyboard input ownership, persistent keyboard delivery, keyboard editing and Ctrl+Alt+T single-instance focus; it is host-tested and QEMU/OVMF-tested. `date`, `reboot`, `shutdown`, tabs and desktop integration are not implemented. The uniprocessor reference scope and deferred advanced features in [KERNEL-ARCHITECTURE-SCOPE.md](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) are the reference scope used for the recorded validation; the document's mixed approval/recommendation wording remains open as Q-013 in [NOVA-OS-PROJECT-DECISIONS.md](documentation/development/NOVA-OS-PROJECT-DECISIONS.md). Classification for that reference scope: **Kernel foundation complete for the uniprocessor reference scope, physical hardware validation outstanding.** See [TERMINAL-IMPLEMENTATION.md](documentation/terminal/TERMINAL-IMPLEMENTATION.md), [KERNEL-COMPLETION-REPORT.md](documentation/reports/KERNEL-COMPLETION-REPORT.md), [KERNEL-V1-READINESS.md](documentation/reports/KERNEL-V1-READINESS.md) and [EVIDENCE-INDEX.md](documentation/reports/EVIDENCE-INDEX.md). K4 and Phase 3 are complete and QEMU-verified. Read-only storage and FAT layers are complete through the mount boundary at their recorded milestones; earlier CI run IDs below remain historical for those commits.
+**Current milestone evidence (2026-12-17):** the capability/IPC/read-only storage-service candidate ISO is 26,587,136 bytes, SHA-256 `acef814c9f918d64003daef98e7d454121ad847bc3972bb22a6af52a606a2a55`; all six QEMU/OVMF entries passed against it. See the milestone section below. Historical evidence state recorded on 2026-12-16: the tree then passed 1,214 workspace tests, 114 Python tooling tests, host/freestanding/block-test/exception-test/page-fault-test and kernel Clippy, freestanding check, formatting, `nova verify`, links, badge check, Markdown lint and `git diff --check`. The six-entry QEMU/OVMF suite passed on 2026-12-16 against the clean candidate ISO built from `2080ca0` (23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`), including the 43-check ring-3 security probe, live-owner denial, Terminal exit/fault containment, survivor scheduling, orphan subtree reaping, scheduler blocking and blocked/sleeping descendant cleanup, saved-slot frame containment, FPU/SSE isolation, FAT mount checks and all ten Terminal commands. Physical hardware is **NOT RUN**. The native Terminal is a full-screen persistent ring-3 process with ten built-in commands (`about`, `clear`, `echo`, `help`, `history`, `memory`, `processes`, `system`, `uptime`, `version`), ABI `0x0410`, kernel-granted surface and keyboard input ownership, persistent keyboard delivery, keyboard editing and Ctrl+Alt+T single-instance focus; it is host-tested and QEMU/OVMF-tested. `date`, `reboot`, `shutdown`, tabs and desktop integration are not implemented. The uniprocessor reference scope and deferred advanced features in [KERNEL-ARCHITECTURE-SCOPE.md](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) are the reference scope used for the recorded validation; the document's mixed approval/recommendation wording remains open as Q-013 in [NOVA-OS-PROJECT-DECISIONS.md](documentation/development/NOVA-OS-PROJECT-DECISIONS.md). Classification for that reference scope: **Kernel foundation complete for the uniprocessor reference scope, physical hardware validation outstanding.** See [TERMINAL-IMPLEMENTATION.md](documentation/terminal/TERMINAL-IMPLEMENTATION.md), [KERNEL-COMPLETION-REPORT.md](documentation/reports/KERNEL-COMPLETION-REPORT.md), [KERNEL-V1-READINESS.md](documentation/reports/KERNEL-V1-READINESS.md) and [EVIDENCE-INDEX.md](documentation/reports/EVIDENCE-INDEX.md). K4 and Phase 3 are complete and QEMU-verified. Read-only storage and FAT layers are complete through the mount boundary at their recorded milestones; earlier CI run IDs below remain historical for those commits.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 This is the detailed evidence record. The root [README](README.md) has the short overview and links back here.
+
+## Capability, IPC and read-only storage-service milestone (2026-12-17)
+
+This milestone is implemented in the working tree on top of baseline
+`68f36770faea6df66dd57a0b293d1b2d6bc46151` and is not yet committed or
+promoted. ABI `0x0410` adds calls 17-27 with four-argument versioned records:
+per-process generation-tagged handles (32 slots), explicit object types and
+rights, bounded synchronous copy-through IPC (Option A: endpoint create, send,
+call, receive, reply, cancel; 512-byte payloads; four transfer descriptors;
+one-shot reply handles; timeout, cancellation, peer death and deterministic
+teardown), read-only block info/read (4 KiB maximum, 4 KiB static scratch
+buffer), and trusted-service start. Calls 0-16, fixed layouts and the
+four-entry process snapshot are unchanged. The exit-status/error collision is
+resolved: `SYS_EXIT` rejects the top-five error values with `ERROR_ARGUMENT`,
+new calls return zero with detailed signed 32-bit `STATUS_*` in the response
+record, and host tests cover the rule.
+
+Ordinary boot now starts a minimal ring-3 supervisor with one kernel-granted
+`ServiceControl` handle. It starts the trusted ring-3 storage service (which
+alone receives a read-only block handle), runs an ordinary storage probe with
+a rights-limited endpoint capability, waits for probe exit 0, then starts the
+Terminal. The storage service reuses `nova-storage` and `nova-filesystem` for
+GPT/FAT parsing, mounts, path normalization and generation-tagged file and
+directory handles; it serves versioned read-only volume, mount, directory,
+stat, open, read and close requests over IPC. The probe verifies 3 volumes, 3
+directory enumerations, 10 reads and 21 negative checks, including invalid and
+stale handles, unauthorized block access, invalid IPC pointers, timeout and
+unauthorized service start. The disposable disk hash is unchanged. The
+filesystem remains read-only; there is no kernel VFS, kernel file syscall,
+writable storage or disk-backed ELF loader. The storage-service file-read IPC
+boundary exists, but Stage E disk-backed execution is not implemented.
+
+Memory accounting was reconciled from the candidate ELF and QEMU logs: the
+normal kernel image is 1,060 pages (4.14 MiB) and already contains the 320,832
+bytes of embedded ELF files in `.rodata`; the separate 56-frame embedded-image
+allowance is removed as a double count (56 frames is the Terminal's loaded
+image pages). The 1 MiB heap is 256 separately allocated frames, not `.bss`.
+The measured allocator baseline is 280 frames and normal steady state with
+supervisor, storage service and Terminal is 398 frames (1,458 frames / 5.70
+MiB including the kernel image). Existing process, task, frame, table, heap
+and loader limits are unchanged; only the trusted storage service receives an
+explicit 8-page (32 KiB) stack after the default 16 KiB stack faulted in nested
+GPT/FAT parsing with live 4 KiB sector buffers. Full accounting is in
+[KERNEL-VIRTUAL-LAYOUT.md](documentation/memory/KERNEL-VIRTUAL-LAYOUT.md).
+
+The current candidate ISO built from this working tree on base `68f3677` is
+26,587,136 bytes, SHA-256
+`acef814c9f918d64003daef98e7d454121ad847bc3972bb22a6af52a606a2a55` (manifest
+records `source_commit` `68f3677` and `source_dirty: true`). All six QEMU/OVMF
+entries (normal, exception, page-fault, block, driver and DMA) passed on
+2026-12-17 against this exact ISO. The normal entry verified
+`volumes=3 dirs=3 reads=10 negative=21`, no service/probe/supervisor failure
+markers, no legacy ATA/storage/GPT/partition/FAT markers, and an unchanged
+disposable disk. The validation evidence is
+`build/candidate/nova-os-uefi-candidate.validation.json`. The candidate is
+unpromoted and the known-good ISO is untouched.
+
+Local validation of the current tree: 1,255 workspace tests, 113 Python tooling
+tests, formatting, host/freestanding/block-test/exception-test/page-fault-test
+Clippy, `nova verify`, links, badge/language-panel check, Markdown lint and
+`git diff --check` passed. Complete language reporting now uses the generated
+`assets/badges/generated/languages.svg` panel from the GitHub Languages API;
+the existing badge workflow refreshes it. The historical CI-verified baseline
+and earlier candidate evidence below remain unchanged.
 
 ## Scheduler blocking and sleeping milestone (2026-12-16)
 
@@ -113,7 +177,7 @@ NOVA OS is an independent operating-system research and development project. It 
 | Execution and kernel hardening (Kernel v1 and completion pass) | Implemented, host-tested and QEMU-tested; physically untested | User entry uses a `global_asm!` trampoline that builds an `iretq` frame with IF set. User-fault filtering handles only contained user-fault vectors; invalid saved ring-3 resume frames terminate only the offending task. Address-space creation and verification require an owned root, reject missing shared kernel/HHDM/APIC mappings, empty roots, intermediate USER/WRITABLE flags and LA57, and reject corrupted leaf entries. `SharedTableReader` validates through the active owned tree and rejects unaligned, non-HHDM or noncanonical reads. The page-table store reserves pending-release capacity before removing ownership, fails closed on reinsertion or capacity failure and deduplicates pending entries. APIC MMIO windows permit an absent memory-map MMIO hole but reject RAM or firmware-owned overlap. IDT gate installation and clearing are bounds-checked; scheduler slice storage is an atomic fixed array with a bounds guard. `SYS_ADD` is checked and PIDs stay below the syscall error range. The syscall entry stub clears DF before Rust; `preempt` validates saved CS/SS RPL 3 and user frame rules. Host Clippy passes for host, freestanding, block-test, exception-test and page-fault-test configurations. |
 | PS/2 keyboard input (Kernel v1) | Implemented, host-tested, QEMU-tested, CI-verified at `2d5f922`; physically untested | `nova-input` provides a PS/2 scan-code set 1 decoder (E0/E1/Pause sequences, modifiers, key-press/release events, unsupported-byte handling) and a fixed-capacity `KeyQueue`; 30 host tests. `kernel/src/drivers/keyboard.rs` initializes the i8042 controller, claims vector `0x61` with a dedicated IDT stub and `nova-irq` registration, routes ISA IRQ1 through I/O APIC GSI1, drains bounded bytes in the handler, decodes events and pushes them to a 64-entry queue. The QEMU harness sends `a`, `b` and `shift-x` through the monitor after `[INPUT] PS/2 keyboard ready.`; the kernel decoded eight IRQ-delivered events in order (A, B, Shift+X make/break) with zero unsupported bytes, zero overflows and all modifiers released in all six entries. The self-test runs near the end of boot, skips cleanly without injected input after a 2-second first-byte window, and teardown disables the keyboard port and restores the saved configuration with IRQ1 cleared; the route is released after the test. PS/2 set 1 only; no layout translation, typematic repeat or pointer input. On the normal entry the route becomes a persistent service after the boot self-test: ordered modifier-aware events, bounded queue, kernel Ctrl+Alt+T latch and blocking `SYS_KEY_READ` delivery to the single Terminal process. |
 | Kernel logging core (Kernel v1) | Core implemented and host-tested; kernel sink wired at boot; QEMU-tested; CI-verified at `2d5f922`; physically untested | `nova-logging` supplies levels, filters, an inline bounded `LogBuffer`, a `Sink` contract and filtered record helpers; 23 host tests. `kernel/src/logging.rs` implements a COM1 sink and emits an INFO boot record (`[INFO] [BOOT] Kernel diagnostics channel active.`) while filtering a DEBUG record. QEMU normal boot passed with `[LOG] Kernel logging core active: emitted=1 filtered=1.` Existing boot diagnostics still call the serial helpers directly. |
-| Input, logging, networking, audio, device manager, HAL and security crates | Implemented input/logging; other subsystem crates remain scaffolds | `crates/input` and `crates/logging` contain tested implementations wired into the kernel as described above. `crates/networking`, `crates/audio`, `crates/device-manager`, `crates/hal` and `crates/security` each contain only `MODULE_NAME` and no behavior. Kernel hardening lives in the kernel, `nova-memory`, `nova-process` and `nova-syscall`, not in the `nova-security` scaffold. |
+| Input, logging, networking, audio, device manager, HAL and security crates | Implemented input/logging/security; other subsystem crates remain scaffolds | `crates/input`, `crates/logging` and `crates/security` contain tested implementations wired into the kernel as described above. `crates/security` now provides the portable generation-tagged handle table, object types, rights masks and privilege-nonincreasing transfer policy used by the kernel capability layer. `crates/networking`, `crates/audio`, `crates/device-manager` and `crates/hal` each contain only `MODULE_NAME` and no behavior. |
 | Native Terminal | Implemented, host-tested and QEMU/OVMF-tested; physically untested | `userland/terminal` is a static ring-3 ELF built by `kernel/build.rs` from the host-tested `crates/terminal` core. It launches full-screen after boot self-tests through the normal ELF loader and stays alive. Ten commands (`about`, `clear`, `echo`, `help`, `history`, `memory`, `processes`, `system`, `uptime`, `version`) share one registry with parsing and Tab completion; the parser supports whitespace, quotes, escapes, limits, errors and bounded history. Rendering uses the Spleen 8x16 ASCII glyph table (BSD-2-Clause) with a dark NOVA palette, 128x48 grid and vertical insertion caret. ABI `0x0410` retains `SYS_SURFACE_INFO`, `SYS_SURFACE_PRESENT` and `SYS_KEY_READ` and adds read-only `SYS_SYSTEM_INFO`, `SYS_MEMORY_INFO`, `SYS_PROCESS_INFO` and `SYS_UPTIME_INFO`; Ctrl+Alt+T focuses the single instance. The four information commands show real bounded kernel data and print `unavailable` rather than zero when a source or flag is unavailable. QEMU normal entry injects commands, editing keys, invalid input and Ctrl+Alt+T and requires one PID/prompt; genuine captures: `media/screenshots/terminal/terminal-qemu-ovmf.png`, `media/screenshots/terminal/terminal-help-qemu-ovmf.png` and `media/screenshots/terminal/terminal-commands-qemu-ovmf.png` (QEMU/OVMF). Surface and keyboard input ownership are granted by the controlled kernel launch path and checked on every relevant syscall; a 43-check ring-3 probe covers malformed and unauthorized requests, and exit/fault lifecycle variants verify cleanup plus survivor scheduling. Limits: one keyboard queue and one surface/input owner; a blocked keyboard read parks only that task while other ready tasks and the idle loop run; no `date`/`reboot`/`shutdown`, scrollback paging, caret blink, tabs, mouse, filesystem commands or desktop/compositor. |
 | Desktop environment | Planned | No compositor, window manager or desktop shell. |
 | Physical hardware compatibility | Not verified | QEMU validation does not establish laptop hardware support. |
@@ -1865,7 +1929,6 @@ K3.2-C local validation on 2026-12-11:
 | `scripts/windows/Test.ps1` | Run workspace tests |
 | `scripts/windows/Format.ps1` | Check formatting; `-Fix` applies formatting |
 | `scripts/windows/Verify-Project.ps1` | Validate repository structure and references |
-| `scripts/windows/Report-Toolchains.ps1` | Read-only toolchain inventory |
 
 Preserve `build/` outputs between builds. Do not remove known-good images or firmware payloads as part of routine cleanup.
 

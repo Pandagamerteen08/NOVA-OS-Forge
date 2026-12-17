@@ -1,8 +1,16 @@
 # Syscall entry and ABI (K4.9 to K4.13)
 
 **Status:** K4.9 entry, K4.10 ring-3 caller and K4.13 ABI and pointer checks are
-complete and QEMU-verified. ABI `0x0410` is the current Terminal and read-only
-information interface.
+complete and QEMU-verified. ABI `0x0410` now also contains the additive
+capability, synchronous IPC, read-only block and trusted-service calls 17-27
+implemented and QEMU-tested on 2026-12-17; calls 0-16 and their layouts are
+unchanged.
+**Updated 2026-12-17:** Additive calls 17-27 use four arguments and versioned
+request/response records. They preserve the legacy top-five `ERROR_*` values,
+allow detailed `STATUS_*` values inside the response record, and close the
+exit-status/error collision: `SYS_EXIT` rejects statuses in the top-five error
+range with `ERROR_ARGUMENT`. See [Capability, IPC and storage calls](#capability-ipc-and-storage-calls-17-27).
+
 **Updated 2026-12-16:** ABI `0x0410` retains the `0x040f` display/input calls
 `SYS_SURFACE_INFO` (10), `SYS_SURFACE_PRESENT` (11) and `SYS_KEY_READ` (12),
 including checked `copy_to_user` and kernel-granted per-process surface and
@@ -54,6 +62,34 @@ Errors are high `u64` values, not negative `errno` integers:
 current error set cannot collide with them. A future ABI change must bump
 `SYS_VERSION`; callers must not infer capabilities from the version alone.
 
+### Exit-status and error collision policy (resolved 2026-12-17)
+
+Legacy syscalls return `u64` values and signal failure with the top five
+`ERROR_*` values. Process fault statuses use the high bit
+(`0x8000_0000_0000_0000 | vector`), and a process can call `SYS_EXIT` with any
+`u64`. Without a rule, a child exit status equal to one of the top-five error
+values could be mistaken for a syscall error by `SYS_WAIT` callers.
+
+The kernel resolves the ambiguity as follows:
+
+- `SYS_EXIT` rejects any status in the top-five error range with
+  `ERROR_ARGUMENT`. `is_valid_exit_status` in `nova-syscall` defines the rule;
+  all other statuses, including the high-bit fault-status range, are valid.
+- `SYS_WAIT` therefore never returns one of the five error values as a
+  successful child status, and `is_error` remains unambiguous for calls 0-16.
+- `SYS_ADD` similarly rejects an overflow or a sum in the top-five range with
+  `ERROR_ARGUMENT`.
+- New calls 17-27 keep the legacy return convention only for syscall-level
+  failures (invalid record length, invalid user pointer, wrong caller state or
+  unknown number). When a versioned response record is written, `rax` is zero
+  and the detailed result is in the signed 32-bit `ResponseHeader::status`
+  (`STATUS_*`, including `STATUS_INVALID_HANDLE`, `STATUS_TIMEOUT` and
+  `STATUS_PEER_DEAD`). Those statuses never enter the legacy error range and
+  cannot collide with process exit or fault statuses.
+
+Host tests cover valid and rejected exit statuses (`ERROR_PERMISSION - 1` is
+valid; each top-five error value is rejected) and every new call number.
+
 ## Call table
 
 | Number | Name | Arguments | Success result |
@@ -75,6 +111,17 @@ current error set cannot collide with them. A future ABI change must bump
 | 14 | `SYS_MEMORY_INFO` | User pointer, byte count (104) | `0`; writes one `MemoryInfo` record |
 | 15 | `SYS_PROCESS_INFO` | User pointer, byte count (176) | `0`; writes one `ProcessSnapshot` record |
 | 16 | `SYS_UPTIME_INFO` | User pointer, byte count (40) | `0`; writes one `UptimeInfo` record |
+| 17 | `SYS_HANDLE_CLOSE` | Record pointers/lengths (4 args) | `0`; response `status` reports close result |
+| 18 | `SYS_HANDLE_INFO` | Record pointers/lengths (4 args) | `0`; response describes type, rights and object ID |
+| 19 | `SYS_ENDPOINT_CREATE` | Record pointers/lengths (4 args) | `0`; response carries endpoint handle |
+| 20 | `SYS_IPC_SEND` | Record pointers/lengths (4 args) | `0`; one-way bounded message delivered or queued |
+| 21 | `SYS_IPC_RECEIVE` | Record pointers/lengths (4 args) | `0`; bounded message copied to caller, reply handle returned |
+| 22 | `SYS_IPC_REPLY` | Record pointers/lengths (4 args) | `0`; one-shot reply sent to waiting caller |
+| 23 | `SYS_IPC_CANCEL` | Record pointers/lengths (4 args) | `0`; pending call canceled through reply handle |
+| 24 | `SYS_BLOCK_INFO` | Record pointers/lengths (4 args) | `0`; read-only block geometry returned |
+| 25 | `SYS_BLOCK_READ` | Record pointers/lengths (4 args) | `0`; bounded blocks copied into caller buffer |
+| 26 | `SYS_SERVICE_START` | Record pointers/lengths (4 args) | `0`; trusted service PID and endpoint handle returned |
+| 27 | `SYS_IPC_CALL` | Record pointers/lengths (4 args) | `0`; call sent and caller blocks until reply/timeout/cancel/peer death |
 | other | None | None | `ERROR_INVALID` |
 
 ![Conceptual Terminal syscall boundary diagram](../../media/diagrams/architecture/terminal-syscall-boundary.svg)
@@ -146,6 +193,100 @@ descendant subtree, and `ProcessTable::destroy` rejects a process that still has
 children. A no-runnable `SYS_YIELD` or `SYS_WAIT` path is contained as a user
 fault instead of leaving the task `Running`. Signals and a general thread API do
 not exist.
+
+## Capability, IPC and storage calls 17-27
+
+### Common convention
+
+Calls 17-27 use four arguments: `rdi = req_ptr`, `rsi = req_len`,
+`rdx = resp_ptr`, `r10 = resp_len`. The request and response are fixed-size
+`#[repr(C)]` records with a versioned 8-byte header
+(`version = ABI_RECORD_VERSION = 1`, record length or status). Both lengths
+must exactly match the selected call's record sizes; the kernel checks the
+complete request and response user ranges and copies the request into a local
+record before dispatching. A record pointer/length failure returns the legacy
+`ERROR_ARGUMENT` or `ERROR_FAULT` with no state change. A malformed record
+header (`version` or length mismatch) writes a response whose `status` is
+`STATUS_INVALID_ARGUMENT`. When any response record is written, `rax` is zero.
+Detailed statuses are signed 32-bit values: `STATUS_OK = 0` plus the bounded
+set defined in `crates/syscall/src/lib.rs` (`STATUS_INVALID_ARGUMENT` through
+`STATUS_PATH_INVALID`). These calls are available only to an active running
+ring-3 process; a ring-0 or inactive caller receives `ERROR_STATE`.
+
+### Handles, object types and rights
+
+Each process owns a fixed 32-slot generation-tagged handle table in
+`kernel/src/capability.rs`; the portable table and policy live in
+`nova-security`. A raw handle is `(generation << 16) | (slot + 1)`, so zero is
+never valid and the first two handles are `0x10001` and `0x10002`. Object types
+are endpoint, one-shot reply, read-only block device and service-control. Each
+object has an explicit allowed-rights mask (`SEND`, `RECEIVE`, `CALL`, `REPLY`,
+`TRANSFER`, `BLOCK_READ`, `SERVICE_START`, `BLOCK_INFO`). Every operation
+validates handle liveness, generation, object type and required rights.
+Closing a handle clears the slot and advances its generation on reuse, so a
+stale handle is rejected with `STATUS_STALE_HANDLE`. Only endpoints are
+transferable; a transferred capability is a rights subset and can never gain
+privileges. Closing, revocation, IPC cleanup and process teardown are
+bounded and idempotent. Invalid handle values fail with
+`STATUS_INVALID_HANDLE`; wrong types, insufficient rights, non-transferable
+objects, invalid rights and full tables have distinct statuses.
+
+### Synchronous copy-through IPC (Option A)
+
+There is no persistent kernel payload staging buffer and no general shared
+memory. Each live endpoint supports one pending sender and one pending
+receiver (rendezvous). `SYS_IPC_SEND` queues one-way data and
+`SYS_IPC_CALL` blocks the caller; `SYS_IPC_RECEIVE` blocks or completes a
+rendezvous, and a call returns a one-shot reply handle with `REPLY` right.
+`SYS_IPC_REPLY` consumes that reply handle once; `SYS_IPC_CANCEL` cancels the
+pending call. Payloads are bounded to `MAX_IPC_PAYLOAD_BYTES = 512` bytes and
+transfer lists to `MAX_TRANSFER_HANDLES = 4` descriptors. Both complete user
+ranges are validated before any byte moves; the kernel copies directly across
+address spaces through the HHDM with `AddressSpace::copy_from_space`, so a
+failed copy exposes no partial payload or partial handle transfer. Timeouts are
+scheduler sleep deadlines (`timeout_ticks` in 100 Hz ticks; zero means wait
+without timeout); they wake the task with `STATUS_TIMEOUT`, and cancellation
+returns `STATUS_CANCELED`. Closing an endpoint or terminating either peer
+wakes or completes waiters with `STATUS_PEER_DEAD` and releases pending state
+exactly once. Kernel tables are bounded to `MAX_ENDPOINTS = 8` and
+`MAX_REPLIES = 8`; full tables return `STATUS_BUSY` or `STATUS_TABLE_FULL` as
+defined by the call. `SYS_HANDLE_CLOSE` and `SYS_HANDLE_INFO` operate on any
+handle owned by the caller.
+
+### Read-only block and trusted service calls
+
+`SYS_BLOCK_INFO` and `SYS_BLOCK_READ` require a `BlockDevice` handle carrying
+`BLOCK_INFO` or `BLOCK_READ`. The kernel owns the read-only ATA PIO transport
+and validates geometry, LBA range, request size and buffer range; one read is
+bounded to `MAX_BLOCK_READ_BYTES = 4096` bytes and copies through a bounded
+4 KiB kernel scratch buffer. Only the trusted storage service receives a block
+handle (`OBJECT_TYPE_BLOCK_DEVICE`, object ID 1); ordinary applications receive
+only endpoint handles and never a block handle. `SYS_SERVICE_START` requires a
+`ServiceControl` handle with `SERVICE_START`. The kernel-registered service
+IDs are `SERVICE_ID_STORAGE = 1`, `SERVICE_ID_TERMINAL = 2` and
+`SERVICE_ID_STORAGE_PROBE = 3`. The kernel loader starts the embedded ELF image
+with the normal validated loader; initial handles are installed deterministically
+by the kernel. Storage receives slot 0 block handle and slot 1 endpoint handle;
+terminal and probe receive slot 0 endpoint handle; the supervisor process
+receives slot 0 `ServiceControl` handle. Service starts do not increment the
+user spawn test counter.
+
+### Storage service protocol
+
+The kernel does not parse paths or filesystems. The trusted ring-3 storage
+service (started by the minimal ring-3 supervisor) owns GPT discovery, FAT
+volumes, mounts, path normalization, directory and file handles and read-only
+file data. Clients send versioned `StorageRequestHeader`/`StorageReplyHeader`
+records in bounded IPC payloads (see `crates/syscall/src/storage.rs`):
+`STORAGE_OP_VOLUMES` (1), `MOUNT_INFO` (2), `OPEN_DIR` (3), `LIST_DIR` (4),
+`STAT` (5), `OPEN` (6), `READ` (7), `CLOSE` (8) and `CLOSE_DIR` (9). Paths are
+limited to 128 bytes, names to 64 bytes, directory replies to four entries,
+reads to 256 bytes per reply and discovered volumes to five. Service handles
+are generation-tagged and rejected when stale or invalid; the service has
+8 open-file slots, 8 open-directory slots and a 64-entry directory cache, all
+in its own bounded memory. The ordinary-boot probe verifies 3 volumes, 3
+directory enumerations, 10 reads and 21 negative checks over IPC and confirms
+that it holds no block capability.
 
 ## Entry path
 
@@ -280,10 +421,18 @@ NOVA-ELF-A
 
 ## Limits
 
-- Seventeen calls. Bounded process creation, wait, yield and parent-PID calls
-  exist for the fixed task/process table, plus one full-screen surface, one
-  shared keyboard event queue and read-only system/memory/process/uptime
-  queries. No file, power, priority, signal or thread service exists.
+- Twenty-eight calls (0-27). Calls 0-16 are the original ABI `0x0410`
+  interface with fixed layouts and the four-entry process snapshot. Calls
+  17-27 add handles, Option A synchronous copy-through IPC, read-only block
+  access and trusted-service start. There is no general shared memory,
+  asynchronous message queue, kernel file syscall or writable storage; file
+  access is the read-only storage-service protocol carried over IPC.
+- The handle tables (32 slots per process), endpoint table (8), reply table
+  (8), IPC payload (512 bytes), transfer list (4 handles), block scratch buffer
+  (4 KiB) and service record limits are bounded static kernel or service
+  memory. Each service process has the fixed per-space 128 user frames and 40
+  table-frame caps; the storage service alone uses an 8-page (32 KiB) stack,
+  while ordinary processes keep the 4-page (16 KiB) stack.
 - `SYS_WRITE` has no terminal object, escapes, formatting or buffering.
 - The information calls are read-only aggregates: memory is not per-process,
   process enumeration is bounded to four records, and system bootloader/firmware
@@ -294,10 +443,12 @@ NOVA-ELF-A
   services, not a per-process surface/focus model; ring-3 negative tests cover
   all new call classes.
 - No signal, restart, errno table or asynchronous cancellation.
-- No general capability or user-identity model; every process has the same
-  syscall rights apart from kernel-granted single-owner surface and keyboard
-  capabilities. Read-only information calls are intentionally open to any
-  active ring-3 process.
+- Per-process capability handles, object types and rights exist for endpoints,
+  one-shot replies, read-only block devices and service control. There is no
+  general user-identity or MAC model; legacy information calls remain open to
+  any active ring-3 process, while block access and service start require
+  kernel-granted handles. Surface and keyboard ownership remain single-owner
+  kernel services.
 - Error values are not POSIX `errno` values.
 - One processor. Physical hardware was not tested.
 

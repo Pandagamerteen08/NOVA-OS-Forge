@@ -1,7 +1,7 @@
 # NOVA OS Language and Toolchain Plan
 
 **Status:** Working language policy and staged adoption plan
-**Last updated:** 2026-12-16
+**Last updated:** 2026-12-17
 
 ## 1. Purpose
 
@@ -246,6 +246,17 @@ These are not programming languages:
 
 Use one format per job where possible. Any format parsed in the kernel needs
 strict size limits, validation and tests.
+
+## 9.1 Complete repository language display
+
+GitHub's native language bar groups languages below 1% under "Other". The
+root README shows `assets/badges/generated/languages.svg`, rendered by the
+existing badge tool from the complete GitHub Languages API byte counts. It
+lists every detected language with exact bytes and percentage, including
+PowerShell, Shell and Linker Script below 1%. `.github/workflows/badges.yml`
+refreshes it with the other badges; no totals or percentages are maintained by
+hand. The panel is a reporting aid, not an adoption claim; use the tables in
+this plan and the [language index](../languages/README.md) for status.
 
 ## 10. Classification and adoption are different
 

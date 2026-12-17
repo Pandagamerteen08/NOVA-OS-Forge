@@ -29,7 +29,6 @@ code without duplicating logic.
 | `Check-Workspace.ps1` | Check the host and freestanding workspaces |
 | `Clean.ps1` | Remove disposable staging and legacy logs/reports |
 | `Format.ps1` | Check or apply Rust formatting |
-| `Report-Toolchains.ps1` | Report host toolchains and required-tool status |
 | `Run-NOVA-VM.ps1` | Open the graphical QEMU virtual machine |
 | `Test-NOVA.ps1` | Boot a candidate ISO entry in QEMU |
 | `Test.ps1` | Run the workspace tests |

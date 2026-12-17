@@ -997,6 +997,23 @@ fn complete_wait_on_resume(task_id: TaskId, pid: u64, root: u64) -> WaitResumeAc
                 ),
             }
         }
+        WaitDescriptor::IpcSend { .. }
+        | WaitDescriptor::IpcCall { .. }
+        | WaitDescriptor::IpcReceive { .. }
+        | WaitDescriptor::IpcReply { .. } => match crate::ipc::resume_wait(pid, wait) {
+            crate::ipc::IpcWaitDecision::Complete(result) => {
+                unsafe {
+                    let slot = &mut (*slots())[index];
+                    slot.wait = WaitDescriptor::None;
+                    slot.frame[FRAME_RAX] = result;
+                }
+                WaitResumeAction::Continue
+            }
+            crate::ipc::IpcWaitDecision::ReBlock(next) => WaitResumeAction::ReBlock(next),
+            crate::ipc::IpcWaitDecision::Quarantine => {
+                WaitResumeAction::Quarantine("IPC wait state is inconsistent")
+            }
+        },
     }
 }
 
@@ -1009,6 +1026,14 @@ fn park_current_for_wait(task_id: TaskId, wait: WaitDescriptor) -> ! {
 
         match wait {
             WaitDescriptor::Timed { deadline } => schedule.sleep(task_id, deadline),
+            WaitDescriptor::IpcSend { deadline, .. }
+            | WaitDescriptor::IpcCall { deadline, .. }
+            | WaitDescriptor::IpcReceive { deadline, .. }
+            | WaitDescriptor::IpcReply { deadline, .. }
+                if deadline != 0 =>
+            {
+                schedule.sleep(task_id, deadline)
+            }
             _ => schedule.block(task_id),
         }
     };
@@ -1404,6 +1429,12 @@ fn release_process_capabilities(pid: u64) {
         return;
     }
 
+    // Clear the process handle table first, then cancel every IPC operation
+    // tied to this process. Both operations are idempotent so cleanup retries
+    // cannot double-release state.
+    let _ = crate::capability::release_process(pid);
+    crate::ipc::release_process(pid);
+
     let _ = crate::display_service::release_owner(pid);
     let _ = crate::drivers::keyboard::release_input_owner(pid);
 
@@ -1762,6 +1793,45 @@ fn finish_for_waiter(child_pid: u64, status: u64) {
 
 /// Creates and registers one child process from a user-supplied ELF image.
 pub fn spawn(image: &[u8], parent_pid: u64) -> Result<u64, SpawnError> {
+    spawn_inner(
+        image,
+        parent_pid,
+        true,
+        crate::arch::x86_64::process::USER_STACK_PAGES,
+    )
+}
+
+/// Creates and registers one kernel-registered trusted service process.
+///
+/// Service starts use the same validated process loader and lifecycle, but do
+/// not increment the user SYS_SPAWN test counter or emit the user spawn marker.
+pub fn spawn_service(image: &[u8], parent_pid: u64) -> Result<u64, SpawnError> {
+    spawn_service_with_stack(
+        image,
+        parent_pid,
+        crate::arch::x86_64::process::USER_STACK_PAGES,
+    )
+}
+
+/// Creates one trusted service process with an explicit user stack size.
+///
+/// The extra stack frames are part of the service's kernel-accounted address
+/// space and are released by the normal process teardown path.
+pub fn spawn_service_with_stack(
+    image: &[u8],
+    parent_pid: u64,
+    stack_pages: usize,
+) -> Result<u64, SpawnError> {
+    spawn_inner(image, parent_pid, false, stack_pages)
+}
+
+/// Shared spawn body for user `SYS_SPAWN` and kernel-registered service starts.
+fn spawn_inner(
+    image: &[u8],
+    parent_pid: u64,
+    accounted: bool,
+    stack_pages: usize,
+) -> Result<u64, SpawnError> {
     if !active() {
         return Err(SpawnError::Inactive);
     }
@@ -1798,8 +1868,8 @@ pub fn spawn(image: &[u8], parent_pid: u64) -> Result<u64, SpawnError> {
         return Err(SpawnError::TaskFull);
     };
 
-    let (handle, loaded) =
-        crate::process::create_child(image, parent_pid).map_err(SpawnError::Process)?;
+    let (handle, loaded) = crate::process::create_child_with_stack(image, parent_pid, stack_pages)
+        .map_err(SpawnError::Process)?;
 
     // Test-only hook: the blocked-descendant cleanup test grants keyboard
     // ownership to the spawned child so its SYS_KEY_READ enters a real
@@ -1845,15 +1915,17 @@ pub fn spawn(image: &[u8], parent_pid: u64) -> Result<u64, SpawnError> {
         };
     }
 
-    unsafe {
-        crate::serial::write_string("[PROCESS] Spawned PID ");
-        crate::write_number(handle.pid);
-        crate::serial::write_string(" from PID ");
-        crate::write_number(parent_pid);
-        crate::serial::write_line("");
-    }
+    if accounted {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Spawned PID ");
+            crate::write_number(handle.pid);
+            crate::serial::write_string(" from PID ");
+            crate::write_number(parent_pid);
+            crate::serial::write_line("");
+        }
 
-    SPAWN_COUNT.fetch_add(1, Ordering::SeqCst);
+        SPAWN_COUNT.fetch_add(1, Ordering::SeqCst);
+    }
 
     Ok(handle.pid)
 }
@@ -2008,6 +2080,14 @@ pub fn wait_current(child_pid: u64, frame: *mut u64) -> Result<u64, WaitError> {
     block_current(WaitDescriptor::ChildExit { child_pid }, frame)
 }
 
+/// Destroys a freshly registered service that failed capability setup.
+///
+/// The task has not run yet. The normal retryable cleanup path releases its
+/// scheduler slot, handles and IPC state before destroying the address space.
+pub fn terminate_unstarted_service(pid: u64) -> bool {
+    crate::process::destroy_for_cleanup(pid).is_ok()
+}
+
 /// Reaps one already-finished child and releases any leftover task state.
 fn reap_child(child_pid: u64) -> Result<(), WaitError> {
     if destroy_finished_child(child_pid) {
@@ -2080,6 +2160,14 @@ fn block_current(wait: WaitDescriptor, frame: *mut u64) -> ! {
 
         match wait {
             WaitDescriptor::Timed { deadline } => schedule.sleep(current, deadline),
+            WaitDescriptor::IpcSend { deadline, .. }
+            | WaitDescriptor::IpcCall { deadline, .. }
+            | WaitDescriptor::IpcReceive { deadline, .. }
+            | WaitDescriptor::IpcReply { deadline, .. }
+                if deadline != 0 =>
+            {
+                schedule.sleep(current, deadline)
+            }
             _ => schedule.block(current),
         }
     };
@@ -2113,6 +2201,130 @@ pub fn input_wait(frame: *mut u64, pid: u64, address: u64) -> ! {
     }
 
     block_current(WaitDescriptor::KeyboardInput { address }, frame)
+}
+
+/// Returns the current monotonic scheduler tick.
+pub fn scheduler_now() -> u64 {
+    // Safety: the scheduler is static and single-core; interrupts are disabled
+    // on every syscall and resume path.
+    unsafe { (*scheduler()).now() }
+}
+
+/// Blocks the current task on one validated IPC wait.
+pub fn ipc_wait(frame: *mut u64, pid: u64, wait: WaitDescriptor) -> ! {
+    if !active() || frame.is_null() {
+        abort("IPC wait without an active user frame");
+    }
+
+    if current_pid() != pid {
+        abort("IPC wait PID does not match the current task");
+    }
+
+    if !wait.is_ipc() {
+        abort("IPC wait received a non-IPC descriptor");
+    }
+
+    block_current(wait, frame)
+}
+
+/// Finds one live user slot for a process identifier.
+fn slot_for_pid(pid: u64) -> Option<usize> {
+    if pid == 0 {
+        return None;
+    }
+
+    // Safety: the slot array is static and single-core.
+    unsafe {
+        let array = &*slots();
+        array[1..]
+            .iter()
+            .position(|slot| slot.used && slot.pid == pid)
+            .map(|position| position + 1)
+    }
+}
+
+/// Completes one blocked IPC task and wakes it from Blocked or Sleeping.
+///
+/// Used by message delivery, reply, cancellation and peer-death cleanup. The
+/// caller has already copied any user response; this only updates the saved
+/// frame and scheduler state.
+pub fn ipc_complete_task(pid: u64, result: u64) -> bool {
+    if !active() {
+        return false;
+    }
+
+    let Some(index) = slot_for_pid(pid) else {
+        return false;
+    };
+
+    let Some(task_id) = crate::process::task_id(pid) else {
+        return false;
+    };
+
+    if usize::from(task_id) >= MAX_TASKS || task_id == 0 {
+        return false;
+    }
+
+    // Safety: the slot array and scheduler are static and single-core;
+    // interrupts are disabled around IPC delivery.
+    unsafe {
+        let schedule = &mut *scheduler();
+        let state = task_state(schedule, task_id);
+
+        if !matches!(state, TaskState::Blocked | TaskState::Sleeping) {
+            return false;
+        }
+
+        let slot = &mut (*slots())[index];
+        if !slot.used || slot.pid != pid {
+            return false;
+        }
+
+        slot.wait = WaitDescriptor::None;
+        slot.frame[FRAME_RAX] = result;
+        schedule.wake_waiting(task_id).is_ok()
+    }
+}
+
+/// Changes the wait descriptor of one blocked or sleeping IPC task.
+///
+/// Used when a delivered call transitions its sender from waiting for delivery
+/// to waiting for the one-shot reply. The scheduler state and absolute deadline
+/// stay unchanged.
+pub fn ipc_transition_wait(pid: u64, wait: WaitDescriptor) -> bool {
+    if !active() || !wait.is_ipc() {
+        return false;
+    }
+
+    let Some(index) = slot_for_pid(pid) else {
+        return false;
+    };
+
+    let Some(task_id) = crate::process::task_id(pid) else {
+        return false;
+    };
+
+    if usize::from(task_id) >= MAX_TASKS || task_id == 0 {
+        return false;
+    }
+
+    // Safety: the slot array and scheduler are static and single-core.
+    unsafe {
+        let schedule = &*scheduler();
+        let state = task_state(schedule, task_id);
+
+        if !matches!(state, TaskState::Blocked | TaskState::Sleeping) {
+            return false;
+        }
+
+        let slot = &mut (*slots())[index];
+        if !slot.used || slot.pid != pid {
+            return false;
+        }
+
+        slot.wait = wait;
+        true
+    }
 }
 
 /// Serializes one key event record into little-endian bytes.
@@ -2847,14 +3059,157 @@ impl ProcessRole {
     }
 }
 
-/// Launches the persistent native Terminal process and waits for its end.
+/// Launches the minimal trusted supervisor and waits for its end.
 ///
-/// Returns true only when the Terminal exits or faults cleanly: the kernel
-/// root is active, the scheduler is empty, ownership is released and every
-/// frame is reclaimed. The normal product path keeps running inside the
-/// Terminal task and does not return until the process ends.
-pub fn run_terminal(image: &[u8]) -> bool {
-    run_single_process(image, ProcessRole::Terminal)
+/// The supervisor receives one kernel-granted `ServiceControl` handle. It
+/// starts the storage service, runs the storage probe and then starts the
+/// persistent Terminal. Returns true only when the supervisor exits cleanly:
+/// all descendants are reaped, ownership is released, the kernel root is
+/// active and every frame is reclaimed.
+pub fn run_supervisor(image: &[u8]) -> bool {
+    if active() {
+        return spawn_setup_failure("the concurrent scheduler is already active");
+    }
+
+    if !crate::process::retry_pending_cleanups() {
+        return spawn_setup_failure("pending process cleanup failed");
+    }
+
+    if crate::process::live_count() != 0 {
+        return spawn_setup_failure("the process table is not empty");
+    }
+
+    if !scheduler_is_clean() {
+        return spawn_setup_failure("scheduler task slots are not released");
+    }
+
+    if display_service_has_owner() || keyboard_has_owner() {
+        return spawn_setup_failure("surface or keyboard ownership was not released");
+    }
+
+    reset_state();
+    let baseline_frames = crate::process::allocated_frames();
+    let (handle, loaded) = match crate::process::create(image) {
+        Ok(pair) => pair,
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[SVC] Supervisor create failed: ");
+                crate::serial::write_line(error.description());
+            }
+            return false;
+        }
+    };
+
+    if crate::capability::install(
+        handle.pid,
+        nova_security::ObjectType::ServiceControl,
+        1,
+        nova_security::Rights::SERVICE_START,
+    )
+    .is_err()
+    {
+        cleanup_root_setup(handle.pid);
+        return spawn_setup_failure("supervisor control capability grant failed");
+    }
+
+    if let Err(reason) = register_task(1, handle.pid, &loaded) {
+        cleanup_root_setup(handle.pid);
+        return spawn_setup_failure(reason);
+    }
+
+    // Safety: the scheduler is single-core and the boot path owns it.
+    if unsafe { (*scheduler()).start(1) }.is_err() {
+        cleanup_root_setup(handle.pid);
+        return spawn_setup_failure("the supervisor task did not start");
+    }
+
+    if let Err(reason) = interrupts::start_scheduler_tick() {
+        cleanup_root_setup(handle.pid);
+        return spawn_setup_failure(reason);
+    }
+
+    let launch_stack_top = unsafe { core::ptr::addr_of_mut!(LAUNCH_STACK.0).cast::<u8>() as u64 }
+        + LAUNCH_STACK_SIZE as u64;
+
+    if let Err(reason) = context::prepare(
+        core::ptr::addr_of_mut!(LAUNCH_CONTEXT),
+        launch_stack_top,
+        launch_entry,
+    ) {
+        interrupts::stop_scheduler_tick();
+        cleanup_root_setup(handle.pid);
+        return spawn_setup_failure(reason);
+    }
+
+    unsafe {
+        crate::serial::write_string("[SVC] Launching supervisor, PID ");
+        crate::write_number(handle.pid);
+        crate::serial::write_line(".");
+    }
+
+    ACTIVE.store(true, Ordering::SeqCst);
+
+    unsafe {
+        // Safety: the supervisor task and launch context are ready. The boot
+        // stack remains live in `RETURN_CONTEXT`.
+        context::switch(
+            core::ptr::addr_of_mut!(RETURN_CONTEXT),
+            core::ptr::addr_of!(LAUNCH_CONTEXT),
+        );
+    }
+
+    unsafe {
+        core::arch::asm!("cli", options(nomem, nostack));
+    }
+
+    interrupts::stop_scheduler_tick();
+    ACTIVE.store(false, Ordering::SeqCst);
+    CURRENT_TASK.store(0, Ordering::SeqCst);
+    crate::process::set_active_pid(0);
+
+    let ownership_released_before_fallback = !display_service_has_owner() && !keyboard_has_owner();
+    release_process_capabilities(handle.pid);
+
+    let state = crate::process::state(handle.pid);
+    let exit_code = crate::process::exit_code(handle.pid).unwrap_or(u64::MAX);
+    let faults = USER_FAULTS.load(Ordering::SeqCst);
+    let kernel_active = process::kernel_root_active();
+    let task_released = scheduler_is_clean() && crate::process::task_id(handle.pid).is_none();
+    let cleanup_ok = crate::process::destroy_for_cleanup(handle.pid).is_ok();
+    let reclaimed = crate::process::allocated_frames() == baseline_frames
+        && crate::process::live_count() == 0
+        && process::kernel_root_active()
+        && scheduler_is_clean();
+    let ownership_released =
+        ownership_released_before_fallback && !display_service_has_owner() && !keyboard_has_owner();
+    let outcome_ok = state == crate::process::ProcessState::Exited
+        && exit_code == 0
+        && faults == 0
+        && task_released
+        && cleanup_ok
+        && kernel_active
+        && reclaimed
+        && ownership_released;
+
+    unsafe {
+        crate::serial::write_string("[SVC] Supervisor exit code ");
+        crate::write_number(exit_code);
+        crate::serial::write_string(", contained faults ");
+        crate::write_number(faults);
+        crate::serial::write_line("");
+
+        if outcome_ok {
+            crate::serial::write_line(
+                "[SVC] Supervisor verified: all frames reclaimed, ownership released.",
+            );
+        } else {
+            crate::serial::write_line(
+                "[SVC] Supervisor FAILED: cleanup or state verification failed.",
+            );
+        }
+    }
+
+    outcome_ok
 }
 
 /// Runs the unauthorized ring-3 security probe.

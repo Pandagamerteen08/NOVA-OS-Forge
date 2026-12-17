@@ -369,6 +369,24 @@ impl Scheduler {
         Ok(())
     }
 
+    /// Wakes one blocked or sleeping task immediately and makes it ready.
+    ///
+    /// IPC completions, cancellation and peer death must wake a task even
+    /// when it is waiting with a timeout. The wait state is cleared and the
+    /// old deadline is discarded so a later expiry cannot change the slot.
+    pub fn wake_waiting(&mut self, id: TaskId) -> Result<(), SchedError> {
+        let slot = self.task_mut(id)?;
+
+        if !matches!(slot.state, TaskState::Blocked | TaskState::Sleeping) {
+            return Err(SchedError::InvalidTransition);
+        }
+
+        slot.state = TaskState::Ready;
+        slot.deadline = 0;
+
+        Ok(())
+    }
+
     /// Releases a finished task slot so its identifier can be reused.
     pub fn remove_finished(&mut self, id: TaskId) -> Result<(), SchedError> {
         let slot = self.task_mut(id)?;
@@ -706,6 +724,32 @@ mod tests {
         assert_eq!(scheduler.finish(1), Ok(()));
         assert_eq!(scheduler.remove_finished(1), Ok(()));
         assert_eq!(task_state(&scheduler, 1), TaskState::Empty);
+    }
+
+    #[test]
+    fn wake_waiting_wakes_blocked_and_sleeping_tasks() {
+        let mut scheduler = three_tasks();
+
+        assert_eq!(scheduler.start(1), Ok(()));
+        assert_eq!(scheduler.block(1), Ok(()));
+        assert_eq!(scheduler.wake_waiting(1), Ok(()));
+        assert_eq!(task_state(&scheduler, 1), TaskState::Ready);
+
+        let mut scheduler = three_tasks();
+        assert_eq!(scheduler.start(2), Ok(()));
+        assert_eq!(scheduler.sleep(2, 99), Ok(()));
+        assert_eq!(scheduler.deadline(2), Some(99));
+        assert_eq!(scheduler.wake_waiting(2), Ok(()));
+        assert_eq!(task_state(&scheduler, 2), TaskState::Ready);
+        assert_eq!(scheduler.deadline(2), Some(0));
+        assert_eq!(
+            scheduler.wake_waiting(2),
+            Err(SchedError::InvalidTransition)
+        );
+        assert_eq!(
+            scheduler.wake_waiting(3),
+            Err(SchedError::InvalidTransition)
+        );
     }
 
     #[test]

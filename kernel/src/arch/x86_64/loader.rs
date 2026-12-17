@@ -12,8 +12,8 @@
 use nova_elf::{ElfError, UserRange, parse};
 
 use super::process::{
-    AddressSpace, PAGE_BYTES, SpaceError, USER_STACK_BASE, USER_STACK_PAGES, USER_STACK_TOP,
-    USER_WINDOW_BASE, USER_WINDOW_BYTES, UserPermissions,
+    AddressSpace, PAGE_BYTES, SpaceError, USER_STACK_TOP, USER_WINDOW_BASE, USER_WINDOW_BYTES,
+    UserPermissions,
 };
 
 /// Maximum bytes that one test image may occupy.
@@ -98,18 +98,35 @@ pub const fn user_range() -> UserRange {
 /// The caller owns `space` on failure and must destroy it. Every frame that
 /// the loader allocated is tracked by the space, so `destroy` releases it even
 /// after a partial load.
-pub fn load(space: &mut AddressSpace, image: &[u8]) -> Result<LoadedProgram, LoadError> {
+/// Loads one executable image with an explicit stack page count.
+///
+/// Ordinary processes use [`USER_STACK_PAGES`]. A kernel-registered trusted
+/// service may request a larger stack only through the kernel spawn path; the
+/// stack still ends at the fixed [`USER_STACK_TOP`] and is checked for overlap
+/// with the loaded segments.
+pub fn load_with_stack(
+    space: &mut AddressSpace,
+    image: &[u8],
+    stack_pages: usize,
+) -> Result<LoadedProgram, LoadError> {
+    if stack_pages == 0 {
+        return Err(LoadError::StackFailed);
+    }
+
     if image.len() as u64 > MAX_IMAGE_BYTES {
         return Err(LoadError::ImageTooLarge);
     }
 
     let plan = parse(image, user_range())?;
 
-    let stack_bytes = (USER_STACK_PAGES as u64)
+    let stack_bytes = (stack_pages as u64)
         .checked_mul(PAGE_BYTES)
         .ok_or(LoadError::Space(SpaceError::LengthOverflow))?;
+    let stack_base = USER_STACK_TOP
+        .checked_sub(stack_bytes)
+        .ok_or(LoadError::Space(SpaceError::LengthOverflow))?;
 
-    if plan.overlaps(USER_STACK_BASE, stack_bytes) {
+    if plan.overlaps(stack_base, stack_bytes) {
         return Err(LoadError::StackOverlap);
     }
 
@@ -195,8 +212,8 @@ pub fn load(space: &mut AddressSpace, image: &[u8]) -> Result<LoadedProgram, Loa
         }
     }
 
-    for index in 0..USER_STACK_PAGES {
-        let stack_address = USER_STACK_BASE
+    for index in 0..stack_pages {
+        let stack_address = stack_base
             .checked_add(
                 (index as u64)
                     .checked_mul(PAGE_BYTES)

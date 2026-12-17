@@ -1,7 +1,8 @@
 # Kernel virtual layout, protection and heap (K3.4)
 
 **Status:** Complete and QEMU-verified on 2026-12-12; heap locking and
-process-space sharing updated 2026-12-15.
+process-space sharing updated 2026-12-15. Corrected memory budget and
+service-specific stack accounting added 2026-12-17.
 
 NOVA now gives each part of its kernel image its own page permissions, maps a
 fixed heap window with guard pages, and runs a bootstrap heap on those pages.
@@ -45,8 +46,13 @@ The heap window is one 1 MiB region: 256 4 KiB pages.
 ### User process window
 
 K4.12 to K4.15 add a 64 MiB user window at `0x0000_0060_0000_0000`. Each
-process has a private low-half chain below it. The last four pages hold a
-16 KiB non-executable stack; the rest is mapped only for loaded ELF segments.
+process has a private low-half chain below it. By default the last four pages
+hold a 16 KiB non-executable stack; the rest is mapped only for loaded ELF
+segments. The kernel-only spawn path may request a larger stack for a trusted
+service; the storage service uses 8 pages (32 KiB) because its nested GPT/FAT
+parsers keep up to two 4 KiB sector buffers live. The stack top stays fixed at
+`0x0000_0060_0400_0000`, the extra pages are ordinary tracked user frames, and
+they are released by the normal process teardown path.
 The root copies the kernel, HHDM and APIC MMIO root entries, so the kernel image
 stays supervisor-only and reachable after a CR3 switch and a timer interrupt can
 send an APIC EOI while ring 3 is active. `AddressSpace::verify` checks all three
@@ -115,6 +121,183 @@ the HHDM, maps it into the heap window, and then initializes the heap. The boot
 self-test allocates three blocks with different sizes, writes and reads back a
 pattern in each, releases them, checks that the free count is restored, and
 checks that the next allocation reuses the first free run.
+
+## Corrected memory budget (IPC and file-access milestone, 2026-12-17)
+
+This section records the reconciled budget from the current source, the normal
+candidate kernel ELF and the recorded normal-boot QEMU statistics. It replaces
+any earlier estimate that added the embedded ELF images or the 1 MiB heap on
+top of the kernel image a second time.
+
+### Measurement sources and definitions
+
+- **Managed physical frames:** `115,058` 4 KiB frames = `471,277,568` bytes
+  (449 MiB), 11 usable regions. Frame 0 is permanently reserved, so the boot
+  message reports `115,057` available frames after initialization.
+- **Kernel image:** the page-rounded static ELF image measured from
+  `build/candidate/iso-root/boot/limine/nova-kernel-normal` and confirmed by
+  the boot layout output. It occupies `1,060` pages = `4,341,760` bytes
+  (4.14 MiB). Limine places this image outside the allocator's usable pool, so
+  it is not part of the 280-frame allocator baseline.
+- **Reserved virtual address space is not physical usage.** The 64 MiB user
+  window, 1 MiB heap window and APIC windows are reserved virtual ranges. Only
+  the mapped leaf frames and their page tables are committed physical frames.
+- **Measured vs estimated:** section sizes, symbol sizes, process page counts,
+  the 280-frame baseline and the 398-frame steady total are measured (ELF
+  tooling and QEMU serial output). The worst-case configured total is an
+  arithmetic upper bound from configured limits; future service allocations
+  are unmeasured.
+
+### Kernel image pages (measured once)
+
+| Region | ELF section bytes | Rounded pages | Rounded bytes | Notes |
+| --- | ---: | ---: | ---: | --- |
+| Text | 784,230 | 192 | 786,432 | Kernel code |
+| Rodata | 448,779 | 110 | 450,560 | Contains the embedded ELF file bytes below |
+| Boot data | 312 | 1 | 4,096 | Limine request records |
+| Data + BSS | 3,097,080 | 757 | 3,100,672 | `.data` 4,600 + `.bss` 3,092,480 bytes |
+| **Total** | **4,330,401** | **1,060** | **4,341,760** | Page rounding adds 11,359 bytes |
+
+Large items inside the measured 757 data/BSS pages include the 2 MiB frame
+bitmap (`FRAME_BITMAP` = 2,097,152 bytes), static kernel and exception stacks
+(4 x 32 KiB + 3 x 16 KiB scheduler stacks + 2 x 16 KiB user-scheduler
+idle/launch stacks = 208 KiB), embedded kernel test image arrays
+(`26 x 16,392` bytes plus the 16 KiB spawn buffer), the 64 KiB present-pixel
+buffer and copied ACPI static buffers (3 x 64 KiB + 4 KiB). These are inside
+the 757 pages and must not be counted as additional frames.
+
+### Embedded ELF bytes and the 56-frame question
+
+The normal kernel embeds eight user-space ELF files with `include_bytes!`
+inside `.rodata`:
+
+| Embedded file | File bytes | Loaded image pages | Stack pages | Total user frames + table frames |
+| --- | ---: | ---: | ---: | ---: |
+| `supervisor.elf` | 8,984 | 2 | 4 | 6 + 5 = 11 |
+| `storage_service.elf` | 91,192 | 29 | 8 | 37 + 5 = 42 |
+| `storage_probe.elf` | 23,440 | 5 | 4 | 9 + 5 = 14 |
+| `terminal.elf` | 138,328 | 56 | 4 | 60 + 5 = 65 |
+| `terminal_exit_test.elf` | 24,928 | Test-only | 4 | Measured transient at test time |
+| `terminal_fault_test.elf` | 12,640 | Test-only | 4 | Measured transient at test time |
+| `security_probe.elf` | 12,728 | Test-only | 4 | Measured transient at test time |
+| `survivor_probe.elf` | 8,592 | Test-only | 4 | Measured transient at test time |
+| **Total embedded file bytes** | **320,832** | | | |
+
+The 320,832 embedded file bytes are **inside** the measured 110 rodata pages
+(71.5% of the 448,779-byte rodata payload). A separate 56-frame (229,376-byte)
+allowance for the embedded image bytes is therefore a double count and is
+removed from the budget. The 56 number is still meaningful for exactly one
+other thing: the loaded Terminal process maps 56 image pages (plus 4 stack
+pages) from its embedded bytes. Those loaded pages are separate user data
+frames allocated at process creation, not a second kernel copy, and are counted
+once under the Terminal's 60 user frames. The storage service, probe and
+supervisor image pages are counted the same way in the process table below.
+
+### Kernel dynamic baseline (measured 280 frames)
+
+The serial baseline `Frames before processes: 280` decomposes exactly as:
+
+| Item | Frames | Bytes | Accounting |
+| --- | ---: | ---: | --- |
+| Reserved physical page zero | 1 | 4,096 | Always allocated; `available = total - 1` at init |
+| Kernel heap data | 256 | 1,048,576 | 1 MiB heap mapped at boot; separate from `.bss` |
+| Active kernel page tables | 21 | 86,016 | Active switch-owned root/subtrees/tables |
+| Bootstrap user-window test pages | 2 | 8,192 | `USER_PAGES` test mapping retained during boot |
+| **Baseline total** | **280** | **1,146,880** | Matches boot baseline |
+
+The 1 MiB heap is **not** included in the measured kernel image data/BSS:
+`.bss` contains only the small `HEAP` allocator object (`0x1818` = 6,168
+bytes) and the frame bitmap; the 256 heap data frames are allocated separately
+in the page-table switch. The active kernel page-table count includes the
+root, cloned kernel and HHDM subtrees, heap mapping tables, bootstrap user
+window tables and APIC MMIO tables.
+
+New kernel static metadata is included once in the image pages above and adds
+no heap or frame allocation:
+
+| Symbol | Bytes | Location |
+| --- | ---: | --- |
+| `capability::HANDLES` (4 processes x 32 slots) | 3,104 | `.bss` |
+| `ipc::ENDPOINTS` (8 endpoints) | 1,280 | `.data` |
+| `ipc::REPLIES` (8 one-shot replies) | 320 | `.bss` |
+| `service::BLOCK_READ_SCRATCH` | 4,096 | `.bss` |
+| `drivers::ata::CACHED_DISK` | 64 | `.data` |
+| Embedded ELF bytes (8 files) | 320,832 | `.rodata` (part of 110 pages) |
+
+The trusted storage service allocates no heap. Its state (`MOUNTS` for up to
+5 volumes, 8 open-file slots, 8 open-directory slots and the 64-entry
+directory cache) is in the ELF's `.data` (656 bytes) and `.bss` (28,672 bytes),
+inside its 29 loaded image pages. Its 4 KiB-sector-buffer parser plus the 8
+stack pages require 37 data frames. Process page-table frames are separate:
+5 frames per measured process (root plus subtrees for the loaded segments and
+stack).
+
+### Process and steady-service accounting (measured)
+
+| Live process | User frames (image + stack) | User frames | Table frames | Total frames |
+| --- | --- | ---: | ---: | ---: |
+| Supervisor (PID 59) | 2 + 4 | 6 | 5 | 11 |
+| Trusted storage service (PID 60) | 29 + 8 | 37 | 5 | 42 |
+| Ordinary storage probe (PID 61) | 5 + 4 | 9 | 5 | 14 |
+| Native Terminal (PID 62) | 56 + 4 | 60 | 5 | 65 |
+
+The probe runs and is reaped before the Terminal starts. The service-startup
+peak is `280 + 11 + 42 + 14 = 347` frames; the normal steady state is
+`280 + 11 + 42 + 65 = 398` frames. The Terminal `memory` command reports
+`398 allocated, 114660 available` and `1,630,208` allocated bytes, matching
+the calculation exactly. The largest observed transient during the normal boot
+self-tests is 412 frames (baseline 280 plus the 132 frames of the rejected
+oversized-image process). Total steady physical footprint, including the
+image outside the managed pool, is `1,060 + 398 = 1,458` frames = `5,971,968`
+bytes (5.70 MiB).
+
+### Configurations and headroom
+
+| Configuration | Allocator frames | With kernel image | Managed-pool headroom |
+| --- | ---: | ---: | ---: |
+| Minimum viable for this milestone | 280 baseline + 67 (supervisor+storage+probe) = 347 | 1,407 frames / 5,763,072 B (5.50 MiB) | 114,711 frames / 469,856,256 B |
+| Current expected normal steady state | 398 | 1,458 frames / 5,971,968 B (5.70 MiB) | 114,660 frames / 469,647,360 B |
+| Worst-case configured (4 processes x 128 user + 40 table frames) | 280 + 672 = 952 | 2,012 frames / 8,241,152 B (7.86 MiB) | 114,106 frames / 467,378,176 B |
+
+- **Current configuration:** existing limits are unchanged: 4 process slots,
+  8 tasks, 128 user frames and 40 table frames per space, 4-page (16 KiB)
+  default stack, 1 MiB heap, 512 KiB kernel-service image cap and 16 KiB
+  `SYS_SPAWN` cap. New bounded limits are 32 handles per process, 8 endpoints,
+  8 replies, 512-byte IPC payloads, 4 transfer handles, 4 KiB block scratch,
+  5 storage volumes, 8 open files, 8 open directories, a 64-entry directory
+  cache, 128-byte paths and 256-byte read chunks.
+- **Minimum viable configuration:** the existing process/task/frame/table/
+  heap/loader limits already cover the milestone. The only numerical stack
+  change is the trusted storage service's 8-page stack: the default 16 KiB
+  stack faulted at `0x6003ffbfe0` during nested GPT/FAT parsing with live
+  4 KiB sector buffers, and 32 KiB leaves measured headroom while using 42 of
+  the 128 allowed frames. Ordinary processes keep 4 pages. Three live
+  processes fit in four process slots; three tasks fit in eight. No process,
+  task, frame, table, heap or loader limit was increased.
+- **Recommended configuration:** keep the current measured limits and the
+  service-specific stack exception. Worst-case configured usage leaves
+  `114,106` managed frames (445.7 MiB) free, so larger limits are not
+  justified by this milestone.
+
+### Assumptions and unmeasured values
+
+- QEMU supplies 512 MiB of guest RAM, of which Limine exposes 449 MiB
+  (`471,277,568` bytes) as managed usable frames. The remaining ~62.6 MiB
+  contains firmware, bootloader structures and page tables, the 4.14 MiB kernel
+  image, framebuffer and MMIO holes; only the kernel image is measured here and
+  the rest is not itemized by the kernel.
+- Heap block metadata (`2,048`-byte bitmap inside the `HEAP` object) is inside
+  `.bss`; the heap's 256 data frames are counted once in the baseline. The
+  kernel heap used `0` bytes at the normal steady-state memory query.
+- Allocator failure reserve is implicit in the frame count: allocation returns
+  `OutOfMemory` when the managed pool is exhausted. Process caps fail closed
+  at 128 user frames and 40 table frames; there is no swap or overcommit.
+- Measured per-process table frames are 5 for the current service images;
+  the worst-case configuration uses the configured 40-frame cap, not the
+  measured 5, so it is an upper bound.
+- Test-only embedded images and kernel test fixture buffers are part of the
+  static image and BSS measurement. They are released as process frames when
+  their tests finish, returning to the 280-frame baseline.
 
 ## Evidence
 

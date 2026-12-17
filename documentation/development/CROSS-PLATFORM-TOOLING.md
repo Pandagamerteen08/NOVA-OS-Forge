@@ -2,7 +2,7 @@
 
 **Status:** Implemented in `core/` with platform launchers in `scripts/unix/`
 and `scripts/windows/`.
-**Last updated:** 2026-12-16
+**Last updated:** 2026-12-17
 
 ## 1. Why one implementation
 
@@ -28,7 +28,6 @@ core/
   badges.py         custom NOVA badge generator, checker and GitHub refresh
   links.py          internal Markdown link and heading-anchor checker
   media.py          visual-only media asset, index and reference validation
-  report_toolchains.py host toolchain report and required-tool status
   test.py           host-side workspace tests
   test_boot.py      QEMU boot test and serial marker checks
   verify.py         repository structure and reference checks
@@ -39,15 +38,16 @@ core/
   test_links.py     link-checker tests
   test_media.py     media validation tests
   test_reporting.py log-free reporting, validation-record and clean tests
-  test_report_toolchains.py report parity tests
-  test_repository.py placeholder invariant test
   boot_markers.json the required serial markers, shared by both harnesses
   capture_evidence.py QEMU boot and genuine framebuffer capture helper
 ```
 
-The Windows scripts are in `scripts/windows/`. All 11 are thin launchers over
+The Windows scripts are in `scripts/windows/`. They are thin launchers over
 the shared Python CLI: `nova.ps1` discovers Python, and the task scripts
-forward their arguments and exit code to `nova.ps1` or the shared CLI.
+forward their arguments and exit code to `nova.ps1` or the shared CLI. The
+former read-only `report` toolchain command, its launchers and its dedicated
+tests were removed; `nova env` and build metadata already cover host toolchain
+checks.
 
 ## 2. Why Python
 
@@ -80,8 +80,7 @@ Windows Store `python3` alias cannot mask a working `python` installation.
 | Graphical VM | `sh scripts/unix/nova.sh vm` | `.\scripts\windows\nova.ps1 vm` |
 | Structure verification | `sh scripts/unix/nova.sh verify` | `.\scripts\windows\nova.ps1 verify` |
 | Link and anchor check | `sh scripts/unix/nova.sh links` | `.\scripts\windows\nova.ps1 links` |
-| Custom badge check | `sh scripts/unix/nova.sh badges --check` | `.\scripts\windows\nova.ps1 badges --check` |
-| Toolchain report | `sh scripts/unix/nova.sh report` | `.\scripts\windows\nova.ps1 report` |
+| Custom badge and language panel check | `sh scripts/unix/nova.sh badges --check` | `.\scripts\windows\nova.ps1 badges --check` |
 | Safe clean | `sh scripts/unix/nova.sh clean` | `.\scripts\windows\nova.ps1 clean` |
 
 VS Code tasks in `.vscode/tasks.json` use the POSIX entry point by default and

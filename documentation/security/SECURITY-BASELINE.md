@@ -19,7 +19,7 @@ This document records engineering goals. It is not a security certification.
 - Require authorization for destructive storage operations.
 - Do not allow ordinary applications to terminate protected processes.
 
-### Implemented controls (K4.10 to K4.15)
+### Implemented controls (K4.10 to K4.15, capability/IPC extension 2026-12-17)
 
 These controls are implemented and QEMU-tested against deterministic test
 processes. They are not a certification and do not cover general applications.
@@ -105,6 +105,52 @@ processes. They are not a certification and do not cover general applications.
 - The kernel heap is accessed only through an interrupt-safe atomic guard and a
   closure-scoped mutable reference; no `&'static mut` escapes. Duplicate
   initialization is rejected. See [KERNEL-HEAP.md](../memory/KERNEL-HEAP.md).
+- **Per-process capabilities and handles:** each process has a fixed 32-slot
+  generation-tagged handle table (`kernel/src/capability.rs`, policy in
+  `crates/security`). Raw handles encode `(generation << 16) | (slot + 1)`, so
+  zero is invalid and reused slots have new generations. Object types are
+  endpoint, one-shot reply, read-only block device and service control, each
+  with an explicit allowed-rights mask. Every operation validates liveness,
+  generation, type and rights. Closing invalidates the handle, reuse advances
+  the generation, and stale handles return `STATUS_STALE_HANDLE`. Only
+  endpoints are transferable; `duplicate_subset` intersects rights and never
+  grants more authority. Block-device, reply and service-control objects cannot
+  be transferred by user processes. Process teardown clears the table and then
+  releases the process's IPC state; both paths are idempotent.
+- **Synchronous copy-through IPC (Option A):** endpoints support one pending
+  sender and one pending receiver with no persistent kernel payload buffer.
+  Payloads are capped at 512 bytes and handle-transfer lists at four
+  descriptors. Complete source and destination ranges are validated before any
+  copy; `AddressSpace::copy_from_space` copies directly through the HHDM and a
+  failed check exposes no partial payload or handle transfer. One-shot reply
+  handles connect one call to one reply. Timeout, cancellation, close, peer
+  death and process teardown consume pending state exactly once and wake the
+  matching task; stale or invalid handles and unauthorized operations fail
+  with distinct statuses. The endpoint and reply tables are bounded at eight
+  entries each. General shared memory and asynchronous queues are not
+  implemented.
+- **Hybrid read-only storage boundary:** the kernel owns the read-only ATA PIO
+  transport, geometry/LBA/bounds validation and a single bounded 4 KiB
+  scratch buffer. Only the kernel-granted trusted storage service receives a
+  read-only block capability (`BLOCK_READ | BLOCK_INFO`); ordinary applications
+  receive endpoint capabilities only and cannot bypass the service. The
+  trusted ring-3 storage service owns GPT discovery, FAT validation/mounts,
+  path normalization, the namespace and generation-tagged file/directory
+  handle tables. It is read-only, has no write path and allocates no heap; its
+  static tables live in its ELF image pages. The ordinary-boot probe checks
+  3 volumes, 3 directory enumerations, 10 reads and 21 negative checks over
+  IPC, including invalid handles, stale handles, unauthorized block access,
+  invalid IPC pointers, timeout and unauthorized service start. The disposable
+  disk hash is unchanged after the test. Existing block-test checks for
+  malformed GPT/FAT metadata remain in place.
+- **Minimal trusted bootstrap supervisor:** a kernel-launched ring-3
+  supervisor receives one kernel-granted `ServiceControl` handle and no block
+  handle. It starts the storage service, runs the ordinary probe with a
+  transferred endpoint capability, waits for probe exit 0, then starts the
+  Terminal. The Terminal still receives kernel-granted display and keyboard
+  ownership and an endpoint capability; it has no block handle. Orphan
+  cleanup, capability release and frame reclamation are deterministic on
+  exit/fault.
 - The PS/2 keyboard handler drains at most 16 controller bytes per interrupt,
   ignores auxiliary-port bytes, drains them during controller reads, uses a
   bounded fixed queue with overflow counting, and bounds-checks the I/O APIC
@@ -121,10 +167,12 @@ interrupt-enabled kernel sequence is the contiguous `sti; hlt; cli` on the
 dedicated idle stack), kernel mapped in every user space (no KPTI), bounded
 `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD` process calls and blocking `SYS_KEY_READ`
 with no user sleep/timeout or general synchronization ABI, no signals/threads,
-no filesystem-backed loader or application file ABI, no MAC or general
-capability model. Every process has the same general syscall set
-apart from kernel-granted single-owner surface and keyboard capabilities;
-read-only information calls are open to any active ring-3 process. User return
+no filesystem-backed executable loader (the read-only storage service exposes
+the file-read IPC boundary only), no writable filesystem, no shared memory, no
+MAC or user-identity model. Capability handles, object rights and per-process
+handle tables now exist; the legacy information calls remain open to any
+active ring-3 process, while block access and service start require explicit
+kernel-granted handles. User return
 frames are checked for exact selectors and canonical RIP/RSP, and RFLAGS is
 sanitized (clearing NT/TF/IOPL) on syscall, resume and live timer return. The
 current

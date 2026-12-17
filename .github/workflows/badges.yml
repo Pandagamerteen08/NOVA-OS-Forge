@@ -1,18 +1,22 @@
 name: NOVA Custom Badges
 
-# Refreshes the custom NOVA SVG badges from the GitHub API. It uses only the
-# built-in GITHUB_TOKEN and never creates or edits source files outside
-# assets/badges/. The workflow has no push trigger, so a badge commit cannot
-# trigger another badge refresh. The commit message also includes [skip ci]
+# Refreshes the custom NOVA SVG badges and the complete language panel from
+# the GitHub API, including the GitHub Languages API byte counts for every
+# detected language (even below 1%). It uses only the built-in GITHUB_TOKEN and
+# never creates or edits source files outside assets/badges/. The workflow has
+# no push trigger, so a badge commit cannot trigger another badge refresh. A
+# push to main refreshes languages through the validation workflow_run below;
+# the daily schedule also refreshes them. The commit message includes [skip ci]
 # so the validation workflow does not run for a badge-only commit.
 
 on:
   schedule:
-    # Refresh repository metrics once per day.
+    # Refresh repository metrics and the complete language list once per day.
     - cron: "17 4 * * *"
   workflow_run:
-    # Update the validation badges when the validation workflow is queued,
-    # running or completed. The job below keeps only push runs on main.
+    # Update validation badges and language data when the validation workflow
+    # is queued, running or completed. The job below keeps only push runs on
+    # main, so every push refreshes the language panel after validation starts.
     workflows: ["NOVA OS Validation"]
     types: [requested, in_progress, completed]
     branches: [main]
@@ -44,12 +48,12 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Refresh badge snapshot and SVGs
+      - name: Refresh badge and language snapshot and SVGs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 core/badges.py --update
 
-      - name: Validate badge snapshot, SVG safety and inventory
+      - name: Validate badge snapshot, language panel, SVG safety and inventory
         run: |
           python3 core/badges.py --check
           python3 -m unittest discover -s core -p 'test_badges.py'

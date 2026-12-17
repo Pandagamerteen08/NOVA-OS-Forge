@@ -12,7 +12,7 @@ assignees: ""
 - [ ] `nova build`
 - [ ] `nova boot-test`
 - [ ] `nova test`
-- [ ] `nova env` or `nova report`
+- [ ] `nova env`
 - [ ] A PowerShell script
 - [ ] GitHub Actions
 

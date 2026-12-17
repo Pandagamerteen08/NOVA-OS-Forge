@@ -26,6 +26,34 @@ pub enum WaitDescriptor {
         /// Inclusive deadline in scheduler ticks.
         deadline: u64,
     },
+    /// The task waits to deliver a one-way IPC message to an endpoint.
+    IpcSend {
+        /// Kernel endpoint identifier.
+        endpoint_id: u32,
+        /// Inclusive scheduler tick deadline, or zero for no timeout.
+        deadline: u64,
+    },
+    /// The task waits to deliver a synchronous call request to an endpoint.
+    IpcCall {
+        /// Kernel endpoint identifier.
+        endpoint_id: u32,
+        /// Inclusive scheduler tick deadline, or zero for no timeout.
+        deadline: u64,
+    },
+    /// The task waits to receive a message from an endpoint.
+    IpcReceive {
+        /// Kernel endpoint identifier.
+        endpoint_id: u32,
+        /// Inclusive scheduler tick deadline, or zero for no timeout.
+        deadline: u64,
+    },
+    /// The task waits for a one-shot reply to its IPC call.
+    IpcReply {
+        /// Kernel reply object identifier.
+        reply_id: u32,
+        /// Inclusive scheduler tick deadline, or zero for no timeout.
+        deadline: u64,
+    },
 }
 
 impl WaitDescriptor {
@@ -43,11 +71,29 @@ impl WaitDescriptor {
     }
 
     /// Returns the timed wait deadline, or `None` for other waits.
+    ///
+    /// An IPC wait with no timeout returns `Some(0)` so callers can distinguish
+    /// it from a non-IPC wait while still treating zero as unbounded.
     pub const fn deadline(self) -> Option<u64> {
         match self {
-            Self::Timed { deadline } => Some(deadline),
+            Self::Timed { deadline }
+            | Self::IpcSend { deadline, .. }
+            | Self::IpcCall { deadline, .. }
+            | Self::IpcReceive { deadline, .. }
+            | Self::IpcReply { deadline, .. } => Some(deadline),
             _ => None,
         }
+    }
+
+    /// Returns true when this is an IPC wait descriptor.
+    pub const fn is_ipc(self) -> bool {
+        matches!(
+            self,
+            Self::IpcSend { .. }
+                | Self::IpcCall { .. }
+                | Self::IpcReceive { .. }
+                | Self::IpcReply { .. }
+        )
     }
 }
 
@@ -129,6 +175,10 @@ mod tests {
             address: 0x6000_1000,
         };
         let timed = WaitDescriptor::Timed { deadline: 42 };
+        let ipc = WaitDescriptor::IpcReceive {
+            endpoint_id: 3,
+            deadline: 0,
+        };
 
         assert!(!none.matches_child(7));
         assert!(child.matches_child(7));
@@ -137,6 +187,11 @@ mod tests {
         assert_eq!(child.keyboard_address(), None);
         assert_eq!(timed.deadline(), Some(42));
         assert_eq!(keyboard.deadline(), None);
+        assert_eq!(ipc.deadline(), Some(0));
+        assert!(ipc.is_ipc());
+        assert!(ipc.is_ipc());
+        assert!(!keyboard.is_ipc());
+        assert!(!timed.is_ipc());
     }
 
     #[test]
