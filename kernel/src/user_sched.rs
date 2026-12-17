@@ -183,8 +183,11 @@ static BLOCKING_FALLBACK_DEADLINE: AtomicU64 = AtomicU64::new(0);
 /// Test-only: true when the blocking-input timeout fallback woke the reader.
 static BLOCKING_FALLBACK_USED: AtomicBool = AtomicBool::new(false);
 
-/// Test-only: observe and cancel a blocked/sleeping descendant during cleanup.
-static CLEANUP_SLEEP_TEST_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Test-only: observe and cancel a waiting descendant during cleanup.
+static CLEANUP_WAIT_TEST_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Test-only: grant keyboard ownership to the spawned cleanup-test child.
+static CLEANUP_BLOCKED_TEST_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Test-only: cleanup reaped a descendant that was still waiting or sleeping.
 static CLEANUP_WAIT_OBSERVED: AtomicBool = AtomicBool::new(false);
@@ -1621,8 +1624,9 @@ fn reap_descendants(parent_pid: u64) -> (u64, u64) {
     for &child_pid in &descendants[..count] {
         let mut cleanup_task = 0usize;
         let mut cleanup_observed_wait = false;
+        let mut cleanup_wait_blocked = false;
 
-        if CLEANUP_SLEEP_TEST_ACTIVE.load(Ordering::SeqCst)
+        if CLEANUP_WAIT_TEST_ACTIVE.load(Ordering::SeqCst)
             && let Some(task_id) = crate::process::task_id(child_pid)
         {
             let index = usize::from(task_id);
@@ -1634,12 +1638,14 @@ fn reap_descendants(parent_pid: u64) -> (u64, u64) {
                     let schedule = &*scheduler();
                     let slot = &(*slots())[index];
                     let state = task_state(schedule, task_id);
+                    let wait = slot.wait;
                     let waiting = matches!(state, TaskState::Blocked | TaskState::Sleeping)
-                        && !matches!(slot.wait, WaitDescriptor::None);
+                        && !matches!(wait, WaitDescriptor::None);
 
                     if slot.used && slot.pid == child_pid && waiting {
                         cleanup_task = index;
                         cleanup_observed_wait = true;
+                        cleanup_wait_blocked = matches!(wait, WaitDescriptor::KeyboardInput { .. });
                     }
                 }
             }
@@ -1647,7 +1653,11 @@ fn reap_descendants(parent_pid: u64) -> (u64, u64) {
 
         if cleanup_observed_wait && !CLEANUP_WAIT_OBSERVED.swap(true, Ordering::SeqCst) {
             unsafe {
-                crate::serial::write_line("[SCHED] Cleanup canceled blocked/sleeping wait.");
+                crate::serial::write_line(if cleanup_wait_blocked {
+                    "[SCHED] Cleanup canceled blocked wait."
+                } else {
+                    "[SCHED] Cleanup canceled sleeping wait."
+                });
             }
         }
 
@@ -1785,7 +1795,29 @@ pub fn spawn(image: &[u8], parent_pid: u64) -> Result<u64, SpawnError> {
     let (handle, loaded) =
         crate::process::create_child(image, parent_pid).map_err(SpawnError::Process)?;
 
+    // Test-only hook: the blocked-descendant cleanup test grants keyboard
+    // ownership to the spawned child so its SYS_KEY_READ enters a real
+    // KeyboardInput wait before the parent exits.
+    if CLEANUP_BLOCKED_TEST_ACTIVE.load(Ordering::SeqCst)
+        && let Err(reason) = crate::drivers::keyboard::set_input_owner(handle.pid)
+    {
+        let cleanup = crate::process::destroy_for_cleanup(handle.pid);
+
+        unsafe {
+            crate::serial::write_string("[SCHED] Cleanup blocked test owner grant failed: ");
+            crate::serial::write_line(reason);
+        }
+
+        return match cleanup {
+            Ok(()) => Err(SpawnError::Register),
+            Err(error) => Err(SpawnError::Process(crate::process::CreateError::Cleanup(
+                error,
+            ))),
+        };
+    }
+
     if let Err(reason) = register_task(task_id, handle.pid, &loaded) {
+        let _ = crate::drivers::keyboard::release_input_owner(handle.pid);
         let cleanup = crate::process::destroy_for_cleanup(handle.pid);
 
         unsafe {
@@ -2244,7 +2276,8 @@ fn reset_state() {
     SYNTHETIC_KEY_WAKE.store(false, Ordering::SeqCst);
     BLOCKING_FALLBACK_DEADLINE.store(0, Ordering::SeqCst);
     BLOCKING_FALLBACK_USED.store(false, Ordering::SeqCst);
-    CLEANUP_SLEEP_TEST_ACTIVE.store(false, Ordering::SeqCst);
+    CLEANUP_WAIT_TEST_ACTIVE.store(false, Ordering::SeqCst);
+    CLEANUP_BLOCKED_TEST_ACTIVE.store(false, Ordering::SeqCst);
     CLEANUP_WAIT_OBSERVED.store(false, Ordering::SeqCst);
     CLEANUP_WAIT_CLEARED.store(false, Ordering::SeqCst);
     CLEANUP_STALE_WAKE_REJECTED.store(false, Ordering::SeqCst);
@@ -2593,6 +2626,9 @@ const WAIT_PARENT_IMAGE: usize = 22;
 
 /// Image index of the parent that exits while a spawned child sleeps.
 const CLEANUP_PARENT_IMAGE: usize = 23;
+
+/// Image index of the parent that exits while a spawned child blocks on input.
+const CLEANUP_BLOCKED_PARENT_IMAGE: usize = 24;
 
 /// Evidence captured after one isolated root user-program run.
 struct UserProgramRun {
@@ -3782,7 +3818,7 @@ pub fn run_blocking_tests() -> bool {
         match run_two_roots(CLEANUP_PARENT_IMAGE, Some(KB_SURVIVOR_IMAGE), |_, _| {
             SLEEP_TEST_TASK.store(3, Ordering::SeqCst);
             SLEEP_TEST_TICKS.store(4, Ordering::SeqCst);
-            CLEANUP_SLEEP_TEST_ACTIVE.store(true, Ordering::SeqCst);
+            CLEANUP_WAIT_TEST_ACTIVE.store(true, Ordering::SeqCst);
             true
         }) {
             Ok(run) => {
@@ -3803,6 +3839,28 @@ pub fn run_blocking_tests() -> bool {
             Err(_) => false,
         };
     all_ok &= report_blocking_result(cleanup_sleep_ok, "Cleanup while sleeping test");
+
+    let cleanup_blocked_ok = match run_two_roots(CLEANUP_BLOCKED_PARENT_IMAGE, None, |_, _| {
+        CLEANUP_WAIT_TEST_ACTIVE.store(true, Ordering::SeqCst);
+        CLEANUP_BLOCKED_TEST_ACTIVE.store(true, Ordering::SeqCst);
+        true
+    }) {
+        Ok(run) => {
+            run.state_a == crate::process::ProcessState::Exited
+                && run.exit_a == 91
+                && run.faults == 0
+                && run.cleanup_wait_observed
+                && run.cleanup_wait_cleared
+                && run.cleanup_stale_wake_rejected
+                && run.kernel_active
+                && run.task_released
+                && run.cleanup_ok
+                && run.reclaimed
+                && run.ownership_released
+        }
+        Err(_) => false,
+    };
+    all_ok &= report_blocking_result(cleanup_blocked_ok, "Cleanup while blocked test");
 
     let fpu_rejection_ok = match run_user_program(CORRUPT_MXCSR_IMAGE) {
         Ok(run) => {

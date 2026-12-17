@@ -91,6 +91,12 @@ pub const PROGRAM_CLEANUP_PARENT_BASE: u64 = 0x0000_0060_03c4_0000;
 /// Base of the child that sleeps during the cleanup test.
 pub const PROGRAM_CLEANUP_SLEEPER_BASE: u64 = 0x0000_0060_03c5_0000;
 
+/// Base of the parent that exits while a spawned child blocks on input.
+pub const PROGRAM_CLEANUP_BLOCKED_PARENT_BASE: u64 = 0x0000_0060_03c6_0000;
+
+/// Base of the child that blocks on keyboard input during cleanup.
+pub const PROGRAM_CLEANUP_BLOCKED_CHILD_BASE: u64 = 0x0000_0060_03c7_0000;
+
 /// Offset of the embedded child ELF inside the parent segment.
 const SPAWN_PAYLOAD_OFFSET: u64 = 0x800;
 
@@ -137,6 +143,8 @@ static mut IMAGE_KB_SURVIVOR: Image = Image::EMPTY;
 static mut IMAGE_WAIT_PARENT: Image = Image::EMPTY;
 static mut IMAGE_CLEANUP_PARENT: Image = Image::EMPTY;
 static mut IMAGE_CLEANUP_SLEEPER: Image = Image::EMPTY;
+static mut IMAGE_CLEANUP_BLOCKED_PARENT: Image = Image::EMPTY;
+static mut IMAGE_CLEANUP_BLOCKED_CHILD: Image = Image::EMPTY;
 
 core::arch::global_asm!(
     r#"
@@ -1042,6 +1050,77 @@ core::arch::global_asm!(
 "#
 );
 
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_cleanup_blocked_child_start
+    .global nova_image_cleanup_blocked_child_end
+    nova_image_cleanup_blocked_child_start:
+        /* Block in SYS_KEY_READ with an empty owned queue. The parent exits
+         * while this task is Blocked; cleanup must cancel the wait and remove
+         * the slot before any stale wake could resume this frame. */
+        sub rsp, 16
+        mov eax, 12
+        mov rdi, rsp
+        mov esi, 8
+        int 0x80
+        ud2
+    nova_image_cleanup_blocked_child_end:
+"#
+);
+
+core::arch::global_asm!(
+    r#"
+    .section .text
+
+    .global nova_image_cleanup_blocked_parent_start
+    .global nova_image_cleanup_blocked_parent_end
+    nova_image_cleanup_blocked_parent_start:
+        mov eax, 4
+        int 0x80
+        mov r12, rax
+        test rax, rax
+        jz 1f
+
+        mov r13, 0x6003c60800
+        mov r14, 0x6003ffc000
+        cld
+        mov rdi, r14
+        mov rsi, r13
+        mov ecx, 0x2000
+        rep movsb
+
+        mov eax, 7
+        mov rdi, r14
+        mov esi, 0x2000
+        int 0x80
+        test rax, rax
+        js 1f
+        cmp rax, r12
+        jbe 1f
+
+        /* Let the spawned child run and block in SYS_KEY_READ before this
+         * task resumes and exits, so cleanup sees a Blocked descendant and
+         * must cancel its wait before releasing the slot. */
+        mov eax, 6
+        int 0x80
+        test rax, rax
+        jnz 1f
+
+        mov eax, 3
+        mov edi, 91
+        int 0x80
+
+    1:
+        mov eax, 3
+        mov edi, 0xff
+        int 0x80
+        ud2
+    nova_image_cleanup_blocked_parent_end:
+"#
+);
+
 unsafe extern "C" {
     static nova_image_a_start: u8;
     static nova_image_a_end: u8;
@@ -1086,6 +1165,10 @@ unsafe extern "C" {
     static nova_image_cleanup_parent_end: u8;
     static nova_image_cleanup_sleeper_start: u8;
     static nova_image_cleanup_sleeper_end: u8;
+    static nova_image_cleanup_blocked_parent_start: u8;
+    static nova_image_cleanup_blocked_parent_end: u8;
+    static nova_image_cleanup_blocked_child_start: u8;
+    static nova_image_cleanup_blocked_child_end: u8;
     static nova_image_y_start: u8;
     static nova_image_y_end: u8;
     static nova_image_y_expected_parent: u8;
@@ -1287,6 +1370,14 @@ pub fn prepare() -> Result<(), &'static str> {
         ptr::addr_of!(nova_image_cleanup_sleeper_start),
         ptr::addr_of!(nova_image_cleanup_sleeper_end),
     );
+    let cleanup_blocked_parent = code_range(
+        ptr::addr_of!(nova_image_cleanup_blocked_parent_start),
+        ptr::addr_of!(nova_image_cleanup_blocked_parent_end),
+    );
+    let cleanup_blocked_child = code_range(
+        ptr::addr_of!(nova_image_cleanup_blocked_child_start),
+        ptr::addr_of!(nova_image_cleanup_blocked_child_end),
+    );
 
     let expected_offset = ptr::addr_of!(nova_image_r_expected_parent) as usize
         - ptr::addr_of!(nova_image_r_start) as usize;
@@ -1472,6 +1563,27 @@ pub fn prepare() -> Result<(), &'static str> {
             cleanup_sleeper_bytes,
             SPAWN_PAYLOAD_OFFSET + SPAWN_PAYLOAD_BYTES,
         )?;
+
+        build(
+            &mut *ptr::addr_of_mut!(IMAGE_CLEANUP_BLOCKED_CHILD),
+            PROGRAM_CLEANUP_BLOCKED_CHILD_BASE,
+            cleanup_blocked_child,
+            cleanup_blocked_child.len() as u64,
+        )?;
+
+        let cleanup_blocked_child_image = &*ptr::addr_of!(IMAGE_CLEANUP_BLOCKED_CHILD);
+        let cleanup_blocked_child_length = cleanup_blocked_child_image.length;
+        let cleanup_blocked_child_bytes =
+            &cleanup_blocked_child_image.bytes[..cleanup_blocked_child_length];
+
+        build_with_tail(
+            &mut *ptr::addr_of_mut!(IMAGE_CLEANUP_BLOCKED_PARENT),
+            PROGRAM_CLEANUP_BLOCKED_PARENT_BASE,
+            cleanup_blocked_parent,
+            SPAWN_PAYLOAD_OFFSET,
+            cleanup_blocked_child_bytes,
+            SPAWN_PAYLOAD_OFFSET + SPAWN_PAYLOAD_BYTES,
+        )?;
     }
 
     Ok(())
@@ -1509,6 +1621,10 @@ pub fn image(index: usize) -> Option<&'static [u8]> {
         }
         23 => Some(unsafe {
             &(&*ptr::addr_of!(IMAGE_CLEANUP_PARENT)).bytes[..IMAGE_CLEANUP_PARENT.length]
+        }),
+        24 => Some(unsafe {
+            &(&*ptr::addr_of!(IMAGE_CLEANUP_BLOCKED_PARENT)).bytes
+                [..IMAGE_CLEANUP_BLOCKED_PARENT.length]
         }),
         _ => None,
     }

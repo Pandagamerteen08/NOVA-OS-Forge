@@ -548,12 +548,20 @@
       "description": "parent wait used idle scheduling until child exit"
     },
     {
-      "text": "[SCHED] Cleanup canceled blocked/sleeping wait.",
-      "description": "parent-exit cleanup observed and canceled a blocked or sleeping descendant wait"
+      "text": "[SCHED] Cleanup canceled sleeping wait.",
+      "description": "parent-exit cleanup observed and canceled a sleeping descendant wait"
     },
     {
       "text": "[SCHED] Cleanup while sleeping test passed.",
       "description": "cleanup of a sleeping descendant and stale-wake rejection"
+    },
+    {
+      "text": "[SCHED] Cleanup canceled blocked wait.",
+      "description": "parent-exit cleanup observed and canceled a blocked keyboard descendant wait"
+    },
+    {
+      "text": "[SCHED] Cleanup while blocked test passed.",
+      "description": "cleanup of a blocked descendant and stale-wake rejection"
     },
     {
       "text": "[SCHED] Blocking and timer tests passed.",

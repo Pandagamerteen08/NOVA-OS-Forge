@@ -482,6 +482,9 @@ WAIT_PARENT_CREATED = re.compile(
 CLEANUP_PARENT_CREATED = re.compile(
     r"\[PROCESS\] Created PID (\d+): entry 0x6003c40000,"
 )
+CLEANUP_BLOCKED_PARENT_CREATED = re.compile(
+    r"\[PROCESS\] Created PID (\d+): entry 0x6003c60000,"
+)
 ORPHAN_PARENT_T_CREATED = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003e00000,")
 ORPHAN_PARENT_U_CREATED = re.compile(r"\[PROCESS\] Created PID (\d+): entry 0x6003f00000,")
 ORPHAN_CLEANUP = re.compile(
@@ -631,15 +634,23 @@ def _send_monitor(monitor, command):
 
 
 _TERMINAL_PROMPT = "[TERMINAL] Prompt ready."
-_SCHED_BLOCKING_SURVIVOR_MARKER = "[SCHED] Blocking survivor progress."
+_SCHED_BLOCKING_WAIT_MARKER = "[SCHED] Blocking wait active: PID "
 _SCHED_BLOCKING_FALLBACK_MARKER = "[SCHED] Blocking input timeout fallback."
+# The normal kernel prints this line when the ring-3 security phase begins.
+# Driver/DMA entries validate only the earlier boot self-tests, so the harness
+# discards everything from the marked phase boundary onward to keep spawn and
+# fault accounting deterministic when the kernel runs on into Terminal tests.
+_SECURITY_PHASE_START = re.compile(
+    r"^\[SEC\] Launching ring-3 security probe, PID \d+\.\s*$", re.MULTILINE
+)
 SCHED_BLOCKING_WAIT_ACTIVE = re.compile(
     r"\[SCHED\] Blocking wait active: PID (\d+), task (\d+)"
 )
 SCHED_BLOCKING_FAILED = re.compile(
     r"\[SCHED\] (?:Immediate key read test|Blocking input test|Keyboard copy fault test|"
     r"Keyboard revocation test|Blocked frame corruption test|Sleep timer test|"
-    r"Wait idle test|Cleanup while sleeping test|FPU state rejection test|Blocking and timer tests) FAILED\."
+    r"Wait idle test|Cleanup while sleeping test|Cleanup while blocked test|"
+    r"FPU state rejection test|Blocking and timer tests) FAILED\."
 )
 SCHED_BLOCKING_REQUIRED = (
     "[SCHED] Blocking and timer tests started.",
@@ -658,8 +669,10 @@ SCHED_BLOCKING_REQUIRED = (
     "[SCHED] FPU state rejection test passed.",
     "[SCHED] Sleep timer test passed.",
     "[SCHED] Wait idle test passed.",
-    "[SCHED] Cleanup canceled blocked/sleeping wait.",
+    "[SCHED] Cleanup canceled sleeping wait.",
     "[SCHED] Cleanup while sleeping test passed.",
+    "[SCHED] Cleanup canceled blocked wait.",
+    "[SCHED] Cleanup while blocked test passed.",
     "[SCHED] Blocking and timer tests passed.",
 )
 SCHED_BLOCKING_ORDER = (
@@ -677,8 +690,10 @@ SCHED_BLOCKING_ORDER = (
     "[SCHED] Blocked frame corruption test passed.",
     "[SCHED] Sleep timer test passed.",
     "[SCHED] Wait idle test passed.",
-    "[SCHED] Cleanup canceled blocked/sleeping wait.",
+    "[SCHED] Cleanup canceled sleeping wait.",
     "[SCHED] Cleanup while sleeping test passed.",
+    "[SCHED] Cleanup canceled blocked wait.",
+    "[SCHED] Cleanup while blocked test passed.",
     "[SCHED] Saved slot FPU state rejected before resume.",
     "[SCHED] FPU state rejection test passed.",
     "[SCHED] Blocking and timer tests passed.",
@@ -1211,7 +1226,8 @@ def _check_scheduling_blocking(text, missing):
     else:
         p.ok(
             "Scheduler blocking and timer markers each appeared once "
-            "(blocking input, copy fault, revocation, blocked frame, sleep, idle, FPU)"
+            "(blocking input, copy fault, revocation, blocked frame, sleep, idle, "
+            "sleeping cleanup, blocked cleanup, FPU)"
         )
 
     failed_markers = SCHED_BLOCKING_FAILED.findall(text)
@@ -1331,6 +1347,7 @@ def _check_concurrent_user(
     orphan_u = ORPHAN_PARENT_U_CREATED.findall(text)
     wait_parents = WAIT_PARENT_CREATED.findall(text)
     sleep_cleanup_parents = CLEANUP_PARENT_CREATED.findall(text)
+    blocked_cleanup_parents = CLEANUP_BLOCKED_PARENT_CREATED.findall(text)
     orphan_cleanups = ORPHAN_CLEANUP.findall(text)
     orphan_counters = ORPHAN_COUNTERS.findall(text)
     exit_test_pids = re.findall(
@@ -1366,10 +1383,10 @@ def _check_concurrent_user(
         missing.append("spawn test counters")
     elif (
         len(child) != SPAWNED_TOTAL
-        or len(spawned)
+        or         len(spawned)
         != SPAWNED_TOTAL
         + (1 if has_terminal_security else 0)
-        + (2 if scheduler_blocking else 0)
+        + (3 if scheduler_blocking else 0)
     ):
         p.failed(
             "The spawn/orphan tests did not create and spawn exactly "
@@ -1377,7 +1394,8 @@ def _check_concurrent_user(
             + " test child images"
             + (" plus one Terminal live-owner probe child" if has_terminal_security else "")
             + (
-                " plus one wait-idle child and one cleanup-sleeping child"
+                " plus one wait-idle child, one cleanup-sleeping child and one "
+                "cleanup-blocked child"
                 if scheduler_blocking
                 else ""
             )
@@ -1406,6 +1424,7 @@ def _check_concurrent_user(
         expected_parents = set(orphan_parents) | {spawn_parent}
         wait_parent_set = set(wait_parents)
         sleep_cleanup_parent_set = set(sleep_cleanup_parents)
+        blocked_cleanup_parent_set = set(blocked_cleanup_parents)
         test_spawned = [entry for entry in spawned if entry[1] in expected_parents]
         wait_spawned = [
             entry for entry in spawned if entry[1] in wait_parent_set
@@ -1413,12 +1432,16 @@ def _check_concurrent_user(
         sleep_cleanup_spawned = [
             entry for entry in spawned if entry[1] in sleep_cleanup_parent_set
         ]
+        blocked_cleanup_spawned = [
+            entry for entry in spawned if entry[1] in blocked_cleanup_parent_set
+        ]
         live_probe_spawned = [
             entry
             for entry in spawned
             if entry[1] not in expected_parents
             and entry[1] not in wait_parent_set
             and entry[1] not in sleep_cleanup_parent_set
+            and entry[1] not in blocked_cleanup_parent_set
         ]
         spawned_children = [entry[0] for entry in test_spawned]
         spawned_parents = [entry[1] for entry in test_spawned]
@@ -1439,6 +1462,14 @@ def _check_concurrent_user(
             if scheduler_blocking
             else not sleep_cleanup_parents and not sleep_cleanup_spawned
         )
+        blocked_cleanup_spawn_ok = (
+            len(blocked_cleanup_parents) == 1
+            and len(blocked_cleanup_spawned) == 1
+            and blocked_cleanup_spawned[0][1] == blocked_cleanup_parents[0]
+            and int(blocked_cleanup_spawned[0][0]) > int(blocked_cleanup_parents[0])
+            if scheduler_blocking
+            else not blocked_cleanup_parents and not blocked_cleanup_spawned
+        )
 
         spawn_counts = {
             pid: sum(1 for child_pid, parent_pid in test_spawned if parent_pid == pid)
@@ -1446,10 +1477,12 @@ def _check_concurrent_user(
         }
         cleanup_parents = [entry[2] for entry in orphan_cleanups]
         expected_orphan_cleanup_parents = set(orphan_parents) | (
-            sleep_cleanup_parent_set if scheduler_blocking else set()
+            (sleep_cleanup_parent_set | blocked_cleanup_parent_set)
+            if scheduler_blocking
+            else set()
         )
         expected_orphan_cleanup_count = ORPHAN_TEST_CYCLES + (
-            1 if scheduler_blocking else 0
+            2 if scheduler_blocking else 0
         )
 
         if not wait_spawn_ok:
@@ -1466,6 +1499,13 @@ def _check_concurrent_user(
                 else "An unexpected cleanup-parent spawn appeared without scheduler blocking tests."
             )
             missing.append("cleanup-sleeping test spawn ownership")
+        elif not blocked_cleanup_spawn_ok:
+            p.failed(
+                "The cleanup-while-blocked test did not create exactly one parent and spawn one blocked child."
+                if scheduler_blocking
+                else "An unexpected blocked-cleanup parent spawn appeared without scheduler blocking tests."
+            )
+            missing.append("cleanup-blocked test spawn ownership")
         elif has_terminal_security and (
             not exit_test_launch_ok
             or exit_test_pid is None
@@ -3115,15 +3155,16 @@ def _run_one_impl(argv, run_temp):
                     if (
                         mode_key in ("normal", "driver", "dma")
                         and not scheduler_key_sent
-                        and _SCHED_BLOCKING_SURVIVOR_MARKER in current
+                        and _SCHED_BLOCKING_WAIT_MARKER in current
                     ):
                         scheduler_key_sent = True
 
                         try:
-                            # Use a very short hold so the make and break events
-                            # both land in the blocking test's queue before its
-                            # owner cleanup clears the queue. A long hold leaks
-                            # the break event into the next keyboard test.
+                            # Inject after the reader has entered its wait. The
+                            # short hold keeps both make and break local to the
+                            # test; the owner release and the next owner grant
+                            # both clear the queue, so no event can leak into
+                            # another keyboard test.
                             _send_monitor(monitor_pipe, "sendkey a 1")
                         except p.ToolError as error:
                             scheduler_error = str(error)
@@ -3212,9 +3253,9 @@ def _run_one_impl(argv, run_temp):
     # must not make spawn/fault accounting nondeterministic.
     full_serial = serial
     if mode_key in ("driver", "dma"):
-        security_start = serial.find("[SEC] Launching ring-3 security probe")
-        if security_start != -1:
-            serial = serial[:security_start]
+        security_start = _SECURITY_PHASE_START.search(serial)
+        if security_start is not None:
+            serial = serial[:security_start.start()]
 
     visible_serial = ANSI_ESCAPE.sub("", serial)
     expected_kernel = p.BOOT_ENTRY_BY_KEY[entry_key]["kernel"]
