@@ -3,8 +3,8 @@
     "forks": 0,
     "last_commit": {
       "date": "2026-12-17",
-      "sha": "da7763c1d6d32e00aebef0f6a40534942eee80d6",
-      "short": "da7763c"
+      "sha": "ff3d98b3422da647f05d3d21a2ee148a9b3f5c53",
+      "short": "ff3d98b"
     },
     "license": "GPL-3.0",
     "open_issues": 0,
@@ -14,42 +14,42 @@
   "repository": "Pandagamerteen08/NOVA-OS-Forge",
   "schema": 1,
   "validation": {
-    "conclusion": "failure",
-    "head_sha": "da7763c1d6d32e00aebef0f6a40534942eee80d6",
+    "conclusion": null,
+    "head_sha": "ff3d98b3422da647f05d3d21a2ee148a9b3f5c53",
     "jobs": {
       "freebsd_advisory": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "FreeBSD tooling check (advisory)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (ubuntu-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_macos": {
-        "conclusion": "cancelled",
+        "conclusion": null,
         "name": "Host checks (macos-latest)",
-        "status": "completed"
+        "status": "queued"
       },
       "host_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (windows-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "qemu_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Linux)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "qemu_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Windows)",
-        "status": "completed"
+        "status": "queued"
       }
     },
-    "run_id": 49944981078,
-    "status": "completed",
+    "run_id": 49952222086,
+    "status": "queued",
     "workflow": "NOVA OS Validation"
   }
 }
