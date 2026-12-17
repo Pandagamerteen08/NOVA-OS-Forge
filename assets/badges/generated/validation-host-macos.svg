@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="340" height="56" viewBox="0 0 340 56" role="img" aria-labelledby="validation-host-macos-title validation-host-macos-desc">
-  <title id="validation-host-macos-title">Host checks: macOS: cancelled</title>
-  <desc id="validation-host-macos-desc">Custom NOVA SVG badge. Host checks: macOS: cancelled. Category: validation. Data source: GitHub Actions API (Host checks (macos-latest)).</desc>
+  <title id="validation-host-macos-title">Host checks: macOS: queued</title>
+  <desc id="validation-host-macos-desc">Custom NOVA SVG badge. Host checks: macOS: queued. Category: validation. Data source: GitHub Actions API (Host checks (macos-latest)).</desc>
   <rect x="0.5" y="0.5" width="339" height="55" rx="10" fill="#101C3D" stroke="#2A3B6B"/>
-  <rect x="8" y="8" width="40" height="40" rx="8" fill="#6B7280" fill-opacity="0.20" stroke="#6B7280" stroke-width="2"/>
-  <g transform="translate(16 16)" fill="none" stroke="#6B7280" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="19" height="13" rx="2"/><path d="M8 21h8M12 16.5V21M8 9.5l2.7 2.7 4.8-5.2"/></g>
+  <rect x="8" y="8" width="40" height="40" rx="8" fill="#F2B84B" fill-opacity="0.20" stroke="#F2B84B" stroke-width="2"/>
+  <g transform="translate(16 16)" fill="none" stroke="#F2B84B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="19" height="13" rx="2"/><path d="M8 21h8M12 16.5V21M8 9.5l2.7 2.7 4.8-5.2"/></g>
   <text x="60" y="22" fill="#A9B8E8" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">HOST · MACOS</text>
-  <text x="60" y="41" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700">cancelled</text>
+  <text x="60" y="41" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700">queued</text>
 </svg>
