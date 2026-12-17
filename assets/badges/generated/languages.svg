@@ -1,31 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="460" height="210" viewBox="0 0 460 210" role="img" aria-labelledby="languages-title languages-desc">
-  <title id="languages-title">NOVA OS languages: 5 detected · 3,257,663 bytes</title>
-  <desc id="languages-desc">Custom NOVA SVG language panel. All detected languages: Rust 2,808,277 bytes (86.21%); Python 431,521 bytes (13.25%); PowerShell 9,202 bytes (0.282%); Shell 4,693 bytes (0.144%); Linker Script 3,970 bytes (0.122%). Data source: GitHub Languages API.</desc>
+  <title id="languages-title">NOVA OS languages: 5 detected · 5,206,048 bytes</title>
+  <desc id="languages-desc">Custom NOVA SVG language panel. All detected languages: Rust 4,756,662 bytes (91.37%); Python 431,521 bytes (8.29%); PowerShell 9,202 bytes (0.177%); Shell 4,693 bytes (0.090%); Linker Script 3,970 bytes (0.076%). Data source: GitHub Languages API.</desc>
   <rect x="0.5" y="0.5" width="459" height="209" rx="10" fill="#101C3D" stroke="#2A3B6B"/>
   <rect x="8" y="8" width="40" height="40" rx="8" fill="#2F5BFF" fill-opacity="0.20" stroke="#2F5BFF" stroke-width="2"/>
   <g transform="translate(16 16)" fill="none" stroke="#2F5BFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.5c3-1.5 6-1.5 8.5 0 2.5-1.5 5.5-1.5 8.5 0v13c-3-1.5-6-1.5-8.5 0-2.5-1.5-5.5-1.5-8.5 0z"/><path d="M12 5.5v13"/></g>
   <text x="60" y="22" fill="#A9B8E8" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="1.2">LANGUAGES</text>
-  <text x="60" y="41" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700">5 detected · 3,257,663 bytes</text>
+  <text x="60" y="41" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700">5 detected · 5,206,048 bytes</text>
   <line x1="16" y1="56" x2="444" y2="56" stroke="#2A3B6B" stroke-width="1"/>
   <text x="60" y="74" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="700">Rust</text>
-  <text x="300" y="74" fill="#A9B8E8" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" text-anchor="end">2,808,277 B</text>
-  <text x="444" y="74" fill="#2F5BFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700" text-anchor="end">86.21%</text>
+  <text x="300" y="74" fill="#A9B8E8" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" text-anchor="end">4,756,662 B</text>
+  <text x="444" y="74" fill="#2F5BFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700" text-anchor="end">91.37%</text>
   <line x1="16" y1="82" x2="444" y2="82" stroke="#2A3B6B" stroke-width="1"/>
   <text x="60" y="100" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="700">Python</text>
   <text x="300" y="100" fill="#A9B8E8" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" text-anchor="end">431,521 B</text>
-  <text x="444" y="100" fill="#2F5BFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700" text-anchor="end">13.25%</text>
+  <text x="444" y="100" fill="#2F5BFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700" text-anchor="end">8.29%</text>
   <line x1="16" y1="108" x2="444" y2="108" stroke="#2A3B6B" stroke-width="1"/>
   <text x="60" y="126" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="700">PowerShell</text>
   <text x="300" y="126" fill="#A9B8E8" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" text-anchor="end">9,202 B</text>
-  <text x="444" y="126" fill="#2F5BFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700" text-anchor="end">0.282%</text>
+  <text x="444" y="126" fill="#2F5BFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700" text-anchor="end">0.177%</text>
   <line x1="16" y1="134" x2="444" y2="134" stroke="#2A3B6B" stroke-width="1"/>
   <text x="60" y="152" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="700">Shell</text>
   <text x="300" y="152" fill="#A9B8E8" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" text-anchor="end">4,693 B</text>
-  <text x="444" y="152" fill="#2F5BFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700" text-anchor="end">0.144%</text>
+  <text x="444" y="152" fill="#2F5BFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700" text-anchor="end">0.090%</text>
   <line x1="16" y1="160" x2="444" y2="160" stroke="#2A3B6B" stroke-width="1"/>
   <text x="60" y="178" fill="#FFFFFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="700">Linker Script</text>
   <text x="300" y="178" fill="#A9B8E8" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" text-anchor="end">3,970 B</text>
-  <text x="444" y="178" fill="#2F5BFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700" text-anchor="end">0.122%</text>
+  <text x="444" y="178" fill="#2F5BFF" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700" text-anchor="end">0.076%</text>
   <line x1="16" y1="188" x2="444" y2="188" stroke="#2A3B6B" stroke-width="1"/>
   <text x="60" y="202" fill="#A9B8E8" font-family="Verdana, Geneva, DejaVu Sans, Arial, sans-serif" font-size="9">Source: GitHub Languages API · all detected languages shown</text>
 </svg>
