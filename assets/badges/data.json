@@ -2,9 +2,9 @@
   "metrics": {
     "forks": 0,
     "last_commit": {
-      "date": "2026-12-16",
-      "sha": "1e72a6b3ad258b57d6fd98bedd7813b558563260",
-      "short": "1e72a6b"
+      "date": "2026-12-17",
+      "sha": "da7763c1d6d32e00aebef0f6a40534942eee80d6",
+      "short": "da7763c"
     },
     "license": "GPL-3.0",
     "open_issues": 0,
@@ -14,8 +14,8 @@
   "repository": "Pandagamerteen08/NOVA-OS-Forge",
   "schema": 1,
   "validation": {
-    "conclusion": "success",
-    "head_sha": "1e72a6b3ad258b57d6fd98bedd7813b558563260",
+    "conclusion": "failure",
+    "head_sha": "da7763c1d6d32e00aebef0f6a40534942eee80d6",
     "jobs": {
       "freebsd_advisory": {
         "conclusion": "success",
@@ -28,7 +28,7 @@
         "status": "completed"
       },
       "host_macos": {
-        "conclusion": "success",
+        "conclusion": "cancelled",
         "name": "Host checks (macos-latest)",
         "status": "completed"
       },
@@ -48,7 +48,7 @@
         "status": "completed"
       }
     },
-    "run_id": 49893573628,
+    "run_id": 49944981078,
     "status": "completed",
     "workflow": "NOVA OS Validation"
   }
