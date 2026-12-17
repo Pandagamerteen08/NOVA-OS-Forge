@@ -1383,7 +1383,7 @@ def _check_concurrent_user(
         missing.append("spawn test counters")
     elif (
         len(child) != SPAWNED_TOTAL
-        or         len(spawned)
+        or len(spawned)
         != SPAWNED_TOTAL
         + (1 if has_terminal_security else 0)
         + (3 if scheduler_blocking else 0)

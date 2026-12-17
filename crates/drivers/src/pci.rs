@@ -196,7 +196,8 @@ fn msi_data<C: ConfigAccess>(config: &C, address: PciAddress, capability: MsiCap
 /// Programs one MSI vector and returns the original state.
 ///
 /// The caller must restore the state with [`restore_msi`]. Only one vector is
-/// enabled. The destination is the bootstrap processor's local APIC.
+/// enabled. The message is addressed to the given local APIC destination ID
+/// (the validated bootstrap processor APIC ID on this uniprocessor profile).
 ///
 /// # Safety
 ///
@@ -207,6 +208,7 @@ pub unsafe fn enable_msi<C: ConfigWrite>(
     address: PciAddress,
     capability: MsiCapability,
     vector: u8,
+    destination_apic_id: u8,
 ) -> Result<MsiState, &'static str> {
     capability.validate()?;
 
@@ -217,7 +219,7 @@ pub unsafe fn enable_msi<C: ConfigWrite>(
         data: msi_data(config, address, capability),
     };
 
-    let message_address = 0xfee0_0000u64;
+    let message_address = 0xfee0_0000u64 | (u64::from(destination_apic_id) << 12);
     let control = (capability.control & !0x7) | 0x1;
 
     // Safety: the caller owns the device and the restore obligation.
@@ -1752,7 +1754,7 @@ mod tests {
         let config = MsiMock::new(0);
         let capability = find_msi_capability(&config, ADDRESS).expect("MSI capability found");
 
-        let state = unsafe { enable_msi(&config, ADDRESS, capability, 0x60) }
+        let state = unsafe { enable_msi(&config, ADDRESS, capability, 0x60, 0) }
             .expect("MSI programming succeeds");
 
         assert_eq!(config.word(0x54), 0xfee0_0000);
@@ -1767,13 +1769,27 @@ mod tests {
     }
 
     #[test]
+    fn addresses_msi_to_the_given_apic_id() {
+        let config = MsiMock::new(0);
+        let capability = find_msi_capability(&config, ADDRESS).expect("MSI capability found");
+
+        let state = unsafe { enable_msi(&config, ADDRESS, capability, 0x62, 0x2f) }
+            .expect("MSI programming succeeds");
+
+        assert_eq!(config.word(0x54), 0xfee0_0000 | (0x2f << 12));
+
+        unsafe { restore_msi(&config, ADDRESS, state) }.expect("MSI restore succeeds");
+        assert_eq!(config.word(0x54), 0);
+    }
+
+    #[test]
     fn programs_and_restores_a_64bit_msi_vector() {
         let config = MsiMock::new(1 << 7);
         let capability = find_msi_capability(&config, ADDRESS).expect("MSI capability found");
 
         assert!(capability.is_64bit);
 
-        let state = unsafe { enable_msi(&config, ADDRESS, capability, 0x61) }
+        let state = unsafe { enable_msi(&config, ADDRESS, capability, 0x61, 0) }
             .expect("MSI programming succeeds");
 
         assert_eq!(config.word(0x54), 0xfee0_0000);
@@ -1790,7 +1806,7 @@ mod tests {
         let config = MsiMock::new(0);
         let capability = find_msi_capability(&config, ADDRESS).expect("MSI capability found");
 
-        unsafe { enable_msi(&config, ADDRESS, capability, 0x60) }
+        unsafe { enable_msi(&config, ADDRESS, capability, 0x60, 0) }
             .expect("MSI programming succeeds");
         unsafe { disable_msi(&config, ADDRESS, capability) }.expect("MSI masks");
 
@@ -1812,7 +1828,7 @@ mod tests {
         };
 
         assert_eq!(
-            unsafe { enable_msi(&config, ADDRESS, too_high, 0x60) },
+            unsafe { enable_msi(&config, ADDRESS, too_high, 0x60, 0) },
             Err("the MSI capability exceeds configuration space")
         );
         assert_eq!(

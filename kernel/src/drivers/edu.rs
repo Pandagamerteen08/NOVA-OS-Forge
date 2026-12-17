@@ -211,7 +211,15 @@ pub fn run(
     EDU_IRQ_STATUS.store(0, Ordering::SeqCst);
     EDU_INTERRUPTS.store(0, Ordering::SeqCst);
 
-    let state = match unsafe { enable_msi(&LegacyPciConfig, device.address, capability, vector) } {
+    let state = match unsafe {
+        enable_msi(
+            &LegacyPciConfig,
+            device.address,
+            capability,
+            vector,
+            interrupts::local_apic_id(),
+        )
+    } {
         Ok(state) => state,
         Err(reason) => {
             // A failed enable may still leave the source active. Retry the

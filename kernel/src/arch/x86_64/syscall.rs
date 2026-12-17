@@ -351,6 +351,10 @@ fn write_user(address: u64, length: u64) -> u64 {
         return ERROR_ARGUMENT;
     }
 
+    if !is_running_process(crate::process::active_pid()) {
+        return ERROR_STATE;
+    }
+
     let Some(space) = crate::process::active_space() else {
         return ERROR_STATE;
     };

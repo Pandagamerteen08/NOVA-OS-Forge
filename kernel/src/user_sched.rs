@@ -1674,6 +1674,12 @@ fn reap_descendants(parent_pid: u64) -> (u64, u64) {
         }
 
         if cleanup_observed_wait && cleanup_task > 0 {
+            if cleanup_wait_blocked {
+                // A late keyboard wake for the canceled PID must find no
+                // matching slot after the wait and slot were cleared.
+                notify_keyboard_event(child_pid);
+            }
+
             // Safety: the cleaned slot must now be absent; simulate a much
             // later timer expiry to prove a stale wake cannot re-enter it.
             let stale_rejected = unsafe {
