@@ -21,42 +21,42 @@
   "repository": "Pandagamerteen08/NOVA-OS-Forge",
   "schema": 1,
   "validation": {
-    "conclusion": null,
+    "conclusion": "failure",
     "head_sha": "c5e50c2a1d4b8acbe99ae55ee36cacbe4386b27d",
     "jobs": {
       "freebsd_advisory": {
-        "conclusion": null,
+        "conclusion": "failure",
         "name": "FreeBSD tooling check (advisory)",
-        "status": "in_progress"
+        "status": "completed"
       },
       "host_linux": {
-        "conclusion": null,
+        "conclusion": "success",
         "name": "Host checks (ubuntu-latest)",
-        "status": "in_progress"
+        "status": "completed"
       },
       "host_macos": {
-        "conclusion": null,
+        "conclusion": "cancelled",
         "name": "Host checks (macos-latest)",
-        "status": "queued"
+        "status": "completed"
       },
       "host_windows": {
-        "conclusion": null,
+        "conclusion": "success",
         "name": "Host checks (windows-latest)",
-        "status": "in_progress"
+        "status": "completed"
       },
       "qemu_linux": {
-        "conclusion": null,
+        "conclusion": "success",
         "name": "Consolidated QEMU boot validation (Linux)",
-        "status": "in_progress"
+        "status": "completed"
       },
       "qemu_windows": {
-        "conclusion": null,
+        "conclusion": "success",
         "name": "Consolidated QEMU boot validation (Windows)",
-        "status": "in_progress"
+        "status": "completed"
       }
     },
     "run_id": 50171030676,
-    "status": "queued",
+    "status": "completed",
     "workflow": "NOVA OS Validation"
   }
 }
