@@ -349,16 +349,16 @@ pub fn initialize(topology: &Madt) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Runs the bounded interrupt-delivery test.
-///
-/// The test enables interrupts, waits for three local APIC timer ticks and two
-/// I/O APIC PIT interrupts, then disables interrupts and masks both sources.
-/// Returns false when either count does not arrive before the timeout.
 /// Returns the validated bootstrap processor local APIC ID for MSI routing.
 pub fn local_apic_id() -> u8 {
     (LOCAL_APIC_ID.load(Ordering::SeqCst) & 0xff) as u8
 }
 
+/// Runs the bounded interrupt-delivery test.
+///
+/// The test enables interrupts, waits for three local APIC timer ticks and two
+/// I/O APIC PIT interrupts, then disables interrupts and masks both sources.
+/// Returns false when either count does not arrive before the timeout.
 pub fn run_controlled_test() -> bool {
     TIMER_TICKS.store(0, Ordering::SeqCst);
     IOAPIC_INTERRUPTS.store(0, Ordering::SeqCst);
