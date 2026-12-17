@@ -1,0 +1,21 @@
+[package]
+name = "nova-accounts"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = "warn"
+
+# Temporary while this crate is tested outside the root workspace.
+[workspace]
