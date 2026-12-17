@@ -10,6 +10,8 @@
 
 #![no_std]
 
+pub mod policy;
+
 /// Meaning of the object named by a capability handle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ObjectType {

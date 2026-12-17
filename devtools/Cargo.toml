@@ -1,0 +1,21 @@
+[workspace]
+members = ["."]
+
+[package]
+name = "nova-devtools"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+nova-formats = { path = "../crates/formats" }
+ed25519-dalek = { version = "2.2.0", features = ["zeroize"] }
+sha2 = "0.10.9"
+getrandom = "0.2"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = "warn"

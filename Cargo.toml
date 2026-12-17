@@ -25,7 +25,10 @@ members = [
     "crates/audio",
     "crates/process",
     "crates/filesystem",
+    "crates/formats",
     "crates/terminal",
+    "crates/ui",
+    "crates/startup",
 ]
 
 [workspace.package]
