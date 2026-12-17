@@ -12,11 +12,11 @@ directories or `.gitkeep` files are added.
 | Path | Tracked content | State |
 | --- | --- | --- |
 | `kernel/` | Freestanding `no_std` x86-64 kernel, architecture code, drivers, scheduler, syscall and IPC mechanisms, embedded image references, linker script and test kernel features. | Implemented, host-tested and QEMU-tested |
-| `crates/` | Host-testable `no_std` shared libraries: 19 real crates and four scaffolds (`audio`, `networking`, `hal`, `device-manager`) to be filled in place as real implementations land. | Mixed: real libraries and scaffolds |
-| `services/` | Trusted ring-3 service source: `supervisor/` and `storage/` (currently embedded by `kernel/build.rs`). Future services appear here with real source. | Implemented baseline; new services land with real code |
+| `crates/` | Host-testable `no_std` shared libraries, including the implemented audio core (`nova-audio`: WAV, mixer, policy and synthetic HDA model, with no hardware playback) and startup policy core (`nova-startup`); scaffolds remain for unimplemented subsystems. | Mixed: real libraries and scaffolds |
+| `services/` | Trusted ring-3 service source: `supervisor/` and `storage/` (embedded by `kernel/build.rs`). Future services appear here with real source. | Implemented baseline; new services land with real code |
 | `applications/` | Native end-user application source: `terminal/` including its linker script. | Implemented, QEMU-tested |
 | `tests/` | Cross-component probes and integration fixtures: `probes/storage-probe/` and `probes/terminal-security/`. | Implemented probes; new probes land with real code |
-| `startup/` | Dedicated startup application source. | Planned; directory is created with the first real startup source |
+| `startup/` | Dedicated native startup application source (`main.rs`, bounded protocol and linker script) plus the `crates/startup` policy core. | Implemented, QEMU-tested in normal boot |
 | `userland/` | Shared ring-3 client libraries such as `userland/libs/ui/`. | Planned; created with the first real library |
 | `devtools/` | Rust host format, signing and package tools. | Planned; created with the first real tool |
 | `core/` | Shared Python 3 standard-library host tooling: build, boot tests, verification, links, media, badges, capture, CI helpers and tests. | Implemented |
@@ -24,7 +24,7 @@ directories or `.gitkeep` files are added.
 | `boot/limine/` | Limine configuration. | Implemented |
 | `tools/` | Protected Limine/OVMF payloads and README only. | Protected third-party inputs |
 | `documentation/` | Canonical architecture, subsystem, development, testing, report and language documents. | Implemented |
-| `assets/` | Branding mark, custom badges and fonts; future canonical startup/audio assets live in `assets/startup/` and `assets/audio/`. | Real assets only |
+| `assets/` | Branding mark, custom badges, fonts, and the original startup audio asset. The production ISO allowlist packages only `/assets/audio/startup/startup-chime.wav` and `/assets/fonts/spleen/{spleen-8x16.bdf,LICENSE,AUTHORS}`; branding, badges and README files are excluded. | Real assets only |
 | `media/` | Visual-only screenshots, diagrams and videos; no logs, scripts or text evidence. | Visual media only |
 | `licenses/`, `third-party/` | Canonical licence texts and third-party inventory. | Protected/real |
 

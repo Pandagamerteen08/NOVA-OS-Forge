@@ -79,6 +79,44 @@ class BuildReportTests(unittest.TestCase):
 
 
 class CleanTests(unittest.TestCase):
+    def _path_values(self, root, build_root, candidate, iso_root, reports):
+        qemu = reports / "qemu"
+        validation = candidate / "nova-os-uefi-candidate.validation.json"
+        return {
+            "ROOT": root,
+            "BUILD": build_root,
+            "CANDIDATE": candidate,
+            "ISO_ROOT": iso_root,
+            "LEGACY_ISO": build_root / "legacy.iso",
+            "OVMF_VARS": root / "ovmf.fd",
+            "KNOWN_GOOD_ISO": build_root / "known-good.iso",
+            "CANDIDATE_ISO": candidate / "candidate.iso",
+            "CANDIDATE_MANIFEST": candidate / "candidate.json",
+            "CHECKSUM_FILE": candidate / "candidate.iso.sha256",
+            "PREVIOUS_ISO": candidate / "previous.iso",
+            "KNOWN_GOOD_PREVIOUS_ISO": build_root / "known-good-previous.iso",
+            "KNOWN_GOOD_CHECKSUM_FILE": build_root / "known-good.sha256",
+            "VALIDATION_REPORT": validation,
+            "LEGACY_VALIDATION_REPORT": qemu / "consolidated-validation.json",
+            "LEGACY_HISTORY": reports / "history",
+            "LEGACY_QEMU_REPORTS": qemu,
+            "LEGACY_LATEST_BUILD_REPORT": reports / "latest-build.txt",
+            "LEGACY_PROMOTION_REPORT": reports / "known-good-promotion.txt",
+        }
+
+    def _run_clean(self, root, argv):
+        build_root = root / "build"
+        candidate = build_root / "candidate"
+        iso_root = candidate / "iso-root"
+        reports = build_root / "reports"
+        values = self._path_values(root, build_root, candidate, iso_root, reports)
+        output = io.StringIO()
+        with mock.patch.multiple(p, **values), mock.patch.object(
+            clean, "PRESERVED", []
+        ), contextlib.redirect_stdout(output):
+            code = clean.main(list(argv))
+        return code, output.getvalue()
+
     def test_clean_removes_legacy_logs_and_preserves_validation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -139,6 +177,100 @@ class CleanTests(unittest.TestCase):
             self.assertTrue(validation.is_file())
             self.assertTrue(legacy_validation.is_file())
 
+    def test_clean_removes_python_bytecode_cache_by_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = root / "core" / "__pycache__"
+            cache.mkdir(parents=True)
+            (cache / "cached.cpython-314.pyc").write_bytes(b"cache")
+            source = root / "core" / "clean.py"
+            source.write_text("# source\n", encoding="utf-8")
+
+            code, output = self._run_clean(root, [])
+
+            self.assertEqual(code, 0)
+            self.assertFalse(cache.exists())
+            self.assertTrue(source.is_file())
+            self.assertIn("[REMOVED] core/__pycache__", output)
+
+    def test_clean_keeps_cargo_targets_by_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target" / "debug" / "nova-kernel"
+            devtools_target = root / "devtools" / "target" / "debug" / "tool"
+            for path in (target, devtools_target):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"cargo output")
+
+            code, output = self._run_clean(root, [])
+
+            self.assertEqual(code, 0)
+            self.assertTrue(target.is_file())
+            self.assertTrue(devtools_target.is_file())
+            self.assertIn("[KEPT] target and devtools/target", output)
+
+    def test_clean_include_target_removes_both_cargo_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target" / "debug" / "nova-kernel"
+            devtools_target = root / "devtools" / "target" / "debug" / "tool"
+            devtools_source = root / "devtools" / "src" / "tool.rs"
+            build_sentinel = root / "build" / "known-good" / "keep.iso"
+            for path in (target, devtools_target, devtools_source, build_sentinel):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"kept or removed")
+
+            code, output = self._run_clean(root, ["--include-target"])
+
+            self.assertEqual(code, 0)
+            self.assertFalse((root / "target").exists())
+            self.assertFalse((root / "devtools" / "target").exists())
+            self.assertTrue(devtools_source.is_file())
+            self.assertTrue(build_sentinel.is_file())
+            self.assertIn("[REMOVED] target", output)
+            self.assertIn("[REMOVED] devtools/target", output)
+
+    def test_clean_include_target_accepts_missing_devtools_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target" / "debug" / "nova-kernel"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"cargo output")
+
+            code, output = self._run_clean(root, ["--include-target"])
+
+            self.assertEqual(code, 0)
+            self.assertFalse((root / "target").exists())
+            self.assertIn("[REMOVED] target", output)
+            self.assertNotIn("devtools/target", output.replace(
+                "devtools/target/", ""
+            ))
+
+    def test_clean_preview_removes_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            iso_root = root / "build" / "candidate" / "iso-root"
+            cache = root / "core" / "__pycache__"
+            target = root / "target" / "debug" / "nova-kernel"
+            devtools_target = root / "devtools" / "target" / "debug" / "tool"
+            legacy = root / "build" / "reports" / "latest-build.txt"
+            for path in (iso_root / "file", cache / "cache.pyc", target, devtools_target, legacy):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"disposable")
+
+            code, output = self._run_clean(root, ["--preview", "--include-target"])
+
+            self.assertEqual(code, 0)
+            self.assertTrue((iso_root / "file").is_file())
+            self.assertTrue((cache / "cache.pyc").is_file())
+            self.assertTrue(target.is_file())
+            self.assertTrue(devtools_target.is_file())
+            self.assertTrue(legacy.is_file())
+            self.assertIn("[PREVIEW] Would remove core/__pycache__", output)
+            self.assertIn("[PREVIEW] Would remove target", output)
+            self.assertIn("[PREVIEW] Would remove devtools/target", output)
+            self.assertNotIn("[REMOVED]", output)
+
 
 class BootHarnessTests(unittest.TestCase):
     def test_custom_iso_suite_requires_an_explicit_evidence_path(self):
@@ -172,7 +304,18 @@ class BootHarnessTests(unittest.TestCase):
                 code = test_boot._run_suite(["--iso", str(candidate_iso)])
 
             self.assertEqual(code, 0)
-            self.assertEqual(len(calls), 6)
+            self.assertEqual(len(calls), 7)
+            production_calls = [
+                call for call in calls if "--iso" in call
+            ]
+            diagnostic_calls = [
+                call for call in calls if "--iso" not in call
+            ]
+            self.assertEqual(len(production_calls), 3)
+            self.assertEqual(len(diagnostic_calls), 4)
+            for call in production_calls:
+                self.assertIn(str(candidate_iso), call)
+            self.assertTrue(any("--storage-probe-test" in call for call in diagnostic_calls))
             self.assertTrue(validation.is_file())
             raw = validation.read_bytes()
             self.assertNotIn(b"\r\n", raw)
@@ -182,6 +325,7 @@ class BootHarnessTests(unittest.TestCase):
                 evidence["tests"],
                 {
                     "normal": "passed",
+                    "storage_probe": "passed",
                     "exception": "passed",
                     "page_fault": "passed",
                     "block": "passed",
@@ -189,6 +333,67 @@ class BootHarnessTests(unittest.TestCase):
                     "dma": "passed",
                 },
             )
+            self.assertEqual(
+                evidence["required_entries"],
+                [
+                    "normal",
+                    "storage_probe",
+                    "exception",
+                    "page_fault",
+                    "block",
+                    "driver",
+                    "dma",
+                ],
+            )
+
+    def test_normal_boot_command_has_no_disposable_disk_or_probe_fixture(self):
+        command = test_boot._command(
+            "qemu-system-x86_64",
+            Path("candidate.iso"),
+            Path("serial.log"),
+            Path("vars.fd"),
+            "none",
+        )
+        self.assertNotIn("piix3-ide", command)
+        self.assertNotIn("novadisk", " ".join(str(item) for item in command))
+        drives = [
+            command[index + 1]
+            for index, item in enumerate(command[:-1])
+            if item == "-drive"
+        ]
+        self.assertTrue(all("if=pflash" in drive for drive in drives))
+
+    def test_normal_storage_check_requires_actual_no_device_state_and_rejects_probe(self):
+        serial = (
+            "[SVC] Storage service: no device.\n"
+            "[SVC] Storage service volumes: 0\n"
+            "[SVC] Storage service ready.\n"
+            "[SVC] Supervisor storage state: no device.\n"
+        )
+        missing = []
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
+            io.StringIO()
+        ):
+            test_boot._check_service(serial, missing)
+        self.assertEqual(missing, [])
+
+        missing = []
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
+            io.StringIO()
+        ):
+            test_boot._check_service(
+                serial + "[SVC] Supervisor started storage probe PID 9.\n", missing
+            )
+        self.assertTrue(any("probe" in item for item in missing))
+
+        missing = []
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
+            io.StringIO()
+        ):
+            test_boot._check_service(
+                serial.replace("volumes: 0", "volumes: 3"), missing
+            )
+        self.assertTrue(any("zero-volume" in item for item in missing))
 
 
 class VirtualMachineTests(unittest.TestCase):

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Capture a genuine QEMU framebuffer screenshot from the NOVA test ISO.
+"""Capture a genuine QEMU framebuffer screenshot from the production NOVA ISO.
 
-This helper is standard library only. It boots the consolidated ISO under
-OVMF with the same accelerator and device settings as the boot-test harness,
-selects one Limine menu entry through the QEMU monitor, waits for a serial
-marker, asks QEMU for a PNG framebuffer dump with ``screendump`` and then
-shuts the VM down cleanly.
+This helper is standard library only. It boots the production ISO under OVMF
+with the same accelerator and device settings as the boot-test harness. The
+single NOVA OS entry starts automatically (Limine timeout 0), so no menu input
+is needed. It waits for a serial marker, asks QEMU for a PNG framebuffer dump
+with ``screendump`` and then shuts the VM down cleanly.
 
 The captured PNG is the real QEMU display surface. Serial logs are separate
 evidence and must never be presented as display screenshots.
@@ -31,13 +31,8 @@ DEFAULT_ISO = ROOT / "build" / "candidate" / "nova-os-uefi-candidate.iso"
 OVMF_CODE = ROOT / "tools" / "ovmf" / "x64" / "code.fd"
 OVMF_VARS = ROOT / "tools" / "ovmf" / "x64" / "vars.fd"
 
-# Must match core/project.py BOOT_ENTRIES order and labels.
-BOOT_ENTRIES = (
-    ("normal", "NOVA OS - Normal Candidate"),
-    ("exception", "NOVA OS - CPU Exception Test"),
-    ("page_fault", "NOVA OS - Page-Fault Test"),
-    ("block", "NOVA OS - Block Device Test"),
-)
+# Must match core/project.py BOOT_ENTRIES. The production ISO has one entry.
+BOOT_ENTRIES = (("normal", "NOVA OS"),)
 
 DEFAULT_MARKER = "[GRAPHICS] NOVA screen rendered."
 DEFAULT_TERMINAL_MARKER = "[TERMINAL] Prompt ready."
@@ -116,12 +111,24 @@ def _entry(index_or_key):
             return position, entry
     keys = ", ".join(entry[0] for entry in BOOT_ENTRIES)
     raise CaptureError(
-        "Unknown Limine entry '"
+        "Unknown boot entry '"
         + text
-        + "'. Use one of: "
+        + "'. The production ISO has one entry: "
         + keys
-        + ", or an entry number 1-4."
+        + " (number 1)."
     )
+
+
+def _external_tempdir():
+    """Create a temporary capture directory outside the repository.
+
+    Windows captures use D:/ when available so temporary evidence stays off
+    the system drive; all other hosts use the platform temporary directory.
+    """
+    base = None
+    if platform.system() == "Windows" and Path("D:/").is_dir():
+        base = "D:/".rstrip("/") + "/"
+    return Path(tempfile.mkdtemp(prefix="nova-capture-", dir=base))
 
 
 def _terminal_key_name(character):
@@ -232,7 +239,6 @@ def capture(args):
         DEFAULT_TERMINAL_MARKER if commands else DEFAULT_MARKER
     )
     timeout = float(args.timeout)
-    menu_timeout = float(args.menu_timeout)
 
     if not iso.is_file():
         raise CaptureError("ISO not found: " + str(iso))
@@ -255,11 +261,10 @@ def capture(args):
     if qemu is None:
         raise CaptureError("qemu-system-x86_64 was not found. Install QEMU.")
 
-    entry_index, (entry_key, entry_label) = _entry(args.entry)
+    _entry_index, (entry_key, entry_label) = _entry(args.entry)
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    temporary = tempfile.TemporaryDirectory(prefix="nova-capture-")
-    temp_dir = Path(temporary.name)
+    temp_dir = _external_tempdir()
     if args.serial_log:
         serial_path = Path(args.serial_log).expanduser().resolve()
         serial_path.parent.mkdir(parents=True, exist_ok=True)
@@ -306,7 +311,7 @@ def capture(args):
     if args.block_disk:
         disk = Path(args.block_disk).resolve()
         if not disk.is_file():
-            temporary.cleanup()
+            shutil.rmtree(temp_dir, ignore_errors=True)
             raise CaptureError("Block disk not found: " + str(disk))
         command.extend(
             [
@@ -337,22 +342,8 @@ def capture(args):
             if monitor is None:
                 raise CaptureError("QEMU did not provide a monitor pipe.")
 
-            if not _wait_for_text(
-                serial_path,
-                entry_label,
-                time.monotonic() + menu_timeout,
-                process,
-            ):
-                raise CaptureError(
-                    "The Limine serial menu did not show '"
-                    + entry_label
-                    + "' before the menu deadline."
-                )
-
-            for _ in range(entry_index):
-                _send_monitor(monitor, "sendkey down 100")
-            _send_monitor(monitor, "sendkey ret 100")
-
+            # Limine timeout: 0 boots the single NOVA OS entry automatically.
+            # The monitor is used only for Terminal input and screendump.
             if not _wait_for_text(
                 serial_path, marker, time.monotonic() + timeout, process
             ):
@@ -421,8 +412,8 @@ def capture(args):
 
             if not staged_png.is_file() or staged_png.stat().st_size == 0:
                 raise CaptureError(
-                    "QEMU did not write the PNG screenshot. Ensure the "
-                    "selected entry reaches a graphical framebuffer, or try "
+                    "QEMU did not write the PNG screenshot. Ensure the ISO "
+                    "reaches a graphical framebuffer, or try "
                     "--display gtk on a desktop session. QEMU stderr tail:\n"
                     + _tail(stderr_path)
                     + "\nQEMU stdout tail:\n"
@@ -473,7 +464,7 @@ def capture(args):
                 monitor.close()
             except OSError:
                 pass
-        temporary.cleanup()
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
     size = output.stat().st_size
@@ -499,23 +490,22 @@ def capture(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Boot the consolidated NOVA ISO in QEMU, select a Limine entry, "
-            "wait for a serial marker and save a genuine framebuffer PNG "
-            "with the QEMU monitor screendump command. With --command, type "
-            "each Terminal command through the monitor and wait for its "
-            "serial confirmation before capture."
+            "Boot the production NOVA ISO in QEMU, wait for the single NOVA OS "
+            "entry to start automatically, wait for a serial marker and save "
+            "a genuine framebuffer PNG with the QEMU monitor screendump "
+            "command. With --command, type each Terminal command through the "
+            "monitor and wait for its serial confirmation before capture."
         )
     )
     parser.add_argument(
         "--iso",
         default=str(DEFAULT_ISO),
-        help="Consolidated ISO path (default: %(default)s)",
+        help="Production ISO path (default: %(default)s)",
     )
     parser.add_argument(
         "--entry",
         default="normal",
-        help="Limine entry key or 1-based index: normal, exception, "
-        "page_fault, block (default: normal)",
+        help="Production boot entry key or index; only normal (1) exists (default: normal)",
     )
     parser.add_argument(
         "--marker",
@@ -532,7 +522,7 @@ def main(argv=None):
         default=[],
         metavar="LINE",
         help="Terminal command line to type before screendump; repeat for "
-        "multiple commands. Use the normal entry and the Terminal prompt marker.",
+        "multiple commands. Use the production boot entry and the Terminal prompt marker.",
     )
     parser.add_argument(
         "--after-marker",
@@ -549,7 +539,8 @@ def main(argv=None):
         "--serial-log",
         help=(
             "optional persistent serial log path for deliberate evidence "
-            "capture (default: temporary log in system temp, removed after capture)"
+            "capture (default: temporary log in system temp; on Windows under "
+            "D:/ when available; removed after capture)"
         ),
     )
     parser.add_argument(
@@ -562,7 +553,10 @@ def main(argv=None):
         "--menu-timeout",
         type=float,
         default=20.0,
-        help="Seconds to wait for the Limine serial menu (default: 20)",
+        help=(
+            "deprecated and ignored: the production ISO has one entry and "
+            "Limine timeout 0 boots it without a menu"
+        ),
     )
     parser.add_argument(
         "--settle",
@@ -583,11 +577,11 @@ def main(argv=None):
     parser.add_argument(
         "--edu",
         action="store_true",
-        help="Attach the emulated QEMU edu device (driver and DMA entries)",
+        help="Attach the emulated QEMU edu device (driver and DMA tests)",
     )
     parser.add_argument(
         "--block-disk",
-        help="Optional disposable raw disk image for the block entry",
+        help="Optional disposable raw disk image for diagnostic block tests",
     )
     args = parser.parse_args(argv)
 

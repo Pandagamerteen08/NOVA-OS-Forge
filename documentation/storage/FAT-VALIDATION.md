@@ -33,7 +33,7 @@ volume contains a usable file tree.
 ## 2. Position in the storage stack
 
 ```text
-ATA PIO transport (block-test only)
+ATA PIO transport (production storage service or block-test diagnostic)
   -> BlockReader over the physical device
   -> gpt::parse into a caller-owned PartitionList
   -> PartitionView for one validated entry

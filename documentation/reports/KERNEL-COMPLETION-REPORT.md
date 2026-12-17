@@ -1,9 +1,13 @@
 # NOVA OS Kernel Foundation Completion Report
 
 > **Historical snapshot note:** Candidate ISO and CI values in this report
-describe the kernel-foundation completion pass at `6bc1900`. They are not the
-current `build/candidate/` artifact; see [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md)
-for the current candidate and validation evidence.
+> describe the kernel-foundation completion pass at `6bc1900`. They are not the
+> current `build/candidate/` artifact. Later work adds the capability/IPC ABI
+> `0x0410`, native Terminal, trusted storage service, startup overlay, single
+> production `NOVA OS` boot entry and isolated seven-test QEMU suite; the
+> classification is unchanged. See [PROJECT-STATUS.md](../../PROJECT-STATUS.md)
+> and [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md) for current candidate and
+> validation evidence.
 
 **Status:** Kernel-foundation completion record for the approved uniprocessor
 reference scope. The classification is unchanged by later Terminal, badge and

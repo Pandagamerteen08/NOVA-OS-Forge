@@ -117,8 +117,11 @@ that language. GitHub Linguist reports repository-wide language statistics.
 
 The language panel lists every language detected by GitHub Linguist, including
 PowerShell, Shell and Linker Script below GitHub's 1% native display threshold.
-It is refreshed automatically from the GitHub Languages API by the existing
-badge workflow; the numeric data is in `assets/badges/data.json`.
+Percentages use one decimal place with round-half-up formatting that matches
+GitHub's display precision; positive values that round to 0.0% show `<0.1%`,
+zero bytes show `0%` and unavailable data shows `unavailable`. Exact byte
+counts remain in `assets/badges/data.json`. It is refreshed automatically from
+the GitHub Languages API by the existing badge workflow.
 
 The canonical language index, status definitions and one dedicated page per
 language are in [documentation/languages/README.md](documentation/languages/README.md).
@@ -175,13 +178,16 @@ No other architecture is supported. RISC-V is not a current project plan. See
 ## Current Boot Method
 
 1. UEFI firmware starts the Limine bootloader.
-2. Limine loads the NOVA OS kernel and supplies boot information and a
-   framebuffer.
-3. The NOVA OS kernel initializes the platform.
+2. Limine auto-boots the single production entry `NOVA OS` (`timeout: 0`,
+   `default_entry: 1`) without a menu wait and loads `/boot/limine/nova-kernel`.
+3. The kernel initializes the platform, starts the ring-3 supervisor, storage
+   service, startup overlay and Terminal.
 
-Limine is a separate bootloader. It is not part of the NOVA kernel. The normal,
-exception, page-fault and block-test kernels all use this path. See the
-[boot plan](documentation/boot/BOOT-PLAN.md).
+Limine is a separate bootloader. It is not part of the NOVA kernel. The
+production ISO contains only that normal entry and kernel. The storage-probe,
+exception, page-fault and block tests build isolated temporary single-entry
+diagnostic images outside the repository; the normal, driver and DMA tests
+use the production ISO. See the [boot plan](documentation/boot/BOOT-PLAN.md).
 
 [Back to top](#nova-os)
 
@@ -197,13 +203,16 @@ and preempts two independent user processes from the local APIC timer. Its
 read-only storage path runs from ATA through GPT, a bounded partition view,
 FAT12/FAT16/FAT32 validation, tables, directories, files, absolute paths and a
 validated mount boundary with bounded file handles. On ordinary boot the kernel
-grants a read-only block capability only to a trusted ring-3 storage service;
-a minimal ring-3 supervisor starts that service, an ordinary probe and the
-Terminal, and ordinary applications reach files only through bounded IPC
-requests. It also has a PS/2 keyboard driver and a bounded kernel logging sink.
-NOVA OS is not usable yet: there is no kernel VFS, kernel file syscall
-interface, disk-backed ELF loader, writable storage, network stack, audio, GPU
-acceleration, pointer input or desktop.
+grants a read-only block capability only to a trusted ring-3 storage service.
+A minimal ring-3 supervisor starts the startup overlay, the storage service
+and the Terminal; it queries the storage service over IPC and reports the real
+state (including no device) without blocking startup. The storage probe runs
+only in an isolated diagnostic test with a disposable disk. Ordinary
+applications reach files only through bounded IPC requests. NOVA OS also has a
+PS/2 keyboard driver and a bounded kernel logging sink. It is not usable yet:
+there is no kernel VFS, kernel file syscall interface, disk-backed ELF loader,
+writable storage, network stack, audio playback path, GPU acceleration,
+pointer input or desktop.
 
 The detailed capability table, evidence and limits are in
 [PROJECT-STATUS.md](PROJECT-STATUS.md).
@@ -230,35 +239,34 @@ The detailed capability table, evidence and limits are in
 - Validates GPT, exposes one bounded partition view, and validates
   FAT12/FAT16/FAT32 metadata, allocation-table entries, bounded cluster chains,
   directory entries with short 8.3 names and validated long filenames, file
-  contents and absolute paths. A read-only mount with a fixed table of eight
+  contents and absolute paths. A   read-only mount with a fixed table of eight
   generation-checked file handles is exercised by the block-test entry. On
   ordinary boot the trusted ring-3 storage service owns GPT/FAT mounts, path
   normalization and file/directory handles and serves versioned read-only IPC
-  requests; ordinary applications never receive block handles. All storage
-  paths are read-only.
+  requests; ordinary applications never receive block handles. The production
+  supervisor queries the service's real volume state (including no device,
+  volumes or unavailable) and never launches the test probe. All storage paths
+  are read-only.
 - ABI `0x0410` adds calls 17-27 for per-process generation-tagged handles,
   explicit object types and rights, bounded synchronous copy-through IPC
   (Option A), one-shot reply handles, timeout/cancellation/peer-death handling,
   read-only block access and trusted-service start. Calls 0-16 and the
   four-entry process snapshot are unchanged. A minimal ring-3 supervisor starts
-  the storage service, an ordinary storage probe and the Terminal with explicit
-  kernel-granted capabilities.
-- The six-entry QEMU suite (normal, exception, page-fault, block, driver and
-  DMA) and the six-job GitHub Actions workflow define the required validation.
-  The last recorded clean candidate ISO was built from `2080ca0` (23,678,976
-  bytes, SHA-256
-  `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`); all six
-  QEMU entries passed on 2026-12-16 for that historical candidate. The current
-  capability/IPC/storage-service candidate ISO is 26,587,136 bytes, SHA-256
-  `acef814c9f918d64003daef98e7d454121ad847bc3972bb22a6af52a606a2a55`; all six
-  QEMU entries passed on 2026-12-17 against it. The candidate is unpromoted
-  and the known-good ISO is unchanged; full local evidence is in
-  [PROJECT-STATUS.md](PROJECT-STATUS.md). Implementation commit `1e72a6b` passed all six
-  jobs in GitHub Actions run `49893573628`; later commits have their own runs
-  tracked by the validation workflow. Historical baseline `226c515` passed run
-  `49840335323`. Current evidence is in
-  [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). Physical hardware
-  has not been tested.
+  the native startup overlay, the trusted storage service and the Terminal
+  with explicit kernel-granted capabilities. The production supervisor never
+  launches the storage probe; that probe is an isolated diagnostic test.
+- The QEMU suite defines seven sequential tests: `normal`, `storage_probe`,
+  `exception`, `page_fault`, `block`, `driver` and `dma`. The production ISO
+  has one auto-booting `NOVA OS` entry and the normal kernel only; diagnostic
+  images are built temporarily outside the repository and removed. The
+  six-job GitHub Actions workflow defines the required validation. The final
+  clean-build validation result and current candidate details are recorded in
+  [PROJECT-STATUS.md](PROJECT-STATUS.md) and
+  [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md); earlier candidate
+  passes (including the historical clean candidate from `2080ca0`) remain
+  historical records. Implementation commit `1e72a6b` passed GitHub Actions
+  run `49893573628`; later commits have their own tracked runs. Physical
+  hardware has not been tested.
 
 [Back to top](#nova-os)
 
@@ -272,10 +280,12 @@ captures. Provenance and validation records are in
 
 ### Boot screen
 
-![Genuine QEMU/OVMF capture of the NOVA OS early boot screen showing NOVA OS, version 0.0.1, Limine, UEFI, x86-64, framebuffer ready and NOVA KERNEL IS ALIVE](media/screenshots/boot/boot-normal.png)
+![Genuine QEMU/OVMF capture of the completed NOVA OS startup overlay showing NOVA OS, Startup complete, Mode: Normal, Storage Ready with no storage device detected, Display and Input Ready, Network and Audio Pending, and All required services ready](media/screenshots/boot/boot-normal.png)
 
-*Genuine QEMU/OVMF capture of the early boot screen from the candidate ISO built
-from `1af5432`. It is QEMU evidence, not physical-hardware validation.*
+*Genuine QEMU/OVMF framebuffer capture of the completed NOVA startup overlay
+from the stabilization candidate. It shows the real no-device storage state
+and the completed startup screen; it is QEMU evidence, not physical-hardware
+validation.*
 
 ### Terminal commands
 
@@ -308,11 +318,13 @@ and availability flags. It is not a runtime capture.*
 
 - The read-only FAT stack is exercised by the block-test entry and exposed on
   ordinary boot through the trusted ring-3 storage service's bounded IPC
-  protocol (volumes, mounts, directories, stat, open, read, close). There is no
-  kernel VFS, kernel file syscall interface, writable filesystem, general
-  permission model or disk-backed ELF loading. The service has a bounded
-  directory cache; mount reads still skip from offset zero on each call, so I/O
-  grows with the offset.
+  protocol (volumes, mounts, directories, stat, open, read, close). A normal
+  boot with no disk reports the real no-device state and continues; the
+  storage probe runs only in its isolated diagnostic test. There is no kernel
+  VFS, kernel file syscall interface, writable filesystem, general permission
+  model or disk-backed ELF loading. The service has a bounded directory cache;
+  mount reads still skip from offset zero on each call, so I/O grows with the
+  offset.
 - No writable storage, formatting, repair or FAT copy comparison. The ATA path is
   read-only.
 - QEMU and OVMF only; physical hardware has not been validated.
@@ -336,7 +348,10 @@ and availability flags. It is not a runtime capture.*
   context revalidates ownership, address space and the user range before
   copying and popping the event. Other ready tasks and the dedicated idle loop
   run while the Terminal waits. There is no pointer input, USB/HID, network
-  stack, audio, GPU driver, compositor or desktop.
+  stack, audio playback service or HDA driver path, GPU driver, compositor or
+  desktop. The audio crate is host-tested format, mixer, policy and synthetic
+  HDA logic only; the startup overlay and packaged startup WAV exist, but
+  audible playback is not implemented or validated.
 - The kernel logging core is wired to a COM1 sink at boot; existing boot
   diagnostics still call the serial helpers directly. No installer, release or
   stable ABI exists. The project is pre-1.0 and experimental.
@@ -361,8 +376,8 @@ are:
 | [AI-ASSISTED-ENGINEERING](documentation/development/AI-ASSISTED-ENGINEERING.md) | Roles, parallel work, review, approval and evidence policy for AI-assisted work |
 | [REPOSITORY-STRUCTURE](documentation/architecture/REPOSITORY-STRUCTURE.md) | Current tree assessment and proposed future subsystem layout |
 | [ISO-ARTIFACT-MANAGEMENT](documentation/development/ISO-ARTIFACT-MANAGEMENT.md) | Candidate and known-good ISO paths, hashes, promotion and rollback policy |
-| [ISO-CONTENTS](documentation/development/ISO-CONTENTS.md) | Every file in the current development ISO, its purpose and provenance |
-| [ISO-KERNEL-IMAGE-ANALYSIS](documentation/development/ISO-KERNEL-IMAGE-ANALYSIS.md) | The four kernel images and the recommendation to keep them separate |
+| [ISO-CONTENTS](documentation/development/ISO-CONTENTS.md) | Every file in the current production ISO, its purpose and provenance |
+| [ISO-KERNEL-IMAGE-ANALYSIS](documentation/development/ISO-KERNEL-IMAGE-ANALYSIS.md) | Historical analysis of kernel-image separation; current production ISO packages one normal kernel and builds diagnostics temporarily |
 | [ISO-REPRODUCIBILITY](documentation/development/ISO-REPRODUCIBILITY.md) | Observed ISO build variance and the fixed-date experiment |
 | [EVIDENCE-LABELS](documentation/development/EVIDENCE-LABELS.md) | Implemented, host-tested, QEMU-tested, CI-verified, hardware-tested and release-ready |
 | [DEV-CONTAINER-EVALUATION](documentation/development/DEV-CONTAINER-EVALUATION.md) | Proposal and open questions for an optional Linux development container |
@@ -414,12 +429,15 @@ payloads are tracked in `tools/`; do not download replacements.
 | Build the ISO | `sh scripts/unix/nova.sh build` | `.\scripts\windows\nova.ps1 build` |
 | Run the QEMU suite | `sh scripts/unix/nova.sh boot-test --all` | `.\scripts\windows\nova.ps1 boot-test --all` |
 
-The build writes one consolidated ISO with four kernels and four Limine menu
-entries. The normal, exception, page-fault and block-test kernels stay isolated.
-The QEMU suite runs all six entries: normal, exception, page-fault, block,
-driver and DMA. Detailed host, build, test and promotion rules are in
-[CONTRIBUTING.md](CONTRIBUTING.md) and the
-[testing strategy](documentation/testing/TESTING-STRATEGY.md).
+The build writes one production ISO with a single Limine entry named `NOVA OS`,
+the normal kernel and the allowlisted runtime assets (startup WAV and Spleen
+font files). Limine `timeout: 0` boots it without a menu wait. The QEMU suite
+runs seven sequential tests: normal, storage_probe, exception, page_fault,
+block, driver and DMA. Normal, driver and DMA use the production ISO; the
+other tests build isolated temporary diagnostic images outside the repository
+and clean them up. Detailed host, build, test and promotion rules are in
+[CONTRIBUTING.md](CONTRIBUTING.md), [ISO-CONTENTS](documentation/development/ISO-CONTENTS.md)
+and the [testing strategy](documentation/testing/TESTING-STRATEGY.md).
 
 [Back to top](#nova-os)
 
@@ -439,7 +457,8 @@ applications/     Native end-user applications (Terminal)
 tests/            Cross-component probes and integration test sources
 assets/branding/  NOVA mark and brand notes; excluded from the ISO
 assets/badges/    Custom NOVA badge SVGs (static and generated); excluded from the ISO
-assets/fonts/     Spleen bitmap font assets; excluded from the ISO
+assets/fonts/     Spleen bitmap font assets; BDF and licence notice are allowlisted into the ISO, README is not
+assets/audio/     Original NOVA startup WAV; allowlisted into the ISO
 media/            Screenshots and diagrams (visual media only; see media/README.md)
 licenses/         Canonical licence texts
 third-party/      Third-party inventory and notices

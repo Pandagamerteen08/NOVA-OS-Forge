@@ -3,9 +3,12 @@
 //! The kernel grants one `ServiceControl` handle (raw `0x10001` in the fresh
 //! handle table). This supervisor starts the ring-3 startup overlay, reports
 //! real service progress to it over one endpoint, starts the trusted storage
-//! service, runs one ordinary client probe against it, then starts Terminal
-//! after the startup overlay exits cleanly. It holds no block-device handle
-//! and grants nothing to itself beyond the kernel-granted control capability.
+//! service and queries its actual state over bounded IPC, then starts Terminal
+//! after the startup overlay exits cleanly. Absent storage is reported and
+//! never blocks ordinary startup. Only the isolated `storage-probe-test`
+//! diagnostic build compiles and runs the storage test probe against a
+//! disposable disk. The supervisor holds no block-device handle and grants
+//! nothing to itself beyond the kernel-granted control capability.
 
 #![no_std]
 #![no_main]
@@ -14,12 +17,22 @@ use core::arch::asm;
 use core::mem::size_of;
 use core::panic::PanicInfo;
 
+#[cfg(storage_probe_test)]
+use nova_syscall::SERVICE_ID_STORAGE_PROBE;
+#[cfg(not(storage_probe_test))]
+use nova_syscall::storage::{
+    STORAGE_OP_VOLUMES, StorageReplyHeader, StorageRequestHeader, VolumesReply, VolumesRequest,
+};
 use nova_syscall::{
     ABI_RECORD_VERSION, ERROR_STATE, HandleTransfer, IpcSendRequest, IpcSendResponse,
     MAX_IPC_PAYLOAD_BYTES, MAX_TRANSFER_HANDLES, RecordHeader, SERVICE_ID_STARTUP,
-    SERVICE_ID_STORAGE, SERVICE_ID_STORAGE_PROBE, SERVICE_ID_TERMINAL, STATUS_OK, SYS_EXIT,
-    SYS_IPC_SEND, SYS_SERVICE_START, SYS_WAIT, SYS_WRITE, ServiceStartRequest,
-    ServiceStartResponse, is_error,
+    SERVICE_ID_STORAGE, SERVICE_ID_TERMINAL, STATUS_OK, SYS_EXIT, SYS_IPC_SEND, SYS_SERVICE_START,
+    SYS_WAIT, SYS_WRITE, ServiceStartRequest, ServiceStartResponse, is_error,
+};
+#[cfg(not(storage_probe_test))]
+use nova_syscall::{
+    IpcCallRequest, IpcCallResponse, MAX_STORAGE_VOLUMES, STATUS_INVALID_ARGUMENT,
+    STATUS_NO_DEVICE, SYS_IPC_CALL,
 };
 
 const CONTROL_HANDLE: u64 = 0x0001_0001;
@@ -70,23 +83,41 @@ fn log_text(text: &str) {
     write_bytes(text.as_bytes());
 }
 
-fn log_number(value: u64) {
-    let mut buffer = [0u8; 24];
-    let mut index = buffer.len();
+/// Writes one complete state line in a single bounded syscall so concurrent
+/// services cannot interleave output inside a marker the harness checks.
+fn log_line_number(prefix: &str, value: u64, suffix: &str) {
+    let prefix = prefix.as_bytes();
+    let suffix = suffix.as_bytes();
+    let mut line = [0u8; 128];
+
+    if prefix.len() + 24 + suffix.len() > line.len() {
+        return;
+    }
+
+    let mut digits = [0u8; 24];
+    let mut start = digits.len();
     let mut current = value;
 
     if current == 0 {
-        index -= 1;
-        buffer[index] = b'0';
+        start -= 1;
+        digits[start] = b'0';
     } else {
-        while current > 0 && index > 0 {
-            index -= 1;
-            buffer[index] = b'0' + (current % 10) as u8;
+        while current > 0 {
+            start -= 1;
+            digits[start] = b'0' + (current % 10) as u8;
             current /= 10;
         }
     }
 
-    write_bytes(&buffer[index..]);
+    let number = &digits[start..];
+    let mut length = 0usize;
+    line[..prefix.len()].copy_from_slice(prefix);
+    length += prefix.len();
+    line[length..length + number.len()].copy_from_slice(number);
+    length += number.len();
+    line[length..length + suffix.len()].copy_from_slice(suffix);
+    length += suffix.len();
+    write_bytes(&line[..length]);
 }
 
 fn exit_process(code: u64) -> ! {
@@ -206,10 +237,187 @@ fn send_startup(endpoint_handle: u64, payload: &[u8]) -> Result<(), &'static str
     Ok(())
 }
 
+#[cfg(storage_probe_test)]
 fn abort_with_startup_error(startup_pid: u64, startup_endpoint: u64, message: &[u8]) -> ! {
     let _ = send_startup(startup_endpoint, message);
     let _ = wait_child(startup_pid);
     fail("storage probe status was not zero", 4)
+}
+
+/// Actual storage-service state reported over the existing volume IPC.
+#[cfg(not(storage_probe_test))]
+#[derive(Clone, Copy)]
+enum StorageState {
+    Volumes(u32),
+    NoDevice,
+    Unavailable(i32),
+}
+
+#[cfg(not(storage_probe_test))]
+fn read_unaligned<T: Copy>(bytes: &[u8]) -> Option<T> {
+    if bytes.len() != size_of::<T>() {
+        return None;
+    }
+    // Safety: the length was checked and every caller passes plain data.
+    Some(unsafe { core::ptr::read_unaligned(bytes.as_ptr().cast::<T>()) })
+}
+
+/// Queries `STORAGE_OP_VOLUMES` once and maps every result to a safe state.
+///
+/// The supervisor never treats absent storage, a timeout or a malformed reply
+/// as a fatal startup error. The bounded reply buffer lives on the default
+/// supervisor stack; no allocation is performed.
+#[cfg(not(storage_probe_test))]
+fn query_storage(endpoint_handle: u64) -> StorageState {
+    const SEQUENCE: u32 = 1;
+    let request = VolumesRequest {
+        header: StorageRequestHeader::new(STORAGE_OP_VOLUMES, SEQUENCE),
+    };
+    let mut reply = [0u8; MAX_IPC_PAYLOAD_BYTES];
+    let call = IpcCallRequest {
+        header: RecordHeader::new(size_of::<IpcCallRequest>() as u32),
+        flags: 0,
+        handle_count: 0,
+        endpoint_handle,
+        payload_ptr: (&request as *const VolumesRequest) as u64,
+        payload_len: size_of::<VolumesRequest>() as u32,
+        reserved: 0,
+        timeout_ticks: 100,
+        transfers: [HandleTransfer {
+            handle: 0,
+            rights: 0,
+            reserved: 0,
+        }; MAX_TRANSFER_HANDLES],
+        reply_ptr: reply.as_mut_ptr() as u64,
+        reply_capacity: MAX_IPC_PAYLOAD_BYTES as u32,
+        reserved2: 0,
+    };
+    let mut response = IpcCallResponse {
+        header: nova_syscall::ResponseHeader::new(STATUS_OK),
+        reply_len: 0,
+        reserved: 0,
+    };
+    let result = unsafe {
+        syscall4(
+            SYS_IPC_CALL,
+            (&raw const call) as u64,
+            size_of::<IpcCallRequest>() as u64,
+            (&raw mut response) as u64,
+            size_of::<IpcCallResponse>() as u64,
+        )
+    };
+
+    if is_error(result) {
+        return StorageState::Unavailable(STATUS_INVALID_ARGUMENT);
+    }
+    if response.header.version != ABI_RECORD_VERSION {
+        return StorageState::Unavailable(STATUS_INVALID_ARGUMENT);
+    }
+    if response.header.status != STATUS_OK {
+        return StorageState::Unavailable(response.header.status);
+    }
+
+    let reply_len = response.reply_len as usize;
+    if reply_len > MAX_IPC_PAYLOAD_BYTES || reply_len < size_of::<StorageReplyHeader>() {
+        return StorageState::Unavailable(STATUS_INVALID_ARGUMENT);
+    }
+    let Some(header) =
+        read_unaligned::<StorageReplyHeader>(&reply[..size_of::<StorageReplyHeader>()])
+    else {
+        return StorageState::Unavailable(STATUS_INVALID_ARGUMENT);
+    };
+    if header.version != ABI_RECORD_VERSION || header.sequence != SEQUENCE {
+        return StorageState::Unavailable(STATUS_INVALID_ARGUMENT);
+    }
+    if header.status == STATUS_NO_DEVICE {
+        return StorageState::NoDevice;
+    }
+    if header.status != STATUS_OK {
+        return StorageState::Unavailable(header.status);
+    }
+    if reply_len < size_of::<VolumesReply>() {
+        return StorageState::Unavailable(STATUS_INVALID_ARGUMENT);
+    }
+    let Some(volumes) = read_unaligned::<VolumesReply>(&reply[..size_of::<VolumesReply>()]) else {
+        return StorageState::Unavailable(STATUS_INVALID_ARGUMENT);
+    };
+    if volumes.header.version != ABI_RECORD_VERSION
+        || volumes.header.status != STATUS_OK
+        || volumes.header.sequence != SEQUENCE
+        || volumes.count as usize > MAX_STORAGE_VOLUMES
+    {
+        return StorageState::Unavailable(STATUS_INVALID_ARGUMENT);
+    }
+    StorageState::Volumes(volumes.count)
+}
+
+#[cfg(not(storage_probe_test))]
+fn log_storage_state(state: StorageState) {
+    match state {
+        StorageState::Volumes(count) => {
+            log_line_number(
+                "[SVC] Supervisor storage state: ",
+                u64::from(count),
+                " volumes available.\n",
+            );
+        }
+        StorageState::NoDevice => {
+            log_text("[SVC] Supervisor storage state: no device.\n");
+        }
+        StorageState::Unavailable(status) => {
+            log_line_number(
+                "[SVC] Supervisor storage state: unavailable (status ",
+                u64::from(status as u32),
+                ").\n",
+            );
+        }
+    }
+}
+
+/// Sends an accurate bounded storage detail to the startup overlay.
+#[cfg(not(storage_probe_test))]
+fn send_storage_state(endpoint_handle: u64, state: StorageState) -> Result<(), &'static str> {
+    match state {
+        StorageState::NoDevice => send_startup(
+            endpoint_handle,
+            b"PROGRESS:storage|ready|No storage device detected",
+        ),
+        StorageState::Unavailable(_) => send_startup(
+            endpoint_handle,
+            b"PROGRESS:storage|ready|Storage unavailable",
+        ),
+        StorageState::Volumes(0) => send_startup(
+            endpoint_handle,
+            b"PROGRESS:storage|ready|No volumes available",
+        ),
+        StorageState::Volumes(count) => {
+            const PREFIX: &[u8] = b"PROGRESS:storage|ready|";
+            let mut payload = [0u8; 80];
+            payload[..PREFIX.len()].copy_from_slice(PREFIX);
+            let mut length = PREFIX.len();
+
+            let mut digits = [0u8; 24];
+            let mut start = digits.len();
+            let mut current = u64::from(count);
+            while current > 0 {
+                start -= 1;
+                digits[start] = b'0' + (current % 10) as u8;
+                current /= 10;
+            }
+            let number = &digits[start..];
+            payload[length..length + number.len()].copy_from_slice(number);
+            length += number.len();
+
+            let suffix: &[u8] = if count == 1 {
+                b" volume available"
+            } else {
+                b" volumes available"
+            };
+            payload[length..length + suffix.len()].copy_from_slice(suffix);
+            length += suffix.len();
+            send_startup(endpoint_handle, &payload[..length])
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -221,9 +429,11 @@ pub extern "C" fn _start() -> ! {
         Err(message) => fail(message, 2),
     };
 
-    log_text("[SVC] Supervisor started startup process PID ");
-    log_number(startup_pid);
-    log_text(".\n");
+    log_line_number(
+        "[SVC] Supervisor started startup process PID ",
+        startup_pid,
+        ".\n",
+    );
 
     if send_startup(startup_endpoint, b"MODE:Normal").is_err()
         || send_startup(
@@ -252,52 +462,86 @@ pub extern "C" fn _start() -> ! {
         Err(message) => fail(message, 2),
     };
 
-    log_text("[SVC] Supervisor started storage service PID ");
-    log_number(storage_pid);
-    log_text(".\n");
+    log_line_number(
+        "[SVC] Supervisor started storage service PID ",
+        storage_pid,
+        ".\n",
+    );
 
-    if send_startup(
-        startup_endpoint,
-        b"PROGRESS:storage|ready|Volumes available",
-    )
-    .is_err()
-        || send_startup(
-            startup_endpoint,
-            b"PROGRESS:display|ready|Startup surface granted",
-        )
-        .is_err()
-        || send_startup(
-            startup_endpoint,
-            b"PROGRESS:input|ready|PS/2 keyboard service",
-        )
-        .is_err()
+    // The production supervisor never launches or waits for the storage
+    // probe. It queries the started storage service once and continues even
+    // when no device, no volume or no usable reply is available.
+    #[cfg(not(storage_probe_test))]
     {
-        fail("startup progress delivery failed", 7);
+        let storage_state = query_storage(storage_endpoint);
+        log_storage_state(storage_state);
+        if send_storage_state(startup_endpoint, storage_state).is_err()
+            || send_startup(
+                startup_endpoint,
+                b"PROGRESS:display|ready|Startup surface granted",
+            )
+            .is_err()
+            || send_startup(
+                startup_endpoint,
+                b"PROGRESS:input|ready|PS/2 keyboard service",
+            )
+            .is_err()
+        {
+            fail("startup progress delivery failed", 7);
+        }
     }
 
-    let (probe_pid, _) = match start_service(SERVICE_ID_STORAGE_PROBE, storage_endpoint) {
-        Ok(pair) => pair,
-        Err(message) => fail(message, 3),
-    };
-
-    write_bytes(b"[SVC] Supervisor started storage probe PID ");
-    log_number(probe_pid);
-    log_text(".\n");
-
-    let probe_status = wait_child(probe_pid);
-
-    if probe_status != 0 {
-        log_text("[SVC] Supervisor FAILED: storage probe status ");
-        log_number(probe_status);
-        log_text(".\n");
-        abort_with_startup_error(
-            startup_pid,
+    // Isolated development diagnostic: only the dedicated test build embeds
+    // and runs the ring-3 storage probe against its disposable disk fixture.
+    #[cfg(storage_probe_test)]
+    {
+        if send_startup(
             startup_endpoint,
-            b"ERROR:storage|Storage probe reported a failure",
-        );
-    }
+            b"PROGRESS:storage|ready|Volumes available",
+        )
+        .is_err()
+            || send_startup(
+                startup_endpoint,
+                b"PROGRESS:display|ready|Startup surface granted",
+            )
+            .is_err()
+            || send_startup(
+                startup_endpoint,
+                b"PROGRESS:input|ready|PS/2 keyboard service",
+            )
+            .is_err()
+        {
+            fail("startup progress delivery failed", 7);
+        }
 
-    log_text("[SVC] Supervisor observed storage probe exit 0.\n");
+        let (probe_pid, _) = match start_service(SERVICE_ID_STORAGE_PROBE, storage_endpoint) {
+            Ok(pair) => pair,
+            Err(message) => fail(message, 3),
+        };
+
+        log_line_number(
+            "[SVC] Supervisor started storage probe PID ",
+            probe_pid,
+            ".\n",
+        );
+
+        let probe_status = wait_child(probe_pid);
+
+        if probe_status != 0 {
+            log_line_number(
+                "[SVC] Supervisor FAILED: storage probe status ",
+                probe_status,
+                ".\n",
+            );
+            abort_with_startup_error(
+                startup_pid,
+                startup_endpoint,
+                b"ERROR:storage|Storage probe reported a failure",
+            );
+        }
+
+        log_text("[SVC] Supervisor observed storage probe exit 0.\n");
+    }
 
     if send_startup(startup_endpoint, b"READY").is_err() {
         fail("startup READY delivery failed", 7);
@@ -306,9 +550,11 @@ pub extern "C" fn _start() -> ! {
     log_text("[SVC] Supervisor sent startup READY.\n");
 
     let startup_status = wait_child(startup_pid);
-    log_text("[SVC] Supervisor observed startup exit status ");
-    log_number(startup_status);
-    log_text(".\n");
+    log_line_number(
+        "[SVC] Supervisor observed startup exit status ",
+        startup_status,
+        ".\n",
+    );
 
     if startup_status != 0 {
         fail("startup overlay did not complete", 6);
@@ -321,14 +567,18 @@ pub extern "C" fn _start() -> ! {
         Err(message) => fail(message, 5),
     };
 
-    log_text("[SVC] Supervisor started Terminal PID ");
-    log_number(terminal_pid);
-    log_text(".\n");
+    log_line_number(
+        "[SVC] Supervisor started Terminal PID ",
+        terminal_pid,
+        ".\n",
+    );
 
     let terminal_status = wait_child(terminal_pid);
-    log_text("[SVC] Supervisor observed Terminal exit status ");
-    log_number(terminal_status);
-    log_text(".\n");
+    log_line_number(
+        "[SVC] Supervisor observed Terminal exit status ",
+        terminal_status,
+        ".\n",
+    );
 
     if terminal_status == 0 {
         log_text("[SVC] Supervisor completed.\n");

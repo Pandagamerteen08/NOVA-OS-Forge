@@ -1,7 +1,7 @@
 # NOVA OS ISO and Release-Artifact Management
 
 **Status:** Active policy for local bootable ISO artifacts.
-**Last verified:** 2026-12-16.
+**Last verified:** 2026-12-17.
 **Scope:** Local `build/` artifacts and the known-good promotion path. ISO files
 are untracked and are not committed to Git.
 
@@ -19,25 +19,28 @@ delete any ISO.
 
 | Role | Path | Size (bytes) | SHA-256 | State |
 | --- | --- | ---: | --- | --- |
-| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | 23,678,976 | `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719` | Clean candidate built from `2080ca0` (`source_dirty: false`); six-entry QEMU suite passed; **not promoted** |
+| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | In manifest and `.sha256` | In manifest and `.sha256` | Production ISO (one `NOVA OS` entry, one normal kernel, allowlisted runtime assets); provisional stabilization candidate built from a modified working tree (`source_dirty: true`) until the coordinator's clean build; **not promoted** |
 | Previous known-good UEFI ISO | `build/known-good/nova-os-uefi-working.iso` | 18,962,432 | `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` | Retained, unchanged |
-| Previous candidate backup | `build/candidate/nova-os-uefi-previous.iso` | 23,678,976 | `2b9697fb958a7b2b4aaaffadd416757d77b01b5a060f4b199112f2cb864f1478` | Preserved development backup from `348c374`; not active or promoted |
+| Previous candidate backup | `build/candidate/nova-os-uefi-previous.iso` | In manifest/hash of that build | In manifest/hash of that build | Preserved development backup of the preceding candidate; not active or promoted |
 | Previous known-good backup | `build/known-good/nova-os-uefi-previous.iso` | 4,675,584 | `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676` | Preserved legacy backup; not the current known-good |
 | Legacy ISO path | `build/nova-os-uefi.iso` | 4,675,584 | `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676` | Documented legacy path; not present locally; same bytes as the legacy known-good backup |
 
-Known-good hashes above were measured with `sha256sum` on 2026-12-15 and
-remain valid. The current candidate's exact size, SHA-256, `source_commit` and
-`source_dirty` are in `build/candidate/nova-os-uefi-candidate.json` and
+Known-good hashes above remain unchanged and were verified during the
+stabilization work. The current candidate's exact size, SHA-256,
+`source_commit`, `source_dirty` and runtime-asset records are in
+`build/candidate/nova-os-uefi-candidate.json` and
 `build/candidate/nova-os-uefi-candidate.iso.sha256`, which must match the ISO.
-The current candidate was built from clean commit `2080ca0`; the manifest,
-`.sha256` and ISO match, and the six-entry QEMU suite passed against it. The
-known-good checksum file matches the known-good ISO. The candidate manifest
-and machine-readable validation record remain local under `build/candidate/`;
-historical tracked evidence was retired from `media/` under the visual-only
-policy and remains in Git history. Genuine media captures and validation
-provenance are indexed in `documentation/reports/EVIDENCE-INDEX.md`. Earlier
-candidate hashes in prior reports belong to their recorded commits and were
-not promoted.
+A provisional candidate can carry `source_dirty: true` while work is in
+progress; the coordinator builds and validates the final clean candidate only
+after the clean commit. The historical clean candidate from `2080ca0` passed
+the then-defined six-entry suite; that record remains history and does not
+describe the current seven-test suite. The known-good checksum file matches
+the known-good ISO. The candidate manifest and machine-readable validation
+record remain local under `build/candidate/`; historical tracked evidence was
+retired from `media/` under the visual-only policy and remains in Git history.
+Genuine media captures and validation provenance are indexed in
+`documentation/reports/EVIDENCE-INDEX.md`. Earlier candidate hashes in prior
+reports belong to their recorded commits and were not promoted.
 
 ISO builds are not byte-for-byte reproducible by default. Closeout builds from
 different commits produced different hashes (`8bd30acd...` from `74d425a`,
@@ -52,15 +55,21 @@ timestamps; fixing that is a recommended change that has not been applied.
 Other local paths:
 
 - `build/candidate/nova-os-uefi-candidate.json` is the candidate manifest. Its
-  top-level fields are `kind`, `iso`, `sha256`, `size`, `source_commit`,
-  `source_dirty` and `entries`. Each entry records a boot key, label, kernel
-  name, feature list, kernel SHA-256 and kernel size.
+  top-level fields include `kind` (`production-iso`), `iso`, `sha256`, `size`,
+  `source_commit`, `source_dirty`, `entries`, `runtime_assets`, `toolchain`,
+  `build`, `source_revision_start` and `source_revision_end`. `entries` has
+  exactly one production entry: key `normal`, label `NOVA OS`, kernel
+  `nova-kernel`, features `[]`, with kernel SHA-256 and size. `runtime_assets`
+  lists exactly the four allowlisted runtime files with source, size and
+  SHA-256.
 - `build/candidate/nova-os-uefi-candidate.validation.json` is boot-test
-  evidence. It records the ISO path, required entries, SHA-256, size,
-  `source_commit`, `source_dirty` and the results of the six tests (`normal`,
-  `exception`, `page_fault`, `block`, `driver`, `dma`). For the final clean
-  candidate, all six must be `passed` and the hash, size, source commit and
-  clean state must match the candidate ISO and manifest.
+  evidence. It records the ISO path, `required_entries`, SHA-256, size,
+  `source_commit`, `source_dirty` and the results of the seven tests (`normal`,
+  `storage_probe`, `exception`, `page_fault`, `block`, `driver`, `dma`). For
+  the final clean candidate, all seven must be `passed` and the hash, size,
+  source commit and clean state must match the candidate ISO and manifest. The
+  four diagnostic tests build temporary single-entry images outside the
+  repository and leave the production ISO unchanged.
 - Routine build, VM and boot-test diagnostics now use terminal output or
   per-run system-temp files that are removed after the run. `build` and
   `promote-known-good` accept an optional explicit `--report PATH`;
@@ -80,7 +89,7 @@ Other local paths:
 
 New builds record `source_commit` (from `git rev-parse HEAD`) and
 `source_dirty` (whether `git status --porcelain` was non-empty) in both the
-candidate manifest and the consolidated boot-test evidence. A clean checkout
+candidate manifest and the boot-test validation evidence. A clean checkout
 records `source_dirty: false`; a build from a modified tree records `true`.
 The ISO bytes do not embed the commit; the manifest and evidence are the
 machine-readable association next to the artifact. An optional explicit build report can record
@@ -130,17 +139,27 @@ expected size, or a checksum file that names a different hash, is not enough.
 The build command is `nova build` (`sh scripts/unix/nova.sh build` on Unix-like
 hosts or `.\\scripts\\windows\\nova.ps1 build` on Windows). It:
 
-1. checks required files and Rust formatting;
-2. builds four isolated kernels for `x86_64-unknown-none` from `Cargo.lock` and
-   the tracked toolchain configuration;
-3. stages the tracked Limine files and `boot/limine/limine.conf` with the four
-   kernels, using the exact staging allowlist;
-4. generates one consolidated UEFI ISO with `xorriso`;
-5. validates the ISO9660 structure, UEFI El Torito record, file list and menu;
+1. checks required files, the explicit runtime-asset sources and Rust
+   formatting, reusing the existing `target/` output;
+2. builds one normal `nova-kernel` for `x86_64-unknown-none` from
+   `Cargo.lock` and the tracked toolchain configuration;
+3. stages the tracked Limine files, `boot/limine/limine.conf`, the normal
+   kernel and the four allowlisted runtime assets (`/assets/audio/startup/startup-chime.wav`
+   and `/assets/fonts/spleen/{spleen-8x16.bdf,LICENSE,AUTHORS}`), using the
+   exact staging allowlist;
+4. generates one production UEFI ISO with `xorriso`;
+5. validates the ISO9660 structure, UEFI El Torito record, exact file list,
+   single `NOVA OS` entry, single `/boot/limine/nova-kernel` path and runtime
+   assets;
 6. keeps the previous candidate as `build/candidate/nova-os-uefi-previous.iso`
    and replaces the candidate only after validation; and
-7. writes the checksum and manifest for the validated ISO and removes any stale
-   validation record for the replaced candidate.
+7. writes the checksum and `production-iso` manifest (including runtime-asset
+   records) for the validated ISO, removes any stale validation record for the
+   replaced candidate and preserves `build/known-good/`.
+
+Diagnostic test images are built separately by
+`core/build.py::build_diagnostic_iso()` under a temporary directory outside the
+repository; they are never staged into the production ISO.
 
 A build never writes `build/known-good/` and never removes a valid previous
 candidate after a failed build.
@@ -149,7 +168,7 @@ Expected reproducibility:
 
 - Rebuilding from the same source commit, `Cargo.lock`, `rust-toolchain.toml`,
   tracked Limine and OVMF payloads and compatible host tools must produce a
-  candidate that passes the same host checks and six-entry QEMU suite.
+  candidate that passes the same host checks and seven-test QEMU suite.
 - Byte-identical output is **not guaranteed** by the current tooling. The ISO
   generation step does not pin a source date or modification time, and the
   manifest and validation evidence record local paths. Kernel binaries and
@@ -166,12 +185,13 @@ A candidate is ready for promotion only when all of the following are met:
    has passed the complete `NOVA OS Validation` workflow on GitHub Actions with
    all six jobs successful.
 2. Host tests, host and freestanding checks, host and freestanding Clippy,
-   freestanding block-test Clippy, formatting, repository structure
+   freestanding `block-test`, `exception-test`, `page-fault-test` and
+   `storage-probe-test` kernel Clippy, formatting, repository structure
    verification and the custom badge check pass.
-3. The consolidated QEMU suite passes all six entries on that exact candidate
-   ISO: `normal`, `exception`, `page_fault`, `block`, `driver` and `dma`. The
-   suite writes `build/candidate/nova-os-uefi-candidate.validation.json` only
-   when every test passes.
+3. The seven-test QEMU suite passes on that exact candidate ISO: `normal`,
+   `storage_probe`, `exception`, `page_fault`, `block`, `driver` and `dma`.
+   The suite writes `build/candidate/nova-os-uefi-candidate.validation.json`
+   only when every test passes.
 4. The candidate checksum file, candidate manifest and boot-test evidence all
    report the same SHA-256 and size as the candidate ISO, and the manifest and
    evidence record the clean current `HEAD` as `source_commit` with
@@ -184,13 +204,13 @@ A candidate is ready for promotion only when all of the following are met:
 
 Tooling note: `promote-known-good` checks the candidate checksum, manifest,
 evidence hash and size, requires the manifest and evidence to match the clean
-current Git commit, requires all six boot tests (`normal`, `exception`,
-`page_fault`, `block`, `driver`, `dma`) to be `passed`, and validates the ISO
-structure and four menu entries. The consolidated harness itself fails the
-whole suite and writes no evidence unless all six tests pass. Promotion still
-relies on human checks for CI status, independent review and owner approval;
-the current promotion code does not verify CI state. That remains a manual or
-future hardening item.
+current Git commit, requires all seven boot tests (`normal`, `storage_probe`,
+`exception`, `page_fault`, `block`, `driver`, `dma`) to be `passed`, and
+validates the ISO structure and the single `NOVA OS` production entry. The
+suite itself fails and writes no evidence unless all seven tests pass.
+Promotion still relies on human checks for CI status, independent review and
+owner approval; the current promotion code does not verify CI state. That
+remains a manual or future hardening item.
 
 ## Promotion procedure and rollback
 
@@ -209,7 +229,8 @@ or on Windows:
 Before running it, confirm the criteria above and record the current
 known-good hash (`a90508b4...`). The command:
 
-1. validates the candidate checksum, manifest, evidence and ISO structure;
+1. validates the candidate checksum, manifest, runtime assets, evidence and
+   production ISO structure (one `NOVA OS` entry and the normal kernel);
 2. copies the current known-good to `build/known-good/nova-os-uefi-previous.iso`
    if that backup does not exist or matches, or to a hash-named backup if a
    different recoverable version already occupies the fixed name;
@@ -255,8 +276,9 @@ Do not promote or roll back by hand-editing the manifest or evidence files.
   known-good directory.
 - `nova clean` preserves the candidate, previous candidate, known-good,
   previous known-good, checksum files, manifest, validation record, canonical
-  OVMF variable store and real boot inputs. It removes disposable staging and
-  legacy generated logs/reports by default, with optional `--include-target`;
+  OVMF variable store and real boot inputs. By default it removes disposable
+  staging, `core/__pycache__` and legacy generated logs/reports;
+  `--include-target` also removes `target/` and `devtools/target/`.
   `--include-reports` remains a deprecated compatibility option.
 - `nova promote-known-good` is the only supported command that replaces
   `build/known-good/nova-os-uefi-working.iso`. It requires the existing
@@ -271,21 +293,30 @@ Do not promote or roll back by hand-editing the manifest or evidence files.
 ## Related ISO documents
 
 - [ISO-CONTENTS.md](ISO-CONTENTS.md) — every file inside the current
-  development ISO, its purpose and provenance.
-- [ISO-KERNEL-IMAGE-ANALYSIS.md](ISO-KERNEL-IMAGE-ANALYSIS.md) — analysis of
-  the four kernel images and the recommendation to keep them separate.
+  production ISO, its purpose and provenance, plus the isolated diagnostic
+  image inputs.
+- [ISO-KERNEL-IMAGE-ANALYSIS.md](ISO-KERNEL-IMAGE-ANALYSIS.md) — historical
+  analysis of four packaged kernel images and the rationale for compile-time
+  feature isolation; the current production ISO packages one normal kernel and
+  builds diagnostic images temporarily outside the repository.
 - [ISO-REPRODUCIBILITY.md](ISO-REPRODUCIBILITY.md) — observed timestamp
   variance and the fixed-date experiment.
 
 ## Current state and owner decisions
 
-- The clean candidate built from `2080ca0` (23,678,976 bytes, SHA-256
+- The stabilization working tree (2026-12-17) implements the single-entry
+  production ISO, seven-test sequential suite, isolated diagnostic images and
+  allowlisted runtime assets. Final clean candidate metadata, full seven-test
+  validation and CI are recorded in [PROJECT-STATUS.md](../../PROJECT-STATUS.md)
+  after the coordinator's clean build. No candidate has been promoted; both
+  known-good ISOs remain unchanged (`a90508b4...` and `bdb2fd46...`).
+- Historical record: the clean candidate built from `2080ca0` (23,678,976
+  bytes, SHA-256
   `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) passed
-  the local six-entry QEMU suite on 2026-12-16. Implementation commit
+  the then-defined six-entry QEMU suite on 2026-12-16. Implementation commit
   `1e72a6b` passed GitHub Actions run `49893573628` with all six jobs
   successful; later commits have their own tracked runs. Earlier baseline
-  `226c515` passed run `49840335323`. No candidate has been promoted. The
-  known-good ISO remains `a90508b4...`.
+  `226c515` passed run `49840335323`.
 - Promotion of the candidate requires explicit owner approval before running
   `promote-known-good`.
 - Legacy/untracked files (the legacy files under `build/known-good/`, the

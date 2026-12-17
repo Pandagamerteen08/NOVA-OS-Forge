@@ -842,16 +842,22 @@ def _language_entries(data: Dict[str, Any]) -> Optional[List[Tuple[str, int]]]:
 
 
 def _format_language_percent(byte_count: int, total: int) -> str:
+    """Format a language share with GitHub's one-decimal presentation.
+
+    The ratio is kept in exact integers and rounded half-up to tenths of a
+    percent, so the rendered value does not drift from GitHub's one-decimal
+    language display. A detected language that would round to zero is shown
+    as ``<0.1%`` instead of a misleading zero.
+    """
     if total <= 0:
         return "unavailable"
-    percent = byte_count * 100.0 / total
-    if percent == 0:
+    if byte_count <= 0:
         return "0%"
-    if percent < 0.001:
-        return "<0.001%"
-    if percent < 1:
-        return "{:.3f}%".format(percent)
-    return "{:.2f}%".format(percent)
+    # Tenths of a percent, rounded half-up using exact integer arithmetic.
+    tenths = (byte_count * 2000 + total) // (2 * total)
+    if tenths == 0:
+        return "<0.1%"
+    return "{}.{}%".format(tenths // 10, tenths % 10)
 
 
 def build_languages_svg(data: Dict[str, Any]) -> str:

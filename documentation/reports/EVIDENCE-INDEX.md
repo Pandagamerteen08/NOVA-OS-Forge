@@ -1,8 +1,9 @@
-# NOVA OS Evidence Index (2026-12-16)
+# NOVA OS Evidence Index (2026-12-17)
 
-**Status:** Current index of genuine visual evidence for the scheduler
-blocking/sleeping milestone, Terminal information-command, custom-badge,
-language-documentation and media pass.
+**Status:** Current index of genuine visual evidence after the 2026-12-17
+stabilization pass (single production boot entry, isolated diagnostics,
+startup overlay/audio asset and media update). Historical candidate and CI
+values remain labeled as history.
 **Scope:** QEMU/OVMF visual evidence and the recorded validation provenance for
 the approved uniprocessor reference scope. This is not physical-hardware
 evidence and not a release-readiness claim. Evidence labels are defined in
@@ -18,11 +19,11 @@ monitor `screendump` command.
 
 ## Current candidate and validation provenance
 
-- **Tracked screenshot source commit:** `1af5432f6aa6b4a5372efe6d13533295a985ce08` (`source_dirty: false` at build start and end). The four framebuffer captures below were taken from that clean candidate ISO.
-- **Current candidate ISO:** `build/candidate/nova-os-uefi-candidate.iso`, 23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`, built from clean commit `2080ca0e45302996b35405928d58b90e018296da` (`source_dirty: false`).
-- **QEMU suite:** all six entries (`normal`, `exception`, `page_fault`, `block`, `driver`, `dma`) passed on 2026-12-16 against this candidate ISO. The normal entry reported `[SEC] Security probe passed: 43 checks, 0 failed.`, exercised all ten Terminal commands and verified the scheduler blocking, sleep, idle and blocked/sleeping descendant cleanup tests.
-- **Candidate state:** unpromoted. The known-good ISO remains 18,962,432 bytes, SHA-256 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` (unchanged). The previous candidate backup is `2b9697fb958a7b2b4aaaffadd416757d77b01b5a060f4b199112f2cb864f1478` (23,678,976 bytes).
-- **CI and live badges:** implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260` passed GitHub Actions run `49893573628` (all six jobs succeeded); later commits have their own tracked runs. The latest results are tracked by the [validation workflow](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml) and the [custom NOVA validation badges](../../assets/badges/README.md). Earlier baseline `226c515` run `49840335323` is historical and does not cover this candidate.
+- **Screenshot provenance:** `boot-normal.png` was captured during the 2026-12-17 stabilization work from the provisional production candidate ISO built from the modified working tree (`source_dirty: true`, 10,100,736 bytes, SHA-256 `3015f823c05278ae2465bae20892f7f3a833b92223064a709159f62c69e60d12`). The three Terminal screenshots were captured from the historical clean candidate ISO built from `1af5432f6aa6b4a5372efe6d13533295a985ce08` (`source_dirty: false` at build time).
+- **Current candidate ISO:** `build/candidate/nova-os-uefi-candidate.iso` is the working stabilization candidate; its exact size, SHA-256 and clean/dirty source fields are in `build/candidate/nova-os-uefi-candidate.json` and `.iso.sha256`. A final clean candidate and validation record are produced by the coordinator after the clean commit. The historical clean candidate from `2080ca0` (23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) remains a record of that earlier six-entry pass.
+- **QEMU suite:** the current suite defines seven sequential tests: `normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver` and `dma`. Normal, driver and DMA boot the production ISO; the other four build isolated temporary single-entry diagnostic images outside the repository (storage_probe and block use disposable disks). The provisional normal production test passed (no-device storage state, no probe or legacy ATA/storage markers, startup overlay lifecycle and Terminal checks). Final seven-test validation is recorded by the coordinator after the clean build.
+- **Candidate state:** unpromoted. Both known-good ISOs are unchanged: `nova-os-uefi-working.iso` 18,962,432 bytes, SHA-256 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`; `nova-os-uefi-previous.iso` 4,675,584 bytes, SHA-256 `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676`.
+- **CI and live badges:** implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260` passed GitHub Actions run `49893573628` (all six jobs succeeded); later commits have their own tracked runs. The stabilization commit's CI result is recorded after push by the [validation workflow](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml) and the [custom NOVA validation badges](../../assets/badges/README.md). Earlier baseline `226c515` run `49840335323` is historical.
 
 Machine-readable validation JSON is produced as a build/CI artifact outside
 `media/` (including the candidate validation record used for promotion).
@@ -32,18 +33,26 @@ in Git.
 
 ## QEMU framebuffer captures
 
-All four captures are 1024x768 framebuffer PNGs from the `1af5432` clean
-candidate ISO, captured with `core/capture_evidence.py` on the normal entry. They are
-QEMU/OVMF evidence only, not physical-hardware proof. Capture serial
-diagnostics default to a temporary file that is cleaned after the run; pass
-`--serial-log PATH` only for deliberate evidence capture.
+All four captures are unedited 1024x768 QEMU framebuffer PNGs made with
+`core/capture_evidence.py` and the QEMU monitor `screendump` command. The three
+Terminal captures are from the `1af5432` clean candidate ISO; `boot-normal.png`
+is from the 2026-12-17 stabilization provisional candidate. They are QEMU/OVMF
+evidence only, not physical-hardware proof. The capture helper uses the single
+auto-boot production entry (no menu input) and a temporary serial log that is
+cleaned after the run; pass `--serial-log PATH` only for deliberate evidence
+capture.
 
 | Image | What it shows | Capture | Image SHA-256 |
 | --- | --- | --- | --- |
-| [`boot-normal.png`](../../media/screenshots/boot/boot-normal.png) | NOVA OS boot screen: framebuffer ready, Limine, UEFI, x86-64, version 0.0.1 and "NOVA KERNEL IS ALIVE". | `python core/capture_evidence.py --entry normal --output media/screenshots/boot/boot-normal.png`; 5,860 bytes. | `cc6c2f03888924705924430769622393fc0b4f4a06071945dc8821b4b9b40e2b` |
+| [`boot-normal.png`](../../media/screenshots/boot/boot-normal.png) | Completed NOVA OS startup overlay: `Startup complete`, `Mode: Normal`, Storage Ready (`No storage device detected`), Display Ready (`Startup surface granted`), Input Ready (`PS/2 keyboard service`), Network/Audio Pending (`Not configured`), full green bar, `All required services ready.` and `Pre-desktop startup`. | `python core/capture_evidence.py --iso build/candidate/nova-os-uefi-candidate.iso --marker "[STARTUP] Startup READY received; completed state displayed." --settle 0.1 --output D:/nova-boot-startup.png` (then copied to `media/screenshots/boot/boot-normal.png`); 8,028 bytes; captured during stabilization from the provisional candidate. | `7f1ee39a86b94ce1372fcda98c43a450649bdd1724e35b89c7b5211c9b3107b0` |
 | [`terminal-qemu-ovmf.png`](../../media/screenshots/terminal/terminal-qemu-ovmf.png) | Native NOVA Terminal startup screen with Spleen 8x16 text, `nova>` prompt, vertical caret and ABI `0x0410`. | `python core/capture_evidence.py --entry normal --marker "[TERMINAL] Prompt ready." --settle 1.0 --output media/screenshots/terminal/terminal-qemu-ovmf.png`; 5,157 bytes. | `2e67052afe3ad2541acd705fdeaa43b365d59ee038b956c724c5d38575a1c09e` |
 | [`terminal-help-qemu-ovmf.png`](../../media/screenshots/terminal/terminal-help-qemu-ovmf.png) | `help` output listing all ten registered commands with summaries and usage lines. | `python core/capture_evidence.py --entry normal --command help --after-marker "[TERMINAL] Help registry:" --output media/screenshots/terminal/terminal-help-qemu-ovmf.png`; 12,345 bytes. | `4e4b78bb4be57ad4f657ca2973029d410db4daba8aaf294c91bcb50ac94aef6e` |
 | [`terminal-commands-qemu-ovmf.png`](../../media/screenshots/terminal/terminal-commands-qemu-ovmf.png) | Genuine output of `system`, `memory`, `processes` and `uptime`: kernel version, frame/heap totals, live PID 40 record and TSC-based uptime. | `python core/capture_evidence.py --entry normal --command system --command memory --command processes --command uptime --after-marker "[TERMINAL] Uptime displayed." --output media/screenshots/terminal/terminal-commands-qemu-ovmf.png`; 10,951 bytes. | `c99d02f9cac0f020ab47b7dec6fda27859f569a9288ccec36b2963866f55c312` |
+
+Historical note: the earlier `boot-normal.png` early-boot capture (5,860 bytes,
+SHA-256 `cc6c2f03888924705924430769622393fc0b4f4a06071945dc8821b4b9b40e2b`)
+was replaced by the completed startup overlay capture above; its history remains
+in Git.
 
 ## Conceptual diagrams
 
@@ -80,4 +89,4 @@ evidence.
 - [TERMINAL-IMPLEMENTATION.md](../terminal/TERMINAL-IMPLEMENTATION.md) —
   Terminal commands, ABI `0x0410` and screenshot integration.
 
-[Back to top](#nova-os-evidence-index-2026-12-16)
+[Back to top](#nova-os-evidence-index-2026-12-17)

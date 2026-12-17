@@ -32,18 +32,24 @@ CI result.
 - Keep current evidence separate from history and plans. A design document does
   not make a subsystem implemented.
 
-## Current state (2026-12-16)
+## Current state (2026-12-17)
 
 Local host verification is **host-tested** for the declared single-processor
-x86-64 QEMU profile. The current tree passed 1,214 workspace tests, 114 Python
-tooling tests, host/freestanding/feature Clippy, formatting, repository
-verification, links, badge check and Markdown lint. The six-entry QEMU suite
-passed on 2026-12-16 against the clean candidate ISO built from `2080ca0`
-(23,678,976 bytes, SHA-256
-`f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`). The
-candidate ISO, checksum, manifest and machine-readable validation record remain
-local under `build/`; historical tracked test records remain in Git history
-rather than under `media/`.
+x86-64 QEMU profile. The 2026-12-17 stabilization working tree defines a
+seven-test QEMU suite: `normal` and `driver`/`dma` use the production ISO, and
+`storage_probe`, `exception`, `page_fault` and `block` build isolated temporary
+diagnostic images outside the repository. The provisional normal production
+boot test passed (single `NOVA OS` entry, real no-device storage state, no probe
+or legacy ATA/storage markers, startup overlay handoff and Terminal checks).
+Final clean candidate size, SHA-256, seven-test suite results, host checks and
+CI are recorded in [PROJECT-STATUS.md](../../PROJECT-STATUS.md) after the clean
+build. Historical 2026-12-16 results (1,214 workspace tests, 114 Python tooling
+tests, and the six-entry QEMU pass for clean candidate `2080ca0`, 23,678,976
+bytes, SHA-256
+`f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) remain
+records of that earlier tree. The candidate ISO, checksum, manifest and
+machine-readable validation record remain local under `build/`; historical
+tracked test records remain in Git history rather than under `media/`.
 
 Implementation commit `1e72a6b` passed GitHub Actions run `49893573628` with
 all six jobs successful; later commits have their own tracked runs. Earlier

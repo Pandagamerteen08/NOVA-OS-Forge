@@ -27,6 +27,10 @@ block-test = ["dep:nova-storage", "dep:nova-filesystem"]
 # address that the active tree does not map. A normal boot never faults.
 page-fault-test = []
 
+# Development-only test build that embeds and runs the storage probe against
+# a disposable disk. Normal boot never uses this feature or embedding.
+storage-probe-test = []
+
 [dependencies]
 nova-acpi = { path = "../crates/acpi" }
 nova-apic = { path = "../crates/apic" }

@@ -681,6 +681,8 @@ struct ServiceState {
     unsupported: u64,
     /// PID allowed to consume queued events, or zero when unowned.
     owner_pid: u64,
+    /// Test owner that consumes only kernel-queued synthetic events.
+    ignore_hardware_events: bool,
 }
 
 impl ServiceState {
@@ -698,6 +700,7 @@ impl ServiceState {
             bytes: 0,
             unsupported: 0,
             owner_pid: 0,
+            ignore_hardware_events: false,
         }
     }
 
@@ -884,6 +887,12 @@ fn keyboard_service_handler() {
 
             match state.decoder.decode(byte) {
                 DecodeOutcome::Key(event) => {
+                    // Synthetic boot self-tests must not consume a physical
+                    // key release left over from the preceding injected test.
+                    if state.ignore_hardware_events {
+                        continue;
+                    }
+
                     let modifiers = state.decoder.modifiers();
                     let is_t = event.code == KeyCode::T;
                     let chord = modifiers.ctrl() && modifiers.alt();
@@ -961,6 +970,19 @@ pub fn start_service() -> Result<(), &'static str> {
 /// Called only by the controlled Terminal launch path. A second process cannot
 /// take ownership from a live owner, and no syscall can change the owner.
 pub fn set_input_owner(pid: u64) -> Result<(), &'static str> {
+    set_input_owner_with_filter(pid, false)
+}
+
+/// Grants a boot self-test process only synthetic keyboard events.
+///
+/// Physical key events are decoded and counted but not queued, so an
+/// asynchronous key release from an earlier injected test cannot satisfy or
+/// disturb a synthetic scheduler self-test.
+pub fn set_synthetic_test_input_owner(pid: u64) -> Result<(), &'static str> {
+    set_input_owner_with_filter(pid, true)
+}
+
+fn set_input_owner_with_filter(pid: u64, ignore_hardware_events: bool) -> Result<(), &'static str> {
     if pid == 0 {
         return Err("the keyboard owner PID is zero");
     }
@@ -968,6 +990,7 @@ pub fn set_input_owner(pid: u64) -> Result<(), &'static str> {
     let result = without_interrupts(|| {
         with_service(|state| {
             if state.owner_pid == pid {
+                state.ignore_hardware_events = ignore_hardware_events;
                 return Ok(());
             }
 
@@ -979,6 +1002,7 @@ pub fn set_input_owner(pid: u64) -> Result<(), &'static str> {
             // into the new session.
             state.clear_queue();
             state.owner_pid = pid;
+            state.ignore_hardware_events = ignore_hardware_events;
             Ok(())
         })
     });
@@ -1013,6 +1037,7 @@ pub fn release_input_owner(pid: u64) -> bool {
             if state.owner_pid == pid {
                 state.owner_pid = 0;
                 state.clear_queue();
+                state.ignore_hardware_events = false;
                 (true, true)
             } else {
                 (state.owner_pid == 0, false)

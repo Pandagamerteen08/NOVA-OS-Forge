@@ -104,8 +104,12 @@ boot.
   caller buffer is larger; callers loop until EOF.
 - At most eight open handles per mount and one mount per validated partition
   view.
-- The kernel integration is compiled only into the `block-test` build. The
-  ordinary boot path never probes ATA and has no mounted filesystem.
+- The exhaustive block-test integration is compiled into the temporary
+  `block-test` diagnostic image. Ordinary production boot includes the
+  read-only ATA transport only behind the trusted storage service; a diskless
+  normal QEMU boot reports the real no-device state and emits no legacy FAT
+  test markers. The storage probe is isolated in the `storage_probe`
+  diagnostic test.
 - QEMU emulated ATA only; no physical hardware validation.
 
 [Back to top](#read-only-fat-mount-and-file-handles)

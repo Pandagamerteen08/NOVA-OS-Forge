@@ -113,10 +113,15 @@ jobs:
       - name: Run Clippy on freestanding page-fault-test kernel
         run: cargo clippy -p nova-kernel --features page-fault-test --target x86_64-unknown-none -- -D warnings
 
+      - name: Run Clippy on freestanding storage-probe-test kernel
+        run: cargo clippy -p nova-kernel --features storage-probe-test --target x86_64-unknown-none -- -D warnings
+
   # ----------------------------------------------------------------
-  # QEMU boot validation. One ISO contains four independently compiled
-  # kernels. The suite selects all four Limine menu entries plus the
-  # existing driver and DMA checks, all from the same image.
+  # QEMU boot validation. The production ISO has one NOVA OS entry and
+  # the normal kernel only. The suite boots that image, then builds and
+  # boots isolated temporary single-entry diagnostic images sequentially
+  # (storage probe with a disposable disk, CPU exception, page fault,
+  # block device with a disposable disk) plus the driver and DMA checks.
   # ----------------------------------------------------------------
   boot-windows:
     name: Consolidated QEMU boot validation (Windows)
@@ -158,11 +163,11 @@ jobs:
       - name: Install QEMU
         run: choco install qemu --version=2026.8.11 --yes --no-progress
 
-      - name: Build consolidated test ISO
+      - name: Build production NOVA OS ISO
         shell: pwsh
         run: python core/cli.py build
 
-      - name: Run all consolidated boot tests
+      - name: Run production and isolated diagnostic boot tests
         shell: pwsh
         run: python core/cli.py boot-test --all
 
@@ -193,10 +198,10 @@ jobs:
         with:
           targets: x86_64-unknown-none
 
-      - name: Build consolidated test ISO
+      - name: Build production NOVA OS ISO
         run: python3 core/cli.py build
 
-      - name: Run all consolidated boot tests
+      - name: Run production and isolated diagnostic boot tests
         run: python3 core/cli.py boot-test --all
 
       - name: Upload build and boot evidence

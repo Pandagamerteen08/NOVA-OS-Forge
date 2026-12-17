@@ -79,14 +79,14 @@ One implementation runs on every host. The entry point selects the shell.
 | Run workspace tests | `sh scripts/unix/nova.sh test` | `.\scripts\windows\nova.ps1 test` |
 | Check formatting | `sh scripts/unix/nova.sh format` | `.\scripts\windows\nova.ps1 format` |
 | Build the ISO | `sh scripts/unix/nova.sh build` | `.\scripts\windows\nova.ps1 build` |
-| Run the QEMU boot test | `sh scripts/unix/nova.sh boot-test` | `.\scripts\windows\nova.ps1 boot-test` |
+| Run the QEMU boot suite | `sh scripts/unix/nova.sh boot-test --all` | `.\scripts\windows\nova.ps1 boot-test --all` |
 | Open the graphical VM | `sh scripts/unix/nova.sh vm` | `.\scripts\windows\nova.ps1 vm` |
 | Verify the repository | `sh scripts/unix/nova.sh verify` | `.\scripts\windows\nova.ps1 verify` |
-| Report installed tools | `sh scripts/unix/nova.sh report` | `.\scripts\windows\nova.ps1 report` |
 | Clean staging | `sh scripts/unix/nova.sh clean` | `.\scripts\windows\nova.ps1 clean` |
 
-Add `--preview` to `clean` to see what it would remove. Add `--fix` to
-`format` to rewrite the sources.
+Add `--preview` to `clean` to see what it would remove, and
+`--include-target` to also remove `target/` and `devtools/target/`. Add `--fix`
+to `format` to rewrite the sources.
 
 The Windows scripts are in `scripts/windows/`. VS Code
 tasks select the correct entry point for the host automatically.
@@ -94,14 +94,19 @@ tasks select the correct entry point for the host automatically.
 ## Build and test
 
 1. Check the environment: `sh scripts/unix/nova.sh env`.
-2. Build the consolidated ISO: `sh scripts/unix/nova.sh build`. The result is
-   `build/candidate/nova-os-uefi-candidate.iso` with a SHA-256 file and four
-   Limine menu entries.
-3. Boot all required entries: `sh scripts/unix/nova.sh boot-test --all`. The
-   command checks the normal, exception, page-fault and block entries, plus the
-   driver and DMA checks, from the same ISO. The block entry validates the
-   disposable GPT as well as the read-only ATA reader.
+2. Build the production ISO: `sh scripts/unix/nova.sh build`. The result is
+   `build/candidate/nova-os-uefi-candidate.iso` with a SHA-256 file and one
+   auto-booting Limine entry named `NOVA OS` with the normal kernel. The build
+   packages only the allowlisted boot files and runtime assets.
+3. Run all seven QEMU tests: `sh scripts/unix/nova.sh boot-test --all`. The
+   command runs `normal`, `storage_probe`, `exception`, `page_fault`, `block`,
+   `driver` and `dma` sequentially. Normal, driver and DMA use the production
+   ISO; the four diagnostic tests build temporary single-entry images outside
+   the repository and remove them. The storage-probe and block diagnostics use
+   disposable disks.
 4. Run the host tests: `sh scripts/unix/nova.sh test`.
+5. Optionally remove disposable caches with `clean` or `clean --include-target`;
+   candidate and known-good artifacts and validation evidence are preserved.
 
 A failed build never removes the previous candidate ISO. The known-good ISO
 in `build/known-good/` and the OVMF variable store are never written by a

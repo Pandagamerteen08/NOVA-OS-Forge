@@ -137,23 +137,28 @@ issued. The ATA layer repeats its own LBA and count checks, so a direct call
 cannot bypass the hardware limits. The interface is portable and has no ATA
 types; see [BLOCK-DEVICE.md](../storage/BLOCK-DEVICE.md).
 
-The ATA module and its call are compiled only with the `block-test` feature.
-An ordinary kernel contains no ATA module, no ATA call and no ATA serial text.
-The block-test entry is one of four menus in the consolidated ISO at
-`build/candidate/nova-os-uefi-candidate.iso`; only that entry probes the primary
-channel.
+The read-only ATA transport is present in the production kernel, but only the
+trusted ring-3 storage service receives a block capability; the production
+supervisor queries the service's real volume state and reports no device
+without failing startup. Legacy ATA report strings are compiled only for the
+`block-test` feature. The exhaustive block-test diagnostic builds a temporary
+single-entry image outside the repository and attaches a disposable disk;
+only that diagnostic probes the primary channel for ATA/GPT/FAT checks.
 
 The test reads the first, middle and last sector through the generic reader.
 The image is a disposable 40 MiB GPT disk with a pure protective MBR, primary
 and backup headers, primary and backup entry arrays, and five named partitions:
 `NOVA-BOOT`, `NOVA-DATA`, `NOVA-FAT12`, `NOVA-FAT16` and `NOVA-FAT32`. The host
 test writes the image deterministically, computes the expected FNV-1a checksum
-for the selected sectors, boots the block-test menu entry on an i440fx machine,
-compares the serial checksums and verifies that the complete image SHA-256 is
-unchanged. The three FAT volumes also contain deterministic table data for the
-read-only entry and chain checks. The image is deleted after the test. The
-kernel has no ATA write command. Ordinary boot is checked for the absence of
-`[ATA]`, `[STORAGE]`, `[GPT]`, `[PARTITION]` and `[FAT]` output.
+for the selected sectors, boots the temporary block-test diagnostic image on an
+i440fx machine, compares the serial checksums and verifies that the complete
+image SHA-256 is unchanged. The three FAT volumes also contain deterministic
+table data for the read-only entry and chain checks. The image is deleted after
+the test. The kernel has no ATA write command. Ordinary production boot attaches
+no disk and is checked for the absence of legacy `[ATA]`, `[STORAGE]`,
+`[GPT]`, `[PARTITION]` and `[FAT]` test output, and for the real no-device
+storage state reported by the supervisor. The isolated `storage_probe`
+diagnostic attaches a separate disposable three-volume disk fixture.
 
 QEMU evidence:
 
@@ -334,8 +339,13 @@ ordered events to the single Terminal owner through `SYS_KEY_READ`. See
 - `sh scripts/unix/nova.sh boot-test --dma-test`
 - `sh scripts/unix/nova.sh build`
 - `sh scripts/unix/nova.sh boot-test --block-test`
-- All six consolidated boot entries pass from the same ISO.
-- Ordinary boot reports: `[PASS] No ATA access on ordinary boot.`
+- The seven-test QEMU suite runs `normal`, `storage_probe`, `exception`,
+  `page_fault`, `block`, `driver` and `dma` sequentially; the production ISO is
+  used by normal, driver and DMA, and the four diagnostic tests build isolated
+  temporary images outside the repository.
+- Ordinary production boot checks real no-device storage reporting and no
+  legacy ATA/storage test markers; the isolated storage-probe test checks the
+  probe summary against its disposable disk.
 
 ## What is not claimed
 

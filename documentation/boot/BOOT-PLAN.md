@@ -4,7 +4,9 @@
 
 - CPU architecture: x86-64.
 - Firmware: UEFI.
-- Bootloader: Limine.
+- Bootloader: Limine 12.11.3 with one production entry named `NOVA OS`
+  (`default_entry: 1`, `timeout: 0`) that auto-boots `/boot/limine/nova-kernel`
+  without a menu wait. Diagnostic tests are not packaged in the production ISO.
 - Virtual machine: QEMU.
 - Virtual firmware: OVMF.
 - Kernel: Rust `no_std` where appropriate.
@@ -12,15 +14,15 @@
 - Serial diagnostics: COM1.
 - Initial display: Limine-provided framebuffer.
 
-![Genuine QEMU/OVMF boot screenshot showing the NOVA OS early boot screen with Limine, UEFI, x86-64, version 0.0.1 and NOVA KERNEL IS ALIVE](../../media/screenshots/boot/boot-normal.png)
+![Genuine QEMU/OVMF boot screenshot showing the completed NOVA OS startup overlay with Storage Ready and no storage device detected](../../media/screenshots/boot/boot-normal.png)
 
-*Genuine QEMU/OVMF framebuffer capture from the normal Limine entry, showing firmware/bootloader identity and the boot-screen liveness line. QEMU/OVMF evidence only, not physical-hardware validation; capture provenance is in [EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md).*
+*Genuine QEMU/OVMF framebuffer capture from the single `NOVA OS` production entry, showing the completed startup overlay (`Startup complete`, `Mode: Normal`, Storage, Display and Input Ready, Network and Audio Pending, `All required services ready.`). Storage Ready reports the real no-device state. QEMU/OVMF evidence only, not physical-hardware validation; capture provenance is in [EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md).*
 
 The tracked Limine and OVMF payloads are project inputs. Consult `../../tools/README.md` for versions, inventory and upstream notices. Do not remove, replace or modify protected third-party payloads without approval.
 
 ## 2. Current verified boot path
 
-The repository baseline:
+The early repository baseline:
 
 1. Boots through UEFI and Limine.
 2. Enters the kernel at `_start`.
@@ -35,14 +37,27 @@ The repository baseline:
 11. Renders the NOVA boot screen and halts.
 
 The numbered list above describes the early K4 baseline boot path. The current
-normal entry continues after the boot screen with ACPI/PCI discovery,
-interrupt-controller and calibrated-timer setup, paging and locked-heap
-initialization, scheduler and concurrent ring-3 self-tests, keyboard service
-startup and the native ring-3 Terminal. The exception, page-fault, block,
-driver and DMA entries isolate their specific tests. Current ABI `0x0410`
-exposes 17 syscalls (0-16), including read-only system, memory, process and
-uptime information used by the Terminal; QEMU/OVMF remains the only tested
-platform.
+normal production entry continues after the boot screen with ACPI/PCI and
+ECAM discovery, PAT/APIC and calibrated-timer setup, NOVA-owned page tables,
+kernel heap, scheduler/process/security self-tests, PCI resource discovery,
+keyboard service startup and the ring-3 supervisor. The supervisor starts the
+native ring-3 startup overlay, starts the trusted storage service, queries its
+real volume state over IPC (including no device) without failing startup,
+sends progress and READY to the startup overlay, waits for the overlay to exit
+cleanly, and then starts the persistent Terminal. A normal QEMU boot attaches
+no disk, so the storage service reports no device and the startup overlay
+shows `No storage device detected`.
+
+The production ISO contains exactly one Limine entry `NOVA OS` and the normal
+kernel only; `core/project.py` separates production metadata from diagnostic
+metadata. The storage-probe, exception, page-fault and block tests build
+isolated temporary single-entry diagnostic images outside the repository; the
+driver and DMA tests boot the production ISO with an emulated QEMU `edu`
+device. The full suite has seven sequential tests: `normal`, `storage_probe`,
+`exception`, `page_fault`, `block`, `driver` and `dma`. Current ABI `0x0410`
+exposes 27 syscalls (0-26), including handles, object rights, IPC, read-only
+block access, service start and read-only system/memory/process/uptime
+information used by the Terminal; QEMU/OVMF remains the only tested platform.
 
 The baseline QEMU/OVMF workflow has been recorded as passing. Re-run the current scripts when validating later local changes.
 
@@ -63,9 +78,71 @@ flowchart TD
 This diagram records the early verified baseline only. Later work added ACPI
 and PCI discovery, interrupt controllers, the calibrated timer, page-table
 translation and mapping, the kernel heap, scheduler and ring-3 processes, the
-keyboard service and the Terminal. It is not the full current boot flow. The
-paging report described in that baseline was read-only: it did not change
-Limine's page tables or any mapping.
+keyboard service, the supervisor, startup overlay, storage service and the
+Terminal. It is not the full current boot flow. The paging report described in
+that baseline was read-only: it did not change Limine's page tables or any
+mapping.
+
+## 2.1 Measured startup timing and optimizations (2026-12-17)
+
+These values were measured on the development host while booting the
+production ISO under QEMU/OVMF. They are software-emulation timings (QEMU TCG),
+not physical-hardware timings. Single runs can vary by about one second.
+
+| Item | Value |
+| --- | --- |
+| Host | Windows 11 Home AMD64; AMD Ryzen 7 7435HS, 8 cores / 16 logical processors; 16,849,264,640 bytes RAM (about 15.7 GiB) |
+| Emulator and firmware | QEMU 11.1.0 with `-accel tcg,tb-size=128`, q35 machine, 512 MiB RAM, no disk for normal boot; tracked OVMF under `tools/ovmf/x64` |
+| Toolchain | Python 3.14.10; Rust/cargo 1.100.1; GNU xorriso 1.5.8.pl02 |
+| Method | Host monotonic clock stamps live serial lines; keyboard injections match the harness (`a`, `b`, `shift-x`, then the scheduler key) |
+| Markers | OVMF `BdsDxe: starting Boot...` (firmware handoff), `[BOOT] Kernel entry point reached.`, `[STARTUP] Startup overlay ready, PID ...` (first frame presented), `[STARTUP] Startup READY received; completed state displayed.`, `[TERMINAL] Prompt ready.` |
+
+Five measured stages (seconds):
+
+| Stage | Baseline before optimization | Current stabilization run |
+| --- | ---: | ---: |
+| 1. QEMU launch -> firmware handoff (BdsDxe to Limine) | 1.952 | 1.976 |
+| 2. Firmware handoff -> kernel entry | 0.782 | 0.796 |
+| 3. Kernel entry -> startup first display | 30.277 | 14.596 |
+| 4. Startup first display -> completed state | 7.440 | 1.484 |
+| 5. Completed state -> Terminal prompt | 2.420 | 1.765 |
+| Total QEMU launch -> Terminal prompt | 42.871 | 20.616 |
+
+The baseline used the same single-entry, `timeout: 0` boot configuration before
+the kernel and startup optimizations and had a 1.5 s completed-frame hold. The
+current run used the same-code provisional build with the final hold of 1.0 s;
+final clean-build validation re-measures these values.
+
+Measured bottlenecks and changes:
+
+- **ECAM validation cost (QEMU TCG):** the PCI Express ECAM probe scanned 256
+  buses and took about 19.5 s in stage 3. Internal TSC-cycle profiling showed
+  that configuration reads took only about 0.02 s; page-table validation,
+  remap and verification dominated. `PageTableFrameStore` now caches validated
+  table virtual bases (invalidated on release), and
+  `validate_reserved_window` checks each 1 MiB bus window against the memory
+  map in one pass with the same per-page rules. The profile dropped from about
+  17.2 s inside the probe to about 5.0 s; full-boot ECAM markers measured about
+  4.85-5.27 s. The probe still checks every reserved page, maps one 1 MiB
+  window at a time read-only and uncacheable, scans 256 buses with 8209 reads,
+  finds 5 devices and passes the legacy comparison.
+- **Startup renderer:** the overlay previously repainted all 1024x768 pixels for
+  every progress message. It now renders dirty vertical bands for header, stage
+  row and progress-bar updates while keeping full frames for the initial frame,
+  errors and the completed READY frame. Stage 4 dropped from 7.440 s to 1.658 s
+  in the first dirty-band measurement (1.484 s in the current run); startup
+  first display to supervisor READY dropped from about 6.7 s to about 0.9 s.
+- **Completed-frame hold:** `READY_HOLD_STEPS` changed from 3 to 2 (50-tick
+  steps), so the completed screen is held for about 1.0 s instead of 1.5 s.
+  Completed-state to handoff measured 1.515 s -> 0.996 s; stage 5 measured
+  2.363 s -> 1.765 s.
+- **Limine wait:** the former 15 s development menu wait is gone; `timeout: 0`
+  and `default_entry: 1` auto-boot the single production entry without input.
+
+Remaining limits: QEMU TCG is software emulation; kernel boot self-tests and the
+full 256-bus ECAM validation still dominate stage 3; physical hardware has not
+been tested. The startup overlay uses the same real service states and its
+first and completed frames remain full-screen renders.
 
 ## 3. CPU-state ownership work
 
@@ -86,10 +163,11 @@ A normal build never raises an exception. The dedicated test build adds the
    missing. The list is `core/boot_markers.json`; both the PowerShell
    and the Python harness read that one file.
 
-Build the consolidated ISO with `nova build`, then run
-`nova boot-test --exception-test` on every host. The exception kernel is a
-separate Limine menu entry in the same ISO; the normal entry does not contain
-the exception test.
+Run `python core/cli.py boot-test --exception-test` (or the platform launcher)
+on every host. The harness builds an isolated temporary single-entry diagnostic
+image outside the repository from the `exception-test` kernel feature, boots
+it, and removes the image. The production ISO does not contain the exception
+kernel or entry.
 
 These tests prove the IST stack-selection mechanism. They do not prove real
 NMI, double-fault or machine-check delivery.
@@ -102,11 +180,12 @@ adds the `page-fault-test` Cargo feature and reads the canonical address
 handler must report CR2, the raw error code and every decoded bit: not present,
 write, user, reserved bit, instruction fetch and protection violation.
 
-Build the consolidated ISO with `nova build`, then run
-`nova boot-test --page-fault-test` on every host. The page-fault kernel is a
-separate Limine menu entry in the same ISO; the normal entry does not contain
-the fault. The harness fails when the fault does not happen or when CR2 and
-the error code do not match.
+Run `python core/cli.py boot-test --page-fault-test` (or the platform launcher)
+on every host. The harness builds an isolated temporary single-entry diagnostic
+image outside the repository from the `page-fault-test` kernel feature, boots
+it, and removes the image. The production ISO does not contain the page-fault
+kernel or fault. The harness fails when the fault does not happen or when CR2
+and the error code do not match.
 
 Required sequence:
 
@@ -139,10 +218,23 @@ NMI is not blocked by `CLI`. The GDT transition and NMI path must be considered 
 | B9 | Add ACPI, interrupt-controller and timer foundations | Implemented and QEMU-verified: ACPI tables, local/IO APIC routing, calibrated 100 Hz timer, scheduler and interrupt tests |
 | B10 | Add paging foundations (K3.1) | Complete; read-only capability and active-state report verified in QEMU |
 | B11 | Add read-only page-table walking and translation (K3.2) | Complete; live walk QEMU-verified for the kernel, HHDM root and framebuffer |
+| B12 | Single production entry, automatic boot and startup overlay | Implemented and QEMU-verified: one `NOVA OS` entry, Limine `timeout: 0`, one normal kernel, allowlisted audio/font runtime assets, native startup overlay and no-device storage reporting |
+| B13 | Isolated storage-probe and diagnostic tests | Implemented and QEMU-tested in the seven-test suite: production normal/driver/DMA boots; temporary `storage_probe`, `exception`, `page_fault` and `block` images outside the repository with disposable disks for storage probe and block tests |
 
 ## 5. Display handoff
 
 The kernel requests the Limine framebuffer and draws through `nova-graphics`. This remains the initial display path and fallback even after native GPU work begins. A failed GPU initialization must not remove the fallback display path.
+
+The normal boot launches the native ring-3 startup overlay through the
+supervisor. The overlay owns the display surface, presents real startup stages,
+shows the completed state for about 1.0 s and exits cleanly; the supervisor
+waits for that exit and then starts the Terminal with the display ownership
+released. The original NOVA startup WAV is packaged at
+`/assets/audio/startup/startup-chime.wav` and the Spleen BDF with licence and
+attribution files is packaged under `/assets/fonts/spleen/`. Startup sound is
+disabled by default and settings policy is preserved. There is no production
+HDA playback service yet; the audio asset is validated by the host-tested
+audio core, not by audible playback in QEMU.
 
 ## 6. Validation workflow
 
@@ -156,6 +248,13 @@ cargo check -p nova-kernel --target x86_64-unknown-none
 .\scripts\windows\Build-NOVA.ps1
 .\scripts\windows\Test-NOVA.ps1 -All
 ```
+
+The shared equivalent of the QEMU suite is `python core/cli.py boot-test --all`
+(seven sequential tests). Diagnostic modes build temporary images outside the
+repository; the production ISO is checked to remain unchanged. `python
+core/cli.py clean` removes disposable staging and Python bytecode caches, and
+`python core/cli.py clean --include-target` also removes `target/` and
+`devtools/target/` while preserving candidate and known-good artifacts.
 
 Run the exact checks required by the current milestone. Do not infer that a successful `cargo check` proves runtime exception handling or safe descriptor-table activation.
 

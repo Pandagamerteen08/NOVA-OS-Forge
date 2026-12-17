@@ -1875,7 +1875,7 @@ fn spawn_inner(
     // ownership to the spawned child so its SYS_KEY_READ enters a real
     // KeyboardInput wait before the parent exits.
     if CLEANUP_BLOCKED_TEST_ACTIVE.load(Ordering::SeqCst)
-        && let Err(reason) = crate::drivers::keyboard::set_input_owner(handle.pid)
+        && let Err(reason) = crate::drivers::keyboard::set_synthetic_test_input_owner(handle.pid)
     {
         let cleanup = crate::process::destroy_for_cleanup(handle.pid);
 
@@ -1928,6 +1928,29 @@ fn spawn_inner(
     }
 
     Ok(handle.pid)
+}
+
+/// Returns true when the keyboard owner is blocked on a keyboard wait.
+fn synthetic_wake_owner_blocked(owner: u64) -> bool {
+    // Safety: the scheduler and slots are static and single-core; interrupts
+    // are disabled on the yield path.
+    unsafe {
+        let schedule = &*scheduler();
+
+        for index in 1..MAX_TASKS {
+            let slot = &(*slots())[index];
+
+            if slot.used
+                && slot.pid == owner
+                && matches!(slot.wait, WaitDescriptor::KeyboardInput { .. })
+                && task_state(schedule, index as TaskId) == TaskState::Blocked
+            {
+                return true;
+            }
+        }
+    }
+
+    false
 }
 
 /// Yields the current ring-3 task and resumes the next ready user task.
@@ -1992,10 +2015,15 @@ pub fn yield_current(frame: *mut u64) -> ! {
         block_current(WaitDescriptor::Timed { deadline }, frame);
     }
 
-    if SYNTHETIC_KEY_WAKE.swap(false, Ordering::SeqCst) {
+    if SYNTHETIC_KEY_WAKE.load(Ordering::SeqCst) {
         let owner = crate::drivers::keyboard::input_owner();
 
+        // Queue the synthetic event only after the reader is truly blocked.
+        // A timer preemption before its first syscall must not satisfy an
+        // immediate read and bypass the blocking completion path.
         if owner != 0
+            && synthetic_wake_owner_blocked(owner)
+            && SYNTHETIC_KEY_WAKE.swap(false, Ordering::SeqCst)
             && crate::drivers::keyboard::queue_test_event_for(
                 owner,
                 crate::drivers::keyboard::ServiceEvent {
@@ -3062,10 +3090,12 @@ impl ProcessRole {
 /// Launches the minimal trusted supervisor and waits for its end.
 ///
 /// The supervisor receives one kernel-granted `ServiceControl` handle. It
-/// starts the storage service, runs the storage probe and then starts the
-/// persistent Terminal. Returns true only when the supervisor exits cleanly:
-/// all descendants are reaped, ownership is released, the kernel root is
-/// active and every frame is reclaimed.
+/// starts startup and storage services, queries the storage service's real
+/// state (or, only in the isolated storage-probe diagnostic build, runs the
+/// probe fixture), and then starts the persistent Terminal after startup.
+/// Returns true only when the supervisor exits cleanly: all descendants are
+/// reaped, ownership is released, the kernel root is active and every frame
+/// is reclaimed.
 pub fn run_supervisor(image: &[u8]) -> bool {
     if active() {
         return spawn_setup_failure("the concurrent scheduler is already active");
@@ -3984,7 +4014,7 @@ pub fn run_blocking_tests() -> bool {
     let mut all_ok = true;
 
     let immediate_ok = match run_two_roots(KB_READER_IMAGE, None, |pid_a, _| {
-        if crate::drivers::keyboard::set_input_owner(pid_a).is_err() {
+        if crate::drivers::keyboard::set_synthetic_test_input_owner(pid_a).is_err() {
             return false;
         }
 
@@ -4052,7 +4082,7 @@ pub fn run_blocking_tests() -> bool {
     all_ok &= report_blocking_result(blocking_ok, "Blocking input test");
 
     let copy_fault_ok = match run_two_roots(KB_READER_IMAGE, Some(KB_SURVIVOR_IMAGE), |pid_a, _| {
-        if crate::drivers::keyboard::set_input_owner(pid_a).is_err() {
+        if crate::drivers::keyboard::set_synthetic_test_input_owner(pid_a).is_err() {
             return false;
         }
 
@@ -4078,7 +4108,7 @@ pub fn run_blocking_tests() -> bool {
     all_ok &= report_blocking_result(copy_fault_ok, "Keyboard copy fault test");
 
     let revocation_ok = match run_two_roots(KB_READER_IMAGE, Some(KB_SURVIVOR_IMAGE), |pid_a, _| {
-        if crate::drivers::keyboard::set_input_owner(pid_a).is_err() {
+        if crate::drivers::keyboard::set_synthetic_test_input_owner(pid_a).is_err() {
             return false;
         }
 
@@ -4104,7 +4134,7 @@ pub fn run_blocking_tests() -> bool {
 
     let blocked_frame_ok =
         match run_two_roots(KB_READER_IMAGE, Some(KB_SURVIVOR_IMAGE), |pid_a, _| {
-            if crate::drivers::keyboard::set_input_owner(pid_a).is_err() {
+            if crate::drivers::keyboard::set_synthetic_test_input_owner(pid_a).is_err() {
                 return false;
             }
 

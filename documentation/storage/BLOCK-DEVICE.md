@@ -89,8 +89,11 @@ the view owns the parent geometry instead.
 
 ## ATA integration
 
-The kernel ATA path is compiled only with the `block-test` feature. The
-`nova-storage` dependency is optional and is enabled by that feature.
+The read-only ATA transport is present in the production kernel and is reached
+only through the kernel-granted block capability held by the trusted ring-3
+storage service; the `block-test` feature adds the exhaustive diagnostic
+entry and its legacy report markers. The `nova-storage` dependency for the
+diagnostic build is enabled by that feature.
 
 `kernel/src/drivers/ata.rs` keeps the x86-64 port I/O transport. It implements
 `BlockDevice` for the probed disk. The generic reader performs bounds, size,
@@ -123,9 +126,12 @@ The block-test entry:
   table and rejects a stale handle.
 - Never sends a write command.
 
-Ordinary boot has no ATA module, no ATA call and no `[ATA]`, `[STORAGE]`,
-`[GPT]`, `[PARTITION]` or `[FAT]` output. The build and the boot harness both
-reject those prefixes outside the block entry.
+Ordinary boot attaches no disk in the normal QEMU test, and the trusted storage
+service reports its real no-device state and continues. Ordinary boot emits no
+legacy `[ATA]`, `[STORAGE]`, `[GPT]`, `[PARTITION]` or `[FAT]` test markers;
+the build and harness reject those prefixes outside the block diagnostic image.
+The isolated `storage_probe` diagnostic test attaches a disposable three-volume
+FAT disk and exercises the storage-service IPC path instead.
 
 ## What is tested
 

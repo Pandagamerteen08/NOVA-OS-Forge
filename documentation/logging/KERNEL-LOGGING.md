@@ -41,7 +41,8 @@ Local QEMU normal-boot output on 2026-12-15:
 
 The first line is produced by `nova-logging::write_filtered_record` and the
 `SerialSink`; the second reports the self-check. Both markers are required by
-the normal boot manifest for all six entries.
+the normal boot manifest for the production normal entry and the normal-prefix
+diagnostic checks that use it.
 
 ## 3. Tests
 

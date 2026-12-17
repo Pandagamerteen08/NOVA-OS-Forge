@@ -25,8 +25,9 @@ the GitHub Actions workflow.
 | Editor tasks | `.vscode/tasks.json` calls `sh scripts/unix/nova.sh` on Unix and PowerShell on Windows | Linux container uses the POSIX launcher |
 | Debugging | No tracked GDB launch configuration; QEMU serial logs and structured markers are the current evidence path | Optional `gdb` never required by current checks |
 
-The build uses `cargo build -p nova-kernel --target x86_64-unknown-none` with
-feature flags for the four kernel variants. It does not require a C compiler
+The build uses `cargo build -p nova-kernel --target x86_64-unknown-none`: the
+production ISO builds the normal kernel only, and diagnostic tests build
+individual feature variants in temporary images. It does not require a C compiler
 for external dependencies: the workspace has no non-workspace crates. A base
 image still needs ordinary shell utilities and certificates for `rustup`.
 
@@ -43,7 +44,7 @@ The QEMU boot harness is headless: it passes `-display none`, captures serial
 output to a file, and drives the monitor through standard input. It does not
 enable KVM or request host acceleration. When no accelerator such as KVM is
 available, as on Linux CI or in an ordinary container, QEMU uses software
-emulation (TCG), which is adequate for the six-entry suite but slower for
+emulation (TCG), which is adequate for the seven-test sequential suite but slower for
 interactive use. `nova vm` is different: it launches a graphical
 QEMU with no explicit display option, so it needs a working display server.
 A container should be treated as headless for boot tests unless display

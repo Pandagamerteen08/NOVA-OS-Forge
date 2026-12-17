@@ -28,10 +28,11 @@ Third-party names, marks, firmware and other third-party material keep their
 own terms. Nothing in this folder grants rights to them.
 
 These files are tracked so that GitHub can display the README mark. The ISO
-build copies only the Limine configuration, the Limine boot files and the
-compiled kernels. It validates an exact staging allowlist and the final ISO file
-list, so this folder, the badge folder and the documentation cannot enter the
-ISO. See [`assets/badges/README.md`](../badges/README.md) for the badge set and
+build copies only the Limine configuration, the Limine boot files, the normal
+production kernel and the explicit runtime assets (the startup WAV and the
+Spleen BDF/licence/attribution files). It validates an exact staging allowlist
+and the final ISO file list, so this folder, the badge folder and the
+documentation cannot enter the ISO. See [`assets/badges/README.md`](../badges/README.md) for the badge set and
 its provenance.
 
 [Back to top](#nova-os-branding-assets)

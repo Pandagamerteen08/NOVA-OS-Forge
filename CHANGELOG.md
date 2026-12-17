@@ -13,7 +13,67 @@ NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
 usable general-purpose OS. Kernel v1 targets its declared single-processor,
 QEMU-supported profile. Physical-hardware verification is outstanding.
 
+### Single production boot entry, isolated diagnostics, startup optimization and cleanup (2026-12-17)
+
+- Made the production ISO contain one Limine 12.11.3 entry named `NOVA OS`
+  (`default_entry: 1`, `timeout: 0`) and one normal kernel
+  `/boot/limine/nova-kernel`, with no 15 s menu wait. Diagnostic kernels are
+  isolated: the suite runs seven sequential tests (`normal`, `storage_probe`,
+  `exception`, `page_fault`, `block`, `driver`, `dma`). Normal, driver and DMA
+  boot the production ISO (`normal` attaches no disk); the other four build
+  temporary single-entry images outside the repository and clean them up.
+- Removed the ordinary storage probe from production boot. The supervisor now
+  starts the startup overlay and trusted storage service, queries
+  `STORAGE_OP_VOLUMES` once over IPC, reports real volumes/no-device/unavailable
+  state and continues. Probe code and service ID are compile-time gated behind
+  the kernel `storage-probe-test` feature; the probe remains under
+  `tests/probes/storage-probe/` and runs only in the isolated `storage_probe`
+  diagnostic with a disposable three-volume disk.
+- Packaged only explicit runtime assets in the ISO:
+  `/assets/audio/startup/startup-chime.wav`,
+  `/assets/fonts/spleen/{spleen-8x16.bdf,LICENSE,AUTHORS}`. Branding, badges,
+  docs and README files are excluded. The manifest records `kind:
+  production-iso`, the single entry and validated runtime assets.
+- Replaced the old startup chime with the original NOVA startup WAV (2.0 s,
+  48 kHz stereo PCM16, 384,044 bytes, SHA-256
+  `d3abc727c9794e97381be4351ac3db801656fa3bfecf2a4be48e73007ee3da0e`; no
+  generator script in the repository; disabled by default; settings preserved).
+  Only the host-testable `nova-audio` core exists; audible playback is not
+  implemented or validated.
+- Optimized startup: `PageTableFrameStore` caches validated table bases and
+  ACPI validates each ECAM window in one pass (ECAM probe measured about 19.5 s
+  -> 4.85-5.27 s on the Windows TCG host); the startup overlay uses dirty-band
+  presentation for progress changes and holds the completed frame about 1.0 s
+  (hold reduced from 1.5 s). On the same-code provisional build the measured
+  QEMU launch-to-Terminal-prompt time improved from 42.871 s to 20.616 s; see
+  [BOOT-PLAN](documentation/boot/BOOT-PLAN.md) for the five-stage table and
+  environment. QEMU TCG is not physical hardware.
+- Language badge percentages now use exact integer arithmetic, one decimal and
+  round-half-up formatting matching GitHub's display precision while keeping
+  the complete byte inventory; positive values rounding to zero show `<0.1%`,
+  zero bytes show `0%` and total zero shows `unavailable`. `data.json` bytes
+  are unchanged; the existing badge workflow refreshes after validation on
+  `main`; rounding tests were added.
+- Added genuine completed-startup screenshot `media/screenshots/boot/boot-normal.png`
+  (8,028 bytes, SHA-256
+  `7f1ee39a86b94ce1372fcda98c43a450649bdd1724e35b89c7b5211c9b3107b0`) and
+  updated boot/ISO/storage/testing/status/media documentation. `nova clean`
+  now removes `core/__pycache__` by default and `--include-target` removes
+  `target/` and `devtools/target/` while preserving all candidate/known-good
+  artifacts and evidence.
+
+Provisional validation on the working tree: the normal production QEMU boot
+test passed (real no-device storage state, no probe/legacy storage markers,
+startup handoff and Terminal checks), Python tooling tests and badge check
+passed. Final clean candidate, full seven-test suite, host checks and CI are
+recorded in [PROJECT-STATUS.md](PROJECT-STATUS.md). Physical hardware is
+**NOT RUN**; audio playback is **NOT RUN**.
+
 ### Capability, IPC, read-only storage service and complete language reporting (2026-12-17)
+
+> Note: the ordinary-boot storage-probe behavior described in this historical
+> entry is superseded by the stabilization entry above; production boot no
+> longer launches the probe and the probe is an isolated diagnostic test.
 
 - Added ABI `0x0410` calls 17-27 with versioned four-argument records:
   per-process generation-tagged handles, explicit object types and rights,
@@ -23,7 +83,8 @@ QEMU-supported profile. Physical-hardware verification is outstanding.
   are unchanged; `SYS_EXIT` now rejects top-five error-range statuses so exit
   and error values cannot collide.
 - Added the minimal ring-3 supervisor, trusted ring-3 storage service and
-  ordinary storage probe on ordinary boot. The kernel grants a read-only block
+  ordinary storage probe on ordinary boot (later moved to isolated diagnostic
+  testing; see the stabilization entry above). The kernel grants a read-only block
   handle only to the storage service; the probe exercises 3 volumes, 3
   directories, 10 reads and 21 negative checks over IPC, and ordinary clients
   never receive block handles. The filesystem remains read-only; disk-backed
@@ -42,9 +103,9 @@ QEMU-supported profile. Physical-hardware verification is outstanding.
   into `core/verify.py`. Kept capture, media, link, badge, reporting and
   language-classification tooling with their unique NOVA responsibilities.
 
-Validation on the current tree: see [PROJECT-STATUS.md](PROJECT-STATUS.md) for
-the exact candidate ISO size, SHA-256, local check counts and six-entry
-QEMU/OVMF results. Physical hardware is **NOT RUN**.
+Validation for that historical milestone: see [PROJECT-STATUS.md](PROJECT-STATUS.md)
+for the recorded candidate ISO size, SHA-256, local check counts and the
+then-defined six-entry QEMU/OVMF results. Physical hardware is **NOT RUN**.
 
 ### Scheduler blocking and sleeping milestone (2026-12-16)
 

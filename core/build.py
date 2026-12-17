@@ -1,7 +1,8 @@
-"""Build one consolidated NOVA UEFI test ISO.
+"""Build and validate the production NOVA OS UEFI ISO.
 
-The ISO contains four independently compiled kernels and one Limine menu.
-It is written to build/candidate/ only. The build never writes known-good.
+The ISO contains one normal kernel, one Limine menu entry named ``NOVA OS``
+and only the explicitly allowlisted runtime audio and font assets. It is
+written to build/candidate/ only. The build never writes known-good.
 """
 
 from __future__ import annotations
@@ -13,7 +14,6 @@ import os
 import platform
 import re
 import shutil
-import tempfile
 from pathlib import Path
 
 import project as p
@@ -27,18 +27,34 @@ REQUIRED_FILES = [
     "boot/limine/limine.conf",
     "tools/limine/BOOTX64.EFI",
     "tools/limine/limine-uefi-cd.bin",
+    *p.ISO_RUNTIME_ASSETS.values(),
 ]
 
 MINIMUM_ISO_SIZE = 34816
 
-# Exact files that may enter the ISO staging tree. Documentation, branding and
-# badge assets are deliberately absent. A future OS asset must be added here
-# on purpose; a broad exclusion cannot hide it.
-ISO_STATIC_FILES = {
+MANIFEST_KIND = "production-iso"
+REQUIRED_BOOT_TESTS = (
+    "normal",
+    "storage_probe",
+    "exception",
+    "page_fault",
+    "block",
+    "driver",
+    "dma",
+)
+
+# Exact runtime assets copied from the repository into the ISO root. Branding,
+# badges, documentation, font README files and unrelated artwork are absent.
+ISO_RUNTIME_ASSETS = dict(p.ISO_RUNTIME_ASSETS)
+
+# Exact static files that may enter the production ISO staging tree. A future
+# OS asset must be added on purpose; a broad exclusion cannot hide it.
+DIAGNOSTIC_STATIC_FILES = {
     "EFI/BOOT/BOOTX64.EFI",
     "boot/limine-uefi-cd.bin",
     "boot/limine/limine.conf",
 }
+ISO_STATIC_FILES = set(DIAGNOSTIC_STATIC_FILES) | set(ISO_RUNTIME_ASSETS)
 ISO_GENERATED_FILES = {"boot.catalog"}
 
 NORMAL_FORBIDDEN_MARKERS = (
@@ -49,9 +65,12 @@ NORMAL_FORBIDDEN_MARKERS = (
     b"[STORAGE] Generic read-only block reader active: ",
     b"[TEST] Controlled CPU exception test build.",
     b"[TEST] Controlled page-fault test build.",
+    b"[TEST] Storage probe test build.",
     b"[TEST] Triggering invalid opcode (UD2).",
     b"[TEST] Triggering page fault at ",
     b"[TEST] IST 1 stack check: PASS",
+    b"[SVC] Supervisor started storage probe PID ",
+    b"[IPC] Storage probe started.",
 )
 
 
@@ -107,12 +126,29 @@ def _build_metadata():
     }
 
 
+def _runtime_asset_records():
+    """Return deterministic source, size and hash metadata for ISO assets."""
+    records = []
+    for iso_path, source in sorted(ISO_RUNTIME_ASSETS.items()):
+        source_path = p.ROOT / source
+        p.require_file(source_path, source)
+        records.append(
+            {
+                "path": iso_path,
+                "source": source,
+                "sha256": p.sha256_file(source_path),
+                "size": source_path.stat().st_size,
+            }
+        )
+    return records
+
+
 def _candidate_manifest(
     output, digest, source_start, source_end, kernels, cargo, rustup, xorriso
 ):
     """Build the candidate manifest before the new ISO is promoted."""
     return {
-        "kind": "consolidated-test-iso",
+        "kind": MANIFEST_KIND,
         "iso": output.iso.name,
         "sha256": digest,
         "size": output.building.stat().st_size,
@@ -129,6 +165,7 @@ def _candidate_manifest(
         "build": _build_metadata(),
         "toolchain": _toolchain_metadata(cargo, rustup, xorriso),
         "entries": [kernels[entry["key"]] for entry in p.BOOT_ENTRIES],
+        "runtime_assets": _runtime_asset_records(),
     }
 
 
@@ -150,10 +187,10 @@ def _checksum_record_matches(path, digest, iso_name):
 
 
 class _Output:
-    """Output locations for the one consolidated build."""
+    """Output locations for the one production build."""
 
     def __init__(self):
-        self.label = "consolidated four-entry test"
+        self.label = "production single-entry ISO"
         self.root = p.CANDIDATE
         self.iso_root = p.ISO_ROOT
         self.iso = p.CANDIDATE_ISO
@@ -241,15 +278,113 @@ def _parent_paths(paths):
     return parents
 
 
-def _validate_iso_staging(iso_root):
-    """Reject any staged file that is not part of the boot image.
+def _diagnostic_expected_paths(entry):
+    """Return the exact files one temporary diagnostic ISO may contain."""
+    return set(DIAGNOSTIC_STATIC_FILES) | {
+        "boot/limine/" + entry["kernel"]
+    }
 
-    This is the packaging boundary. It runs after the four kernels are staged
-    and before xorriso reads the tree. The allowlist is exact, so assets,
-    documentation and badges cannot enter the ISO unless a future change adds
-    them here on purpose.
+
+def _xorriso_path(path, cwd=None):
+    """Return a path accepted by xorriso relative to the command working tree.
+
+    MSYS2 xorriso on Windows rejects native ``D:/...`` absolute paths when
+    opening source trees, while repository-relative and ``../`` paths work.
+    For cross-device paths on Windows use the MSYS drive form (``/c/...``).
     """
-    allowed = _expected_iso_paths()
+    target = Path(path).resolve()
+    base = Path(cwd).resolve() if cwd is not None else p.ROOT.resolve()
+    try:
+        return Path(os.path.relpath(target, base)).as_posix()
+    except ValueError:
+        if p.IS_WINDOWS and target.drive:
+            drive = target.drive.rstrip(":").lower()
+            rest = target.as_posix().split(":", 1)[-1].lstrip("/")
+            return "/" + drive + "/" + rest
+        return target.as_posix()
+
+
+def _limine_menu_entries(config_text):
+    """Return the Limine menu-entry lines in one configuration text."""
+    return [
+        line.strip()
+        for line in config_text.splitlines()
+        if line.strip().startswith("/")
+    ]
+
+
+def _validate_single_entry_config(config_text, expected_entry, forbid_diagnostics=False):
+    """Check that a Limine configuration has one instant-boot entry."""
+    expected_menu = "/" + expected_entry["label"]
+    entries = _limine_menu_entries(config_text)
+    if entries != [expected_menu]:
+        raise p.ToolError(
+            "The Limine configuration must contain exactly one menu entry: "
+            + expected_menu
+        )
+
+    stripped = [line.strip() for line in config_text.splitlines()]
+    expected_path = "boot():/boot/limine/" + expected_entry["kernel"]
+    for required in (
+        "timeout: 0",
+        "default_entry: 1",
+        "path: " + expected_path,
+    ):
+        if required not in stripped:
+            raise p.ToolError(
+                "The Limine configuration is missing required setting: " + required
+            )
+
+    path_lines = [line for line in stripped if line.startswith("path:")]
+    expected_path_line = "path: " + expected_path
+    if path_lines != [expected_path_line]:
+        raise p.ToolError(
+            "The Limine configuration must reference exactly one kernel path: "
+            + expected_path
+        )
+
+    if forbid_diagnostics:
+        for diagnostic in p.DIAGNOSTIC_ENTRIES:
+            for forbidden in (diagnostic["label"], diagnostic["kernel"]):
+                if forbidden in config_text:
+                    raise p.ToolError(
+                        "The production Limine configuration contains a diagnostic reference: "
+                        + forbidden
+                    )
+
+
+def _diagnostic_limine_config(entry):
+    """Build the single-entry Limine configuration for one temporary test ISO."""
+    return (
+        "# ============================================================\n"
+        "# NOVA OS DEVELOPMENT-ONLY DIAGNOSTIC TEST IMAGE\n"
+        "# Temporary test fixture; not part of the production ISO.\n"
+        "# Bootloader: Limine 12.x; timeout: 0 boots the single entry instantly.\n"
+        "# ============================================================\n"
+        "\n"
+        "timeout: 0\n"
+        "default_entry: 1\n"
+        "verbose: yes\n"
+        "graphics: yes\n"
+        "serial: yes\n"
+        "\n"
+        "/" + entry["label"] + "\n"
+        "    protocol: limine\n"
+        "    path: boot():/boot/limine/" + entry["kernel"] + "\n"
+        "    comment: Development-only automated test kernel; not in the production ISO\n"
+        "    resolution: 1024x768x32\n"
+    )
+
+
+def _validate_iso_staging(iso_root, allowed_paths=None):
+    """Reject any staged file or directory outside the exact allowlist.
+
+    This is the packaging boundary. For the production build it runs after the
+    single kernel and approved runtime assets are staged and before xorriso
+    reads the tree. The allowlist is exact, so documentation, branding and
+    badges cannot enter the ISO unless a future change adds them on purpose.
+    """
+    allowed = _expected_iso_paths() if allowed_paths is None else set(allowed_paths)
     files = {
         path.relative_to(iso_root).as_posix()
         for path in iso_root.rglob("*")
@@ -281,7 +416,7 @@ def _validate_iso_staging(iso_root):
             + ", ".join(extra_directories)
         )
 
-    p.ok("ISO staging contains only boot and kernel files")
+    p.ok("ISO staging contains only approved boot files")
 
 
 def _stage_static(iso_root):
@@ -298,7 +433,14 @@ def _stage_static(iso_root):
         iso_root / "boot" / "limine" / "limine.conf",
     )
 
-    p.ok("ISO staging files prepared")
+    for iso_path, source in ISO_RUNTIME_ASSETS.items():
+        source_path = p.ROOT / source
+        p.require_file(source_path, source)
+        destination = iso_root / iso_path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source_path, destination)
+
+    p.ok("ISO staging files and approved runtime assets prepared")
 
 
 def _kernel_contains(path, marker):
@@ -322,10 +464,12 @@ def _validate_kernel_isolation(entry, kernel):
         "exception": b"[TEST] Controlled CPU exception test build.",
         "page_fault": b"[TEST] Controlled page-fault test build.",
         "block": b"[ATA] Primary master probe started.",
+        "storage_probe": b"[TEST] Storage probe test build.",
     }[key]
     forbidden = {
         "exception": (
             b"[TEST] Controlled page-fault test build.",
+            b"[TEST] Storage probe test build.",
             b"[ATA] Primary master probe started.",
             b"[STORAGE] Generic read-only block reader active: ",
             b"[PARTITION]",
@@ -333,6 +477,7 @@ def _validate_kernel_isolation(entry, kernel):
         ),
         "page_fault": (
             b"[TEST] Controlled CPU exception test build.",
+            b"[TEST] Storage probe test build.",
             b"[ATA] Primary master probe started.",
             b"[STORAGE] Generic read-only block reader active: ",
             b"[PARTITION]",
@@ -341,6 +486,15 @@ def _validate_kernel_isolation(entry, kernel):
         "block": (
             b"[TEST] Controlled CPU exception test build.",
             b"[TEST] Controlled page-fault test build.",
+            b"[TEST] Storage probe test build.",
+        ),
+        "storage_probe": (
+            b"[TEST] Controlled CPU exception test build.",
+            b"[TEST] Controlled page-fault test build.",
+            b"[ATA] Primary master probe started.",
+            b"[STORAGE] Generic read-only block reader active: ",
+            b"[PARTITION]",
+            b"[FAT]",
         ),
     }[key]
 
@@ -431,12 +585,16 @@ def _build_kernels(cargo, output):
     return kernels
 
 
-def _generate_iso(xorriso, output):
-    if output.building.exists():
-        output.building.unlink()
+def _generate_iso_tree(xorriso, iso_root, building_iso):
+    """Create one ISO image from an already validated staging tree."""
+    iso_root = Path(iso_root)
+    building_iso = Path(building_iso)
+
+    if building_iso.exists():
+        building_iso.unlink()
 
     arguments = [
-        xorriso,
+        str(xorriso),
         "-as",
         "mkisofs",
         "-R",
@@ -448,25 +606,29 @@ def _generate_iso(xorriso, output):
         "boot/limine-uefi-cd.bin",
         "-no-emul-boot",
         "-o",
-        p.relative_posix(output.building),
-        p.relative_posix(output.iso_root),
+        _xorriso_path(building_iso),
+        _xorriso_path(iso_root),
     ]
 
     p.run(arguments)
 
-    if not output.building.is_file():
+    if not building_iso.is_file():
         raise p.ToolError(
             "xorriso reported success, but the temporary ISO was not created."
         )
+
+
+def _generate_iso(xorriso, output):
+    _generate_iso_tree(xorriso, output.iso_root, output.building)
 
 
 def _iso_files(xorriso, iso):
     """Return the regular-file paths that xorriso sees in one ISO."""
     listing = p.run(
         [
-            xorriso,
+            str(xorriso),
             "-indev",
-            p.relative_posix(iso),
+            _xorriso_path(iso),
             "-find",
             "/",
             "-type",
@@ -491,10 +653,12 @@ def _iso_files(xorriso, iso):
     return files
 
 
-def _validate_iso_files(xorriso, iso):
-    """Verify that the ISO contains only boot, kernel and catalogue files."""
+def _validate_iso_files(xorriso, iso, expected_paths=None):
+    """Verify that the ISO contains only the exact approved file set."""
     files = _iso_files(xorriso, iso)
-    expected = _expected_iso_paths()
+    expected = (
+        _expected_iso_paths() if expected_paths is None else set(expected_paths)
+    )
     allowed = expected | ISO_GENERATED_FILES
 
     missing = sorted(expected - files)
@@ -510,11 +674,12 @@ def _validate_iso_files(xorriso, iso):
             + ", ".join(unexpected)
         )
 
-    p.ok("ISO contains only boot, kernel and boot-catalogue files")
+    p.ok("ISO contains only approved boot and runtime asset files")
 
 
-def _validate_iso(xorriso, iso):
-    """Validate an ISO image and its consolidated menu."""
+def _validate_iso_size_and_signature(iso):
+    """Check the minimum size and ISO9660 volume descriptor signature."""
+    iso = Path(iso)
 
     if iso.stat().st_size < MINIMUM_ISO_SIZE:
         raise p.ToolError("Generated ISO is unexpectedly small.")
@@ -530,54 +695,23 @@ def _validate_iso(xorriso, iso):
 
     p.ok("ISO9660 signature validation")
 
-    _validate_iso_files(xorriso, iso)
 
-    iso_argument = p.relative_posix(iso)
-
-    listing = p.run(
-        [xorriso, "-indev", iso_argument, "-ls", "/boot/limine"],
-        capture=True,
-        check=False,
-    )
-
-    if listing.returncode != 0:
-        raise p.ToolError("Unable to list the ISO contents.")
-
-    listing_text = listing.stdout or ""
-    for entry in p.BOOT_ENTRIES:
-        if entry["kernel"] not in listing_text:
-            raise p.ToolError(
-                "The generated ISO does not contain boot/limine/"
-                + entry["kernel"]
-            )
-
-    if "limine.conf" not in listing_text:
-        raise p.ToolError("The generated ISO has no Limine configuration.")
-
-    p.ok("All four kernel binaries are present in the ISO")
-
-    config_text = p.LIMINE_CONF.read_text(encoding="utf-8")
-    for entry in p.BOOT_ENTRIES:
-        expected = "boot():/boot/limine/" + entry["kernel"]
-        if expected not in config_text:
-            raise p.ToolError(
-                "The Limine configuration does not point at " + entry["kernel"]
-            )
-
-    extracted_text = ""
-    with tempfile.TemporaryDirectory(prefix="nova-iso-config-") as temporary:
+def _extract_limine_config(xorriso, iso):
+    """Extract and return /boot/limine/limine.conf from one ISO."""
+    temporary = p.external_tempdir("nova-iso-config-")
+    try:
         extracted = p.run(
             [
-                xorriso,
+                str(xorriso),
                 "-osirrox",
                 "on",
                 "-indev",
-                Path(iso).resolve().as_posix(),
+                _xorriso_path(iso, cwd=temporary),
                 "-extract",
                 "/boot/limine/limine.conf",
                 "limine.conf",
             ],
-            cwd=temporary,
+            cwd=str(temporary),
             capture=True,
             check=False,
         )
@@ -585,27 +719,25 @@ def _validate_iso(xorriso, iso):
         if extracted.returncode != 0:
             raise p.ToolError("Unable to extract limine.conf from the ISO.")
 
-        extracted_path = Path(temporary) / "limine.conf"
+        extracted_path = temporary / "limine.conf"
         if not extracted_path.is_file():
             raise p.ToolError("The extracted Limine configuration is missing.")
 
-        extracted_text = extracted_path.read_text(encoding="utf-8")
+        return extracted_path.read_text(encoding="utf-8")
+    finally:
+        shutil.rmtree(temporary, ignore_errors=True)
 
-    for entry in p.BOOT_ENTRIES:
-        if entry["label"] not in extracted_text:
-            raise p.ToolError(
-                "The ISO Limine menu is missing entry: " + entry["label"]
-            )
-        expected = "boot():/boot/limine/" + entry["kernel"]
-        if expected not in extracted_text:
-            raise p.ToolError(
-                "The ISO Limine menu does not point at " + entry["kernel"]
-            )
 
-    p.ok("ISO Limine menu has four entries and correct kernel paths")
-
+def _validate_el_torito(xorriso, iso):
+    """Check that the ISO has a UEFI El Torito boot image."""
     el_torito = p.run(
-        [xorriso, "-indev", iso_argument, "-report_el_torito", "plain"],
+        [
+            str(xorriso),
+            "-indev",
+            _xorriso_path(iso),
+            "-report_el_torito",
+            "plain",
+        ],
         capture=True,
         check=False,
     )
@@ -622,6 +754,151 @@ def _validate_iso(xorriso, iso):
         raise p.ToolError("The El Torito boot image is not marked as UEFI.")
 
     p.ok("El Torito UEFI boot record present")
+
+
+def _validate_iso(xorriso, iso):
+    """Validate the production ISO image and its single NOVA OS entry."""
+    iso = Path(iso)
+    entry = p.BOOT_ENTRIES[0]
+
+    _validate_iso_size_and_signature(iso)
+    _validate_iso_files(xorriso, iso)
+
+    listing = p.run(
+        [
+            str(xorriso),
+            "-indev",
+            _xorriso_path(iso),
+            "-ls",
+            "/boot/limine",
+        ],
+        capture=True,
+        check=False,
+    )
+
+    if listing.returncode != 0:
+        raise p.ToolError("Unable to list the ISO contents.")
+
+    listing_text = listing.stdout or ""
+    for expected_entry in p.BOOT_ENTRIES:
+        if expected_entry["kernel"] not in listing_text:
+            raise p.ToolError(
+                "The generated ISO does not contain boot/limine/"
+                + expected_entry["kernel"]
+            )
+
+    if "limine.conf" not in listing_text:
+        raise p.ToolError("The generated ISO has no Limine configuration.")
+
+    p.ok("The single production kernel binary is present in the ISO")
+
+    config_text = p.LIMINE_CONF.read_text(encoding="utf-8")
+    _validate_single_entry_config(config_text, entry, forbid_diagnostics=True)
+
+    extracted_text = _extract_limine_config(xorriso, iso)
+    _validate_single_entry_config(extracted_text, entry, forbid_diagnostics=True)
+
+    p.ok("ISO Limine menu has exactly one NOVA OS entry and the production kernel path")
+    _validate_el_torito(xorriso, iso)
+
+
+def _validate_diagnostic_iso(xorriso, iso, entry):
+    """Validate one temporary single-entry development test ISO."""
+    iso = Path(iso)
+
+    _validate_iso_size_and_signature(iso)
+    _validate_iso_files(xorriso, iso, _diagnostic_expected_paths(entry))
+
+    extracted_text = _extract_limine_config(xorriso, iso)
+    _validate_single_entry_config(extracted_text, entry)
+
+    p.ok("Diagnostic ISO menu has exactly one entry and the test kernel path")
+    _validate_el_torito(xorriso, iso)
+
+
+def build_diagnostic_iso(entry_key, output_root):
+    """Build one temporary diagnostic test ISO outside the repository.
+
+    The image contains only the requested development kernel, Limine and the
+    single-entry generated configuration. It never touches build/candidate or
+    known-good. The caller owns the external output directory and must remove
+    it after the test.
+    """
+    entry = p.DIAGNOSTIC_ENTRY_BY_KEY.get(entry_key)
+    if entry is None:
+        raise p.ToolError("Unknown diagnostic kernel: " + str(entry_key))
+
+    output_root = Path(output_root).expanduser().resolve()
+    try:
+        output_root.relative_to(p.ROOT.resolve())
+    except ValueError:
+        pass
+    else:
+        raise p.ToolError(
+            "Diagnostic ISO output must be outside the repository: "
+            + str(output_root)
+        )
+
+    cargo = p.find_tool("cargo")
+    if cargo is None:
+        raise p.ToolError("cargo was not found. Install Rust.")
+    xorriso = p.find_xorriso()
+    if xorriso is None:
+        raise p.ToolError("xorriso was not found. Install xorriso.")
+
+    p.require_file(p.LIMINE_BOOT, "tools/limine/BOOTX64.EFI")
+    p.require_file(p.LIMINE_CD, "tools/limine/limine-uefi-cd.bin")
+
+    if output_root.exists() and not output_root.is_dir():
+        raise p.ToolError(
+            "Diagnostic ISO output path is not a directory: " + str(output_root)
+        )
+    output_root.mkdir(parents=True, exist_ok=True)
+
+    iso_root = output_root / "diagnostic-iso-root"
+    iso = output_root / ("nova-diagnostic-" + entry_key + ".iso")
+    if iso_root.exists():
+        shutil.rmtree(iso_root)
+
+    (iso_root / "EFI" / "BOOT").mkdir(parents=True, exist_ok=True)
+    (iso_root / "boot" / "limine").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(p.LIMINE_BOOT, iso_root / "EFI" / "BOOT" / "BOOTX64.EFI")
+    shutil.copy2(p.LIMINE_CD, iso_root / "boot" / "limine-uefi-cd.bin")
+    p.write_text_lf(
+        iso_root / "boot" / "limine" / "limine.conf",
+        _diagnostic_limine_config(entry),
+    )
+
+    arguments = [
+        str(cargo),
+        "build",
+        "-p",
+        "nova-kernel",
+        "--target",
+        p.KERNEL_TARGET,
+    ]
+    for feature in entry["features"]:
+        arguments.extend(["--features", feature])
+
+    p.section("Diagnostic kernel: " + entry["label"])
+    p.run(arguments)
+
+    kernel = _kernel_binary()
+    _validate_kernel_isolation(entry, kernel)
+    destination = iso_root / "boot" / "limine" / entry["kernel"]
+    shutil.copy2(kernel, destination)
+
+    p.section("Diagnostic ISO staging boundary")
+    _validate_iso_staging(iso_root, _diagnostic_expected_paths(entry))
+
+    p.section("Diagnostic ISO generation")
+    _generate_iso_tree(xorriso, iso_root, iso)
+
+    p.section("Diagnostic ISO validation")
+    _validate_diagnostic_iso(xorriso, iso, entry)
+
+    p.ok("Diagnostic test ISO created: " + entry["label"])
+    return iso.resolve()
 
 
 # The promotion command uses the same structural validator as the build.
@@ -645,9 +922,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova build",
         description=(
-            "Check formatting, build four isolated kernels, generate one "
-            "consolidated UEFI ISO, validate it and promote it to the "
-            "candidate location. The known-good ISO is never written."
+            "Check formatting, build the production kernel, generate the "
+            "single-entry NOVA OS UEFI ISO with approved runtime assets, "
+            "validate it and promote it to the candidate location. The "
+            "known-good ISO is never written."
         ),
     )
     parser.add_argument(
@@ -781,7 +1059,7 @@ def main(argv=None):
                     "Could not remove stale boot-test evidence: " + str(error)
                 ) from error
 
-        p.ok("Consolidated ISO created")
+        p.ok("Production ISO created")
         p.info("Candidate ISO: " + str(output.iso))
         p.info("Size: " + str(output.iso.stat().st_size) + " bytes")
         p.info("SHA-256: " + digest)
@@ -824,11 +1102,55 @@ def _promotion_read_json(path, label):
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
 
+def _validate_manifest_runtime_assets(manifest):
+    """Validate the exact runtime-asset list recorded in the manifest."""
+    assets = manifest.get("runtime_assets")
+    expected = p.ISO_RUNTIME_ASSETS
+    if not isinstance(assets, list) or len(assets) != len(expected):
+        raise p.ToolError(
+            "The candidate manifest must list exactly "
+            + str(len(expected))
+            + " runtime assets."
+        )
+
+    seen = set()
+    for asset in assets:
+        if not isinstance(asset, dict):
+            raise p.ToolError("A candidate manifest runtime asset is not an object.")
+        path = asset.get("path")
+        source = asset.get("source")
+        if not isinstance(path, str) or path not in expected or path in seen:
+            raise p.ToolError(
+                "The candidate manifest has an unexpected runtime asset path."
+            )
+        if source != expected[path]:
+            raise p.ToolError(
+                "The candidate manifest runtime asset source does not match: "
+                + path
+            )
+        digest = asset.get("sha256")
+        if not isinstance(digest, str) or not _SHA256_HEX.fullmatch(digest):
+            raise p.ToolError(
+                "The candidate manifest runtime asset SHA-256 is malformed: " + path
+            )
+        size = asset.get("size")
+        if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+            raise p.ToolError(
+                "The candidate manifest runtime asset size is invalid: " + path
+            )
+        seen.add(path)
+
+    if seen != set(expected):
+        raise p.ToolError(
+            "The candidate manifest is missing required runtime assets."
+        )
+
+
 def _validate_candidate_manifest(manifest, candidate_hash, candidate_size):
     """Validate the candidate manifest schema and its identity fields."""
     if not isinstance(manifest, dict):
         raise p.ToolError("The candidate manifest is not a JSON object.")
-    if manifest.get("kind") != "consolidated-test-iso":
+    if manifest.get("kind") != MANIFEST_KIND:
         raise p.ToolError("The candidate manifest has an unexpected kind.")
     if manifest.get("iso") != p.CANDIDATE_ISO.name:
         raise p.ToolError("The candidate manifest names a different ISO file.")
@@ -874,6 +1196,8 @@ def _validate_candidate_manifest(manifest, candidate_hash, candidate_size):
                 "The candidate manifest kernel size is invalid: "
                 + str(expected["key"])
             )
+
+    _validate_manifest_runtime_assets(manifest)
 
     for field in ("build", "toolchain"):
         if field in manifest and not isinstance(manifest[field], dict):
@@ -957,7 +1281,7 @@ def promote_main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova promote-known-good",
         description=(
-            "Promote the consolidated candidate only after all six required "
+            "Promote the production candidate only after all seven required "
             "boot tests and the full suite have passed."
         ),
     )
@@ -985,7 +1309,7 @@ def _promote_known_good():
     candidate = p.CANDIDATE_ISO
     if not candidate.is_file():
         raise p.ToolError(
-            "The consolidated candidate is missing: " + str(candidate)
+            "The production candidate is missing: " + str(candidate)
         )
 
     candidate_hash = p.sha256_file(candidate)
@@ -1044,10 +1368,10 @@ def _promote_known_good():
     if not isinstance(tests, dict):
         raise p.ToolError("The boot-test evidence has no test results.")
 
-    for name in ("normal", "exception", "page_fault", "block", "driver", "dma"):
+    for name in REQUIRED_BOOT_TESTS:
         if tests.get(name) != "passed":
             raise p.ToolError("Required boot test did not pass: " + name)
-    p.ok("All six required boot tests passed for this ISO")
+    p.ok("All seven required boot tests passed for this ISO")
 
     xorriso = p.find_xorriso()
     if not xorriso:
@@ -1057,7 +1381,7 @@ def _promote_known_good():
 
     p.section("Independent ISO validation")
     validate_iso(xorriso, candidate)
-    p.ok("ISO structure, UEFI boot record and four menu entries validated")
+    p.ok("ISO structure, UEFI boot record and the single NOVA OS entry validated")
 
     p.section("Preserve current known-good")
     if not p.KNOWN_GOOD_ISO.is_file():
@@ -1143,7 +1467,7 @@ def _promote_known_good():
     p.info("Known-good SHA-256: " + candidate_hash)
     p.info("Previous version: " + str(backup))
     p.info("Previous SHA-256: " + old_hash)
-    p.info("Required tests: normal, exception, page_fault, block, driver, dma")
+    p.info("Required tests: " + ", ".join(REQUIRED_BOOT_TESTS))
     p.info("Driver test: " + str(tests.get("driver")))
     p.info("DMA test: " + str(tests.get("dma")))
     return 0

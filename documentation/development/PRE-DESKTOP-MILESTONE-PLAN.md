@@ -17,9 +17,29 @@ conclusion `failure`. Jobs `host_linux`, `host_windows`, `qemu_linux` and
 annotation `ssh exited with code 1` inside `vmactions/freebsd-vm@v1`, and the
 macOS host job was cancelled. Local Linux/Windows-equivalent checks, including
 all 1,255 workspace tests, 113 Python tests, all Clippy configurations and the
-six-entry QEMU suite, passed for the same code. The advisory failure must be
-investigated or re-run before any new CI claim; it is not hidden or called a
-pass.
+then-defined six-entry QEMU suite, passed for the same code. The advisory
+failure must be investigated or re-run before any new CI claim; it is not
+hidden or called a pass.
+
+**Stabilization status (2026-12-17):** the owner-approved stabilization work is
+implemented in the working tree. The production ISO has one auto-booting
+`NOVA OS` Limine entry (`timeout: 0`) and the normal kernel only; diagnostic
+tests build isolated temporary images outside the repository. The production
+supervisor starts the native startup overlay and trusted storage service,
+queries real storage state over IPC (no-device is reported and never blocks
+boot), and never launches the storage probe; the probe is an isolated
+`storage_probe` diagnostic test with a disposable three-volume disk. The
+startup overlay uses dirty-band updates for progress changes, keeps full frames
+for initial, error and completed states, and holds the completed frame for
+about 1.0 s (reduced from 1.5 s). The original NOVA startup WAV is packaged in
+the ISO at `/assets/audio/startup/startup-chime.wav`, disabled by default; only
+the host-testable `nova-audio` core exists, so audible HDA playback is not
+implemented or validated. The QEMU suite defines seven tests: `normal`,
+`storage_probe`, `exception`, `page_fault`, `block`, `driver` and `dma`. See
+[BOOT-PLAN](../boot/BOOT-PLAN.md) for measured QEMU TCG timings and
+[ISO-CONTENTS](ISO-CONTENTS.md) for the ISO allowlist. Final clean-build
+validation and CI results for the stabilization commit are recorded in
+[PROJECT-STATUS.md](../../PROJECT-STATUS.md).
 
 **Scope boundary:** this plan covers every pre-desktop system approved in the
 owner interview. It stops immediately before the desktop environment. The
@@ -48,8 +68,8 @@ working name or an unresolved product input.
 | A-09 | Startup modes? → Shared engine with normal, installer, first-run, recovery, safe and diagnostic variants. | One accessible startup toolkit; mode chooses stages and actions. | Boot mode selection, UI toolkit. | New policy. | Render and failure tests for every mode; no desktop shell. |
 | A-10 | Login and transition? → Login when accounts require sign-in; passwordless single account only by explicit opt-in; supervisor-owned handoff with brief fade/clear. | No implicit passwordless default; startup cannot bypass authentication. | Accounts service, session service, display fade. | Aligns D-030. | QEMU tests for sign-in, lock/resume and setup-to-session handoff. |
 | A-11 | Branding and motion? → Working `NOVA OS` name and neutral geometric mark; subtle pulse/line motion with static reduced-motion variant; future commissioned animation assets belong in `assets/startup/`. | Final branding remains open. Motion preference honored globally. | Theme tokens, accessibility settings. | Keeps Q-001 open; aligns D-038 to D-040. | Capture actual startup frames; test static mode and contrast. |
-| A-12 | Startup sound? → Optional soft two-note chime about 1.5 s at 40%, off by default, prebuilt compact PCM/WAV asset; canonical path `/assets/audio/startup/startup-chime.wav` on every ISO and installed system; no script in `assets/`. | Sound plays only when enabled and audio is ready; always paired with a visual cue; failure never blocks boot. | Audio service, HDA playback, ISO asset layout. | New policy; aligns D-076 and D-079. | Verify asset hash, config toggle, QEMU actual playback counters and mute path. |
-| A-13 | Startup speed and feel? → Polished Zorin-style graphical boot feel, NOVA identity; first startup screen within 1 s of supervisor handoff and usable session within 15 s in QEMU. | Kernel self-tests do not count as product startup. Do not copy Zorin assets. | Supervisor timing, service startup order. | New measurable target. | Measure timestamps in QEMU logs; fail when targets regress. |
+| A-12 | Startup sound? → Optional startup chime, off by default, prebuilt compact PCM/WAV asset at canonical path `/assets/audio/startup/startup-chime.wav` on every ISO and installed system; no generator script in `assets/`. Updated by owner-approved stabilization (2026-12-17): original NOVA warm 2.0 s, 48 kHz stereo PCM16 chime, not the earlier two-note/1.5 s sketch and no Windows XP melody or branding. | Sound plays only when enabled and audio is ready; always paired with a visual cue; failure never blocks boot. Settings policy and disabled-by-default state are preserved. | Audio service, HDA playback, ISO asset layout. | Supersedes earlier two-note sketch; aligns D-076 and D-079. | Verify asset hash, level/format, config toggle, QEMU actual playback counters and mute path; playback is NOT RUN until an audio service exists. |
+| A-13 | Startup speed and feel? → Polished Zorin-style graphical boot feel, NOVA identity; first startup screen within 1 s of supervisor handoff and usable session within 15 s in QEMU. | Kernel self-tests do not count as product startup. Do not copy Zorin assets. Current measured stabilization run on this TCG host reached the Terminal prompt 20.6 s after QEMU launch (14.6 s after kernel entry, with kernel self-tests and full ECAM checks dominating); the target is not yet met on this host. | Supervisor timing, service startup order. | New measurable target. | Measure timestamps in QEMU logs; fail when targets regress. |
 | A-14 | Startup accessibility? → Baseline now: readable contrast, keyboard-only recovery/error navigation, reduced motion, optional sound with visual cue, screen-reader-ready text model. | Accessibility is part of startup components, not an add-on. | Shared UI/accessibility layer. | Confirms D-040. | Keyboard-only QEMU run; semantic-tree fixture tests; contrast checks. |
 
 ### 1.2 Boot and system startup (Section B)
@@ -58,7 +78,7 @@ working name or an unresolved product input.
 | --- | --- | --- | --- | --- | --- |
 | B-01 | Installed boot model? → Limine loads the kernel file from installed disk; trusted loader starts signed `.nexe` files from storage. | UEFI x86-64 and Limine only. Kernel images and Limine config live on the FAT32 ESP because Limine reads FAT; signed system payloads live in native filesystem slots. ISO keeps an embedded installer runtime. | Storage format, trusted loader, UEFI layout. | Supersedes D-093 deferral; keeps D-004. | Install-to-disk test: reboot from installed disk loads kernel and signed service manager/storage/startup `.nexe`. |
 | B-02 | Firmware support? → UEFI x86-64 with Limine only; legacy BIOS deferred. | One boot chain and partition scheme. | Firmware/boot tests. | Confirms D-003 and D-004. | QEMU/OVMF boot on all media; docs label legacy BIOS unsupported. |
-| B-03 | Boot menu behavior? → Auto-boot immediately; show Limine menu only on key press or failed boot; keep modes reachable. | Requires key detection or shortest reliable Limine timeout if full hide is unavailable. | Limine configuration, boot-attempt marker. | Updates dev-friendly 15 s menu. | Test auto-boot, key-triggered menu and post-failure menu. |
+| B-03 | Boot menu behavior? → Auto-boot immediately; show Limine menu only on key press or failed boot; keep modes reachable. | Implemented for the current single-entry production ISO with Limine `timeout: 0` and `default_entry: 1`; key-triggered and post-failure menus remain future mode work. | Limine configuration, boot-attempt marker. | Removes the previous 15 s development menu wait. | Auto-boot is covered by the single-entry timeout-0 boot path; key-triggered menu and post-failure menu tests remain future work. |
 | B-04 | Boot modes and selection? → Normal, installer, first-run, recovery, safe and diagnostic; bootloader selects OS modes, supervisor auto-detects installer media and setup state with manual override. | Mode state must be explicit and testable. First-run detection needs setup-complete marker and repair backup. | Storage markers, recovery payloads. | Extends D-016. | Tests for each mode and transitions between them. |
 | B-05 | Diagnostics visibility? → Quiet normal boot; concise errors with details; full log in diagnostic mode; serial remains development/diagnostic. | Normal users see startup, not raw logs; local records follow diagnostics policy. | Diagnostics service, logging. | Refines D-025 and D-075. | Verify normal boot has no raw test markers; diagnostic mode shows stages and export action. |
 | B-06 | Service startup order? → Deterministic staged startup: sequential dependencies, parallel independent optional services. | One-core system still benefits from bounded optional work; fixed core order for tests. | Service manifests and scheduler waits. | New policy. | Measure deterministic logs; test two independent optional services. |

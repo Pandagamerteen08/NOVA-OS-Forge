@@ -28,13 +28,14 @@ env         check host tools, payloads and source files
 check       check the host and freestanding workspaces
 test        run the host-side workspace tests
 format      check formatting; --fix applies it
-build       build the kernel and a validated ISO candidate
-boot-test   boot the ISO in QEMU and check the serial markers
+build       build the kernel and a validated production ISO candidate
+boot-test   boot the production ISO and run isolated diagnostic tests (use --all for all seven)
 vm          open the graphical virtual machine
 verify      check repository structure and references
 links       validate internal Markdown links and heading anchors
 badges      write or check the custom NOVA badge SVGs (--check)
-clean       remove disposable staging and legacy logs/reports; --preview shows the plan
+clean       remove disposable staging, Python bytecode cache and legacy logs/reports;
+            --include-target also removes target/ and devtools/target/; --preview shows the plan
 ```
 
 The Windows scripts in `scripts/windows/` forward to `nova.ps1` and the shared
@@ -74,7 +75,10 @@ linker flavor supplied by the `x86_64-unknown-none` target specification. See
 4. Check both workspaces: `sh scripts/unix/nova.sh check`.
 5. Run the tests: `sh scripts/unix/nova.sh test`.
 6. Build and boot: `sh scripts/unix/nova.sh build`, then
-   `sh scripts/unix/nova.sh boot-test --all`.
+   `sh scripts/unix/nova.sh boot-test --all`. The production ISO has one
+   `NOVA OS` entry; the suite runs `normal`, `storage_probe`, `exception`,
+   `page_fault`, `block`, `driver` and `dma` sequentially and builds the four
+   diagnostic images under a temporary directory outside the repository.
 7. Verify structure and links: `sh scripts/unix/nova.sh verify` and
    `sh scripts/unix/nova.sh links`.
 8. Run the Python shared-tooling tests:
@@ -117,8 +121,11 @@ The kernel linker script and its layout contract are in
 The platform launchers in `scripts/` are thin host-side entry points; shared
 logic is in `core/`. They must explain what they do and must not silently
 modify physical disks. The shared tooling keeps the safety rules of the
-original scripts: a failed build keeps the previous ISO, and a boot test never
-modifies the tracked OVMF variable store.
+original scripts: a failed build keeps the previous ISO, builds reuse the
+existing `target/` directory, and a boot test never modifies the tracked OVMF
+variable store or the production ISO. `clean` preserves candidate/known-good
+ISOs, manifests, validation evidence and boot inputs; use `--include-target`
+when a clean Cargo cache is intended.
 
 ## Git
 

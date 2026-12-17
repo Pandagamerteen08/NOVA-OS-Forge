@@ -760,20 +760,36 @@
       "description": "trusted ring-3 storage service started"
     },
     {
-      "text": "[SVC] Storage service volumes: 3",
-      "description": "storage service discovered three valid read-only FAT volumes"
-    },
-    {
       "text": "[SVC] Storage service ready.",
       "description": "storage service entered its request loop"
+    }
+  ],
+  "storage_absent": [
+    {
+      "text": "[SVC] Storage service: no device.",
+      "description": "storage service reported that no usable ATA device is present"
+    },
+    {
+      "text": "[SVC] Storage service volumes: 0",
+      "description": "storage service reported its actual zero-volume state"
+    },
+    {
+      "text": "[SVC] Supervisor storage state: no device.",
+      "description": "supervisor queried the storage service over IPC and reported no device"
+    }
+  ],
+  "storage_probe": [
+    {
+      "text": "[SVC] Storage service volumes: 3",
+      "description": "diagnostic storage service discovered three valid read-only FAT volumes"
     },
     {
       "text": "[SVC] Supervisor started storage probe PID ",
-      "description": "supervisor started ordinary storage probe client"
+      "description": "isolated diagnostic supervisor started the storage probe fixture"
     },
     {
       "text": "[IPC] Storage probe started.",
-      "description": "ordinary ring-3 storage probe started"
+      "description": "isolated ring-3 storage probe started"
     },
     {
       "text": "[IPC] Storage probe: volumes=3",
@@ -785,7 +801,7 @@
     },
     {
       "text": "[SVC] Supervisor observed storage probe exit 0.",
-      "description": "supervisor reaped the storage probe with exit status zero"
+      "description": "isolated supervisor reaped the storage probe with exit status zero"
     }
   ],
   "exception": [

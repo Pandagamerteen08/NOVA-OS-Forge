@@ -8,12 +8,14 @@
 use core::mem::size_of;
 
 use nova_security::{ObjectType, Rights};
+#[cfg(feature = "storage-probe-test")]
+use nova_syscall::SERVICE_ID_STORAGE_PROBE;
 use nova_syscall::{
     BLOCK_DEVICE_ATA, BlockInfoRequest, BlockInfoResponse, BlockReadRequest, BlockReadResponse,
-    MAX_BLOCK_READ_BYTES, SERVICE_ID_STARTUP, SERVICE_ID_STORAGE, SERVICE_ID_STORAGE_PROBE,
-    SERVICE_ID_TERMINAL, STATUS_BUSY, STATUS_FAULT, STATUS_INVALID_ARGUMENT, STATUS_IO,
-    STATUS_NO_DEVICE, STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_PERMISSION, STATUS_STATE,
-    STATUS_WRONG_TYPE, ServiceStartRequest, ServiceStartResponse,
+    MAX_BLOCK_READ_BYTES, SERVICE_ID_STARTUP, SERVICE_ID_STORAGE, SERVICE_ID_TERMINAL, STATUS_BUSY,
+    STATUS_FAULT, STATUS_INVALID_ARGUMENT, STATUS_IO, STATUS_NO_DEVICE, STATUS_NOT_SUPPORTED,
+    STATUS_OK, STATUS_PERMISSION, STATUS_STATE, STATUS_WRONG_TYPE, ServiceStartRequest,
+    ServiceStartResponse,
 };
 
 use crate::capability;
@@ -372,6 +374,10 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                 response.endpoint_handle = 0;
                 Ok(())
             }
+            // The storage probe is a development fixture. It exists only in
+            // the isolated diagnostic kernel; normal kernels reject this
+            // service ID and embed no probe ELF.
+            #[cfg(feature = "storage-probe-test")]
             SERVICE_ID_STORAGE_PROBE => {
                 let transferred = capability::duplicate_subset(
                     pid,

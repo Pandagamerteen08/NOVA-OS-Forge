@@ -17,6 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import build
 import project as p
 
 MARKER_MANIFEST = p.ROOT / "core" / "boot_markers.json"
@@ -24,6 +25,8 @@ MARKER_SECTIONS = (
     "normal",
     "terminal",
     "service",
+    "storage_absent",
+    "storage_probe",
     "exception",
     "page_fault",
     "driver",
@@ -85,6 +88,8 @@ MARKERS = load_markers()
 REQUIRED_MARKERS = MARKERS["normal"]
 TERMINAL_MARKERS = MARKERS["terminal"]
 SERVICE_MARKERS = MARKERS["service"]
+STORAGE_ABSENT_MARKERS = MARKERS["storage_absent"]
+STORAGE_PROBE_MARKERS = MARKERS["storage_probe"]
 EXCEPTION_MARKERS = MARKERS["exception"]
 PAGE_FAULT_MARKERS = MARKERS["page_fault"]
 DRIVER_MARKERS = MARKERS["driver"]
@@ -599,16 +604,18 @@ def _select_iso(argument):
 
     if not iso.is_file():
         raise p.ToolError(
-            "No consolidated ISO found at "
+            "No production ISO found at "
             + str(iso)
-            + ". Run 'nova build' first. The boot harness does not create "
-            "separate test ISOs."
+            + ". Run 'nova build' first. Diagnostic kernels are built into "
+            "temporary isolated test images only by the boot harness."
         )
 
     return iso.resolve()
 
 
 def _mode_key(args):
+    if args.storage_probe_test:
+        return "storage_probe"
     if args.block_test:
         return "block"
     if args.page_fault_test:
@@ -1098,34 +1105,6 @@ def _check_terminal(text, missing):
         p.ok("Terminal remained alive with no panic or fault after valid and invalid input")
 
 
-def _wait_for_menu(serial_path, label, deadline):
-    while time.monotonic() < deadline:
-        if serial_path.is_file():
-            text = serial_path.read_text(encoding="utf-8", errors="replace")
-            visible = ANSI_ESCAPE.sub("", text)
-            if label in visible:
-                return True
-        time.sleep(0.2)
-
-    return False
-
-
-def _select_menu_entry(monitor, serial_path, entry_index, deadline):
-    entry = p.BOOT_ENTRIES[entry_index - 1]
-
-    if not _wait_for_menu(serial_path, entry["label"], deadline):
-        raise p.ToolError(
-            "The Limine serial menu did not show the target entry '"
-            + entry["label"]
-            + "' before the selection deadline."
-        )
-
-    for _ in range(entry_index - 1):
-        _send_monitor(monitor, "sendkey down 100")
-
-    _send_monitor(monitor, "sendkey ret 100")
-
-
 def _temporary_vars(directory=None):
     handle, name = tempfile.mkstemp(
         prefix="nova-ovmf-vars-",
@@ -1189,8 +1168,9 @@ def _command(
     ]
 
     # The monitor uses QEMU's stdin. This avoids a preallocated TCP port and
-    # a connection race on slow Windows runners. Commands are written after
-    # the serial menu is visible, and the loaded Limine kernel path is checked
+    # a connection race on slow Windows runners. The production image has one
+    # auto-boot entry, so the monitor is used for injected keyboard input and
+    # diagnostics, not menu selection. The loaded Limine kernel path is checked
     # independently after boot.
     command.extend(["-monitor", "stdio"])
 
@@ -1200,9 +1180,9 @@ def _command(
 
     if block_disk is not None:
         # A disposable raw image on a legacy IDE channel. q35 has no built-in
-        # legacy IDE function, so the normal entry adds the compatible PIIX3
-        # IDE device while keeping the q35 ECAM/ACPI hardware profile. The
-        # dedicated block entry keeps using the i440fx built-in channel.
+        # legacy IDE function, so the isolated storage-probe fixture adds the
+        # compatible PIIX3 IDE device while keeping the q35 ECAM/ACPI hardware
+        # profile. The isolated block test uses the i440fx built-in channel.
         if machine == "q35":
             # Attach the disk explicitly to the added PIIX3 IDE function; the
             # built-in q35 AHCI controller owns the default ide.0 bus.
@@ -2904,12 +2884,86 @@ STORAGE_PROBE_SUMMARY = re.compile(
 )
 
 
-def _check_service(text, missing, block_disk, before_hash):
-    """Independently check ordinary-boot storage service and IPC evidence."""
+def _check_service(text, missing):
+    """Independently check ordinary-boot storage service behavior.
+
+    Ordinary boot starts the storage service, which must report its actual
+    state (including no usable device) and enter its request loop. The
+    supervisor must never launch the development storage probe or fail startup
+    because the disposable test disk is absent.
+    """
+    required = (
+        (
+            "[SVC] Storage service: no device.",
+            "storage service reported no usable ATA device",
+        ),
+        (
+            "[SVC] Storage service volumes: 0",
+            "storage service reported its actual zero-volume state",
+        ),
+        (
+            "[SVC] Storage service ready.",
+            "storage service entered its request loop without storage",
+        ),
+        (
+            "[SVC] Supervisor storage state: no device.",
+            "supervisor queried and reported the actual no-device state",
+        ),
+    )
+
+    for marker, description in required:
+        if marker in text:
+            p.ok("Ordinary storage initialization: " + description)
+        else:
+            p.failed("Missing ordinary storage state marker: " + marker)
+            missing.append(description)
+
+    forbidden = (
+        "[SVC] Supervisor started storage probe PID ",
+        "[IPC] Storage probe",
+        "[SVC] Supervisor FAILED",
+        "[SVC] Storage service FAILED",
+        "[SVC] Storage service handle grant invalid.",
+        "[SVC] Storage probe reported a failure",
+        "[SVC] PANIC",
+    )
+    bad = [item for item in forbidden if item in text]
+
+    if bad:
+        p.failed(
+            "Ordinary boot launched the probe or reported a storage failure: "
+            + "; ".join(bad)
+        )
+        missing.append("no storage probe or storage failure on ordinary boot")
+    else:
+        p.ok(
+            "Ordinary boot did not launch the storage probe and reported no storage failure"
+        )
+
+    legacy_markers = (
+        ATA_ACCESS_MARKER,
+        STORAGE_ACCESS_MARKER,
+        GPT_ACCESS_MARKER,
+        PARTITION_ACCESS_MARKER,
+        FAT_ACCESS_MARKER,
+    )
+    legacy_found = [item for item in legacy_markers if item in text]
+    if legacy_found:
+        p.failed(
+            "Ordinary boot emitted legacy storage-test markers: "
+            + "; ".join(legacy_found)
+        )
+        missing.append("no legacy storage-test markers on ordinary boot")
+    else:
+        p.ok("No legacy ATA, storage, GPT, partition or FAT test markers on ordinary boot.")
+
+
+def _check_storage_probe(text, missing, block_disk, before_hash):
+    """Check the isolated storage-probe diagnostic run with its disk fixture."""
     summary = STORAGE_PROBE_SUMMARY.search(text)
 
     if summary is None:
-        p.failed("The ordinary storage probe did not print its validated summary.")
+        p.failed("The isolated storage probe did not print its validated summary.")
         missing.append("storage probe summary")
     else:
         volumes = int(summary.group(1))
@@ -2919,7 +2973,7 @@ def _check_service(text, missing, block_disk, before_hash):
 
         if volumes != 3 or directories != 3 or reads != 10 or negatives != 21:
             p.failed(
-                "The ordinary storage probe counts do not match the fixture expectations: "
+                "The storage probe counts do not match the fixture expectations: "
                 + summary.group(0)
             )
             missing.append("storage probe positive and negative counts")
@@ -2961,21 +3015,21 @@ def _check_service(text, missing, block_disk, before_hash):
     legacy_found = [item for item in legacy_markers if item in text]
     if legacy_found:
         p.failed(
-            "Ordinary boot emitted legacy storage-test markers: "
+            "Diagnostic storage fixture emitted legacy storage-test markers: "
             + "; ".join(legacy_found)
         )
-        missing.append("no legacy storage-test markers on ordinary boot")
+        missing.append("no legacy storage-test markers in diagnostic fixture")
     else:
-        p.ok("No legacy ATA, storage, GPT, partition or FAT test markers on ordinary boot.")
+        p.ok("No legacy ATA, storage, GPT, partition or FAT test markers in the fixture.")
 
     if block_disk is not None:
         after_hash = hashlib.sha256(block_disk.read_bytes()).hexdigest()
 
         if after_hash != before_hash:
-            p.failed("The ordinary-boot disposable disk changed during the read-only test.")
-            missing.append("unchanged ordinary-boot disposable disk image")
+            p.failed("The disposable probe disk changed during the read-only test.")
+            missing.append("unchanged disposable probe disk image")
         else:
-            p.ok("Ordinary-boot disposable disk unchanged: " + after_hash)
+            p.ok("Disposable probe disk unchanged: " + after_hash)
 
 
 def _check_block(text, missing, expected, image, before_hash):
@@ -3062,7 +3116,7 @@ def _check_block(text, missing, expected, image, before_hash):
 
 
 def _run_one(argv=None):
-    run_temp = Path(tempfile.mkdtemp(prefix="nova-boot-"))
+    run_temp = p.external_tempdir("nova-boot-")
     try:
         return _run_one_impl(argv, run_temp)
     finally:
@@ -3073,9 +3127,9 @@ def _run_one_impl(argv, run_temp):
     parser = argparse.ArgumentParser(
         prog="nova boot-test",
         description=(
-            "Boot one menu entry from the consolidated NOVA ISO under OVMF in "
-            "QEMU, capture the serial log and check the required kernel "
-            "markers."
+            "Boot the production NOVA OS ISO (one automatic entry) or build "
+            "and boot an isolated temporary diagnostic test image under OVMF "
+            "in QEMU, capture the serial log and check the required markers."
         ),
     )
     parser.add_argument("--iso", help="ISO to boot (default: candidate ISO)")
@@ -3088,29 +3142,40 @@ def _run_one_impl(argv, run_temp):
     parser.add_argument(
         "--all",
         action="store_true",
-        help="run all six boot tests against the same consolidated ISO",
+        help=(
+            "run the production and isolated diagnostic boot tests "
+            "sequentially with the same timeout"
+        ),
+    )
+    parser.add_argument(
+        "--storage-probe-test",
+        action="store_true",
+        help=(
+            "build and boot an isolated storage-probe test image with a "
+            "disposable three-volume FAT disk and require the probe markers"
+        ),
     )
     parser.add_argument(
         "--exception-test",
         action="store_true",
         help=(
-            "boot the exception-test menu entry and require the exception, "
-            "IST stack and descriptor markers"
+            "build and boot an isolated exception-test image and require the "
+            "exception, IST stack and descriptor markers"
         ),
     )
     parser.add_argument(
         "--page-fault-test",
         action="store_true",
         help=(
-            "boot the page-fault menu entry and require the CR2, error-code "
-            "and handler markers"
+            "build and boot an isolated page-fault-test image and require "
+            "the CR2, error-code and handler markers"
         ),
     )
     parser.add_argument(
         "--driver-test",
         action="store_true",
         help=(
-            "boot the normal menu entry with a QEMU edu device and require "
+            "boot the production kernel with a QEMU edu device and require "
             "the driver, MSI and cleanup markers"
         ),
     )
@@ -3118,7 +3183,7 @@ def _run_one_impl(argv, run_temp):
         "--dma-test",
         action="store_true",
         help=(
-            "boot the normal menu entry with a QEMU edu device and require "
+            "boot the production kernel with a QEMU edu device and require "
             "the bounded DMA round-trip markers"
         ),
     )
@@ -3126,8 +3191,8 @@ def _run_one_impl(argv, run_temp):
         "--block-test",
         action="store_true",
         help=(
-            "boot the block-device menu entry on i440fx with a disposable "
-            "ATA disk and require the read-only sector markers"
+            "build and boot an isolated block-device test image on i440fx "
+            "with a disposable ATA disk and require the read-only sector markers"
         ),
     )
     parser.add_argument(
@@ -3146,7 +3211,8 @@ def _run_one_impl(argv, run_temp):
     args = parser.parse_args(argv)
 
     modes = (
-        int(args.exception_test)
+        int(args.storage_probe_test)
+        + int(args.exception_test)
         + int(args.page_fault_test)
         + int(args.driver_test)
         + int(args.dma_test)
@@ -3155,14 +3221,23 @@ def _run_one_impl(argv, run_temp):
     if modes > 1:
         parser.error("choose only one test mode")
 
-    iso = _select_iso(args.iso)
     mode_key = _mode_key(args)
-    entry_key = {
-        "exception": "exception",
-        "page_fault": "page_fault",
-        "block": "block",
-    }.get(mode_key, "normal")
-    entry_index = p.BOOT_ENTRY_INDEX[entry_key]
+    production_mode = mode_key in ("normal", "driver", "dma")
+    if production_mode:
+        entry_key = "normal"
+        entry = p.BOOT_ENTRY_BY_KEY[entry_key]
+        entry_index = p.BOOT_ENTRY_INDEX[entry_key]
+        iso = _select_iso(args.iso)
+    else:
+        if args.iso:
+            raise p.ToolError(
+                "Diagnostic tests build isolated temporary test images; "
+                "--iso applies only to the production tests (normal, driver, DMA)."
+            )
+        entry_key = mode_key
+        entry = p.DIAGNOSTIC_ENTRY_BY_KEY[entry_key]
+        entry_index = 1
+        iso = None
 
     qemu = p.find_qemu()
     if not qemu:
@@ -3171,15 +3246,20 @@ def _run_one_impl(argv, run_temp):
     p.require_file(p.OVMF_CODE, "tools/ovmf/x64/code.fd")
     p.require_file(p.OVMF_VARS, "tools/ovmf/x64/vars.fd")
 
+    if not production_mode:
+        iso = build.build_diagnostic_iso(entry_key, run_temp)
+        p.info(
+            "Diagnostic test image: temporary single-entry ISO (removed after the test)"
+        )
     report_dir = Path(args.report_dir).resolve() if args.report_dir else None
     stamp = _timestamp() + "-" + mode_key
     serial_path = run_temp / ("boot-" + stamp + ".log")
     stdout_path = run_temp / ("qemu-stdout-" + stamp + ".log")
     stderr_path = run_temp / ("qemu-stderr-" + stamp + ".log")
 
-    scheduler_blocking = mode_key in ("normal", "driver", "dma")
+    scheduler_blocking = mode_key in ("normal", "driver", "dma", "storage_probe")
     markers = list(REQUIRED_MARKERS)
-    if args.block_test:
+    if mode_key == "block":
         markers = [
             marker
             for marker in markers
@@ -3191,9 +3271,13 @@ def _run_one_impl(argv, run_temp):
             for marker in markers
             if not marker[0].startswith(SCHED_BLOCKING_MARKER_PREFIXES)
         ]
-    if mode_key == "normal":
+    if mode_key in ("normal", "storage_probe"):
         markers.extend(SERVICE_MARKERS)
         markers.extend(TERMINAL_MARKERS)
+    if mode_key == "normal":
+        markers.extend(STORAGE_ABSENT_MARKERS)
+    if args.storage_probe_test:
+        markers.extend(STORAGE_PROBE_MARKERS)
     if args.exception_test:
         markers.extend(EXCEPTION_MARKERS)
     if args.page_fault_test:
@@ -3212,10 +3296,9 @@ def _run_one_impl(argv, run_temp):
     block_hash = None
     process = None
     exited_early = False
-    selection_error = None
     monitor_pipe = None
 
-    if args.block_test or mode_key == "normal":
+    if mode_key in ("block", "storage_probe"):
         block_disk, block_expected = _create_block_disk(run_temp)
         block_hash = hashlib.sha256(block_disk.read_bytes()).hexdigest()
         p.info("Disposable disk: temporary (removed after the test)")
@@ -3224,7 +3307,7 @@ def _run_one_impl(argv, run_temp):
     p.info("NOVA OS QEMU boot test")
     p.info("Host: " + p.host_description())
     p.info("ISO: " + str(iso))
-    p.info("Menu entry: " + str(entry_index) + " (" + entry_key + ")")
+    p.info("Boot entry: " + str(entry_index) + " (" + entry["label"] + ")")
     p.info("QEMU: " + str(qemu))
     p.info("Serial log: temporary (use --report-dir DIR to keep logs)")
     if report_dir is not None:
@@ -3246,6 +3329,11 @@ def _run_one_impl(argv, run_temp):
     if args.block_test:
         p.info("Test mode: i440fx ATA PIO read-only disposable disk")
 
+    if args.storage_probe_test:
+        p.info(
+            "Test mode: isolated storage probe with disposable three-volume FAT disk"
+        )
+
     try:
         command = _command(
             qemu,
@@ -3254,7 +3342,7 @@ def _run_one_impl(argv, run_temp):
             variables,
             "none",
             args.driver_test or args.dma_test,
-            "pc" if args.block_test else "q35",
+            "pc" if mode_key == "block" else "q35",
             block_disk,
         )
         p.info("Starting QEMU...")
@@ -3274,19 +3362,9 @@ def _run_one_impl(argv, run_temp):
             if monitor_pipe is None:
                 raise p.ToolError("QEMU did not provide a monitor pipe.")
 
-            try:
-                # Limine prints the serial menu before its own 15-second
-                # countdown starts. Wait for the label until this deadline and
-                # select immediately when it appears; do not cut the wait short
-                # with a hidden shorter menu deadline.
-                _select_menu_entry(
-                    monitor_pipe,
-                    serial_path,
-                    entry_index,
-                    time.monotonic() + 20.0,
-                )
-            except p.ToolError as error:
-                selection_error = str(error)
+            # Every test image has a single entry with Limine timeout 0, so
+            # Limine boots it automatically without showing or waiting on a
+            # menu. The monitor is used only for injected keyboard input.
             deadline = time.monotonic() + args.timeout
             keyboard_sent = False
             keyboard_error = None
@@ -3314,7 +3392,7 @@ def _run_one_impl(argv, run_temp):
                             keyboard_error = str(error)
 
                     if (
-                        mode_key in ("normal", "driver", "dma")
+                        mode_key in ("normal", "driver", "dma", "storage_probe")
                         and not scheduler_key_sent
                         and _SCHED_BLOCKING_WAIT_MARKER in current
                     ):
@@ -3331,7 +3409,7 @@ def _run_one_impl(argv, run_temp):
                             scheduler_error = str(error)
 
                     if (
-                        mode_key == "normal"
+                        mode_key in ("normal", "storage_probe")
                         and not terminal_sent
                         and _TERMINAL_PROMPT in current
                     ):
@@ -3366,18 +3444,6 @@ def _run_one_impl(argv, run_temp):
                 pass
         if variables.exists():
             variables.unlink()
-
-    if selection_error is not None:
-        p.failed(selection_error)
-        for label, path in (
-            ("QEMU standard error", stderr_path),
-            ("QEMU standard output", stdout_path),
-        ):
-            if path.is_file():
-                text = path.read_text(encoding="utf-8", errors="replace").strip()
-                if text:
-                    p.info(label + " tail:")
-                    p.info(text[-2000:])
 
     serial = ""
     if serial_path.is_file():
@@ -3419,7 +3485,7 @@ def _run_one_impl(argv, run_temp):
             serial = serial[:security_start.start()]
 
     visible_serial = ANSI_ESCAPE.sub("", serial)
-    expected_kernel = p.BOOT_ENTRY_BY_KEY[entry_key]["kernel"]
+    expected_kernel = entry["kernel"]
     loaded_kernel = LIMINE_BOOT_PATH.search(visible_serial)
     missing = []
 
@@ -3434,7 +3500,7 @@ def _run_one_impl(argv, run_temp):
         )
         missing.append("expected Limine kernel " + expected_kernel)
     else:
-        p.ok("Limine loaded menu kernel: " + expected_kernel)
+        p.ok("Limine loaded kernel: " + expected_kernel)
 
     for text, label in markers:
         if text in serial:
@@ -3442,9 +3508,6 @@ def _run_one_impl(argv, run_temp):
         else:
             p.failed("Missing serial marker: " + label)
             missing.append(text)
-
-    if selection_error is not None:
-        missing.append("Limine menu selection")
 
     _check_pci(serial, missing)
     _check_frame_reclamation(serial, missing)
@@ -3455,7 +3518,7 @@ def _run_one_impl(argv, run_temp):
     else:
         _check_keyboard(serial, missing)
 
-    if mode_key == "normal":
+    if mode_key in ("normal", "storage_probe"):
         _check_startup(serial, missing)
         if terminal_error is not None:
             p.failed("The Terminal keyboard injection failed: " + terminal_error)
@@ -3476,7 +3539,7 @@ def _run_one_impl(argv, run_temp):
     _check_concurrent_user(
         serial,
         missing,
-        require_terminal_security=mode_key == "normal",
+        require_terminal_security=mode_key in ("normal", "storage_probe"),
         scheduler_blocking=scheduler_blocking,
     )
 
@@ -3486,10 +3549,12 @@ def _run_one_impl(argv, run_temp):
     if args.page_fault_test:
         _check_page_fault_details(serial, missing)
 
-    if args.block_test and block_disk is not None and block_expected is not None:
+    if mode_key == "block" and block_disk is not None and block_expected is not None:
         _check_block(serial, missing, block_expected, block_disk, block_hash)
-    elif mode_key == "normal" and block_disk is not None:
-        _check_service(serial, missing, block_disk, block_hash)
+    elif mode_key == "storage_probe" and block_disk is not None:
+        _check_storage_probe(serial, missing, block_disk, block_hash)
+    elif mode_key == "normal":
+        _check_service(serial, missing)
     elif (
         ATA_ACCESS_MARKER in serial
         or STORAGE_ACCESS_MARKER in serial
@@ -3541,11 +3606,15 @@ def _run_suite(argv):
     parser = argparse.ArgumentParser(
         prog="nova boot-test --all",
         description=(
-            "Boot every required entry from one consolidated ISO. The suite "
-            "writes validation evidence only after every test passes."
+            "Boot the production ISO and build/boot each isolated diagnostic "
+            "test image sequentially. The suite writes validation evidence "
+            "only after every test passes."
         ),
     )
-    parser.add_argument("--iso", help="ISO to boot (default: candidate ISO)")
+    parser.add_argument(
+        "--iso",
+        help="Production ISO for normal/driver/DMA tests (default: candidate ISO)",
+    )
     parser.add_argument(
         "--timeout",
         type=int,
@@ -3585,6 +3654,7 @@ def _run_suite(argv):
 
     tests = (
         ("normal", []),
+        ("storage_probe", ["--storage-probe-test"]),
         ("exception", ["--exception-test"]),
         ("page_fault", ["--page-fault-test"]),
         ("block", ["--block-test"]),
@@ -3595,12 +3665,9 @@ def _run_suite(argv):
 
     for name, option in tests:
         p.section("Boot test: " + name)
-        child = [
-            "--iso",
-            str(iso),
-            "--timeout",
-            str(args.timeout),
-        ]
+        child = ["--timeout", str(args.timeout)]
+        if name in ("normal", "driver", "dma"):
+            child.extend(["--iso", str(iso)])
         if args.report_dir:
             child.extend(
                 ["--report-dir", str(Path(args.report_dir).expanduser().resolve())]
@@ -3610,7 +3677,7 @@ def _run_suite(argv):
 
     after = p.sha256_file(iso)
     if before != after:
-        p.failed("The consolidated ISO changed during the test suite.")
+        p.failed("The production ISO changed during the test suite.")
         return 1
 
     failed = [name for name, result in results.items() if result != "passed"]
@@ -3629,6 +3696,7 @@ def _run_suite(argv):
         "tests": results,
         "required_entries": [
             "normal",
+            "storage_probe",
             "exception",
             "page_fault",
             "block",
@@ -3643,7 +3711,7 @@ def _run_suite(argv):
     )
     p.info("")
     p.info("Validation evidence: " + str(evidence_path))
-    p.info("CONSOLIDATED BOOT SUITE PASSED")
+    p.info("NOVA BOOT SUITE PASSED")
     return 0
 
 

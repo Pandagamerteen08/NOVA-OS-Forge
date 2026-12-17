@@ -284,9 +284,11 @@ limited to 128 bytes, names to 64 bytes, directory replies to four entries,
 reads to 256 bytes per reply and discovered volumes to five. Service handles
 are generation-tagged and rejected when stale or invalid; the service has
 8 open-file slots, 8 open-directory slots and a 64-entry directory cache, all
-in its own bounded memory. The ordinary-boot probe verifies 3 volumes, 3
-directory enumerations, 10 reads and 21 negative checks over IPC and confirms
-that it holds no block capability.
+in its own bounded memory. On production boot the supervisor queries
+`STORAGE_OP_VOLUMES` once and reports the real state (including no device)
+without launching the probe. The isolated `storage_probe` diagnostic verifies
+3 volumes, 3 directory enumerations, 10 reads and 21 negative checks over IPC
+and confirms that the probe holds no block capability.
 
 ## Entry path
 

@@ -118,7 +118,7 @@ legacy setting. Use these starting rules:
 - Disable Secure Boot only with owner approval. The current ISO is not signed;
   a Secure Boot failure is a documented support boundary, not a kernel pass or
   an automatic instruction to weaken security.
-- Disable fast boot and firmware boot logos if they hide the Limine menu.
+- Disable fast boot and firmware boot logos if they interfere with serial or framebuffer capture; the production ISO auto-boots its single `NOVA OS` entry without a menu.
 - Leave the storage controller in its normal mode unless the test explicitly
   needs legacy IDE/ATA for the block entry. Record the mode; AHCI-only systems
   are expected to block P8 and P9.
@@ -130,18 +130,18 @@ legacy setting. Use these starting rules:
 
 ## 4. Boot matrix and procedure
 
-The consolidated ISO has four Limine menu entries, in this order:
+The production ISO has one Limine entry named `NOVA OS` (`default_entry: 1`,
+`timeout: 0`) with kernel path `boot():/boot/limine/nova-kernel`. It auto-boots
+without a menu. The exception, page-fault, block and storage-probe diagnostic
+kernels are not in the production ISO; the automated harness builds temporary
+single-entry images outside the repository for those tests. Physical
+validation of the production entry covers P1, P2, P4, P5, P6, P7, P10, P11
+and P12; P3/P8/P9 diagnostic paths are QEMU-tested and require a dedicated
+diagnostic image and, for block tests, a disposable disk.
 
-| Entry | Menu label | Kernel path | Primary physical tests |
-| --- | --- | --- | --- |
-| 1 | `NOVA OS - Normal Candidate` | `boot():/boot/limine/nova-kernel-normal` | P1, P2, P4, P5, P6, P7, P10, P11, P12 |
-| 2 | `NOVA OS - CPU Exception Test` | `boot():/boot/limine/nova-kernel-exception` | P3 controlled exception and IST paths |
-| 3 | `NOVA OS - Page-Fault Test` | `boot():/boot/limine/nova-kernel-page-fault` | P3 controlled page-fault path |
-| 4 | `NOVA OS - Block Device Test` | `boot():/boot/limine/nova-kernel-block` | P8, P9 with the disposable ATA disk |
-
-Select each entry explicitly. Confirm the Limine line showing the loaded
-kernel path and record it. Do not assume entry 1 was selected because the
-screen looked similar.
+Confirm the Limine line showing the loaded kernel path
+`boot():/boot/limine/nova-kernel` and record it. Do not assume the entry was
+selected because the screen looked similar.
 
 The `driver` and `dma` QEMU entries are device tests for QEMU's emulated `edu`
 device, not separate Limine menu entries. On physical hardware, use the normal
@@ -150,17 +150,18 @@ evidence as physical hardware evidence.
 
 ### P1. UEFI, Limine handoff and early boot
 
-1. Boot the ISO on the normal entry with serial capture running.
-2. Record firmware output, Limine version/menu, selected entry and the loaded
-   kernel path.
+1. Boot the production ISO with serial capture running; Limine `timeout: 0`
+   auto-boots the single `NOVA OS` entry without input.
+2. Record firmware output, Limine version, loaded kernel path
+   `boot():/boot/limine/nova-kernel` and the startup overlay/Terminal markers.
 3. Confirm the serial log reaches `[BOOT] Kernel entry point reached.`,
    memory-map validation, HHDM self-translation, framebuffer translation,
    descriptor validation and the liveness line.
 4. Record the memory-map entry count, usable memory, HHDM base, framebuffer
    physical address and ACPI RSDP revision if printed.
-5. If firmware does not present the Limine menu or cannot boot the ISO,
-   record the exact firmware error and mark the item blocked/failed. Do not
-   infer a kernel result from a failed bootloader handoff.
+5. If firmware cannot boot the ISO or the single entry, record the exact
+   firmware error and mark the item blocked/failed. Do not infer a kernel
+   result from a failed bootloader handoff.
 
 ### P2. CPU features and paging mode
 
@@ -379,7 +380,7 @@ Record the last serial line and the stage name before diagnosing:
 | --- | --- | --- |
 | No serial output | Cable, COM1 port, 38400 8N1, UEFI console redirection, power | Capture/firmware issue until verified |
 | Firmware rejects the ISO | UEFI/CSM mode, Secure Boot, USB write mode, media integrity | Firmware/media blocked; recheck hash |
-| Limine menu missing | Fast boot/logo, timeout, serial setting, keyboard input | Bootloader/firmware issue |
+| Limine fails to auto-boot the single `NOVA OS` entry | Fast boot/logo, firmware media, `timeout: 0` config, serial setting | Bootloader/firmware issue |
 | `[CPU] Long mode is required` | Firmware bitness/CPU mode | Unsupported platform |
 | LA57 rejection or `CR4.PCIDE` without INVPCID refusal | CPUID/CR4 values, paging mode | Documented fail-closed boundary |
 | Missing PAT, FXSR/SSE or required paging feature | Exact feature line | Unsupported CPU or feature-policy review |

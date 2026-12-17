@@ -5,18 +5,19 @@ before claiming hardware support. QEMU/OVMF evidence is not a substitute for any
 item here. A checklist item is complete only when the recorded evidence includes
 the machine, firmware, ISO hash, exact boot entry and observable result.
 
-## Current status (2026-12-16)
+## Current status (2026-12-17)
 
 **Physical-hardware validation: NOT RUN.** No item P1 to P12 has been run or
 marked complete on physical hardware. QEMU/OVMF evidence does not prove
 hardware support. The current software classification and evidence are in
-[KERNEL-COMPLETION-REPORT.md](../reports/KERNEL-COMPLETION-REPORT.md).
+[KERNEL-COMPLETION-REPORT.md](../reports/KERNEL-COMPLETION-REPORT.md) and
+[PROJECT-STATUS.md](../../PROJECT-STATUS.md).
 
 | Evidence category | Current state |
 | --- | --- |
-| Implemented and host-tested | **PASS (current tree, 2026-12-16)** — 1,214 workspace tests, formatting, host and freestanding checks, Clippy variants, 114 Python tests, `nova verify` (including media integrity), `nova links`, badge check and Markdown lint passed. |
-| Implemented and QEMU-tested | **PASS** — the six-entry suite passed on 2026-12-16 against the clean candidate ISO from `2080ca0` (23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`). |
-| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. Historical baseline `226c515` passed earlier run `49840335323`. |
+| Implemented and host-tested | Provisional stabilization checks include workspace tests, formatting, host and freestanding checks, Clippy variants (including `storage-probe-test`), Python tests, `nova verify`, `nova links`, badge check and Markdown lint as recorded by the coordinator; the historical 2026-12-16 record (1,214 workspace tests, 114 Python tests) is unchanged below in history. |
+| Implemented and QEMU-tested | **PASS (provisional normal production test)** — single `NOVA OS` entry, real no-device storage state, no probe/legacy ATA/storage markers, startup overlay handoff and Terminal checks passed on the stabilization candidate. The seven-test suite (including isolated `storage_probe`) and final clean candidate validation are recorded by the coordinator after the clean build. Historical six-entry pass for `2080ca0` remains a record of that commit. |
+| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. Historical baseline `226c515` passed earlier run `49840335323`. The stabilization commit's CI result is recorded after push. |
 | Physically hardware-tested | **NOT RUN** — every checklist item below is open. |
 | Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration/desktop, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, disk-backed ELF, signals and threads. |
 
@@ -36,18 +37,21 @@ Record these fields once per machine and boot run before any result is accepted:
 | Keyboard/input | Built-in or external PS/2 keyboard model, connector path |
 | Display | Output connector, monitor model/native resolution, GPU/firmware path |
 | NOVA artifact | Candidate ISO path, size, SHA-256 and whether it is promoted |
-| Boot entry | Limine menu entry key (normal, exception, page_fault, block); driver and dma tests use the normal kernel with the emulated edu device |
+| Boot entry | Production ISO has one `NOVA OS` entry and the normal kernel; diagnostic tests build temporary single-entry images and are not in the production ISO |
 | Serial capture | COM1 cable/adapter, baud rate, log file name and hash |
 | Result | Pass, fail, blocked or not tested, with exact failing step |
 
 Start from the current unpromoted candidate ISO and record its exact size,
 SHA-256, `source_commit` and `source_dirty` from
 `build/candidate/nova-os-uefi-candidate.json` and the matching `.sha256` file
-before testing. The current candidate comes from clean commit `2080ca0` with
-`source_dirty: false` (23,678,976 bytes, SHA-256
-`f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`). Keep the
-known-good ISO unchanged at 18,962,432 bytes, SHA-256
-`a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+before testing. Use the clean committed candidate for physical testing once the
+coordinator records its exact metadata. The historical clean candidate from
+`2080ca0` remains recorded in older reports. Keep the known-good ISOs unchanged
+at 18,962,432 bytes, SHA-256
+`a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`
+(`nova-os-uefi-working.iso`) and 4,675,584 bytes, SHA-256
+`bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676`
+(`nova-os-uefi-previous.iso`).
 If the ISO is rebuilt, update the artifact fields before testing; never record
 a result against an unrecorded binary.
 
@@ -56,18 +60,20 @@ a result against an unrecorded binary.
 ### P1. UEFI, Limine handoff and early boot
 
 - Boot from USB or optical media on the target machine with the recorded
-  firmware settings. Capture the Limine menu over COM1 and select each required
-  entry.
-- Record Limine version, loaded kernel path, memory-map entry count, HHDM base,
+  firmware settings. The production ISO auto-boots its single `NOVA OS` entry
+  (`timeout: 0`, `default_entry: 1`); no menu selection is required.
+- Record firmware output, Limine version, kernel path
+  `boot():/boot/limine/nova-kernel`, memory-map entry count, HHDM base,
   framebuffer physical address and ACPI RSDP address/revision from the serial
   log.
-- Confirm COM1 diagnostics remain readable to the liveness halt message on the
-  normal entry and that the exception and page-fault entries load only their
-  intended kernels.
+- Confirm COM1 diagnostics remain readable through kernel entry, startup
+  overlay progress and Terminal startup on the production entry. Diagnostic
+  exception/page-fault/block/storage-probe kernels are temporary test images,
+  not production ISO entries; do not claim them from a production ISO boot.
 - Expected evidence: serial log with `[BOOT] Kernel entry point reached.`,
   `[MEMORY] Memory map validation successful.`, `[MEMORY] HHDM
-  self-translation verified.`, framebuffer translation and the expected
-  `Limine loaded menu kernel` path from the harness.
+  self-translation verified.`, framebuffer translation, startup overlay
+  first-frame/READY markers and the `[TERMINAL] Prompt ready.` marker.
 - Record any firmware that fails to provide the requested framebuffer, memory
   map, RSDP or HHDM; mark the boot failed rather than inferring a fix.
 

@@ -38,8 +38,8 @@ const MAX_PRESENT_PIXELS: usize = 16_384;
 const FRAME_TICKS: u64 = 25;
 /// Bounded wait before concluding that the supervisor stopped reporting.
 const STARTUP_TIMEOUT_TICKS: u64 = 700;
-/// Hold the completed startup frame for three 50-tick steps (about 1.5 s).
-const READY_HOLD_STEPS: usize = 3;
+/// Hold the completed startup frame for two 50-tick steps (about 1.0 s).
+const READY_HOLD_STEPS: usize = 2;
 const READY_STEP_TICKS: u64 = 50;
 
 const COLOR_BACKGROUND: u32 = 0x0009_0E1C;
@@ -236,6 +236,56 @@ fn log_number(value: u64) {
     }
 
     write_bytes(&buffer[index..]);
+}
+
+/// Writes the overlay-ready marker in one syscall so service logs cannot
+/// interleave inside the PID and ABI fields checked by the QEMU harness.
+fn log_ready(pid: u64, version: u64) {
+    const PREFIX: &[u8] = b"[STARTUP] Startup overlay ready, PID ";
+    const MIDDLE: &[u8] = b", ABI 0x";
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut line = [0u8; 96];
+    let mut length = 0usize;
+
+    line[..PREFIX.len()].copy_from_slice(PREFIX);
+    length += PREFIX.len();
+
+    let mut digits = [0u8; 24];
+    let mut start = digits.len();
+    let mut current = pid;
+
+    if current == 0 {
+        start -= 1;
+        digits[start] = b'0';
+    } else {
+        while current > 0 {
+            start -= 1;
+            digits[start] = b'0' + (current % 10) as u8;
+            current /= 10;
+        }
+    }
+
+    let number = &digits[start..];
+    line[length..length + number.len()].copy_from_slice(number);
+    length += number.len();
+    line[length..length + MIDDLE.len()].copy_from_slice(MIDDLE);
+    length += MIDDLE.len();
+
+    let mut hex = [b'0'; 16];
+    let mut value = version;
+
+    for index in (0..16).rev() {
+        hex[index] = HEX[(value & 0xf) as usize];
+        value >>= 4;
+    }
+
+    line[length..length + hex.len()].copy_from_slice(&hex);
+    length += hex.len();
+    line[length] = b'.';
+    length += 1;
+    line[length] = b'\n';
+    length += 1;
+    write_bytes(&line[..length]);
 }
 
 fn log_hex(value: u64) {
@@ -829,21 +879,90 @@ fn draw_frame_band(view: &View, band_y: u32, band_h: u32, band: &mut [u32]) {
     );
 }
 
-fn present_frame(view: &View) -> bool {
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Dirty {
+    None,
+    Header,
+    Stage(usize),
+    BarSummary,
+    Bar,
+    Full,
+}
+
+/// Screen layout values shared by the dirty-region helpers.
+#[derive(Clone, Copy)]
+struct Layout {
+    height: u32,
+    panel_y: i32,
+    panel_h: i32,
+    rows_start: i32,
+    row_h: i32,
+    bar_y: i32,
+    bar_h: i32,
+    summary_y: i32,
+}
+
+impl Layout {
+    fn compute() -> Self {
+        let (width, height) = unsafe {
+            let info = &*addr_of!(SURFACE_INFO);
+            (info.width, info.height)
+        };
+        let panel_w = width.saturating_sub(48).min(680).max(1);
+        let panel_h = height.saturating_sub(64).min(430).max(1);
+        let panel_y = ((height.saturating_sub(panel_h)) / 2) as i32;
+        let compact = panel_w < 560 || height < 520;
+        let title_scale: i32 = if compact { 2 } else { 3 };
+        let title_y = panel_y + if compact { 20 } else { 28 };
+        let subtitle_y = title_y + (FONT_HEIGHT as i32) * title_scale + 6;
+        let divider_y = subtitle_y + (FONT_HEIGHT as i32) + 12;
+        let rows_start = divider_y + 14;
+        let row_h = if compact { 34 } else { 40 };
+        let bar_y = rows_start + (STAGE_COUNT as i32) * row_h + 8;
+        let bar_h = if compact { 4 } else { 6 };
+        let summary_y = bar_y + bar_h + 12;
+
+        Self {
+            height,
+            panel_y,
+            panel_h: panel_h as i32,
+            rows_start,
+            row_h,
+            bar_y,
+            bar_h,
+            summary_y,
+        }
+    }
+}
+
+fn clamp_region(top: i32, bottom: i32, height: u32) -> Option<(u32, u32)> {
+    let top = top.max(0).min(height as i32);
+    let bottom = bottom.max(top).min(height as i32);
+
+    if top < bottom {
+        Some((top as u32, bottom as u32))
+    } else {
+        None
+    }
+}
+
+/// Presents one vertical band range. The framebuffer retains pixels outside
+/// the range, so a progress update does not repaint the whole screen.
+fn present_region(view: &View, top: u32, bottom: u32) -> bool {
     let (width, height) = unsafe {
         let info = &*addr_of!(SURFACE_INFO);
         (info.width, info.height)
     };
 
-    if width == 0 || height == 0 {
+    if width == 0 || height == 0 || top >= bottom || bottom > height {
         return false;
     }
 
     let band_max = (MAX_PRESENT_PIXELS / width as usize).max(1) as u32;
-    let mut y = 0u32;
+    let mut y = top;
 
-    while y < height {
-        let band_h = band_max.min(height - y);
+    while y < bottom {
+        let band_h = band_max.min(bottom - y);
         let count = width as usize * band_h as usize;
         if count > MAX_PRESENT_PIXELS {
             return false;
@@ -883,6 +1002,53 @@ fn present_frame(view: &View) -> bool {
     }
 
     true
+}
+
+fn present_frame(view: &View) -> bool {
+    let height = unsafe { (*addr_of!(SURFACE_INFO)).height };
+
+    if height == 0 {
+        return false;
+    }
+
+    present_region(view, 0, height)
+}
+
+fn present_dirty(view: &View, dirty: Dirty) -> bool {
+    if dirty == Dirty::None {
+        return true;
+    }
+
+    if dirty == Dirty::Full {
+        return present_frame(view);
+    }
+
+    let layout = Layout::compute();
+    let height = layout.height;
+    let panel_bottom = layout.panel_y + layout.panel_h;
+    let region = match dirty {
+        Dirty::Header => clamp_region(layout.panel_y - 2, layout.rows_start, height),
+        Dirty::Stage(index) => {
+            let row_y = layout.rows_start + (index as i32) * layout.row_h;
+            clamp_region(row_y - 2, row_y + layout.row_h, height)
+        }
+        Dirty::BarSummary => clamp_region(
+            layout.rows_start + (STAGE_COUNT as i32) * layout.row_h,
+            (layout.summary_y + FONT_HEIGHT as i32 + 6).min(panel_bottom),
+            height,
+        ),
+        Dirty::Bar => clamp_region(
+            layout.bar_y - 2,
+            layout.bar_y + layout.bar_h + 2,
+            height,
+        ),
+        Dirty::None | Dirty::Full => None,
+    };
+
+    match region {
+        Some((top, bottom)) => present_region(view, top, bottom),
+        None => present_frame(view),
+    }
 }
 
 /// Receives one supervisor message, returning the payload length or `None` on
@@ -931,7 +1097,7 @@ fn receive_message(timeout_ticks: u64) -> Result<Option<usize>, u64> {
     Ok(Some(length))
 }
 
-fn handle_message(view: &mut View, length: usize) -> bool {
+fn handle_message(view: &mut View, length: usize) -> Dirty {
     // Safety: the receive syscall copied `length` bounded bytes into the
     // static request buffer and this task is its only user.
     let payload =
@@ -944,7 +1110,20 @@ fn handle_message(view: &mut View, length: usize) -> bool {
         log_text(cause);
         log_text("\n");
     }
-    view.apply(message)
+    if !view.apply(message) {
+        return Dirty::None;
+    }
+
+    match message {
+        StartupMessage::Mode(_) => Dirty::Header,
+        StartupMessage::Progress { name, .. } => match stage_index(name) {
+            Some(index) => Dirty::Stage(index),
+            None => Dirty::None,
+        },
+        StartupMessage::Error { .. } | StartupMessage::Ready => Dirty::Full,
+        StartupMessage::ReducedMotion => Dirty::Bar,
+        StartupMessage::Continue | StartupMessage::Unknown => Dirty::None,
+    }
 }
 
 /// Holds the completed screen without repainting while the bounded wait ticks
@@ -993,11 +1172,7 @@ pub extern "C" fn _start() -> ! {
         exit_process(4);
     }
 
-    log_text("[STARTUP] Startup overlay ready, PID ");
-    log_number(pid);
-    log_text(", ABI ");
-    log_hex(version);
-    log_text(".\n");
+    log_ready(pid, version);
 
     let mut elapsed_ticks = 0u64;
 
@@ -1019,9 +1194,13 @@ pub extern "C" fn _start() -> ! {
                     log_text("[STARTUP] Startup complete; handing off.\n");
                     exit_process(0);
                 }
-                if changed {
-                    let _ = present_frame(&view);
-                }
+                let _ = match changed {
+                    Dirty::Stage(index) => {
+                        present_dirty(&view, Dirty::Stage(index))
+                            && present_dirty(&view, Dirty::BarSummary)
+                    }
+                    other => present_dirty(&view, other),
+                };
             }
             Ok(None) => {
                 elapsed_ticks += FRAME_TICKS;
@@ -1031,7 +1210,7 @@ pub extern "C" fn _start() -> ! {
                 }
                 if !view.reduced_motion {
                     view.phase = view.phase.wrapping_add(1);
-                    if view.phase % 2 == 0 && !present_frame(&view) {
+                    if view.phase % 2 == 0 && !present_dirty(&view, Dirty::Bar) {
                         exit_process(5);
                     }
                 }

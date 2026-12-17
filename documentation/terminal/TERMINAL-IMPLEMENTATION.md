@@ -696,9 +696,11 @@ the freestanding `cargo check`/Clippy configurations.
 
 ## 11. QEMU and OVMF verification
 
-The normal boot test in `core/test_boot.py` uses the existing consolidated
-candidate ISO and OVMF firmware. It first injects the existing keyboard
-self-test keys (`a`, `b`, `shift-x`) after `[INPUT] PS/2 keyboard ready.`.
+The normal boot test in `core/test_boot.py` uses the single-entry production
+candidate ISO (`NOVA OS`, Limine `timeout: 0`) and OVMF firmware; it auto-boots
+without a menu. It first injects the existing keyboard self-test keys (`a`,
+`b`, `shift-x`) after `[INPUT] PS/2 keyboard ready.` and checks the startup
+overlay handoff before Terminal.
 After `[TERMINAL] Prompt ready.` it types the following through the QEMU
 monitor (including shifted punctuation keys):
 
@@ -790,11 +792,13 @@ python core/cli.py boot-test --timeout 160
 python core/cli.py boot-test --all
 ```
 
-The six-entry suite still requires the normal, exception, page-fault, block,
-driver and DMA entries to pass. Terminal interaction markers are added only
-to the plain normal entry so driver/DMA/block tests retain their existing
-contracts. Physical hardware is **NOT RUN**; all claims here are QEMU/OVMF
-emulation evidence.
+The seven-test suite requires `normal`, `storage_probe`, `exception`,
+`page_fault`, `block`, `driver` and `dma` to pass sequentially. Terminal
+interaction markers are added only to the normal production entry and the
+storage-probe diagnostic's normal-prefix flow; driver, DMA, exception,
+page-fault and block tests retain their existing contracts. Diagnostic images
+are built temporarily outside the repository. Physical hardware is **NOT RUN**;
+all claims here are QEMU/OVMF emulation evidence.
 
 ### 11.1 Genuine screenshot evidence
 
@@ -804,12 +808,14 @@ the clean candidate ISO built from `1af5432` (23,191,552 bytes, SHA-256
 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). The old
 ABI `0x040f` Terminal image in the boot category was removed after the new
 capture replaced it. All three Terminal images are labeled **QEMU/OVMF
-evidence**, not physical-hardware evidence. The earlier kernel boot-screen
-capture remains at `media/screenshots/boot/boot-normal.png`. Routine boot-test
-serials are temporary and cleaned after each run, with failure diagnostics
-printed to the terminal; use explicit `--report-dir` or `--show-serial` for
-deliberate local copies. `capture_evidence.py` keeps a serial log only when
-`--serial-log` is explicitly given. The six-entry validation record is
+evidence**, not physical-hardware evidence. The boot screenshot at
+`media/screenshots/boot/boot-normal.png` is a genuine capture of the completed
+NOVA startup overlay from the stabilization candidate, not the earlier kernel
+early-boot screen. Routine boot-test serials are temporary and cleaned after
+each run, with failure diagnostics printed to the terminal; use explicit
+`--report-dir` or `--show-serial` for deliberate local copies.
+`capture_evidence.py` keeps a serial log only when `--serial-log` is explicitly
+given. The seven-test validation record is
 `build/candidate/nova-os-uefi-candidate.validation.json`. Exact image hashes,
 sizes, capture commands and provenance are recorded in
 [`media/README.md`](../../media/README.md) and

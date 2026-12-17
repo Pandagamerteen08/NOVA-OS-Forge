@@ -9,8 +9,12 @@
 > tests), the six-entry QEMU suite passed against the clean candidate ISO from
 > `6bc1900`, and all six CI jobs passed in run `49692611748`. Those candidate
 > and CI values are historical; current candidate and validation evidence are
-> in [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md). Physical hardware validation is
-> **NOT RUN**.
+> in [PROJECT-STATUS.md](../../PROJECT-STATUS.md) and
+> [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md). Later work through 2026-12-17 adds the
+> capability/IPC ABI `0x0410`, Terminal, trusted storage service, native startup
+> overlay, single production `NOVA OS` boot entry and isolated seven-test QEMU
+> suite; the readiness classification is unchanged. Physical hardware
+> validation is **NOT RUN**.
 > Classification for the approved uniprocessor reference scope: **Kernel
 > foundation complete for the approved uniprocessor reference scope, physical
 > hardware validation outstanding.**
@@ -65,8 +69,11 @@ bounded, explicitly limited feature set:
 - a bounded logging core, with a COM1 sink wired at boot;
 - PCI/ACPI discovery, one QEMU `edu` driver with MSI and constrained DMA, and
   framebuffer boot output;
-- QEMU integration evidence across six entries (normal, exception, page-fault,
-  block, driver and DMA) and Windows/Linux CI.
+- Historical QEMU integration evidence across the then-defined six entries
+  (normal, exception, page-fault, block, driver and DMA) and Windows/Linux CI;
+  the current suite defines seven sequential tests (normal, storage_probe,
+  exception, page_fault, block, driver, dma), with storage_probe isolated to a
+  temporary diagnostic image and disposable disk.
 
 Deliberately deferred beyond Kernel v1: networking, audio, pointer input, USB/HID,
 GPU acceleration, compositor and desktop, SMP, IOMMU, KPTI, demand paging,

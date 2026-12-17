@@ -2,7 +2,8 @@
     any(
         feature = "exception-test",
         feature = "page-fault-test",
-        feature = "block-test"
+        feature = "block-test",
+        feature = "storage-probe-test"
     ),
     allow(dead_code)
 )]
@@ -17,7 +18,11 @@
 pub static STORAGE_SERVICE_ELF: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/storage_service.elf"));
 
-/// Ordinary ring-3 client probe for IPC and the storage service.
+/// Development-only ring-3 client probe for the storage service.
+///
+/// The ELF is embedded only in the isolated `storage-probe-test` diagnostic
+/// build. Normal kernels contain no probe image or probe launch path.
+#[cfg(feature = "storage-probe-test")]
 pub static STORAGE_PROBE_ELF: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/storage_probe.elf"));
 

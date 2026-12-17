@@ -15,6 +15,7 @@ use core::ptr;
 
 use nova_acpi::mcfg::{EcamRegion, Mcfg};
 use nova_boot_protocol::MemoryMapResponse;
+use nova_memory::PAGE_SIZE;
 use nova_memory::address::{PhysicalAddress, VirtualAddress, VirtualAddressWidth};
 use nova_memory::page::PageSize;
 use nova_memory::paging::flags::{PageCacheMode, PagePermissions};
@@ -22,7 +23,6 @@ use nova_memory::paging::levels::PagingLevels;
 use nova_memory::paging::reader::PageTableEntryReader;
 use nova_memory::paging::table::OwnedPageTable;
 use nova_memory::paging::walker::translate;
-use nova_memory::{MemoryType, PAGE_SIZE};
 
 use crate::drivers::pci::{ConfigAccess, MAX_PCI_DEVICES, PciDevice, PciScanSummary, scan_bus};
 
@@ -398,13 +398,9 @@ fn validate_bus_pages(
 
         PhysicalAddress::new(physical, bits)
             .map_err(|_| "an ECAM page is outside the physical address range")?;
-
-        let kind = super::acpi::page_kind(memory_map, physical)?;
-
-        if !matches!(kind, MemoryType::Reserved | MemoryType::ReservedMapped) {
-            return Err("an ECAM page is not reserved memory");
-        }
     }
+
+    super::acpi::validate_reserved_window(memory_map, base, WINDOW_PAGES)?;
 
     Ok(())
 }

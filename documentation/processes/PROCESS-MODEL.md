@@ -122,9 +122,11 @@ so bytes beyond `p_filesz` are zero even when a segment shares a page with file
 data. It creates the non-executable stack and requires the entry page to be
 non-writable and executable.
 
-The executable source is an explicit in-memory `&[u8]`. The normal boot
-embeds the supervisor, storage-service, storage-probe and Terminal ELF files in
-kernel `.rodata` and loads them through the same validated loader. The loader
+The executable source is an explicit in-memory `&[u8]`. The normal production
+boot embeds the supervisor, startup, storage-service and Terminal ELF files in
+kernel `.rodata` and loads them through the same validated loader. The storage
+probe is embedded only in the isolated `storage-probe-test` diagnostic build;
+the production kernel contains no probe image or launch path. The loader
 has `load_with_stack` so the kernel-only service spawn path can give the
 trusted storage service its 8-page stack; ordinary `SYS_SPAWN` and all other
 processes use the default 4-page stack. `MAX_IMAGE_BYTES = 512 KiB` for kernel
@@ -132,7 +134,9 @@ service loading; `SYS_SPAWN` keeps its existing 16 KiB cap.
 
 **Stage E status (partial):** the trusted ring-3 storage service now owns the
 read-only mount, namespace and bounded file-read IPC interface (open, read,
-close, stat, directory listing), and the ordinary probe exercises it. The
+close, stat, directory listing). The isolated `storage_probe` diagnostic test
+exercises that interface with a disposable disk; the production supervisor only
+queries real volume state and reports no-device/unavailable gracefully. The
 kernel still has no executable loader that consumes that interface. A secure
 disk-backed loader still needs a kernel/trusted path that streams a bounded
 ELF image from the service over IPC (or a trusted loader service), keeps the

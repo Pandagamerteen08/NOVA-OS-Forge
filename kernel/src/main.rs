@@ -507,6 +507,9 @@ pub extern "C" fn _start() -> ! {
         #[cfg(feature = "exception-test")]
         serial::write_line("[TEST] Controlled CPU exception test build.");
 
+        #[cfg(feature = "storage-probe-test")]
+        serial::write_line("[TEST] Storage probe test build.");
+
         // Identify the processor and report its capabilities.
         let cpu = arch::x86_64::cpuid::report();
 

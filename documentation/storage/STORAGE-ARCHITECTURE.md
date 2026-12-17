@@ -14,10 +14,14 @@ partition view is in [PARTITION-VIEW.md](PARTITION-VIEW.md), FAT metadata is in
 [FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md), the mount
 boundary is in [FAT-MOUNT](../filesystems/FAT-MOUNT.md), and the QEMU evidence
 is in [hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
-**Updated 2026-12-17:** ordinary boot now includes the read-only ATA transport,
-but access is restricted to the trusted ring-3 storage service behind a
-kernel-granted read-only block capability. Ordinary applications use the
-versioned storage-service IPC protocol and never receive block handles. See
+**Updated 2026-12-17:** ordinary boot includes the read-only ATA transport in
+the kernel, but access is restricted to the trusted ring-3 storage service
+behind a kernel-granted read-only block capability. Ordinary applications use
+the versioned storage-service IPC protocol and never receive block handles.
+The production supervisor queries the service over IPC and reports its real
+state (including no device) without blocking startup; it never launches the
+storage probe. The probe runs only in the isolated `storage_probe` diagnostic
+test with a disposable three-volume disk fixture. See
 [Ring-3 storage service and ordinary-boot access](#32-ring-3-storage-service-and-ordinary-boot-access-2026-12-17).
 **Last reviewed:** 2026-12-15
 
@@ -112,10 +116,13 @@ The crate does not allocate and has no write method.
 The ATA PIO transport in `kernel/src/drivers/ata.rs` implements the contract
 in ordinary and `block-test` builds. The test entry reads its first, middle and
 last sector through `BlockReader`; it does not use a separate test-only read
-path. The legacy report strings are compiled only in `block-test` so ordinary
-normal-boot output preserves its no-legacy-ATA-marker assertions. The ordinary
-normal boot accesses the read-only transport only through the trusted storage
-service described below; ordinary applications never get a block handle.
+path. The legacy ATA report strings are compiled only in `block-test` so
+ordinary normal-boot output preserves its no-legacy-ATA-marker assertions. On
+ordinary boot the read-only transport is reachable only through the trusted
+storage service described below; ordinary applications never get a block
+handle. A normal QEMU boot attaches no disk, so the service reports no device
+and startup continues with `Storage service: no device.`, `Storage service
+volumes: 0` and `Supervisor storage state: no device.`.
 
 The interface is read-only because writes need power-loss, cache-flush,
 partial-write and corruption tests that do not exist. The GPT validator uses
@@ -212,16 +219,25 @@ read is capped at `MAX_BLOCK_READ_BYTES = 4096` bytes. The kernel copies through
 its single 4 KiB scratch buffer and the ATA transport has no write operation.
 
 On ordinary boot the kernel starts a minimal ring-3 supervisor from an
-embedded ELF with one `ServiceControl` handle. The supervisor calls
-`SYS_SERVICE_START` for the embedded storage service; the kernel installs a
-block handle in slot 0 (`0x10001`) and a receive endpoint handle in slot 1
-(`0x10002`) for that service only, and returns a send/call endpoint handle to
-the supervisor. The supervisor then starts an ordinary probe with a
-rights-limited duplicate of the endpoint, waits for the probe to exit 0, and
-starts the existing Terminal. Neither the supervisor, probe nor Terminal
-receives a block handle. The normal-boot q35 profile attaches the disposable
-read-only disk to an explicit PIIX3 IDE function; the `block-test` entry keeps
-its i440fx legacy IDE path.
+embedded ELF with one `ServiceControl` handle. The supervisor starts the
+native startup overlay, then calls `SYS_SERVICE_START` for the embedded storage
+service; the kernel installs a block handle in slot 0 (`0x10001`) and a receive
+endpoint handle in slot 1 (`0x10002`) for that service only, and returns a
+send/call endpoint handle to the supervisor. The production supervisor queries
+`STORAGE_OP_VOLUMES` once with `SYS_IPC_CALL`, logs and sends the real state to
+the startup overlay (volumes, no device, or unavailable), and continues even
+when storage is absent, timed out or malformed. It never launches or waits for
+the storage probe. After the overlay exits cleanly, the supervisor starts the
+Terminal. Neither the supervisor nor Terminal receives a block handle.
+
+The probe source remains under `tests/probes/storage-probe/`. The probe service
+ID and launch path exist only when the kernel is compiled with the
+`storage-probe-test` feature; production builds contain no probe path or probe
+strings. The isolated `storage_probe` diagnostic test builds a temporary
+single-entry ISO outside the repository and attaches a disposable three-volume
+FAT disk fixture. The normal production QEMU test attaches no disk and rejects
+any storage-probe or legacy ATA/storage marker. The `block-test` diagnostic
+image keeps the i440fx legacy IDE fixture for exhaustive ATA/GPT/FAT checks.
 
 ### Service protocol and limits
 
@@ -241,16 +257,20 @@ Generation-tagged service handles reject stale close/read/stat/list requests.
 
 ### Verification and limits
 
-The ordinary-boot storage probe runs as an ordinary ring-3 process with only
-one endpoint capability. It exercises volume discovery, mount information,
-directory enumeration, stat, open, bounded reads (including offset and EOF),
-stale/closed handles, invalid paths, invalid volumes, invalid IPC pointers,
-call timeout and unauthorized block/service-start requests. The QEMU harness
-requires the probe summary `volumes=3 dirs=3 reads=10 negative=21`, the passed
-marker, clean supervisor/probe termination and an unchanged disposable disk
-hash. The separate `block-test` entry still runs the exhaustive malformed
-GPT/FAT metadata and FAT12/16/32 fixture checks, and all entries retain their
-previous strict negative assertions.
+The isolated `storage_probe` diagnostic runs the probe as an ordinary ring-3
+process with only one endpoint capability, against a disposable three-volume
+disk fixture. It exercises volume discovery, mount information, directory
+enumeration, stat, open, bounded reads (including offset and EOF), stale/closed
+handles, invalid paths, invalid volumes, invalid IPC pointers, call timeout and
+unauthorized block/service-start requests. The QEMU harness requires the probe
+summary `volumes=3 dirs=3 reads=10 negative=21`, the passed marker, clean
+supervisor/probe termination and an unchanged disposable disk hash. The normal
+production test verifies the opposite separation: no probe markers, no legacy
+ATA/storage markers, real no-device state reported by the service and
+supervisor, and unchanged diskless behavior. The separate `block-test`
+diagnostic test still runs the exhaustive malformed GPT/FAT metadata and
+FAT12/16/32 fixture checks, and diagnostic tests retain their strict negative
+assertions.
 
 The filesystem remains read-only. There is no kernel VFS, no application file
 syscall, no write path, no caching layer beyond the service's bounded

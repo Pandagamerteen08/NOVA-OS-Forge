@@ -25,6 +25,7 @@ fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let rustc = env::var("RUSTC").unwrap_or_else(|_| String::from("rustc"));
     let cargo_target = env::var("TARGET").expect("target triple");
+    let storage_probe_test = env::var_os("CARGO_FEATURE_STORAGE_PROBE_TEST").is_some();
     assert_eq!(
         cargo_target, FREESTANDING_TARGET,
         "nova-kernel must be built for {FREESTANDING_TARGET}, not {cargo_target}; pass --target {FREESTANDING_TARGET}"
@@ -65,6 +66,7 @@ fn main() {
     ] {
         println!("cargo:rerun-if-changed={}", path.display());
     }
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_STORAGE_PROBE_TEST");
 
     let remap = format!("--remap-path-prefix={}=/nova", root.display());
 
@@ -192,6 +194,7 @@ fn main() {
         "startup.elf",
         "nova_startup_app",
         root.join("startup/src/main.rs"),
+        &[],
         &remap,
     );
     build_service_elf(
@@ -208,21 +211,30 @@ fn main() {
         "storage_service.elf",
         "nova_storage_service",
         root.join("services/storage/src/main.rs"),
-        &remap,
-    );
-    build_service_elf(
-        &rustc,
-        FREESTANDING_TARGET,
-        &root,
-        &out,
-        &linker,
-        &syscall_rlib,
         &[],
-        "storage_probe.elf",
-        "nova_storage_probe",
-        root.join("tests/probes/storage-probe/src/main.rs"),
         &remap,
     );
+    if storage_probe_test {
+        build_service_elf(
+            &rustc,
+            FREESTANDING_TARGET,
+            &root,
+            &out,
+            &linker,
+            &syscall_rlib,
+            &[],
+            "storage_probe.elf",
+            "nova_storage_probe",
+            root.join("tests/probes/storage-probe/src/main.rs"),
+            &[],
+            &remap,
+        );
+    }
+    let supervisor_extra_args: &[&str] = if storage_probe_test {
+        &["--cfg", "storage_probe_test"]
+    } else {
+        &[]
+    };
     build_service_elf(
         &rustc,
         FREESTANDING_TARGET,
@@ -234,6 +246,7 @@ fn main() {
         "supervisor.elf",
         "nova_supervisor",
         root.join("services/supervisor/src/main.rs"),
+        supervisor_extra_args,
         &remap,
     );
 }
@@ -250,6 +263,7 @@ fn build_service_elf(
     output_name: &str,
     crate_name: &str,
     source: PathBuf,
+    extra_args: &[&str],
     remap: &str,
 ) {
     let elf = out.join(output_name);
@@ -267,6 +281,7 @@ fn build_service_elf(
         .args(["-C", "linker=rust-lld"])
         .args(["-C", "codegen-units=1"])
         .arg(remap)
+        .args(extra_args)
         .arg("-C")
         .arg(format!("link-arg=-T{}", linker.display()))
         .args(["-C", "link-arg=-nostdlib"])

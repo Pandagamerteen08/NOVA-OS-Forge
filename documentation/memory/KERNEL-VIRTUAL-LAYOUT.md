@@ -134,11 +134,16 @@ top of the kernel image a second time.
 - **Managed physical frames:** `115,058` 4 KiB frames = `471,277,568` bytes
   (449 MiB), 11 usable regions. Frame 0 is permanently reserved, so the boot
   message reports `115,057` available frames after initialization.
-- **Kernel image:** the page-rounded static ELF image measured from
+- **Kernel image (historical measurement):** the page-rounded static ELF image
+  measured from the earlier four-kernel staging path
   `build/candidate/iso-root/boot/limine/nova-kernel-normal` and confirmed by
-  the boot layout output. It occupies `1,060` pages = `4,341,760` bytes
-  (4.14 MiB). Limine places this image outside the allocator's usable pool, so
-  it is not part of the 280-frame allocator baseline.
+  the boot layout output. It occupied `1,060` pages = `4,341,760` bytes
+  (4.14 MiB). The current production image is
+  `/boot/limine/nova-kernel`; the stabilization adds the startup app and
+  removes the probe from production `.rodata`, so these page counts are
+  historical and are not re-derived here. Limine places the kernel image
+  outside the allocator's usable pool, so it is not part of the 280-frame
+  allocator baseline.
 - **Reserved virtual address space is not physical usage.** The 64 MiB user
   window, 1 MiB heap window and APIC windows are reserved virtual ranges. Only
   the mapped leaf frames and their page tables are committed physical frames.
@@ -190,8 +195,10 @@ removed from the budget. The 56 number is still meaningful for exactly one
 other thing: the loaded Terminal process maps 56 image pages (plus 4 stack
 pages) from its embedded bytes. Those loaded pages are separate user data
 frames allocated at process creation, not a second kernel copy, and are counted
-once under the Terminal's 60 user frames. The storage service, probe and
-supervisor image pages are counted the same way in the process table below.
+once under the Terminal's 60 user frames. The storage service, startup
+overlay, supervisor (and probe in its isolated diagnostic) image pages are
+counted the same way in the process table below; the table records the earlier
+ordinary-probe milestone before the 2026-12-17 stabilization.
 
 ### Kernel dynamic baseline (measured 280 frames)
 
@@ -234,6 +241,14 @@ stack).
 
 ### Process and steady-service accounting (measured)
 
+> **Historical measurement note (2026-12-17 stabilization):** this table
+> records the earlier milestone in which ordinary boot ran the storage probe.
+> Production boot now never launches the probe; the ring-3 startup overlay runs
+> during service bring-up and exits cleanly before Terminal, and the probe runs
+> only in the isolated `storage_probe` diagnostic test with its disposable
+> disk. Current steady-state frame counts differ from this historical table and
+> are not re-derived here.
+
 | Live process | User frames (image + stack) | User frames | Table frames | Total frames |
 | --- | --- | ---: | ---: | ---: |
 | Supervisor (PID 59) | 2 + 4 | 6 | 5 | 11 |
@@ -241,8 +256,9 @@ stack).
 | Ordinary storage probe (PID 61) | 5 + 4 | 9 | 5 | 14 |
 | Native Terminal (PID 62) | 56 + 4 | 60 | 5 | 65 |
 
-The probe runs and is reaped before the Terminal starts. The service-startup
-peak is `280 + 11 + 42 + 14 = 347` frames; the normal steady state is
+In this historical table the probe ran and was reaped before the Terminal
+started; production boot now never launches it. The service-startup peak was
+`280 + 11 + 42 + 14 = 347` frames; the recorded normal steady state was
 `280 + 11 + 42 + 65 = 398` frames. The Terminal `memory` command reports
 `398 allocated, 114660 available` and `1,630,208` allocated bytes, matching
 the calculation exactly. The largest observed transient during the normal boot

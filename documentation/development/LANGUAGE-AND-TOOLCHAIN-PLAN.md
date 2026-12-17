@@ -253,10 +253,14 @@ GitHub's native language bar groups languages below 1% under "Other". The
 root README shows `assets/badges/generated/languages.svg`, rendered by the
 existing badge tool from the complete GitHub Languages API byte counts. It
 lists every detected language with exact bytes and percentage, including
-PowerShell, Shell and Linker Script below 1%. `.github/workflows/badges.yml`
-refreshes it with the other badges; no totals or percentages are maintained by
-hand. The panel is a reporting aid, not an adoption claim; use the tables in
-this plan and the [language index](../languages/README.md) for status.
+PowerShell, Shell and Linker Script below 1%. Percentages use one decimal
+place with round-half-up formatting that matches GitHub's display precision;
+positive values that round to 0.0% show `<0.1%`, zero bytes show `0%`, and a
+zero total shows `unavailable`, while exact bytes stay in
+`assets/badges/data.json`. `.github/workflows/badges.yml` refreshes it with the
+other badges; no totals or percentages are maintained by hand. The panel is a
+reporting aid, not an adoption claim; use the tables in this plan and the
+[language index](../languages/README.md) for status.
 
 ## 10. Classification and adoption are different
 

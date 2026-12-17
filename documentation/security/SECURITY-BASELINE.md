@@ -137,20 +137,27 @@ processes. They are not a certification and do not cover general applications.
   trusted ring-3 storage service owns GPT discovery, FAT validation/mounts,
   path normalization, the namespace and generation-tagged file/directory
   handle tables. It is read-only, has no write path and allocates no heap; its
-  static tables live in its ELF image pages. The ordinary-boot probe checks
-  3 volumes, 3 directory enumerations, 10 reads and 21 negative checks over
-  IPC, including invalid handles, stale handles, unauthorized block access,
-  invalid IPC pointers, timeout and unauthorized service start. The disposable
-  disk hash is unchanged after the test. Existing block-test checks for
-  malformed GPT/FAT metadata remain in place.
+  static tables live in its ELF image pages. Production boot never launches
+  the storage probe: the supervisor queries `STORAGE_OP_VOLUMES` once and
+  reports the real state (volumes, no device, or unavailable) without blocking
+  startup. The probe itself is isolated in the `storage_probe` diagnostic test
+  with a disposable three-volume disk fixture; it checks 3 volumes, 3
+  directory enumerations, 10 reads and 21 negative checks over IPC, including
+  invalid handles, stale handles, unauthorized block access, invalid IPC
+  pointers, timeout and unauthorized service start. The disposable disk hash
+  is unchanged after the test. Existing block-test checks for malformed GPT/FAT
+  metadata remain in place.
 - **Minimal trusted bootstrap supervisor:** a kernel-launched ring-3
   supervisor receives one kernel-granted `ServiceControl` handle and no block
-  handle. It starts the storage service, runs the ordinary probe with a
-  transferred endpoint capability, waits for probe exit 0, then starts the
-  Terminal. The Terminal still receives kernel-granted display and keyboard
-  ownership and an endpoint capability; it has no block handle. Orphan
-  cleanup, capability release and frame reclamation are deterministic on
-  exit/fault.
+  handle. It starts the startup overlay and trusted storage service, queries
+  real storage volume state over IPC (no-device and unavailable states never
+  block startup), sends progress and READY to the overlay, waits for its clean
+  exit and then starts the Terminal. The storage-probe launch path and service
+  ID are compile-time gated behind the `storage-probe-test` feature and exist
+  only in the isolated `storage_probe` diagnostic image. The Terminal receives
+  kernel-granted display and keyboard ownership and an endpoint capability; it
+  has no block handle. Orphan cleanup, capability release and frame reclamation
+  are deterministic on exit/fault.
 - The PS/2 keyboard handler drains at most 16 controller bytes per interrupt,
   ignores auxiliary-port bytes, drains them during controller reads, uses a
   bounded fixed queue with overflow counting, and bounds-checks the I/O APIC

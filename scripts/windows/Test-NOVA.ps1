@@ -6,6 +6,7 @@ param(
     [switch]$PageFaultTest,
     [switch]$DriverTest,
     [switch]$DmaTest,
+    [switch]$StorageProbeTest,
     [switch]$BlockTest,
     [switch]$All
 )
@@ -15,12 +16,14 @@ $ErrorActionPreference = 'Stop'
 # ============================================================
 # NOVA OS WINDOWS QEMU BOOT TEST
 # ============================================================
-# This wrapper uses the shared Python harness. It selects a Limine menu entry
-# from the one consolidated ISO. The marker definitions are read from
-# core/boot_markers.json by that harness.
+# This wrapper uses the shared Python harness. Production boot uses the one
+# NOVA OS entry from the production ISO. Diagnostic tests build isolated,
+# temporary single-entry test images from source and remove them afterwards.
+# The marker definitions are read from core/boot_markers.json by that harness.
 #
-# Use -All to run the required normal, exception, page-fault and block tests,
-# plus the existing driver and DMA tests, against the same ISO.
+# Use -All to run the normal production boot, the isolated storage-probe,
+# exception, page-fault and block tests, plus the driver and DMA tests.
+# -IsoPath applies only to the production tests (normal, driver, DMA).
 
 $EntryPoint = Join-Path $PSScriptRoot 'nova.ps1'
 
@@ -39,7 +42,7 @@ if ($TimeoutSeconds -gt 0) {
 }
 
 if ($All) {
-    if ($ExceptionTest -or $PageFaultTest -or $DriverTest -or $DmaTest -or $BlockTest) {
+    if ($StorageProbeTest -or $ExceptionTest -or $PageFaultTest -or $DriverTest -or $DmaTest -or $BlockTest) {
         throw 'Use -All by itself, or select one test switch.'
     }
 
@@ -56,6 +59,9 @@ elseif ($DriverTest) {
 }
 elseif ($DmaTest) {
     $Arguments += '--dma-test'
+}
+elseif ($StorageProbeTest) {
+    $Arguments += '--storage-probe-test'
 }
 elseif ($BlockTest) {
     $Arguments += '--block-test'

@@ -96,23 +96,41 @@ fn log_text(text: &str) {
     write_bytes(text.as_bytes());
 }
 
-fn log_number(value: u64) {
-    let mut buffer = [0u8; 24];
-    let mut index = buffer.len();
+/// Writes one complete state line in a single bounded syscall so another
+/// service cannot interleave output inside a marker the harness checks.
+fn log_line_number(prefix: &str, value: u64, suffix: &str) {
+    let prefix = prefix.as_bytes();
+    let suffix = suffix.as_bytes();
+    let mut line = [0u8; 128];
+
+    if prefix.len() + 24 + suffix.len() > line.len() {
+        return;
+    }
+
+    let mut digits = [0u8; 24];
+    let mut start = digits.len();
     let mut current = value;
 
     if current == 0 {
-        index -= 1;
-        buffer[index] = b'0';
+        start -= 1;
+        digits[start] = b'0';
     } else {
-        while current > 0 && index > 0 {
-            index -= 1;
-            buffer[index] = b'0' + (current % 10) as u8;
+        while current > 0 {
+            start -= 1;
+            digits[start] = b'0' + (current % 10) as u8;
             current /= 10;
         }
     }
 
-    write_bytes(&buffer[index..]);
+    let number = &digits[start..];
+    let mut length = 0usize;
+    line[..prefix.len()].copy_from_slice(prefix);
+    length += prefix.len();
+    line[length..length + number.len()].copy_from_slice(number);
+    length += number.len();
+    line[length..length + suffix.len()].copy_from_slice(suffix);
+    length += suffix.len();
+    write_bytes(&line[..length]);
 }
 
 fn exit_process(code: u64) -> ! {
@@ -1447,9 +1465,7 @@ pub extern "C" fn _start() -> ! {
     discover_volumes();
 
     let count = unsafe { VOLUME_COUNT };
-    log_text("[SVC] Storage service volumes: ");
-    log_number(count as u64);
-    log_text("\n");
+    log_line_number("[SVC] Storage service volumes: ", count as u64, "\n");
     log_text("[SVC] Storage service ready.\n");
 
     service_loop()

@@ -743,14 +743,20 @@ mod tests {
         assert_eq!(info.bits_per_sample, 16);
         assert_eq!(info.block_align, 4);
         assert_eq!(info.data_len, asset.len() - PCM16_HEADER_BYTES);
-        // About 1.5 seconds: 72,000 frames at 48 kHz.
+        // About 2.0 seconds: 96,000 frames at 48 kHz.
         assert!(
-            (70_000..=74_000).contains(&info.frame_count),
+            (94_000..=98_000).contains(&info.frame_count),
             "unexpected chime duration: {} frames",
             info.frame_count
         );
         let mut peak: i32 = 0;
         let mut non_silent = 0usize;
+        let mut clipped = 0usize;
+        let mut trailing_peak: i32 = 0;
+        let (first_left, first_right) =
+            read_pcm16_stereo_frame(asset, &info, 0).expect("first frame");
+        let (last_left, last_right) =
+            read_pcm16_stereo_frame(asset, &info, info.frame_count - 1).expect("last frame");
         for frame in 0..info.frame_count {
             let (left, right) = read_pcm16_stereo_frame(asset, &info, frame).expect("frame");
             for sample in [left, right] {
@@ -761,10 +767,31 @@ mod tests {
                 if sample != 0 {
                     non_silent += 1;
                 }
+                if sample == i16::MIN || sample == i16::MAX {
+                    clipped += 1;
+                }
+                if frame + 480 >= info.frame_count && magnitude > trailing_peak {
+                    trailing_peak = magnitude;
+                }
             }
         }
         assert!(non_silent > info.frame_count, "chime is silent");
-        // Soft two-note chime near 40% full scale; never above 40% (+1 LSB).
+        assert_eq!(clipped, 0, "chime contains clipped samples");
+        assert_eq!(
+            (first_left, first_right),
+            (0, 0),
+            "chime does not start at silence"
+        );
+        assert_eq!(
+            (last_left, last_right),
+            (0, 0),
+            "chime does not end at silence"
+        );
+        assert!(
+            trailing_peak <= 64,
+            "chime does not fade smoothly to silence: trailing peak {trailing_peak}"
+        );
+        // Original warm NOVA composition near 40% full scale; never above 40% (+1 LSB).
         assert!(peak >= 8_000, "chime peak is too quiet: {peak}");
         assert!(peak <= 13_107, "chime peak exceeds 40% full scale: {peak}");
     }

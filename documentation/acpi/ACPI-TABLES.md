@@ -78,8 +78,10 @@ QEMU q35, 512 MiB, OVMF, normal build. Serial log excerpt:
 [ACPI] ECAM 0: segment 0 buses 0..255 base 0xe0000000.
 ```
 
-The normal, exception and page-fault builds and boots all pass. The boot harness
-requires the FADT, MCFG, DSDT and AML-boundary markers.
+The production normal entry and the isolated exception and page-fault
+diagnostic images pass these ACPI checks. The boot harness requires the FADT,
+MCFG, DSDT and AML-boundary markers; the production ISO contains only the
+normal kernel.
 
 ## Tests
 

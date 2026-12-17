@@ -12,6 +12,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,14 +26,30 @@ BUILDING_ISO = CANDIDATE / "nova-os-uefi-building.iso"
 CHECKSUM_FILE = CANDIDATE / "nova-os-uefi-candidate.iso.sha256"
 CANDIDATE_MANIFEST = CANDIDATE / "nova-os-uefi-candidate.json"
 
-# One ISO carries four independently compiled kernels. The first entry is the
-# normal candidate. The other three activate one controlled test feature each.
+# One production ISO carries one default entry and the normal kernel only.
 BOOT_ENTRIES = (
     {
         "key": "normal",
-        "label": "NOVA OS - Normal Candidate",
-        "kernel": "nova-kernel-normal",
+        "label": "NOVA OS",
+        "kernel": "nova-kernel",
         "features": (),
+    },
+)
+
+BOOT_ENTRY_BY_KEY = {entry["key"]: entry for entry in BOOT_ENTRIES}
+BOOT_ENTRY_INDEX = {
+    entry["key"]: index + 1 for index, entry in enumerate(BOOT_ENTRIES)
+}
+
+# Development-only diagnostic kernels. They are never packaged in the
+# production ISO; the automated QEMU harness builds temporary single-entry
+# test images outside the repository from these definitions.
+DIAGNOSTIC_ENTRIES = (
+    {
+        "key": "storage_probe",
+        "label": "NOVA OS - Storage Probe Test",
+        "kernel": "nova-kernel-storage-probe",
+        "features": ("storage-probe-test",),
     },
     {
         "key": "exception",
@@ -54,10 +71,20 @@ BOOT_ENTRIES = (
     },
 )
 
-BOOT_ENTRY_BY_KEY = {entry["key"]: entry for entry in BOOT_ENTRIES}
-BOOT_ENTRY_INDEX = {
-    entry["key"]: index + 1 for index, entry in enumerate(BOOT_ENTRIES)
+DIAGNOSTIC_ENTRY_BY_KEY = {
+    entry["key"]: entry for entry in DIAGNOSTIC_ENTRIES
 }
+
+# Explicit runtime-asset allowlist. Keys are ISO paths and values are the only
+# repository sources that may be copied for them. Repository branding, badges,
+# documentation and font README files are deliberately absent.
+ISO_RUNTIME_ASSETS = {
+    "assets/audio/startup/startup-chime.wav": "assets/audio/startup/startup-chime.wav",
+    "assets/fonts/spleen/spleen-8x16.bdf": "assets/fonts/spleen/spleen-8x16.bdf",
+    "assets/fonts/spleen/LICENSE": "assets/fonts/spleen/LICENSE",
+    "assets/fonts/spleen/AUTHORS": "assets/fonts/spleen/AUTHORS",
+}
+RUNTIME_ASSETS = ISO_RUNTIME_ASSETS
 
 LEGACY_ISO = BUILD / "nova-os-uefi.iso"
 KNOWN_GOOD_DIR = BUILD / "known-good"
@@ -293,6 +320,21 @@ def sha256_file(path):
 
 def relative_posix(path):
     return Path(path).relative_to(ROOT).as_posix()
+
+
+def external_tempdir(prefix="nova-"):
+    """Create a temporary directory outside the repository.
+
+    Windows hosts use ``D:/`` when it exists so temporary test artifacts stay
+    off the repository drive and outside the checkout. Other hosts use the
+    system temporary directory. The caller owns cleanup.
+    """
+    base = None
+    if IS_WINDOWS:
+        drive = Path("D:/")
+        if drive.is_dir():
+            base = str(drive)
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=base))
 
 
 def tracked_files(root=None):

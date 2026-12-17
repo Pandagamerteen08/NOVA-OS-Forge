@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
-import tempfile
 from pathlib import Path
 
 import project as p
@@ -15,9 +13,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova vm",
         description=(
-            "Launch the candidate ISO in a graphical QEMU window with OVMF "
-            "and a disposable variable store. Guest serial output is streamed "
-            "to the terminal unless --serial-log is given."
+            "Launch the production NOVA ISO in a graphical QEMU window with "
+            "OVMF and a disposable variable store. The single NOVA OS entry "
+            "boots automatically. Guest serial output is streamed to the "
+            "terminal unless --serial-log is given."
         ),
     )
     parser.add_argument(
@@ -49,9 +48,8 @@ def main(argv=None):
         serial_path = None
         serial_arguments = ["-serial", "stdio"]
 
-    handle, name = tempfile.mkstemp(prefix="nova-ovmf-graphical-", suffix=".fd")
-    os.close(handle)
-    variables = Path(name)
+    temp_root = p.external_tempdir("nova-vm-")
+    variables = temp_root / "vars.fd"
     shutil.copyfile(p.OVMF_VARS, variables)
 
     p.info("")
@@ -94,11 +92,7 @@ def main(argv=None):
         completed = p.run(command, check=False)
         p.info("QEMU exit code: " + str(completed.returncode))
     finally:
-        if variables.exists():
-            try:
-                variables.unlink()
-            except OSError:
-                pass
+        shutil.rmtree(temp_root, ignore_errors=True)
 
     p.info("")
     p.info("NOVA virtual machine session ended.")

@@ -18,8 +18,12 @@ from `assets/badges/generated/languages.svg`. It reads the complete GitHub
 Languages API byte counts through the existing badge system
 (`core/badges.py`, `assets/badges/data.json`) and lists every detected language
 with its exact byte count and percentage, including languages below 1%.
-`.github/workflows/badges.yml` refreshes the panel on the daily schedule and
-after validation runs for pushes to `main`; no percentage is hardcoded.
+Percentages use one decimal place and round-half-up to match GitHub's display
+precision; a positive value that rounds to 0.0% displays `<0.1%`, zero bytes
+display `0%`, a zero total displays `unavailable`, and the exact bytes stay in
+`data.json`. `.github/workflows/badges.yml` refreshes the panel on the daily
+schedule and after validation runs for pushes to `main`; no percentage is
+hardcoded.
 
 The current tracked source inventory is detected as Rust, Python, PowerShell,
 Shell and Linker Script. Rust inline/global assembly is part of Rust source;

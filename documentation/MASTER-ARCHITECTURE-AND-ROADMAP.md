@@ -39,8 +39,10 @@ variants. Ordinary boot now also includes the read-only ATA transport behind a
 kernel-granted block capability held only by a trusted ring-3 storage service;
 ordinary applications use a versioned read-only storage-service IPC protocol
 and never receive block handles. A minimal ring-3 supervisor starts the
-storage service, an ordinary probe and the existing Terminal using explicit
-kernel-granted capabilities. The kernel also has a host-tested PS/2 keyboard
+startup overlay and storage service and the existing Terminal using explicit
+kernel-granted capabilities; it queries the real storage state and never
+launches the storage probe, which is an isolated diagnostic test with a
+disposable disk. The kernel also has a host-tested PS/2 keyboard
 core with a kernel i8042 driver for IRQ1, a bounded logging core wired to a
 COM1 boot diagnostic channel and an interrupt-safe locked bootstrap heap. It
 has no general driver model, IOMMU, kernel VFS, writable storage stack, network
@@ -202,13 +204,16 @@ bounded two-process preemptive user scheduler now exist as a tested foundation.
 Per-process generation-tagged handles, explicit object types and rights,
 bounded synchronous copy-through IPC (Option A), one-shot reply handles,
 timeout/cancellation/peer-death handling and deterministic teardown cleanup are
-implemented and QEMU-tested. A minimal ring-3 supervisor starts the trusted
-storage service, an ordinary probe and the Terminal with explicit
-kernel-granted capabilities. Application runtimes, libraries and a broad
-application-language ecosystem remain product-layer work. Kernel-side gaps
-include a general driver model, kernel VFS/application file syscalls, writable
-storage, disk-backed executable loading, networking, audio, a desktop input
-router and SMP. The bounded Phase 3 device-resource work is complete.
+implemented and QEMU-tested. A minimal ring-3 supervisor starts the startup
+overlay and trusted storage service, queries real storage state (including
+no device), waits for the overlay to exit cleanly and then starts the Terminal
+with explicit kernel-granted capabilities; the storage probe is an isolated
+diagnostic test, not a production-boot process. Application runtimes,
+libraries and a broad application-language ecosystem remain product-layer
+work. Kernel-side gaps include a general driver model, kernel VFS/application
+file syscalls, writable storage, disk-backed executable loading, networking,
+audio playback/HDA service, a desktop input router and SMP. The bounded Phase
+3 device-resource work is complete.
 
 Storage capacity must use decimal SI labels for decimal quantities and IEC
 labels for binary quantities, and must distinguish physical, partition,
@@ -225,8 +230,10 @@ ring-3 process with its own command language, registry, ten built-in commands
 `0x0410`), kernel-owned surface/present display boundary, persistent keyboard
 service and Ctrl+Alt+T focus shortcut. It is implemented, host-tested and
 QEMU/OVMF-verified; `date`, `reboot` and `shutdown` remain future work. On the
-normal entry the minimal ring-3 supervisor starts the storage service, waits
-for the ordinary storage probe to pass, then starts the Terminal. See
+normal entry the minimal ring-3 supervisor starts the startup overlay and
+storage service, reports real storage state (including no device), waits for
+the overlay to exit cleanly, then starts the Terminal; the storage probe runs
+only in an isolated diagnostic test. See
 [terminal/TERMINAL-IMPLEMENTATION.md](terminal/TERMINAL-IMPLEMENTATION.md)
 and [terminal/TERMINAL-DESIGN.md](terminal/TERMINAL-DESIGN.md). Kernel code
 provides mechanisms only, never ordinary terminal command logic.

@@ -33,8 +33,8 @@ keeps them. A removed document is not current guidance.
 | AI-assisted roles, review and evidence policy | [AI-ASSISTED-ENGINEERING](development/AI-ASSISTED-ENGINEERING.md) |
 | Repository structure and future subsystem layout | [REPOSITORY-STRUCTURE](architecture/REPOSITORY-STRUCTURE.md) |
 | ISO artifact paths, hashes, promotion and rollback | [ISO-ARTIFACT-MANAGEMENT](development/ISO-ARTIFACT-MANAGEMENT.md) |
-| Files inside the current ISO | [ISO-CONTENTS](development/ISO-CONTENTS.md) |
-| Four kernel images and boot modes | [ISO-KERNEL-IMAGE-ANALYSIS](development/ISO-KERNEL-IMAGE-ANALYSIS.md) |
+| Files inside the current production ISO | [ISO-CONTENTS](development/ISO-CONTENTS.md) |
+| Historical kernel-image separation analysis and current diagnostic-image design | [ISO-KERNEL-IMAGE-ANALYSIS](development/ISO-KERNEL-IMAGE-ANALYSIS.md) |
 | ISO reproducibility findings | [ISO-REPRODUCIBILITY](development/ISO-REPRODUCIBILITY.md) |
 | Optional development-container evaluation | [DEV-CONTAINER-EVALUATION](development/DEV-CONTAINER-EVALUATION.md) |
 | Enforced repository rules | [REPOSITORY-AND-ENGINEERING-STANDARDS](development/REPOSITORY-AND-ENGINEERING-STANDARDS.md) |

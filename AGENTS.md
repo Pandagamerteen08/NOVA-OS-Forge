@@ -108,6 +108,7 @@ cargo clippy --workspace --target x86_64-unknown-none -- -D warnings
 cargo clippy -p nova-kernel --features block-test --target x86_64-unknown-none -- -D warnings
 cargo clippy -p nova-kernel --features exception-test --target x86_64-unknown-none -- -D warnings
 cargo clippy -p nova-kernel --features page-fault-test --target x86_64-unknown-none -- -D warnings
+cargo clippy -p nova-kernel --features storage-probe-test --target x86_64-unknown-none -- -D warnings
 python core/cli.py verify
 python core/cli.py links
 python -m unittest discover -s core -p 'test_*.py'
@@ -124,9 +125,15 @@ python core/cli.py build
 python core/cli.py boot-test --all
 ```
 
-The QEMU suite boots the consolidated `build/candidate/` ISO through six
-entries: normal, exception, page-fault, block, driver and DMA. The launchers
-`sh scripts/unix/nova.sh <command>` and
+The production ISO at `build/candidate/` has one Limine entry named `NOVA OS`
+and the normal kernel only; it auto-boots with `timeout: 0`. The QEMU suite
+runs seven sequential tests: `normal`, `storage_probe`, `exception`,
+`page_fault`, `block`, `driver` and `dma`. Normal, driver and DMA boot the
+production ISO (`normal` attaches no disk). The storage-probe, exception,
+page-fault and block tests build isolated temporary single-entry diagnostic
+images outside the repository; the storage-probe and block tests attach
+disposable disks, and the temporary images are removed after the run. The
+launchers `sh scripts/unix/nova.sh <command>` and
 `scripts/windows/nova.ps1 <command>` run the same shared tooling. Do not
 weaken markers, harness assertions, CI jobs or feature coverage to get a pass.
 
@@ -159,6 +166,12 @@ checks.
   move or delete `build/known-good/` during ordinary development, builds or
   tests. Promotion is a separate owner-approved command; do not run it unless
   the owner explicitly asks.
+- `python core/cli.py clean` removes disposable staging, the Python bytecode
+  cache and legacy generated logs/reports; `--include-target` also removes
+  `target/` and `devtools/target/`. It preserves candidate and known-good
+  ISOs, checksums, manifests, validation evidence and boot inputs. Builds
+  reuse `target/`; do not add committed Cargo output or one-off target
+  directories.
 - Genuine evidence images come from real test output. `core/capture_evidence.py`
   boots the ISO in QEMU and saves a framebuffer PNG with the QEMU monitor
   `screendump` command. Label log-derived images as log excerpts; never

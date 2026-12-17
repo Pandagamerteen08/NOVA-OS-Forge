@@ -1,4 +1,4 @@
-"""Remove disposable build staging. Never removes the build directory."""
+"""Remove disposable build staging and generated output. Never removes build/."""
 
 from __future__ import annotations
 
@@ -58,15 +58,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova clean",
         description=(
-            "Remove disposable build staging and legacy generated logs and "
-            "reports. Candidate and known-good ISOs, checksums, manifests, "
-            "validation evidence, boot inputs and previous backups are kept."
+            "Remove disposable build staging, generated Python bytecode caches "
+            "and legacy generated logs and reports. Candidate and known-good "
+            "ISOs, checksums, manifests, validation evidence, boot inputs and "
+            "previous backups are kept."
         ),
     )
     parser.add_argument(
         "--include-target",
         action="store_true",
-        help="also remove the Cargo build directory (target/)",
+        help="also remove both Cargo build directories (target/ and devtools/target/)",
     )
     parser.add_argument(
         "--include-reports",
@@ -98,11 +99,26 @@ def main(argv=None):
         for leftover in sorted(p.CANDIDATE.glob("*-building.iso")):
             _remove(leftover, "build/candidate/" + leftover.name, args.preview)
 
-    p.section("Optional Cargo output")
-    if args.include_target:
-        _remove(p.ROOT / "target", "target", args.preview)
+    p.section("Python bytecode cache")
+    python_cache = p.ROOT / "core" / "__pycache__"
+    if python_cache.exists():
+        _remove(python_cache, "core/__pycache__", args.preview)
     else:
-        p.info("[KEPT] target (use --include-target to remove the Cargo cache)")
+        p.info("[KEPT] No Python bytecode cache was found.")
+
+    p.section("Optional Cargo output")
+    target = p.ROOT / "target"
+    devtools_target = p.ROOT / "devtools" / "target"
+    if args.include_target:
+        _remove(target, "target", args.preview)
+        _remove(devtools_target, "devtools/target", args.preview)
+        if not target.exists() and not devtools_target.exists():
+            p.info("[KEPT] No Cargo build directories were found.")
+    else:
+        p.info(
+            "[KEPT] target and devtools/target "
+            "(use --include-target to remove the Cargo caches)"
+        )
 
     p.section("Legacy generated reports and logs")
     if args.include_reports:

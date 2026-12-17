@@ -22,7 +22,7 @@ core/
   project.py        paths, host detection, tool discovery, subprocess, optional report buffer
   build.py          kernel build, ISO generation, validation, promotion
   check.py          host and freestanding cargo check
-  clean.py          safe removal of disposable staging and legacy logs
+  clean.py          safe removal of disposable staging, Python bytecode cache and legacy logs; --include-target also removes Cargo output
   environment.py    host, payload and source checks
   format.py         formatting check or fix
   badges.py         custom NOVA badge generator, checker and GitHub refresh
@@ -74,14 +74,14 @@ Windows Store `python3` alias cannot mask a working `python` installation.
 | Workspace check | `sh scripts/unix/nova.sh check` | `.\scripts\windows\nova.ps1 check` |
 | Workspace tests | `sh scripts/unix/nova.sh test` | `.\scripts\windows\nova.ps1 test` |
 | Formatting | `sh scripts/unix/nova.sh format` | `.\scripts\windows\nova.ps1 format` |
-| ISO build (one consolidated image) | `sh scripts/unix/nova.sh build` | `.\scripts\windows\nova.ps1 build` |
+| ISO build (single-entry production image) | `sh scripts/unix/nova.sh build` | `.\scripts\windows\nova.ps1 build` |
 | QEMU boot suite | `sh scripts/unix/nova.sh boot-test --all` | `.\scripts\windows\nova.ps1 boot-test --all` |
 | Known-good promotion | `sh scripts/unix/nova.sh promote-known-good` | `.\scripts\windows\nova.ps1 promote-known-good` |
 | Graphical VM | `sh scripts/unix/nova.sh vm` | `.\scripts\windows\nova.ps1 vm` |
 | Structure verification | `sh scripts/unix/nova.sh verify` | `.\scripts\windows\nova.ps1 verify` |
 | Link and anchor check | `sh scripts/unix/nova.sh links` | `.\scripts\windows\nova.ps1 links` |
 | Custom badge and language panel check | `sh scripts/unix/nova.sh badges --check` | `.\scripts\windows\nova.ps1 badges --check` |
-| Safe clean | `sh scripts/unix/nova.sh clean` | `.\scripts\windows\nova.ps1 clean` |
+| Safe clean | `sh scripts/unix/nova.sh clean` (add `--include-target` for Cargo output) | `.\scripts\windows\nova.ps1 clean` (add `--include-target` for Cargo output) |
 
 VS Code tasks in `.vscode/tasks.json` use the POSIX entry point by default and
 a PowerShell override for Windows. VS Code reports FreeBSD as Linux, so the
@@ -98,11 +98,13 @@ default covers FreeBSD as well.
   known-good before replacing it.
 - The tracked Limine and OVMF files are read-only inputs. A boot test copies
   `tools/ovmf/x64/vars.fd` to a temporary file and deletes the copy.
-- `clean` removes disposable staging and legacy generated logs/reports by
-  default while preserving candidate/known-good ISOs, checksums, manifests,
-  validation records, previous backups and OVMF variables. It refuses paths
-  outside the repository and never removes the build directory itself;
-  `target/` needs an explicit flag.
+- Builds reuse the existing `target/` directory. `clean` removes disposable
+  staging, `core/__pycache__` and legacy generated logs/reports by default
+  while preserving candidate/known-good ISOs, checksums, manifests, validation
+  records, previous backups and OVMF variables. `clean --include-target`
+  (the shared CLI flag) also removes `target/` and `devtools/target/`. It
+  refuses paths outside the repository and never removes the build directory
+  itself.
 - Routine diagnostics use terminal output or per-run system-temp files that
   are cleaned after the run. `build` and `promote-known-good` accept an optional
   `--report PATH`; `boot-test` accepts `--report-dir DIR` and prints serial/QEMU
@@ -154,12 +156,15 @@ those before this document claims support.
    `nova verify`, `nova links`, `nova badges --check` and shared-tooling
    tests. Ubuntu also runs Markdown lint.
    Clippy runs on the host workspace, the freestanding workspace and the
-   `block-test`, `exception-test` and `page-fault-test` kernel features.
-2. **QEMU boot validation (Windows)**: builds the consolidated ISO and runs
-   the full six-test QEMU suite with the shared Python harness and marker
-   file.
-3. **QEMU boot validation (Linux)**: the same build and six-test suite with
-   `xorriso` and QEMU installed.
+   `block-test`, `exception-test`, `page-fault-test` and `storage-probe-test`
+   kernel features.
+2. **QEMU boot validation (Windows)**: builds the production ISO (single
+   `NOVA OS` entry and normal kernel) and runs the full seven-test QEMU suite
+   with the shared Python harness and marker file. Normal, driver and DMA boot
+   the production ISO; storage_probe, exception, page_fault and block build and
+   boot isolated temporary diagnostic images outside the repository.
+3. **QEMU boot validation (Linux)**: the same production build and seven-test
+   suite with `xorriso` and QEMU installed.
 4. **FreeBSD tooling check (advisory)**: `continue-on-error: true`; runs
    Python syntax, help, link and structure checks inside a FreeBSD VM only.
 
@@ -177,13 +182,12 @@ trigger, so it cannot loop. The custom badge guide is
 - The FreeBSD path is not confirmed on native hardware.
 - CI evidence applies only to the commit that the run tested. Check the six
   job results for the exact commit under test; no earlier run proves a later
-  change. The current clean candidate ISO was built from `2080ca0`
-  (23,678,976 bytes, SHA-256
-  `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) and
-  passed the local six-entry QEMU suite. Implementation commit `1e72a6b`
-  passed run `49893573628` with all six jobs successful; later commits have
-  their own tracked runs; historical baseline `226c515` passed run
-  `49840335323`. Evidence is documented in
+  change. Implementation commit `1e72a6b` passed run `49893573628` with all six
+  jobs successful; later commits have their own tracked runs. The historical
+  clean candidate from `2080ca0` passed the then-defined six-entry QEMU suite;
+  the stabilization working tree defines the seven-test suite and its final
+  clean candidate/CI results are recorded in
+  [PROJECT-STATUS.md](../../PROJECT-STATUS.md) and
   [EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md).
 - macOS is validated for host checks only. A macOS QEMU boot job was not
   added, because nested virtualisation on macOS runners is less reliable.

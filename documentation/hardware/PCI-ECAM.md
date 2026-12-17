@@ -90,6 +90,21 @@ reused; the window is not unmapped and rebuilt per bus. After the last bus the
 whole window is unmapped, each translation is invalidated, and the window and
 both guard pages are checked to be absent.
 
+`PageTableFrameStore` caches validated table virtual bases for the lifetime of
+a table and invalidates a cache entry when the table is released; this removes
+repeated linear ownership/reservation checks from page-table reads and writes
+without weakening them. The ACPI memory-map check for each 1 MiB window is
+performed in one bounded pass with the same per-page containment and type
+rules.
+
+On the 2026-12-17 Windows/QEMU TCG development host, the full 256-bus probe
+was measured at about 19.5 s before these changes and about 4.85-5.27 s after
+them. Configuration reads themselves took only about 0.02 s; page-table
+validation, remap and verification dominated. The probe still scans 256 buses,
+issues 8209 configuration reads, discovers 5 devices and passes the legacy
+comparison. Timing method and environment are in
+[boot/BOOT-PLAN.md](../boot/BOOT-PLAN.md).
+
 ## Read path
 
 A read is one aligned 32-bit volatile load from the mapped window. Volatile
@@ -150,8 +165,8 @@ and alignment, overflow, and invalid region selection. `nova-memory` tests cover
 the in-place 4 KiB remap, including rejection of an unmapped page.
 
 The QEMU boot check proves real configuration reads: the device identities and
-class codes cannot come from the MCFG alone. All three boot configurations
-(normal, exception and page fault) must pass.
+class codes cannot come from the MCFG alone. The production normal entry and
+the isolated exception and page-fault diagnostic test images must pass.
 
 ## Limits
 

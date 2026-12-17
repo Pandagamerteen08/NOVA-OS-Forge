@@ -986,6 +986,121 @@ pub(crate) fn page_overlaps_protected_memory(
     Ok(false)
 }
 
+/// Validates that every page of a small window is covered by reserved memory.
+///
+/// The rules are identical to calling [`page_kind`] for each page in order:
+/// the first memory-map entry that fully contains a page selects its type; an
+/// unknown type fails closed; every page must be present and reserved. The
+/// memory map is read once instead of once per page.
+pub(crate) fn validate_reserved_window(
+    memory_map: *mut MemoryMapResponse,
+    base: u64,
+    page_count: usize,
+) -> Result<(), &'static str> {
+    if page_count == 0 || page_count > 256 {
+        return Err("the ECAM window page count is invalid");
+    }
+
+    if memory_map.is_null() {
+        return Err("the memory-map response is null");
+    }
+
+    // Safety: the memory map was validated before this call.
+    let count = unsafe { ptr::read_volatile(ptr::addr_of!((*memory_map).entry_count)) };
+
+    if count == 0 || count > MAX_MEMORY_MAP_ENTRIES as u64 {
+        return Err("the memory-map entry count is invalid");
+    }
+
+    // Safety: same guarantee as above.
+    let entries = unsafe { ptr::read_volatile(ptr::addr_of!((*memory_map).entries)) };
+
+    if entries.is_null() {
+        return Err("the memory-map entry array is null");
+    }
+
+    let window_bytes = (page_count as u64)
+        .checked_mul(PAGE_SIZE)
+        .ok_or("an ECAM bus range overflows")?;
+    let window_end = base
+        .checked_add(window_bytes)
+        .ok_or("an ECAM bus range overflows")?;
+    let mut covered = [0u64; 4];
+    let mut reserved = [0u64; 4];
+    let mut covered_count = 0usize;
+    let mut reserved_count = 0usize;
+
+    for index in 0..count as usize {
+        // Safety: the array holds `count` readable entry pointers.
+        let entry_pointer: *mut MemoryMapEntry = unsafe { ptr::read_volatile(entries.add(index)) };
+
+        if entry_pointer.is_null() {
+            return Err("a memory-map entry is null");
+        }
+
+        // Safety: the entry pointer is non-null and readable.
+        let entry_base = unsafe { ptr::read_volatile(ptr::addr_of!((*entry_pointer).base)) };
+        let length = unsafe { ptr::read_volatile(ptr::addr_of!((*entry_pointer).length)) };
+        let raw_type = unsafe { ptr::read_volatile(ptr::addr_of!((*entry_pointer).entry_type)) };
+
+        if length == 0 {
+            continue;
+        }
+
+        let Some(entry_end) = entry_base.checked_add(length) else {
+            continue;
+        };
+
+        // Fully contained pages start at the first page boundary at or above
+        // the entry start and end at the last complete page inside the entry.
+        let lower = if entry_base <= base {
+            base
+        } else {
+            let Some(rounded) = entry_base.checked_add(PAGE_SIZE - 1) else {
+                continue;
+            };
+            (rounded & !(PAGE_SIZE - 1)).max(base)
+        };
+        let upper = (entry_end & !(PAGE_SIZE - 1)).min(window_end);
+
+        if lower >= upper {
+            continue;
+        }
+
+        let first = ((lower - base) / PAGE_SIZE) as usize;
+        let last = ((upper - base) / PAGE_SIZE) as usize;
+
+        for page in first..last.min(page_count) {
+            let word = page / 64;
+            let bit = 1u64 << (page % 64);
+
+            if covered[word] & bit != 0 {
+                continue;
+            }
+
+            let kind = MemoryType::from_raw(raw_type)
+                .ok_or("an ACPI page has an unknown memory-map type")?;
+            covered[word] |= bit;
+            covered_count += 1;
+
+            if is_mmio_memory(kind) {
+                reserved[word] |= bit;
+                reserved_count += 1;
+            }
+        }
+    }
+
+    if covered_count != page_count {
+        return Err("an ACPI page is not in the memory map");
+    }
+
+    if reserved_count != page_count {
+        return Err("an ECAM page is not reserved memory");
+    }
+
+    Ok(())
+}
+
 /// Returns the memory-map type of the page that contains the address.
 ///
 /// An address outside every memory-map entry is an error. Callers that accept

@@ -7,15 +7,15 @@ passing result means. A successful build is not proof of runtime correctness.
 A host test is not a QEMU boot, and a QEMU boot is not physical-hardware proof.
 State every check as **PASS**, **FAIL** or **NOT RUN**.
 
-## Current evidence status (2026-12-16)
+## Current evidence status (2026-12-17)
 
 | Category | Status |
 | --- | --- |
-| Host-tested | **PASS (scheduler blocking pass, 2026-12-16)** — 1,214 workspace tests passed with 0 failures (`cargo test --workspace --exclude nova-kernel -j 1`), including 44 `nova-sched`, 29 `nova-process` and 64 `nova-drivers` tests. Formatting, host and freestanding checks, all Clippy variants, `nova verify` (including media integrity), `nova links`, badge check, Markdown lint and 114 Python tooling tests passed. |
-| QEMU-tested | **PASS** — the six-entry suite passed on 2026-12-16 against the clean candidate ISO built from `2080ca0` (`source_dirty: false`; 23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`), including the blocking, sleep, idle, cleanup-while-sleeping, cleanup-while-blocked and MXCSR tests. The candidate is unpromoted. |
-| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. Earlier baseline `226c515` run `49840335323` is historical; the scheduler-blocking commits are validated locally and their pushed run is tracked by the validation workflow. |
+| Host-tested | Provisional stabilization checks include 1,255 workspace tests, Python tooling tests (138 at the latest host run), custom badge check, formatting, Clippy configurations and `nova verify`/`nova links` as recorded by the coordinator. The earlier 2026-12-16 scheduler-blocking record (1,214 workspace tests and 114 Python tooling tests) remains historical. |
+| QEMU-tested | **PASS (provisional normal production test)** — `python core/cli.py boot-test` passed on the stabilization provisional candidate: the single `NOVA OS` entry booted without a menu, the production supervisor queried the storage service and reported `no device`, no storage-probe or legacy ATA/storage markers appeared, startup overlay handed off cleanly and Terminal passed. The seven-test suite (including isolated `storage_probe`) and final clean candidate validation are recorded by the coordinator after the clean build. Historical 2026-12-16 six-entry results for `2080ca0` remain records of that commit. |
+| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. Earlier baseline `226c515` run `49840335323` is historical. The stabilization commit's CI run is recorded only after push. |
 | Physically hardware-tested | **NOT RUN** — all hardware checklist items remain open. |
-| Deliberately deferred | SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, networking, audio, GPU acceleration and desktop. |
+| Deliberately deferred | SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, networking, audio playback/HDA service, GPU acceleration and desktop. |
 
 Markdown lint runs after documentation changes are staged.
 
@@ -28,9 +28,9 @@ The checks run locally and in the `NOVA OS Validation` workflow:
 - Freestanding check: `cargo check --workspace --target x86_64-unknown-none`.
 - Host Clippy: `cargo clippy --workspace --exclude nova-kernel --all-targets -- -D warnings`.
 - Freestanding Clippy: `cargo clippy --workspace --target x86_64-unknown-none -- -D warnings`.
-- Test-kernel Clippy: `block-test`, `exception-test` and `page-fault-test`
-  features for `nova-kernel` on `x86_64-unknown-none`, each with
-  `-D warnings`.
+- Test-kernel Clippy: `block-test`, `exception-test`, `page-fault-test` and
+  `storage-probe-test` features for `nova-kernel` on `x86_64-unknown-none`,
+  each with `-D warnings`.
 - Host tests: `cargo test --workspace --exclude nova-kernel`.
 - Python tooling: `python -m compileall -q core` and
   `python -m unittest discover -s core -p 'test_*.py'`, including badge
@@ -49,7 +49,7 @@ The checks run locally and in the `NOVA OS Validation` workflow:
   logs or build reports: temporary QEMU logs are cleaned after each run and
   failure diagnostics print to the terminal. Use explicit `--report PATH`,
   `--report-dir DIR`, `--show-serial` or `--serial-log PATH` for deliberate
-  local diagnostics/evidence. The passing six-entry suite writes one
+  local diagnostics/evidence. The passing seven-test suite writes one
   validation record at
   `build/candidate/nova-os-uefi-candidate.validation.json`; CI uploads the
   candidate manifest, checksum and validation record, and relies on Actions
@@ -57,19 +57,36 @@ The checks run locally and in the `NOVA OS Validation` workflow:
 
 ## QEMU suite
 
-One consolidated development ISO has four Limine menu entries: `normal`,
-`exception`, `page_fault` and `block`. The `driver` and `dma` tests boot the
-normal kernel with an emulated QEMU `edu` device. The full suite therefore has
-six tests: normal, exception, page_fault, block, driver and dma. The `driver`
-and `dma` checks are not separate kernel images or Limine entries.
+The production ISO has one Limine entry named `NOVA OS` (`default_entry: 1`,
+`timeout: 0`) and one normal kernel `/boot/limine/nova-kernel`. It auto-boots
+without menu input. Diagnostic test kernels are not packaged in that ISO: the
+harness builds isolated temporary single-entry images outside the repository
+via `core/build.py::build_diagnostic_iso()` and removes them after each test.
+The full suite has seven sequential tests:
+
+| Test | Image / inputs | Purpose |
+| --- | --- | --- |
+| `normal` | Production ISO; no disk | Full production boot through startup overlay and Terminal; supervisor queries the storage service and reports its real state (no device) without launching the probe |
+| `storage_probe` | Temporary diagnostic ISO (`storage-probe-test`); disposable three-volume FAT disk | Exercises the ring-3 storage probe's volume, directory, read and negative IPC/FAT checks |
+| `exception` | Temporary diagnostic ISO (`exception-test`) | Controlled invalid-opcode and IST stack probes |
+| `page_fault` | Temporary diagnostic ISO (`page-fault-test`) | Controlled page-fault, CR2 and error-code checks |
+| `block` | Temporary diagnostic ISO (`block-test`); disposable read-only GPT/FAT disk on i440fx | Exhaustive ATA/GPT/partition/FAT/mount checks |
+| `driver` | Production ISO; emulated QEMU `edu` device | PCI discovery, driver match, BAR mapping, MSI delivery and acknowledgement |
+| `dma` | Production ISO; emulated QEMU `edu` device | Validated 4 KiB DMA round trip |
+
+`--iso PATH` is accepted only by the production tests (`normal`, `driver`,
+`dma`); diagnostic modes use their temporary single-entry images and reject a
+custom production ISO. The suite checks that the production ISO hash is
+unchanged before and after the run. Driver and DMA are not separate kernels or
+Limine entries.
 
 The required serial markers live in `core/boot_markers.json`. Both the Python
 harness and its platform launchers use that file, and `nova verify` checks the
 manifest.
 
-### Normal entry
+### Normal production entry
 
-The normal entry checks:
+The normal production entry checks:
 
 - serial liveness, boot identity, paging and kernel-root state;
 - syscall ABI and user-pointer validation, including malformed pointers and a
@@ -88,7 +105,8 @@ The normal entry checks:
 - PS/2 keyboard initialization, IRQ routing, QEMU-injected key sequence and
   counter checks;
 - bounded boot logging records;
-- framebuffer rendering markers;
+- framebuffer rendering markers and the startup overlay lifecycle: overlay starts through ServiceControl, owns the surface, presents its first frame, receives real supervisor progress and READY, displays the completed state, exits cleanly and is reaped before Terminal starts;
+- trusted storage-service startup, real volume-state reporting over IPC (`[SVC] Supervisor storage state: no device.` on a diskless normal boot), clean `no device`/zero-volume markers, no storage-probe launch and no probe markers, and no legacy ATA, storage, GPT, partition or FAT test markers;
 - native Terminal launch, single instance, Ctrl+Alt+T and ten registered
   commands (`help`, `clear`, `version`, `about`, `echo`, `history`, `system`,
   `memory`, `processes`, `uptime`), including quoting, editing, history,
@@ -110,21 +128,34 @@ decoded error-code field. Ring-0 faults remain fatal.
 
 ### Block entry
 
-The block entry boots with a disposable read-only test disk. It checks ATA PIO
-identification and reads, GPT primary and backup headers, partition geometry
-and payload checksums, FAT12/FAT16/FAT32 metadata and tables, directory
-enumeration and long names, file-content reads, absolute path resolution and
-the read-only mount boundary with bounded file handles. The harness compares
-results with independent expected data and requires the disposable image
-SHA-256 to be unchanged. Ordinary boot must not emit `[ATA]`, `[STORAGE]`,
-`[GPT]`, `[PARTITION]` or `[FAT]` markers.
+The block entry boots its temporary diagnostic image with a disposable
+read-only test disk. It checks ATA PIO identification and reads, GPT primary
+and backup headers, partition geometry and payload checksums,
+FAT12/FAT16/FAT32 metadata and tables, directory enumeration and long names,
+file-content reads, absolute path resolution and the read-only mount boundary
+with bounded file handles. The harness compares results with independent
+expected data and requires the disposable image SHA-256 to be unchanged.
+Ordinary production boot attaches no disk and must not emit the legacy
+`[ATA]`, `[STORAGE]`, `[GPT]`, `[PARTITION]` or `[FAT]` test markers.
 
-### Driver and DMA entries
+### Storage-probe diagnostic test
 
-The `driver` entry verifies PCI discovery, `edu` device matching, BAR mapping,
-MSI delivery and interrupt acknowledgement. The `dma` entry adds a validated
-4 KiB DMA round trip through the trusted test device. Neither entry uses
-physical hardware.
+The `storage_probe` diagnostic test compiles the kernel with the
+`storage-probe-test` feature, builds a temporary single-entry ISO with the
+disposable three-volume FAT disk fixture, and boots it. The diagnostic
+supervisor starts the storage service, transfers its endpoint capability to
+the probe and waits for exit 0. The harness requires the probe summary
+`volumes=3 dirs=3 reads=10 negative=21`, the passed marker, clean supervisor
+and probe termination, and an unchanged disposable disk hash. Production
+builds contain no probe path or probe strings; normal boot starts no probe.
+
+### Driver and DMA tests
+
+The `driver` test boots the production ISO with an emulated `edu` device and
+verifies PCI discovery, device matching, BAR mapping, MSI delivery and
+interrupt acknowledgement. The `dma` test boots the production ISO with `edu`
+and adds a validated 4 KiB DMA round trip through the trusted test device.
+Neither test uses physical hardware or a separate kernel image.
 
 ## Continuous integration
 
@@ -140,8 +171,9 @@ The workflow `.github/workflows/rust-check.yml` has six jobs:
 The host jobs run tooling syntax and help, host and freestanding checks,
 formatting, workspace tests, structure verification, link checks, shared
 tooling tests, Clippy variants and — on Ubuntu — the offline custom badge
-check and Markdown lint. The boot jobs build the ISO and run
-all six QEMU tests.
+check and Markdown lint. The boot jobs build the production ISO and run all
+seven QEMU tests sequentially, building temporary diagnostic images outside
+the repository for the four diagnostic tests.
 
 A green run is evidence only for the commit it ran on. The current tracked
 evidence is in [EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md); any later commit
@@ -212,6 +244,13 @@ revocation and re-blocking policy.
   hold is short and ownership grants clear the queue, but timing remains an
   emulator assumption.
 - Single processor only; no SMP, IOMMU, KPTI, demand paging or copy-on-write.
+- Startup timing is measured manually for the stabilization report (see
+  [BOOT-PLAN](../boot/BOOT-PLAN.md)); it is not yet an automated regression
+  gate. QEMU TCG timings include kernel self-tests and are not physical
+  hardware performance.
+- Audible startup chime playback is not tested because no production audio
+  playback service or HDA driver path exists; the packaged WAV is validated by
+  host audio-core tests only.
 
 ## Storage test priorities
 

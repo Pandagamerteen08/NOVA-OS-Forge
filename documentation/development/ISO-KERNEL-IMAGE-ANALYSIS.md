@@ -8,9 +8,15 @@ bytes, SHA-256
 `e579ee8a49656c909c547ba6f7f9f9140164e0b3d7285a0f27b4ac6bc07c38d8`.
 
 > **Historical investigation note:** The baseline, sizes and hash above
-> describe the 2026-12-15 investigation. The four-image separation rationale
-> remains current; current candidate provenance is in
-> [ISO-ARTIFACT-MANAGEMENT.md](ISO-ARTIFACT-MANAGEMENT.md) and
+> describe the 2026-12-15 investigation. The compile-time feature isolation
+> rationale remains current, but the packaging changed on 2026-12-17: the
+> production ISO now contains one `NOVA OS` entry and one normal
+> `/boot/limine/nova-kernel`, with the runtime-asset allowlist. The exception,
+> page-fault, block and storage-probe diagnostic kernels are built as
+> temporary single-entry images outside the repository and removed after each
+> test. Current candidate provenance is in
+> [ISO-ARTIFACT-MANAGEMENT.md](ISO-ARTIFACT-MANAGEMENT.md),
+> [ISO-CONTENTS.md](ISO-CONTENTS.md) and
 > [EVIDENCE-INDEX.md](../reports/EVIDENCE-INDEX.md).
 
 ## Question

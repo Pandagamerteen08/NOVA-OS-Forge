@@ -615,11 +615,11 @@ class RenderingTests(unittest.TestCase):
         self.assertIn("LANGUAGES", texts)
         self.assertIn("5 detected \u00b7 2,976,201 bytes", texts)
         for name, byte_text, percent in (
-            ("Rust", "2,531,760 B", "85.07%"),
-            ("Python", "425,647 B", "14.30%"),
-            ("PowerShell", "9,989 B", "0.336%"),
-            ("Shell", "4,835 B", "0.162%"),
-            ("Linker Script", "3,970 B", "0.133%"),
+            ("Rust", "2,531,760 B", "85.1%"),
+            ("Python", "425,647 B", "14.3%"),
+            ("PowerShell", "9,989 B", "0.3%"),
+            ("Shell", "4,835 B", "0.2%"),
+            ("Linker Script", "3,970 B", "0.1%"),
         ):
             with self.subTest(language=name):
                 self.assertIn(name, texts)
@@ -648,19 +648,42 @@ class RenderingTests(unittest.TestCase):
         data = sample_data()
         data["languages"] = {"Rust": 999999, "Tiny": 1}
         svg = badges.expected_badges(data)["generated/languages.svg"]
-        self.assertIn("<0.001%", svg_texts(svg))
-        self.assertNotIn("0.00%", svg_texts(svg))
+        texts = svg_texts(svg)
+        self.assertIn("<0.1%", texts)
+        self.assertNotIn("0.0%", texts)
         self.assertEqual(badges.validate_svg(svg, "languages"), [])
 
-    def test_language_panel_percentages_sum_to_one_hundred(self):
-        data = sample_data()
-        total = sum(data["languages"].values())
-        percentages = [
-            badges._format_language_percent(value, total)
-            for value in data["languages"].values()
-        ]
-        numeric = [float(value.rstrip("%")) for value in percentages]
-        self.assertAlmostEqual(sum(numeric), 100.0, delta=0.01)
+    def test_language_percentage_uses_github_one_decimal_half_up_rounding(self):
+        self.assertEqual(badges._format_language_percent(1125, 10000), "11.3%")
+        self.assertEqual(badges._format_language_percent(1124, 10000), "11.2%")
+        self.assertEqual(badges._format_language_percent(1126, 10000), "11.3%")
+        self.assertEqual(badges._format_language_percent(125, 10000), "1.3%")
+        self.assertEqual(badges._format_language_percent(1, 2000), "0.1%")
+        self.assertEqual(badges._format_language_percent(1, 2001), "<0.1%")
+        self.assertEqual(badges._format_language_percent(1, 1_000_000), "<0.1%")
+        self.assertEqual(badges._format_language_percent(5, 5), "100.0%")
+        self.assertEqual(badges._format_language_percent(0, 5), "0%")
+        self.assertEqual(badges._format_language_percent(5, 0), "unavailable")
+
+    def test_checked_in_language_data_uses_github_rounded_percentages(self):
+        data = json.loads(badges.DATA_PATH.read_text(encoding="utf-8"))
+        svg = badges.expected_badges(data)["generated/languages.svg"]
+        texts = svg_texts(svg)
+        expected = (
+            ("Rust", "4,756,662 B", "91.4%"),
+            ("Python", "431,521 B", "8.3%"),
+            ("PowerShell", "9,202 B", "0.2%"),
+            ("Shell", "4,693 B", "0.1%"),
+            ("Linker Script", "3,970 B", "0.1%"),
+        )
+        self.assertEqual(len(data["languages"]), len(expected))
+        for name, byte_text, percent in expected:
+            with self.subTest(language=name):
+                self.assertIn(name, texts)
+                self.assertIn(byte_text, texts)
+                self.assertIn(percent, texts)
+        self.assertIn("5 detected \u00b7 5,206,048 bytes", texts)
+        self.assertEqual(badges.validate_svg(svg, "languages"), [])
 
     def test_validation_badges_show_queued_running_failing_and_cancelled(self):
         data = sample_data()
@@ -886,7 +909,7 @@ class CheckTests(unittest.TestCase):
             badges_dir, data = make_temp_repo(directory)
             target = badges_dir / "generated" / "languages.svg"
             target.write_text(
-                target.read_text(encoding="utf-8").replace("85.07%", "0.00%"),
+                target.read_text(encoding="utf-8").replace("85.1%", "0.0%"),
                 encoding="utf-8",
             )
             issues = badges.check_badges(badges_dir, data, require_readme=True)

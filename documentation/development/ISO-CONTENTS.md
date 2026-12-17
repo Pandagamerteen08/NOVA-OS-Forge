@@ -1,96 +1,113 @@
 # NOVA OS ISO Contents
 
-**Status:** Current development-ISO inventory.
-**Last verified:** 2026-12-16.
+**Status:** Current production-ISO inventory.
+**Last verified:** 2026-12-17.
 **Scope:** The files inside `build/candidate/nova-os-uefi-candidate.iso`, as
-produced by `core/build.py` and inspected with `xorriso`.
+produced by `core/build.py` and inspected with `xorriso` and the staging tree.
 
 This document is an inventory, not a promotion policy. Artifact paths, hashes,
 promotion and rollback are in
-[ISO-ARTIFACT-MANAGEMENT.md](ISO-ARTIFACT-MANAGEMENT.md). The ISO does not
-contain documentation, branding, badges, licences or userland files.
+[ISO-ARTIFACT-MANAGEMENT.md](ISO-ARTIFACT-MANAGEMENT.md). The production ISO
+does not contain documentation, branding, badges, repository README files,
+test probes or diagnostic kernels.
 
-## Current ISO tree inspected
+## Current production ISO tree
 
-The development ISO has a fixed eight-path tree (seven files plus the generated
-boot catalog). The file list below was read from inspected ISO builds with
-`xorriso`; exact ISO size, SHA-256, kernel sizes, kernel SHA-256 values and
-source metadata for the current build are in the candidate manifest. The
-current candidate was built from clean commit `2080ca0` (`source_dirty: false`,
-23,678,976 bytes, SHA-256
-`f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) and passed
-the six-entry QEMU suite. No candidate is promoted.
+The production ISO has one production Limine entry named `NOVA OS`, one kernel
+`/boot/limine/nova-kernel`, the tracked Limine UEFI payloads, the generated boot
+catalog and the explicit runtime-asset allowlist. Limine uses `timeout: 0` and
+`default_entry: 1`, so the single entry starts automatically without a menu
+wait or input.
+
+The tree has eight staged files plus the generated `boot.catalog`:
 
 | Field | Value |
 | --- | --- |
 | ISO path | `build/candidate/nova-os-uefi-candidate.iso` |
-| ISO size | In `build/candidate/nova-os-uefi-candidate.json` |
-| ISO SHA-256 | In `build/candidate/nova-os-uefi-candidate.iso.sha256` and the manifest |
-| Source commit | `source_commit` and `source_dirty` in `build/candidate/nova-os-uefi-candidate.json` |
-| Manifest | `build/candidate/nova-os-uefi-candidate.json` |
+| ISO size and SHA-256 | Recorded in `build/candidate/nova-os-uefi-candidate.json` and `build/candidate/nova-os-uefi-candidate.iso.sha256` |
+| Source commit and clean state | `source_commit`, `source_dirty`, `source_revision_start` and `source_revision_end` in the candidate manifest |
+| Manifest kind | `production-iso` |
+| Manifest boot entries | Exactly one entry: key `normal`, label `NOVA OS`, kernel `nova-kernel`, features `[]` |
+| Manifest runtime assets | The four allowlisted runtime paths with source, size and SHA-256 |
 | Volume ID | `NOVA_OS` |
 | Boot record | El Torito, UEFI |
 
-The file list was read from the ISO, not guessed. `xorriso -find / -type f`
-reported seven files. `xorriso -lsl /` also showed the generated
-`boot.catalog`. The build allowlist includes `boot.catalog` in
-`ISO_GENERATED_FILES`.
+The candidate currently in `build/candidate/` may be a provisional build from a
+modified working tree (`source_dirty: true`); its exact size and SHA-256 are
+always in its manifest and checksum file. A final clean-build candidate and
+seven-test validation record are produced by the coordinator after the clean
+commit. Do not treat a provisional candidate as a clean or promoted artifact.
 
-## Files in the development ISO
+## Files in the production ISO
 
-| Path in ISO | Type | Purpose | Development / release | Included by | Source or provenance |
-| --- | --- | --- | --- | --- | --- |
-| `EFI/BOOT/BOOTX64.EFI` | Bootloader | UEFI x86-64 Limine bootloader loaded by firmware from the EFI system partition path | Development and eventual release | `_stage_static()` copies `tools/limine/BOOTX64.EFI` | Limine 12.11.3 prebuilt binary, tracked in `tools/limine/` |
-| `boot/limine-uefi-cd.bin` | Bootloader | Limine UEFI CD boot image used as the El Torito boot image | Development and eventual release | `_stage_static()` copies `tools/limine/limine-uefi-cd.bin`; `_generate_iso()` passes it to `xorriso -e` | Limine 12.11.3 prebuilt binary, tracked in `tools/limine/` |
-| `boot/limine/limine.conf` | Configuration | Limine boot menu and the four kernel paths, timeout, default entry, graphics and serial settings | Development; release contents are not defined | `_stage_static()` copies `boot/limine/limine.conf` | Tracked source `boot/limine/limine.conf` |
-| `boot/limine/nova-kernel-normal` | Kernel image | Normal candidate; no controlled test feature | Development and eventual release candidate | `_build_kernels()` builds `nova-kernel` for `x86_64-unknown-none` with no test feature and copies the binary | `kernel/` and `crates/`; size and SHA-256 in the candidate manifest |
-| `boot/limine/nova-kernel-exception` | Kernel image | Controlled invalid-opcode and IST stack test | Development only | `_build_kernels()` builds with feature `exception-test` | `kernel/` and `crates/`; size and SHA-256 in the candidate manifest |
-| `boot/limine/nova-kernel-page-fault` | Kernel image | Controlled page-fault, CR2 and error-code test | Development only | `_build_kernels()` builds with feature `page-fault-test` | `kernel/` and `crates/`; size and SHA-256 in the candidate manifest |
-| `boot/limine/nova-kernel-block` | Kernel image | Read-only ATA, GPT, partition and FAT test; needs the disposable QEMU disk | Development only | `_build_kernels()` builds with feature `block-test` | `kernel/` and `crates/`; size and SHA-256 in the candidate manifest |
-| `boot.catalog` | ISO boot metadata | El Torito boot catalog generated by `xorriso` | Development and eventual release | `xorriso` during `_generate_iso()`; allowed by `ISO_GENERATED_FILES` | Generated in the ISO, not a tracked repository file |
+| Path in ISO | Type | Purpose | Included by | Source or provenance |
+| --- | --- | --- | --- | --- |
+| `EFI/BOOT/BOOTX64.EFI` | Bootloader | UEFI x86-64 Limine bootloader loaded by firmware from the EFI system partition path | `_stage_static()` copies `tools/limine/BOOTX64.EFI` | Limine 12.11.3 prebuilt binary tracked in `tools/limine/` |
+| `boot/limine-uefi-cd.bin` | Bootloader | Limine UEFI CD boot image used as the El Torito boot image | `_stage_static()` copies `tools/limine/limine-uefi-cd.bin`; `xorriso -e` uses it | Limine 12.11.3 prebuilt binary tracked in `tools/limine/` |
+| `boot/limine/limine.conf` | Configuration | Single `NOVA OS` entry, `timeout: 0`, `default_entry: 1`, `/boot/limine/nova-kernel`, 1024x768x32, serial and graphics enabled | `_stage_static()` copies `boot/limine/limine.conf` | Tracked source `boot/limine/limine.conf` |
+| `boot/limine/nova-kernel` | Kernel image | Normal production kernel; no diagnostic test feature is enabled | `_build_kernel()` builds `nova-kernel` for `x86_64-unknown-none` with no test feature | `kernel/` and `crates/`; size and SHA-256 in the candidate manifest |
+| `assets/audio/startup/startup-chime.wav` | Runtime asset | Original NOVA startup WAV; optional startup sound is disabled by default and no playback service exists yet | Explicit `ISO_RUNTIME_ASSETS` allowlist in `core/project.py` and `core/build.py` | `assets/audio/startup/startup-chime.wav`, 384,044 bytes, SHA-256 `d3abc727c9794e97381be4351ac3db801656fa3bfecf2a4be48e73007ee3da0e` |
+| `assets/fonts/spleen/spleen-8x16.bdf` | Runtime asset | Spleen 8x16 bitmap font for the native Terminal and startup renderer | Explicit allowlist | `assets/fonts/spleen/spleen-8x16.bdf`, 157,232 bytes, SHA-256 `f74bbf03d508791629f3b0ba37926851a7c5cd78f4fc069e7a270447d82c48dd` |
+| `assets/fonts/spleen/LICENSE` | Runtime asset | Spleen font licence notice | Explicit allowlist | `assets/fonts/spleen/LICENSE`, 1,306 bytes, SHA-256 `0b1249652fddc84004f06eb8376e27e0178c0f552cd001fe15cb7bb5af4a8963` |
+| `assets/fonts/spleen/AUTHORS` | Runtime asset | Spleen font attribution | Explicit allowlist | `assets/fonts/spleen/AUTHORS`, 97 bytes, SHA-256 `be3bbf507efb0befa8d464289467f081238adf9e25dd4a7e7b959fdea9a006f8` |
+| `boot.catalog` | ISO boot metadata | El Torito boot catalog generated by `xorriso` | Allowed by `ISO_GENERATED_FILES` | Generated in the ISO, not a tracked repository file |
 
-The four kernel images are separate binaries. The exception, page-fault and
-block entries are QEMU test entries, not separate driver or DMA kernel images.
-The `driver` and `dma` QEMU tests boot the normal kernel with an emulated
-`edu` device. The current build does not combine the four kernels.
-
-The ISO also contains ISO9660, Rock Ridge, Joliet and El Torito metadata around
-these files.
+The kernel embeds the ring-3 supervisor, startup overlay, storage service and
+Terminal; they are not separate files in the ISO. The storage probe is not
+embedded in the production kernel and is compiled only in the isolated
+`storage-probe-test` diagnostic build. The ISO also contains ISO9660, Rock Ridge,
+Joliet and El Torito metadata around these files.
 
 ## Build process that includes these files
 
 `core/build.py` performs these steps:
 
-1. Checks required repository files and Rust formatting.
-2. Creates the staging tree under `build/candidate/iso-root`.
-3. Copies the three static files with `_stage_static()`:
-   `EFI/BOOT/BOOTX64.EFI`, `boot/limine-uefi-cd.bin` and
-   `boot/limine/limine.conf`.
-4. Builds four kernels in sequence for `x86_64-unknown-none` and copies each
-   binary to `boot/limine/` with `_build_kernels()`.
+1. Checks required files, including the allowlisted runtime sources, and Rust
+   formatting. Builds reuse the existing `target/` directory.
+2. Creates the staging tree under `build/candidate/iso-root/` and copies the
+   three static files with `_stage_static()`: `EFI/BOOT/BOOTX64.EFI`,
+   `boot/limine-uefi-cd.bin` and `boot/limine/limine.conf`.
+3. Copies the four explicit runtime assets from `ISO_RUNTIME_ASSETS` into the
+   same paths under the staging root.
+4. Builds one normal `nova-kernel` for `x86_64-unknown-none` and copies it to
+   `boot/limine/nova-kernel`.
 5. Runs `_validate_iso_staging()` against the exact allowlist. Any extra file
-   fails the build.
+   fails the build. The production kernel is also scanned for forbidden
+   diagnostic markers.
 6. Runs `xorriso -as mkisofs -R -r -J -V NOVA_OS -e boot/limine-uefi-cd.bin
    -no-emul-boot` to generate the candidate ISO.
-7. Runs `_validate_iso_files()` and `_validate_iso()` to check the file list,
-   Limine configuration, four menu entries and UEFI El Torito record.
-8. Replaces the candidate only after validation and writes the checksum and
-   manifest.
+7. Runs `_validate_iso_files()` and `_validate_iso()` to check the exact file
+   list, the single `NOVA OS` Limine entry, the normal kernel path, the
+   allowlisted runtime assets and the UEFI El Torito record.
+8. Keeps the previous candidate as `nova-os-uefi-previous.iso`, promotes the
+   new validated ISO to `build/candidate/nova-os-uefi-candidate.iso`, and
+   writes the checksum and `production-iso` manifest with runtime-asset records.
 
-The staging tree is temporary build output under the ignored `build/` folder.
-It is not a tracked source tree.
+The staging tree is disposable output under the ignored `build/` directory.
+The build never writes `build/known-good/`.
 
-## Development builds and eventual release builds
+## Isolated diagnostic images
 
-The current tool produces one **consolidated development/test ISO**. Its four
-menu entries exist to run the normal boot and the controlled regression tests.
-The exception, page-fault and block entries are diagnostic test capabilities,
-not release features.
+Diagnostic tests are not packaged in the production ISO. The harness calls
+`core/build.py::build_diagnostic_iso(entry_key, output_root)` under a temporary
+directory outside the repository. That function builds one kernel with the
+requested diagnostic feature, writes a single-entry `timeout: 0` Limine
+configuration for it, validates a diagnostic-only staging allowlist, creates
+an ISO and removes the temporary tree after the test.
 
-A separate release ISO does not exist yet. If one is created, the normal kernel
-and bootloader files are the likely minimum, but the exact release contents
-must be defined and approved by the owner. Diagnostic entries must not be
-removed merely to make a development ISO look smaller.
+The diagnostic definitions live in `core/project.py::DIAGNOSTIC_ENTRIES`:
+
+| Diagnostic key | Kernel feature | Extra QEMU input |
+| --- | --- | --- |
+| `storage_probe` | `storage-probe-test` | Disposable three-volume FAT disk fixture |
+| `exception` | `exception-test` | None |
+| `page_fault` | `page-fault-test` | None |
+| `block` | `block-test` | Disposable read-only GPT/FAT disk on an i440fx machine |
+
+The `driver` and `dma` tests boot the production `nova-kernel` with an
+emulated QEMU `edu` device; they do not have separate diagnostic kernels. The
+seven sequential suite tests are `normal`, `storage_probe`, `exception`,
+`page_fault`, `block`, `driver` and `dma`.
 
 ## Files that are not in the ISO
 
@@ -98,23 +115,29 @@ These tracked or generated items are deliberately absent:
 
 - `tools/ovmf/`: OVMF firmware is passed to QEMU by the host test harness; it
   is not ISO content.
-- `assets/`, `documentation/`, `README.md` and other repository files.
+- `assets/branding/`, `assets/badges/`, `assets/fonts/README.md`,
+  `assets/fonts/spleen/README.md`, `documentation/`, `media/`, `README.md` and
+  other repository files.
 - Limine licence and README files in `tools/limine/`.
-- Userland application files and assets as separate ISO files: the Terminal
-  and test probe are embedded into the kernel images, not shipped as separate
-  userland files. Applications, system services, networking, audio and display
-  assets do not exist yet.
-- Build staging, manifests, checksums, logs and validation records under
-  `build/`.
+- Diagnostic kernels, the storage probe, test probes, staging trees, manifests,
+  checksums, logs and validation records under `build/`.
+- `boot/limine/nova-kernel-exception`, `nova-kernel-page-fault`,
+  `nova-kernel-block` and `nova-kernel-storage-probe`; those images exist only
+  in temporary diagnostic builds outside the repository.
 
 ## Verification notes
 
 - `xorriso -indev build/candidate/nova-os-uefi-candidate.iso -find / -type f`
-  returned the seven non-catalog files listed above.
-- `xorriso -indev build/candidate/nova-os-uefi-candidate.iso -lsl /` returned
-  `EFI`, `boot` and `boot.catalog` (2,048 bytes).
-- `core/build.py` allows only `EFI/BOOT/BOOTX64.EFI`,
-  `boot/limine-uefi-cd.bin`, `boot/limine/limine.conf`, the four kernel paths
-  from `project.BOOT_ENTRIES`, and generated `boot.catalog`.
+  reports the eight staged files listed above and `boot.catalog`.
+- `core/build.py` validates the exact staged file list, the single `NOVA OS`
+  entry in `/boot/limine/limine.conf`, the single `/boot/limine/nova-kernel`
+  path and the required runtime assets before replacing the candidate.
+- The production normal QEMU test attaches no disk and verifies the real
+  no-device storage state; it rejects storage-probe markers and legacy ATA,
+  storage, GPT, partition and FAT test markers on ordinary boot.
+- The `storage_probe` diagnostic test boots its own temporary ISO with the
+  disposable disk fixture and expects the storage probe to report volumes=3,
+  directory enumeration, reads and negative checks while the production ISO
+  remains unchanged.
 
 [Back to top](#nova-os-iso-contents)

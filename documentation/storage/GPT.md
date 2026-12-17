@@ -310,8 +310,9 @@ real controller or physical disk.
 
 ## 11. QEMU validation
 
-The `block-test` kernel boots from the consolidated ISO with a disposable
-40 MiB i440fx disk. `core/test_boot.py` builds this image deterministically:
+The `block-test` diagnostic kernel boots from a temporary single-entry image
+outside the repository with a disposable 40 MiB i440fx disk; the production
+ISO contains only the single `NOVA OS` normal entry and kernel. `core/test_boot.py` builds this image deterministically:
 
 - 81,920 logical blocks of 512 bytes;
 - a pure protective MBR;

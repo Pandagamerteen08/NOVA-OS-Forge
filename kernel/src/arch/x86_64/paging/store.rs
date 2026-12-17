@@ -57,6 +57,9 @@ pub(crate) const MAX_PENDING_RELEASES: usize = 8;
 /// Number of 64-bit entries in one page-table page.
 const PAGE_TABLE_ENTRY_COUNT: usize = 512;
 
+/// Number of validated table virtual bases kept by one store.
+const TABLE_CACHE_SLOTS: usize = 8;
+
 /// Bytes per page-table entry.
 const ENTRY_BYTES: u64 = 8;
 
@@ -188,6 +191,8 @@ pub struct PageTableFrameStore<'a> {
     physical_bits: u8,
     virtual_width: VirtualAddressWidth,
     pending_release: &'a mut [Option<PhysicalAddress>; MAX_PENDING_RELEASES],
+    table_cache: [Option<(PhysicalAddress, u64)>; TABLE_CACHE_SLOTS],
+    cache_cursor: usize,
 }
 
 impl<'a> PageTableFrameStore<'a> {
@@ -224,6 +229,8 @@ impl<'a> PageTableFrameStore<'a> {
             physical_bits,
             virtual_width,
             pending_release,
+            table_cache: [None; TABLE_CACHE_SLOTS],
+            cache_cursor: 0,
         })
     }
 
@@ -289,12 +296,68 @@ impl<'a> PageTableFrameStore<'a> {
         self.ownership.len()
     }
 
+    /// Removes one table from the validated virtual-base cache.
+    fn invalidate_table_cache(&mut self, table: PhysicalAddress) {
+        for slot in &mut self.table_cache {
+            if matches!(slot, Some((cached, _)) if *cached == table) {
+                *slot = None;
+            }
+        }
+    }
+
+    /// Remembers a table virtual base after every invariant was checked.
+    fn cache_table_base(&mut self, table: PhysicalAddress, base: u64) {
+        if let Some(slot) = self
+            .table_cache
+            .iter_mut()
+            .find(|slot| matches!(slot, Some((cached, _)) if *cached == table))
+        {
+            *slot = Some((table, base));
+            return;
+        }
+
+        if let Some(slot) = self.table_cache.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some((table, base));
+            return;
+        }
+
+        self.table_cache[self.cache_cursor] = Some((table, base));
+        self.cache_cursor = (self.cache_cursor + 1) % TABLE_CACHE_SLOTS;
+    }
+
     /// Converts one table entry into a checked volatile pointer.
+    ///
+    /// A cache hit reuses an address whose alignment, ownership, reservation,
+    /// HHDM range and canonicality were already checked. Release removes the
+    /// entry before the frame can be reused, so a cached address is valid for
+    /// the lifetime of its table.
     fn entry_pointer(
-        &self,
+        &mut self,
         table: PhysicalAddress,
         index: PageTableIndex,
     ) -> Result<*mut u64, KernelStoreError> {
+        if let Some(base) = self
+            .table_cache
+            .iter()
+            .flatten()
+            .find_map(|(cached, base)| (*cached == table).then_some(*base))
+        {
+            let offset = (index.get() as u64)
+                .checked_mul(ENTRY_BYTES)
+                .ok_or(KernelStoreError::InvalidEntryPointer { address: base })?;
+            let entry = base
+                .checked_add(offset)
+                .ok_or(KernelStoreError::InvalidEntryPointer { address: base })?;
+            VirtualAddress::new(entry, self.virtual_width)
+                .map_err(|_| KernelStoreError::InvalidEntryPointer { address: entry })?;
+
+            if !entry.is_multiple_of(ENTRY_BYTES) {
+                return Err(KernelStoreError::InvalidEntryPointer { address: entry });
+            }
+
+            return Ok(entry as *mut u64);
+        }
+
         if !table.get().is_multiple_of(PAGE_SIZE) {
             return Err(KernelStoreError::UnalignedTableAddress {
                 address: table.get(),
@@ -348,6 +411,8 @@ impl<'a> PageTableFrameStore<'a> {
         if !entry.is_multiple_of(ENTRY_BYTES) {
             return Err(KernelStoreError::InvalidEntryPointer { address: entry });
         }
+
+        self.cache_table_base(table, direct.get());
 
         Ok(entry as *mut u64)
     }
@@ -481,6 +546,7 @@ impl PageTableStore for PageTableFrameStore<'_> {
     }
 
     fn release_table(&mut self, table: PhysicalAddress) -> Result<(), Self::Error> {
+        self.invalidate_table_cache(table);
         let owned = self.ownership.contains(table);
         let pending_index = self.pending_release_index(table);
 

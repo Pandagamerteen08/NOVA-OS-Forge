@@ -86,10 +86,15 @@ use in Markdown, for example in the root README.
 
 The language panel is a NOVA-authored SVG, not a GitHub native language bar.
 It includes every language returned by the API, including PowerShell, Shell
-and Linker Script below 1%. Percentages are calculated from the returned byte
-counts; below-1% values use three decimal places and very small values use
-`<0.001%` so they never appear as `0.00%`. If the API request fails, the panel
-shows `unavailable` instead of stale data.
+and Linker Script below 1%. Percentages use exact integer arithmetic with one
+decimal place and round-half-up, matching GitHub's one-decimal display
+precision while preserving the full byte inventory. A positive language that
+rounds to 0.0% shows `<0.1%` so it never appears as `0.0%`; zero bytes show
+`0%`; a total of zero or unavailable data shows `unavailable`. The current
+display is Rust 91.4%, Python 8.3%, PowerShell 0.2%, Shell 0.1% and Linker
+Script 0.1% (rounded values can sum to 100.1%); exact byte counts remain in
+`data.json`. If the API request fails, the panel shows `unavailable` instead of
+stale data.
 
 ### Validation (generated)
 
@@ -159,8 +164,8 @@ The initial tracked snapshot recorded the 2026-12-16 baseline: 1 star, 0 forks,
 0 open issues, GPL-3.0, last commit `226c515`, no release, and validation run
 `49840335323` with all six jobs successful. That paragraph is historical;
 `data.json` and the refresh workflow are the live source. The latest recorded
-validation is run `49893573628` at `1e72a6b`, and remote `main` is at
-`4444bd0a` plus later badge-refresh commits.
+validation in that historical snapshot was run `49893573628` at `1e72a6b`;
+later commits and badge refreshes are tracked by the workflow.
 
 ### API sources and edge cases
 
@@ -178,7 +183,9 @@ validation is run `49893573628` at `1e72a6b`, and remote `main` is at
 - **Languages:** `/repos/{owner}/{repo}/languages`. The complete response is
   stored in `data.json` and rendered into `generated/languages.svg`. A failed
   request renders the panel as `unavailable`; it never keeps stale language
-  percentages.
+  percentages. Formatting is deterministic one-decimal half-up rounding with
+  `<0.1%` for positive values rounding to zero and `0%` for exact zero bytes;
+  no `.gitattributes` change or separate generator is involved.
 - **Validation:** the latest run of `rust-check.yml` on `main`, then all jobs
   for that run. The job badges use exact job names from the validation
   workflow. If the jobs request fails, the affected job badges render
@@ -322,9 +329,10 @@ is in [`LICENSES.md`](../../LICENSES.md). Branding assets remain under
 
 These files are tracked so GitHub can render badges in Markdown. They are not
 OS assets and must not enter the bootable ISO. The ISO build copies only the
-Limine configuration, the Limine boot files and the compiled kernels, then
-checks the exact staging allowlist and final ISO file list. Any file outside
-that allowlist fails the build. No `.gitignore` rule is involved; a future OS
+Limine configuration, the Limine boot files, the normal production kernel and
+the explicit runtime-asset allowlist (startup WAV and Spleen BDF/licence/
+attribution files), then checks the exact staging allowlist and final ISO file
+list. Any file outside that allowlist fails the build. No `.gitignore` rule is involved; a future OS
 asset must be added to the build allowlist on purpose, and documentation
 badges stay out.
 

@@ -22,11 +22,14 @@ import vm
 
 COMMANDS = {
     "badges": (badges.main, "write or check the custom NOVA badge SVGs"),
-    "build": (build.main, "build one validated consolidated test ISO"),
-    "boot-test": (test_boot.main, "boot a consolidated ISO menu entry in QEMU"),
+    "build": (build.main, "build one validated production NOVA OS ISO"),
+    "boot-test": (
+        test_boot.main,
+        "boot the production ISO and isolated diagnostic tests in QEMU",
+    ),
     "promote-known-good": (
         build.promote_main,
-        "promote a fully validated consolidated ISO to known-good",
+        "promote a fully validated production ISO to known-good",
     ),
     "check": (check.main, "check the host and freestanding workspaces"),
     "clean": (clean.main, "remove disposable build staging safely"),
@@ -49,8 +52,8 @@ required; no third-party package is used.
 
 Commands:
   badges                write or check custom NOVA badge SVGs (--check)
-  build                 build one validated consolidated test ISO
-  boot-test             boot a menu entry from that ISO in QEMU
+  build                 build one validated production NOVA OS ISO
+  boot-test             boot the ISO and isolated diagnostic tests in QEMU
   promote-known-good    promote only after all required tests pass
   check       check the host and freestanding workspaces
   clean       remove disposable build staging safely
