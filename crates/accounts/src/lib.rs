@@ -25,15 +25,15 @@ mod store;
 mod tests;
 
 pub use password::{
-    DEFAULT_PASSWORD_PARAMS, MAX_PASSWORD_BYTES, MAX_PHC_LEN, MIN_PASSWORD_CHARS,
-    PasswordParams, PasswordPolicyError, PhcString, TEST_ONLY_LOW_COST_PARAMS,
-    hash_secret, needs_rehash, validate_password, validate_pin, verify_secret,
+    DEFAULT_PASSWORD_PARAMS, MAX_PASSWORD_BYTES, MAX_PHC_LEN, MIN_PASSWORD_CHARS, PasswordParams,
+    PasswordPolicyError, PhcString, TEST_ONLY_LOW_COST_PARAMS, hash_secret, needs_rehash,
+    validate_password, validate_pin, verify_secret,
 };
 pub use recovery::{MAX_RECOVERY_KEY_LEN, RecoveryKey, RecoveryKeyError};
 pub use store::{
     AccountAuditAction, AccountAuditEvent, AccountError, AccountInfo, AccountStore, Elevation,
-    MAX_ACCOUNTS, MAX_AUDIT_EVENTS, MAX_ELEVATIONS, RemovalOutcome, SCOPE_ACCOUNT_ADMIN,
-    SCOPE_SECURITY, SCOPE_SERVICES, SignInError, SignInPolicy, WipePlan,
+    ElevationScope, MAX_ACCOUNTS, MAX_AUDIT_EVENTS, MAX_ELEVATIONS, RemovalOutcome,
+    SCOPE_ACCOUNT_ADMIN, SCOPE_SECURITY, SCOPE_SERVICES, SignInError, SignInPolicy, WipePlan,
 };
 
 /// Maximum length of a local username in bytes.
@@ -46,11 +46,7 @@ pub struct AccountId(u32);
 impl AccountId {
     /// Creates a non-zero account identifier.
     pub const fn new(raw: u32) -> Option<Self> {
-        if raw == 0 {
-            None
-        } else {
-            Some(Self(raw))
-        }
+        if raw == 0 { None } else { Some(Self(raw)) }
     }
 
     /// Returns the raw identifier.
@@ -125,10 +121,8 @@ impl Username {
             if !alnum && !separator {
                 return Err(AccountError::InvalidUsername);
             }
-            if index == 0 || index + 1 == raw.len() {
-                if !alnum {
-                    return Err(AccountError::InvalidUsername);
-                }
+            if (index == 0 || index + 1 == raw.len()) && !alnum {
+                return Err(AccountError::InvalidUsername);
             }
             if separator && previous_separator {
                 return Err(AccountError::InvalidUsername);
@@ -237,12 +231,6 @@ impl SessionIdentity {
         }
         self.locked
     }
-
-    pub(crate) fn mark_unlocked(&mut self, now: u64, role: Role) {
-        self.locked = false;
-        self.role = role;
-        self.last_activity = now;
-    }
 }
 
 #[cfg(test)]
@@ -254,8 +242,18 @@ mod unit_tests {
         let name = Username::parse("Alice.01").expect("valid");
         assert_eq!(name.as_str(), "alice.01");
         for bad in [
-            "", "a", "1", "-alice", "alice-", "al..ice", "al ice", "al/ice", "al\\ice",
-            "al@ice", "älice", "abcdefghijklmnopqrstuvwxyz1234567",
+            "",
+            "a",
+            "1",
+            "-alice",
+            "alice-",
+            "al..ice",
+            "al ice",
+            "al/ice",
+            "al\\ice",
+            "al@ice",
+            "älice",
+            "abcdefghijklmnopqrstuvwxyz1234567",
         ] {
             if bad == "a" {
                 continue;

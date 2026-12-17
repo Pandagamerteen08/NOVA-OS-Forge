@@ -1,8 +1,8 @@
 //! Bounded compositor, window manager and surface policy.
 
+use nova_ui::semantic::ACTION_CLOSE;
 use nova_ui::{
-    ACTION_ACTIVATE, ACTION_CLOSE, ACTION_FOCUS, Key, Modifiers, Point, PointerButton, Rect,
-    ShortcutTable, Size,
+    ACTION_ACTIVATE, ACTION_FOCUS, Key, Modifiers, Point, PointerButton, Rect, ShortcutTable, Size,
 };
 
 use crate::input::{
@@ -12,9 +12,9 @@ use crate::input::{
 use crate::protocol::{
     CLOSE_BUTTON_WIDTH, CompositorError, ConfigureRequest, CreateWindowRequest, DamageRect,
     DestroyOutcome, MAX_CONTENT_HEIGHT, MAX_CONTENT_WIDTH, MAX_DAMAGE_RECTS, MAX_DISPLAY_HEIGHT,
-    MAX_DISPLAY_WIDTH, MAX_TITLE_LEN, MAX_WINDOWS, MIN_CONTENT_HEIGHT,
-    MIN_CONTENT_WIDTH, OUTER_BORDER, PROTOCOL_VERSION, RESIZE_CORNER_SIZE, SurfaceId,
-    TITLE_BAR_HEIGHT, WindowEvent, WindowId, WindowRole, WindowState,
+    MAX_DISPLAY_WIDTH, MAX_TITLE_LEN, MAX_WINDOWS, MIN_CONTENT_HEIGHT, MIN_CONTENT_WIDTH,
+    OUTER_BORDER, PROTOCOL_VERSION, RESIZE_CORNER_SIZE, SurfaceId, TITLE_BAR_HEIGHT, WindowEvent,
+    WindowId, WindowRole, WindowState,
 };
 use crate::queue::EventQueue;
 use crate::render;
@@ -220,7 +220,13 @@ fn checked_outer(content_width: u32, content_height: u32) -> Result<Size, Compos
     Ok(Size::new(width, height))
 }
 
-fn clamp_position(display_width: u32, display_height: u32, outer: Size, x: i32, y: i32) -> (i32, i32) {
+fn clamp_position(
+    display_width: u32,
+    display_height: u32,
+    outer: Size,
+    x: i32,
+    y: i32,
+) -> (i32, i32) {
     let max_x = display_width.saturating_sub(outer.width) as i32;
     let max_y = display_height.saturating_sub(outer.height) as i32;
     let clamped_x = if outer.width <= display_width {
@@ -316,11 +322,7 @@ impl<'a> Compositor<'a> {
             return None;
         }
         let window = self.windows[index].as_ref()?;
-        if window.id == id {
-            Some(index)
-        } else {
-            None
-        }
+        if window.id == id { Some(index) } else { None }
     }
 
     fn window(&self, id: WindowId) -> Option<&Window<'a>> {
@@ -601,9 +603,11 @@ impl<'a> Compositor<'a> {
             }
             return None;
         }
-        let current = self
-            .focused
-            .and_then(|focused| mapped[..count].iter().position(|entry| *entry == Some(focused)));
+        let current = self.focused.and_then(|focused| {
+            mapped[..count]
+                .iter()
+                .position(|entry| *entry == Some(focused))
+        });
         let next_index = match (current, forward) {
             (Some(index), true) => (index + 1) % count,
             (Some(index), false) => (index + count - 1) % count,
@@ -637,7 +641,7 @@ impl<'a> Compositor<'a> {
             self.capture = None;
         }
         Ok(DestroyOutcome {
-            focus_changed: was_focused,
+            focus_changed: if was_focused { new_focus } else { None },
             captured_released,
         })
     }
@@ -680,11 +684,13 @@ impl<'a> Compositor<'a> {
         content_height: u32,
     ) -> Result<ConfigureRequest, CompositorError> {
         let outer_size = checked_outer(content_width, content_height)?;
+        let display_width = self.display_width;
+        let display_height = self.display_height;
         {
             let window = self.require_window_mut(id)?;
             let (x, y) = clamp_position(
-                self.display_width,
-                self.display_height,
+                display_width,
+                display_height,
                 outer_size,
                 window.outer.x,
                 window.outer.y,
@@ -756,7 +762,10 @@ impl<'a> Compositor<'a> {
         if window.pending.is_some() {
             return Err(CompositorError::PendingFrame);
         }
-        if sequence == 0 || sequence <= window.submitted_sequence || sequence <= window.committed_sequence {
+        if sequence == 0
+            || sequence <= window.submitted_sequence
+            || sequence <= window.committed_sequence
+        {
             return Err(CompositorError::StaleFrame);
         }
         if damage.is_empty() || damage.len() > MAX_DAMAGE_RECTS {
@@ -837,6 +846,18 @@ impl<'a> Compositor<'a> {
         self.window(id).map(|window| window.outer)
     }
 
+    /// Returns the title text of one live window, or `None` if it is gone.
+    pub fn window_title(&self, id: WindowId) -> Option<&str> {
+        self.window(id).map(Window::title)
+    }
+
+    /// Returns the damage rectangles carried by the currently displayed frame.
+    pub fn displayed_damage(&self, id: WindowId) -> Option<&[DamageRect]> {
+        let window = self.window(id)?;
+        let frame = window.displayed.as_ref()?;
+        Some(&frame.damage[..frame.damage_count])
+    }
+
     pub fn content_point(&self, id: WindowId, display_point: Point) -> Option<ContentPoint> {
         let window = self.window(id)?;
         let content = window.content_rect();
@@ -903,7 +924,11 @@ impl<'a> Compositor<'a> {
             return KeyRoute::SystemShortcut(action);
         }
         match self.focused {
-            Some(window) if self.window(window).is_some_and(|w| w.state == WindowState::Mapped) => {
+            Some(window)
+                if self
+                    .window(window)
+                    .is_some_and(|w| w.state == WindowState::Mapped) =>
+            {
                 KeyRoute::Application {
                     window,
                     key,
@@ -914,12 +939,7 @@ impl<'a> Compositor<'a> {
         }
     }
 
-    fn begin_capture(
-        &mut self,
-        id: WindowId,
-        kind: CaptureKind,
-        point: Point,
-    ) {
+    fn begin_capture(&mut self, id: WindowId, kind: CaptureKind, point: Point) {
         if let Some(window) = self.window(id) {
             self.capture = Some(Capture {
                 window: id,
@@ -1037,10 +1057,8 @@ impl<'a> Compositor<'a> {
                     let height = (capture.start_content_height as i64 + i64::from(dy))
                         .clamp(i64::from(MIN_CONTENT_HEIGHT), i64::from(max_height))
                         as u32;
-                    let outer_size = checked_outer(width, height).unwrap_or(Size::new(
-                        win.outer.width,
-                        win.outer.height,
-                    ));
+                    let outer_size = checked_outer(width, height)
+                        .unwrap_or(Size::new(win.outer.width, win.outer.height));
                     let (x, y) = clamp_position(
                         self.display_width,
                         self.display_height,
@@ -1124,9 +1142,7 @@ impl<'a> Compositor<'a> {
                     .window(id)
                     .is_some_and(|window| window.close_button_rect().contains(point));
                 report.region = Some(WindowRegion::CloseButton);
-                if still_over
-                    && let Some(window) = self.window_mut(id)
-                {
+                if still_over && let Some(window) = self.window_mut(id) {
                     window.close_requested_at = Some(now_ms);
                     window.events.push(WindowEvent::CloseRequested);
                     report.close_requested = true;
@@ -1219,13 +1235,7 @@ impl<'a> Compositor<'a> {
         }
     }
 
-    fn draw_window(
-        &self,
-        output: &mut [u32],
-        window: &Window<'a>,
-        focused: bool,
-        clip: Rect,
-    ) {
+    fn draw_window(&self, output: &mut [u32], window: &Window<'a>, focused: bool, clip: Rect) {
         let outer = window.outer;
         let border_color = if focused {
             render::ACCENT_FOCUS
@@ -1289,12 +1299,7 @@ impl<'a> Compositor<'a> {
                 output,
                 self.display_width,
                 self.display_height,
-                Rect::new(
-                    title_bar.x + 26,
-                    title_bar.y + 11,
-                    plate_width,
-                    5,
-                ),
+                Rect::new(title_bar.x + 26, title_bar.y + 11, plate_width, 5),
                 clip,
                 mark_color,
             );
@@ -1399,7 +1404,11 @@ impl<'a> Compositor<'a> {
 
 /// Fills `output` with the compositor background colour when no window service
 /// is available. Used by the framebuffer/login fallback path.
-pub fn render_fallback_frame(output: &mut [u32], width: u32, height: u32) -> Result<(), CompositorError> {
+pub fn render_fallback_frame(
+    output: &mut [u32],
+    width: u32,
+    height: u32,
+) -> Result<(), CompositorError> {
     render::validate_output(output, width, height).map_err(|_| CompositorError::BufferTooSmall)?;
     let screen = Rect::new(0, 0, width, height);
     render::fill_rect(output, width, height, screen, screen, render::BACKGROUND);

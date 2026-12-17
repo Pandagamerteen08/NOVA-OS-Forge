@@ -132,9 +132,10 @@ impl UserLabel {
         if !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit() {
             return Err(PackageError::InvalidUser);
         }
-        if !bytes.iter().all(|b| {
-            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')
-        }) {
+        if !bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+        {
             return Err(PackageError::InvalidUser);
         }
         let mut label = Self::EMPTY;
@@ -280,7 +281,7 @@ impl Version {
             None => (text, None),
         };
         let mut parts = core.split('.');
-        let mut parse_part = |value: Option<&str>| -> Result<u32, PackageError> {
+        let parse_part = |value: Option<&str>| -> Result<u32, PackageError> {
             let part = value.ok_or(PackageError::InvalidVersion)?;
             if part.is_empty() || part.len() > 5 {
                 return Err(PackageError::InvalidVersion);
@@ -291,7 +292,8 @@ impl Version {
             if part.len() > 1 && part.starts_with('0') {
                 return Err(PackageError::InvalidVersion);
             }
-            part.parse::<u32>().map_err(|_| PackageError::InvalidVersion)
+            part.parse::<u32>()
+                .map_err(|_| PackageError::InvalidVersion)
         };
         let major = parse_part(parts.next())?;
         let minor = parse_part(parts.next())?;
@@ -313,7 +315,10 @@ impl Version {
     }
 
     /// Writes the version into `out` and returns the number of bytes used.
-    pub fn write_into(&self, out: &mut [u8; MAX_VERSION_TEXT_BYTES]) -> Result<usize, PackageError> {
+    pub fn write_into(
+        &self,
+        out: &mut [u8; MAX_VERSION_TEXT_BYTES],
+    ) -> Result<usize, PackageError> {
         use core::fmt::Write;
 
         struct Writer<'a> {
@@ -343,7 +348,8 @@ impl Version {
 
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> Ordering {
-        let core = (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch));
+        let core =
+            (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch));
         if core != Ordering::Equal {
             return core;
         }
@@ -607,13 +613,7 @@ impl PackagePath {
         if value.len() > MAX_PATH_BYTES {
             return Err(PackageError::InvalidPath);
         }
-        nova_formats::validate_archive_path(value).map_err(|error| {
-            if error == nova_formats::FormatError::ScriptForbidden {
-                PackageError::InvalidPath
-            } else {
-                PackageError::InvalidPath
-            }
-        })?;
+        nova_formats::validate_archive_path(value).map_err(|_| PackageError::InvalidPath)?;
         let mut path = Self {
             bytes: [0u8; MAX_PATH_BYTES],
             len: value.len() as u8,
@@ -809,12 +809,7 @@ pub struct PackageManifest {
 
 impl PackageManifest {
     /// Creates an empty manifest with no permissions, dependencies or files.
-    pub fn new(
-        id: PackageId,
-        version: Version,
-        scope: PackageScope,
-        owner: UserLabel,
-    ) -> Self {
+    pub fn new(id: PackageId, version: Version, scope: PackageScope, owner: UserLabel) -> Self {
         let owner = match scope {
             PackageScope::System => UserLabel::EMPTY,
             PackageScope::User => owner,
@@ -913,7 +908,8 @@ impl PackageManifest {
                 }
             }
             PackageScope::User => {
-                if self.owner.as_str().is_empty() || UserLabel::parse(self.owner.as_str())? != self.owner
+                if self.owner.as_str().is_empty()
+                    || UserLabel::parse(self.owner.as_str())? != self.owner
                 {
                     return Err(PackageError::InvalidUser);
                 }
@@ -1024,7 +1020,10 @@ mod tests {
         assert!(pre2 < b);
         assert_eq!(Version::parse("1.02.3"), Err(PackageError::InvalidVersion));
         assert_eq!(Version::parse("1.2"), Err(PackageError::InvalidVersion));
-        assert_eq!(Version::parse("1.2.3+meta"), Err(PackageError::InvalidVersion));
+        assert_eq!(
+            Version::parse("1.2.3+meta"),
+            Err(PackageError::InvalidVersion)
+        );
         let mut buf = [0u8; MAX_VERSION_TEXT_BYTES];
         let n = pre.write_into(&mut buf).unwrap();
         assert_eq!(core::str::from_utf8(&buf[..n]).unwrap(), "1.2.4-beta.2");
@@ -1057,20 +1056,32 @@ mod tests {
     fn dependency_strings_parse_supported_operators() {
         let dep = Dependency::parse("org.nova.audio>=1.2.3").unwrap();
         assert_eq!(dep.id.as_str(), "org.nova.audio");
-        assert_eq!(dep.constraint, VersionConstraint::Min(Version::new(1, 2, 3)));
+        assert_eq!(
+            dep.constraint,
+            VersionConstraint::Min(Version::new(1, 2, 3))
+        );
         assert!(matches!(
-            Dependency::parse("org.nova.audio^1.2.3").unwrap().constraint,
+            Dependency::parse("org.nova.audio^1.2.3")
+                .unwrap()
+                .constraint,
             VersionConstraint::Caret(_)
         ));
         assert!(matches!(
-            Dependency::parse("org.nova.audio~1.2.3").unwrap().constraint,
+            Dependency::parse("org.nova.audio~1.2.3")
+                .unwrap()
+                .constraint,
             VersionConstraint::Tilde(_)
         ));
         assert!(matches!(
-            Dependency::parse("org.nova.audio=1.2.3").unwrap().constraint,
+            Dependency::parse("org.nova.audio=1.2.3")
+                .unwrap()
+                .constraint,
             VersionConstraint::Exact(_)
         ));
-        assert_eq!(Dependency::parse("org.nova.audio").unwrap().constraint, VersionConstraint::Any);
+        assert_eq!(
+            Dependency::parse("org.nova.audio").unwrap().constraint,
+            VersionConstraint::Any
+        );
         for bad in ["", "org.nova.audio>1.2.3", "org.nova.audio^", "Org.bad"] {
             assert!(Dependency::parse(bad).is_err());
         }
@@ -1085,9 +1096,13 @@ mod tests {
         assert!(!mask.contains(Permission::AudioCapture.bit()));
         assert!(play.is_subset_of(mask));
         assert_eq!(mask.difference(play), net);
-        assert_eq!(Permission::from_name("audio.playback"), Some(Permission::AudioPlayback));
+        assert_eq!(
+            Permission::from_name("audio.playback"),
+            Some(Permission::AudioPlayback)
+        );
         assert_eq!(Permission::from_name("unknown"), None);
-        assert_eq!(Permissions(1 << 31), !Permissions::ALL & Permissions(1 << 31));
+        let unknown = Permissions(1 << 31);
+        assert_eq!(unknown.difference(Permissions::ALL).0, 1 << 31);
     }
 
     #[test]
@@ -1107,7 +1122,10 @@ mod tests {
         assert_eq!(files.push(file), Err(PackageError::InvalidField));
         let mut bad_mode = file;
         bad_mode.mode = 0o4755;
-        assert_eq!(FileSet::new().push(bad_mode), Err(PackageError::InvalidMode));
+        assert_eq!(
+            FileSet::new().push(bad_mode),
+            Err(PackageError::InvalidMode)
+        );
     }
 
     #[test]

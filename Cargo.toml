@@ -29,6 +29,15 @@ members = [
     "crates/terminal",
     "crates/ui",
     "crates/startup",
+    "crates/accounts",
+    "crates/settings",
+    "crates/service-manager",
+    "crates/installer",
+    "crates/setup",
+    "crates/packages",
+    "crates/compositor",
+    "crates/updates",
+    "crates/recovery",
 ]
 
 [workspace.package]

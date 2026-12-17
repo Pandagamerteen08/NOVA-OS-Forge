@@ -16,6 +16,3 @@ unused_must_use = "deny"
 
 [lints.clippy]
 all = "warn"
-
-# Temporary while this crate is tested outside the root workspace.
-[workspace]

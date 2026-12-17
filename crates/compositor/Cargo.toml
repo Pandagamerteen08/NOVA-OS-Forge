@@ -1,5 +1,3 @@
-[workspace]
-
 [package]
 name = "nova-compositor"
 version = "0.0.1"

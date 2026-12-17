@@ -40,8 +40,7 @@ impl AppRole {
     }
 }
 
-/// One default application choice.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Maximum number of default application choices.
 pub const MAX_DEFAULT_APP_CHOICES: usize = 4;
 
 /// A role and selected application name.
@@ -82,7 +81,7 @@ impl PrivacyChoices {
             local_diagnostics: false,
             allow_diagnostics_export: false,
             allow_network_diagnostics_export: false,
-            diagnostics_retention_days: 115,
+            diagnostics_retention_days: 7,
             confirmed: false,
         }
     }
@@ -217,17 +216,8 @@ mod tests {
         privacy.local_diagnostics = true;
         assert_eq!(privacy.validate(), Ok(()));
         privacy.allow_network_diagnostics_export = false;
-        privacy.allowed_after_toggle();
         assert_eq!(privacy.confirm(), Ok(()));
         assert!(privacy.confirmed);
-    }
-
-    trait PrivacyTestExt {
-        fn allowed_after_toggle(&self);
-    }
-
-    impl PrivacyTestExt for PrivacyChoices {
-        fn allowed_after_toggle(&self) {}
     }
 
     #[test]
@@ -248,7 +238,10 @@ mod tests {
             ("Files Classic", AppRole::Files),
             ("Terminal", AppRole::Terminal),
         ];
-        assert_eq!(validate_default_app(AppRole::Files, "Files", &installed), Ok(()));
+        assert_eq!(
+            validate_default_app(AppRole::Files, "Files", &installed),
+            Ok(())
+        );
         assert_eq!(
             validate_default_app(AppRole::Files, "Other", &installed),
             Err(SetupError::InvalidDefaultApp)

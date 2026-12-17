@@ -1,10 +1,10 @@
 //! Settings schema, defaults, validation and secret separation.
 
-use crate::model::{
-    KeyName, List, ListItemKind, Scalar, Section, Text, Value, ValueKind, MAX_LIST_ITEMS,
-    MAX_TEXT_BYTES,
-};
 use crate::SettingsError;
+use crate::model::{
+    KeyName, List, ListItemKind, MAX_LIST_ITEMS, MAX_TEXT_BYTES, Scalar, Section, Text, Value,
+    ValueKind,
+};
 
 /// Current settings schema and migration target version.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -51,6 +51,7 @@ pub struct KeySpec {
     pub default_bool: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 const fn spec(
     key: &'static str,
     section: Section,
@@ -89,7 +90,14 @@ pub const SCHEMA: &[KeySpec] = &[
         true,
         0,
         0,
-        &["normal", "installer", "first-run", "recovery", "safe", "diagnostic"],
+        &[
+            "normal",
+            "installer",
+            "first-run",
+            "recovery",
+            "safe",
+            "diagnostic",
+        ],
         "normal",
         0,
         false,
@@ -986,16 +994,12 @@ pub fn valid_app_id(text: &str) -> bool {
         if !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit() {
             return false;
         }
-        if !bytes[bytes.len() - 1].is_ascii_lowercase()
-            && !bytes[bytes.len() - 1].is_ascii_digit()
+        if !bytes[bytes.len() - 1].is_ascii_lowercase() && !bytes[bytes.len() - 1].is_ascii_digit()
         {
             return false;
         }
         for &byte in bytes {
-            if !(byte.is_ascii_lowercase()
-                || byte.is_ascii_digit()
-                || byte == b'-')
-            {
+            if !(byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-') {
                 return false;
             }
         }
@@ -1117,9 +1121,7 @@ fn valid_hostname(text: &str) -> bool {
     if !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit() {
         return false;
     }
-    if !bytes[bytes.len() - 1].is_ascii_lowercase()
-        && !bytes[bytes.len() - 1].is_ascii_digit()
-    {
+    if !bytes[bytes.len() - 1].is_ascii_lowercase() && !bytes[bytes.len() - 1].is_ascii_digit() {
         return false;
     }
     for &byte in bytes {
@@ -1150,9 +1152,8 @@ fn valid_timezone(text: &str) -> bool {
     if text.is_empty() || text.len() > 48 || text.starts_with('/') || text.contains("..") {
         return false;
     }
-    text.bytes().all(|byte| {
-        byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'+' | b'-')
-    })
+    text.bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'+' | b'-'))
 }
 
 fn valid_voice(text: &str) -> bool {
@@ -1218,10 +1219,8 @@ pub fn validate_value(key: &str, value: &Value) -> Result<(), SettingsError> {
                         return Err(SettingsError::InvalidValue);
                     }
                 }
-                "accessibility.tts_voice" => {
-                    if !valid_voice(text) {
-                        return Err(SettingsError::InvalidValue);
-                    }
+                "accessibility.tts_voice" if !valid_voice(text) => {
+                    return Err(SettingsError::InvalidValue);
                 }
                 _ => {}
             }
@@ -1235,10 +1234,10 @@ pub fn validate_value(key: &str, value: &Value) -> Result<(), SettingsError> {
                 if item.kind() != ListItemKind::Text {
                     return Err(SettingsError::InvalidValue);
                 }
-                if let Scalar::Text(text) = item {
-                    if key == "network.dns" && !valid_ipv4(text.as_str()) {
-                        return Err(SettingsError::InvalidValue);
-                    }
+                if key == "network.dns"
+                    && matches!(item, Scalar::Text(text) if !valid_ipv4(text.as_str()))
+                {
+                    return Err(SettingsError::InvalidValue);
                 }
             }
             Ok(())

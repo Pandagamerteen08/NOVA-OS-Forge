@@ -1,5 +1,3 @@
-[workspace]
-
 [package]
 name = "nova-packages"
 version = "0.0.1"

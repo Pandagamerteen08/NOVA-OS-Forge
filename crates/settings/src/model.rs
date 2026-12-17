@@ -55,10 +55,7 @@ impl KeyName {
 
     /// Returns the key as a string slice.
     pub fn as_str(&self) -> &str {
-        match core::str::from_utf8(&self.bytes[..self.len as usize]) {
-            Ok(text) => text,
-            Err(_) => "",
-        }
+        core::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
     }
 
     /// Returns the number of stored bytes.
@@ -119,10 +116,7 @@ impl Text {
 
     /// Returns the text as a string slice.
     pub fn as_str(&self) -> &str {
-        match core::str::from_utf8(&self.bytes[..self.len as usize]) {
-            Ok(text) => text,
-            Err(_) => "",
-        }
+        core::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
     }
 
     /// Returns the number of stored bytes.
@@ -244,6 +238,10 @@ impl List {
 }
 
 /// Typed setting value.
+///
+/// `List` is larger than the scalar variants; the enum is kept by value so
+/// parsing and storing stay allocation-free.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Value {
     /// Boolean setting.

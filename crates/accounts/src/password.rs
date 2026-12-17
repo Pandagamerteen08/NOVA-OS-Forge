@@ -223,9 +223,7 @@ fn parse_valid_argon2id(phc: &PhcString) -> Result<PasswordHash<'_>, AccountErro
     {
         return Err(AccountError::MalformedHash);
     }
-    let output_len = params
-        .output_len()
-        .unwrap_or(Params::DEFAULT_OUTPUT_LEN);
+    let output_len = params.output_len().unwrap_or(Params::DEFAULT_OUTPUT_LEN);
     if !(MIN_OUTPUT_LEN..=MAX_OUTPUT_LEN).contains(&output_len) {
         return Err(AccountError::MalformedHash);
     }
@@ -252,9 +250,7 @@ pub fn needs_rehash(phc: &PhcString, desired: &PasswordParams) -> Result<bool, A
     }
     let parsed = parse_valid_argon2id(phc)?;
     let params = Params::try_from(&parsed).map_err(|_| AccountError::MalformedHash)?;
-    let output_len = params
-        .output_len()
-        .unwrap_or(Params::DEFAULT_OUTPUT_LEN);
+    let output_len = params.output_len().unwrap_or(Params::DEFAULT_OUTPUT_LEN);
     Ok(params.m_cost() != desired.m_kib
         || params.t_cost() != desired.t_cost
         || params.p_cost() != desired.p_cost
@@ -269,7 +265,7 @@ fn contains_ascii_case_insensitive(haystack: &[u8], needle: &[u8]) -> bool {
         window
             .iter()
             .zip(needle)
-            .all(|(left, right)| left.to_ascii_lowercase() == right.to_ascii_lowercase())
+            .all(|(left, right)| left.eq_ignore_ascii_case(right))
     })
 }
 
@@ -279,7 +275,12 @@ fn repeated_pattern(lower: &[u8]) -> bool {
         return false;
     }
     for period in 1..=(len / 2) {
-        if len % period == 0 && lower.iter().enumerate().all(|(i, b)| *b == lower[i % period]) {
+        if len.is_multiple_of(period)
+            && lower
+                .iter()
+                .enumerate()
+                .all(|(i, b)| *b == lower[i % period])
+        {
             return true;
         }
     }
@@ -383,10 +384,7 @@ pub fn validate_pin(pin: &str) -> Result<(), PasswordPolicyError> {
     if !raw.iter().all(u8::is_ascii_digit) {
         return Err(PasswordPolicyError::NonDigitPin);
     }
-    if repeated_pattern(raw)
-        || sequential_pattern(raw)
-        || COMMON_WEAK_PINS.iter().any(|weak| raw == *weak)
-    {
+    if repeated_pattern(raw) || sequential_pattern(raw) || COMMON_WEAK_PINS.contains(&raw) {
         return Err(PasswordPolicyError::WeakPin);
     }
     Ok(())

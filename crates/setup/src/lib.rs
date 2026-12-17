@@ -101,10 +101,14 @@ impl<const N: usize> FixedText<N> {
 
 pub use preview::{PREVIEW_TIMEOUT_MS, Preview, PreviewEvent};
 pub use privacy::{
-    AppRole, BackupChoice, DefaultAppChoice, PrivacyChoices, UpdatePreference,
-    validate_default_app,
+    AppRole, BackupChoice, DefaultAppChoice, MAX_DEFAULT_APP_CHOICES, PrivacyChoices,
+    TelemetryCategory, UpdatePreference, default_app_choice, validate_default_app,
 };
 pub use wizard::{
-    AccountDraft, AccountRole, NetworkChoice, SETUP_STEP_COUNT, SetupExit, SetupSnapshot, SetupStep,
-    SetupWizard,
+    AccessibilitySettings, AccountDraft, AccountRole, AudioSettings, DisplaySettings,
+    LocaleSettings, NetworkChoice, SETUP_COMPLETE_MARKER, SETUP_STEP_COUNT, SetupApplyPlan,
+    SetupExit, SetupSnapshot, SetupStep, SetupWizard, TimeSettings,
 };
+
+#[cfg(test)]
+mod tests;

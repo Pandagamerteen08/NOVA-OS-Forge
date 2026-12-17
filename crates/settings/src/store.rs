@@ -1,11 +1,11 @@
 //! Layered settings store, locks, transactions, reset scopes and snapshots.
 
+use crate::SettingsError;
 use crate::model::{KeyName, Layer, Section, Text, Value};
 use crate::schema::{
     SCHEMA, SCHEMA_VERSION, default_value, is_secret_key, parse_app_key, requires_restart,
     section_for_key, validate_key_registered, validate_value,
 };
-use crate::SettingsError;
 
 /// Maximum effective override entries stored at once.
 pub const MAX_ENTRIES: usize = 80;
@@ -106,13 +106,6 @@ pub struct ResetReport {
     pub backup: Snapshot,
 }
 
-/// Result of a TOML import.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ImportReport {
-    /// Number of parsed entries applied.
-    pub applied: u32,
-}
-
 /// A draft settings store that has not been committed.
 #[derive(Clone)]
 pub struct Draft {
@@ -149,11 +142,7 @@ impl Draft {
     }
 
     /// Preserves an unknown key in the draft for a migration.
-    pub fn preserve_unknown_key(
-        &mut self,
-        key: &str,
-        value: Value,
-    ) -> Result<(), SettingsError> {
+    pub fn preserve_unknown_key(&mut self, key: &str, value: Value) -> Result<(), SettingsError> {
         self.store.preserve_unknown_key(key, value)
     }
 
@@ -219,9 +208,9 @@ impl SettingsStore {
     }
 
     fn find_entry(&self, layer: Layer, key: &KeyName) -> Option<usize> {
-        self.entries.iter().position(|slot| {
-            matches!(slot, Some(entry) if entry.layer == layer && &entry.key == key)
-        })
+        self.entries.iter().position(
+            |slot| matches!(slot, Some(entry) if entry.layer == layer && &entry.key == key),
+        )
     }
 
     fn find_lock(&self, key: &KeyName) -> Option<usize> {
@@ -237,11 +226,20 @@ impl SettingsStore {
     }
 
     fn effective_value(&self, key: &KeyName) -> Option<(Value, Layer)> {
+        // A lock pins the system policy value above every lower layer.
+        if let Some(entry) = self
+            .find_lock(key)
+            .and_then(|_| self.find_entry(Layer::SystemPolicy, key))
+            .and_then(|index| self.entries[index])
+        {
+            return Some((entry.value, Layer::SystemPolicy));
+        }
         for layer in [Layer::AppOverride, Layer::User, Layer::SystemPolicy] {
-            if let Some(index) = self.find_entry(layer, key) {
-                if let Some(entry) = self.entries[index] {
-                    return Some((entry.value, layer));
-                }
+            if let Some(entry) = self
+                .find_entry(layer, key)
+                .and_then(|index| self.entries[index])
+            {
+                return Some((entry.value, layer));
             }
         }
         default_value(key.as_str()).map(|value| (value, Layer::Default))
@@ -258,8 +256,7 @@ impl SettingsStore {
     /// Reads the effective value and the layer that supplied it.
     pub fn get_with_source(&self, key: &str) -> Result<(Value, Layer), SettingsError> {
         let key = validate_key_registered(key)?;
-        self.effective_value(&key)
-            .ok_or(SettingsError::UnknownKey)
+        self.effective_value(&key).ok_or(SettingsError::UnknownKey)
     }
 
     /// Returns the admin lock reason for a key, if locked.
@@ -309,10 +306,10 @@ impl SettingsStore {
         }
         let key_name = validate_key_registered(key)?;
         validate_value(key, &value)?;
-        if let Some(spec) = crate::schema::key_spec(key) {
-            if layer == Layer::SystemPolicy && !spec.admin_lockable {
-                return Err(SettingsError::InvalidLayer);
-            }
+        if crate::schema::key_spec(key)
+            .is_some_and(|spec| layer == Layer::SystemPolicy && !spec.admin_lockable)
+        {
+            return Err(SettingsError::InvalidLayer);
         }
         if layer == Layer::SystemPolicy && !admin {
             return Err(SettingsError::Permission);
@@ -335,12 +332,7 @@ impl SettingsStore {
 
     /// Removes an override from one layer. Removing a missing entry returns
     /// `Ok(false)` and does not change the revision.
-    pub fn remove(
-        &mut self,
-        layer: Layer,
-        key: &str,
-        admin: bool,
-    ) -> Result<bool, SettingsError> {
+    pub fn remove(&mut self, layer: Layer, key: &str, admin: bool) -> Result<bool, SettingsError> {
         if self.read_only {
             return Err(SettingsError::ReadOnly);
         }
@@ -376,7 +368,8 @@ impl SettingsStore {
         }
         let key_name = validate_key_registered(key)?;
         let spec = crate::schema::key_spec(key);
-        if spec.is_some_and(|spec| !spec.admin_lockable) || parse_app_key(key).is_none() && spec.is_none()
+        if spec.is_some_and(|spec| !spec.admin_lockable)
+            || parse_app_key(key).is_none() && spec.is_none()
         {
             return Err(SettingsError::InvalidValue);
         }
@@ -496,9 +489,9 @@ impl SettingsStore {
 
     fn take_snapshot(&self) -> Snapshot {
         Snapshot {
-            entries: self.entries.clone(),
-            locks: self.locks.clone(),
-            unknown: self.unknown.clone(),
+            entries: self.entries,
+            locks: self.locks,
+            unknown: self.unknown,
             schema_version: self.schema_version,
         }
     }
@@ -522,9 +515,9 @@ impl SettingsStore {
             return Err(SettingsError::Permission);
         }
         let mut candidate = self.clone();
-        candidate.entries = snapshot.entries.clone();
-        candidate.locks = snapshot.locks.clone();
-        candidate.unknown = snapshot.unknown.clone();
+        candidate.entries = snapshot.entries;
+        candidate.locks = snapshot.locks;
+        candidate.unknown = snapshot.unknown;
         candidate.schema_version = snapshot.schema_version;
         validate_cross(&candidate)?;
         self.entries = candidate.entries;
@@ -592,21 +585,38 @@ impl SettingsStore {
             record(KeyName::new(spec.key)?)?;
         }
         // Dynamic app keys and any other stored keys that are not static.
-        for slot in draft.store.entries.iter().flatten() {
-            if crate::schema::key_spec(slot.key.as_str()).is_none() {
-                record(slot.key)?;
+        // Each distinct key is recorded once even when it appears in several
+        // layers or both the draft and committed stores.
+        for (index, slot) in draft.store.entries.iter().enumerate() {
+            let Some(entry) = slot else { continue };
+            if crate::schema::key_spec(entry.key.as_str()).is_some() {
+                continue;
+            }
+            let repeated = draft.store.entries[..index]
+                .iter()
+                .flatten()
+                .any(|earlier| earlier.key == entry.key);
+            if !repeated {
+                record(entry.key)?;
             }
         }
-        for slot in self.entries.iter().flatten() {
-            if crate::schema::key_spec(slot.key.as_str()).is_none()
-                && draft
+        for (index, slot) in self.entries.iter().enumerate() {
+            let Some(entry) = slot else { continue };
+            if crate::schema::key_spec(entry.key.as_str()).is_some() {
+                continue;
+            }
+            let repeated = self.entries[..index]
+                .iter()
+                .flatten()
+                .any(|earlier| earlier.key == entry.key)
+                || draft
                     .store
                     .entries
                     .iter()
                     .flatten()
-                    .all(|entry| entry.key != slot.key)
-            {
-                record(slot.key)?;
+                    .any(|draft_entry| draft_entry.key == entry.key);
+            if !repeated {
+                record(entry.key)?;
             }
         }
 
@@ -670,6 +680,9 @@ impl SettingsStore {
             return Err(SettingsError::Permission);
         }
         let key_name = validate_key_registered(key)?;
+        if layer == Layer::SystemPolicy && self.find_lock(&key_name).is_some() {
+            return Err(SettingsError::Locked);
+        }
         let backup = self.snapshot();
         let mut candidate = self.clone();
         let mut removed = 0;
@@ -703,9 +716,17 @@ impl SettingsStore {
         if layer == Layer::SystemPolicy && !admin {
             return Err(SettingsError::Permission);
         }
+        if layer == Layer::SystemPolicy
+            && self.entries.iter().flatten().any(|entry| {
+                entry.layer == Layer::SystemPolicy
+                    && section_for_key(&entry.key) == Some(section)
+                    && self.find_lock(&entry.key).is_some()
+            })
+        {
+            return Err(SettingsError::Locked);
+        }
         let backup = self.snapshot();
         let mut candidate = self.clone();
-        let locks = candidate.locks;
         let mut removed = 0u32;
         for slot in &mut candidate.entries {
             let matches = matches!(
@@ -713,8 +734,6 @@ impl SettingsStore {
                 Some(entry)
                     if entry.layer == layer
                         && section_for_key(&entry.key) == Some(section)
-                        && !(layer == Layer::SystemPolicy
-                            && locks.iter().flatten().any(|lock| lock.key == entry.key))
             );
             if matches {
                 *slot = None;
@@ -798,12 +817,8 @@ impl SettingsStore {
                 removed += 1;
             }
         }
-        for slot in &mut self.locks {
-            *slot = None;
-        }
-        for slot in &mut self.unknown {
-            *slot = None;
-        }
+        self.locks.fill(None);
+        self.unknown.fill(None);
         self.revision = self.revision.saturating_add(1);
         Ok(ResetReport { removed, backup })
     }
@@ -820,9 +835,9 @@ impl SettingsStore {
         }
         if let Some(snapshot) = restore {
             let mut candidate = self.clone();
-            candidate.entries = snapshot.entries.clone();
-            candidate.locks = snapshot.locks.clone();
-            candidate.unknown = snapshot.unknown.clone();
+            candidate.entries = snapshot.entries;
+            candidate.locks = snapshot.locks;
+            candidate.unknown = snapshot.unknown;
             candidate.schema_version = snapshot.schema_version;
             validate_cross(&candidate)?;
             self.entries = candidate.entries;
@@ -838,9 +853,9 @@ impl SettingsStore {
     }
 
     pub(crate) fn replace_from_migration(&mut self, source: &SettingsStore) {
-        self.entries = source.entries.clone();
-        self.locks = source.locks.clone();
-        self.unknown = source.unknown.clone();
+        self.entries = source.entries;
+        self.locks = source.locks;
+        self.unknown = source.unknown;
         self.schema_version = source.schema_version;
         self.read_only = false;
         self.revision = self.revision.saturating_add(1);
@@ -854,22 +869,32 @@ impl SettingsStore {
         self.read_only = true;
     }
 
-    pub(crate) fn stored_keys(&self) -> impl Iterator<Item = KeyName> + '_ {
-        self.entries.iter().flatten().map(|entry| entry.key)
-    }
-
-    pub(crate) fn entry_count_for_layer(&self, layer: Layer) -> usize {
+    pub(crate) fn iter_entries(&self) -> impl Iterator<Item = (KeyName, Layer, Value)> + '_ {
         self.entries
             .iter()
             .flatten()
-            .filter(|entry| entry.layer == layer)
-            .count()
+            .map(|entry| (entry.key, entry.layer, entry.value))
+    }
+
+    pub(crate) fn iter_locks(&self) -> impl Iterator<Item = (KeyName, Text)> + '_ {
+        self.locks
+            .iter()
+            .flatten()
+            .map(|lock| (lock.key, lock.reason))
+    }
+
+    pub(crate) fn iter_unknown(&self) -> impl Iterator<Item = (KeyName, Value)> + '_ {
+        self.unknown
+            .iter()
+            .flatten()
+            .map(|entry| (entry.key, entry.value))
     }
 }
 
 /// Validates cross-setting rules on the effective values.
 pub(crate) fn validate_cross(store: &SettingsStore) -> Result<(), SettingsError> {
-    let static_mode = matches!(store.get("network.mode"), Ok(Value::Text(text)) if text.as_str() == "static");
+    let static_mode =
+        matches!(store.get("network.mode"), Ok(Value::Text(text)) if text.as_str() == "static");
     if static_mode {
         let ip = store.get("network.static_ip")?;
         if matches!(ip, Value::Text(text) if text.is_empty()) {

@@ -157,9 +157,9 @@ mod tests {
         let mut preview = Preview::new(0u32);
         preview.start(1, u32::MAX - 10).unwrap();
         assert_eq!(preview.remaining_ms(u32::MAX - 10), 10);
-        assert_eq!(preview.poll(u32::MAX), PreviewEvent::Active);
-        assert_eq!(preview.remaining_ms(u32::MAX), 0);
         assert_eq!(preview.poll(u32::MAX), PreviewEvent::Reverted);
+        assert_eq!(preview.remaining_ms(u32::MAX), 0);
         assert_eq!(preview.original(), 0);
+        assert!(!preview.is_active());
     }
 }

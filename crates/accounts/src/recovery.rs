@@ -103,8 +103,8 @@ impl RecoveryKey {
     pub fn from_entropy(entropy: [u8; 32]) -> Self {
         let mut bytes = [0u8; MAX_RECOVERY_KEY_LEN];
         bytes[..PREFIX.len()].copy_from_slice(PREFIX);
-        for (index, chunk) in entropy.chunks_exact(2).enumerate() {
-            let value = u16::from_be_bytes([chunk[0], chunk[1]]);
+        for (index, chunk) in entropy.as_chunks::<2>().0.iter().enumerate() {
+            let value = u16::from_be_bytes(*chunk);
             let start = PREFIX.len() + index * 5;
             write_hex_group(&mut bytes[start..start + 4], value);
             bytes[start + 4] = b'-';

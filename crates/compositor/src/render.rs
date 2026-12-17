@@ -11,7 +11,7 @@ pub const ACCENT_FOCUS: u32 = 0x00_4C_9A_FF;
 /// Neutral title bar fill.
 pub const TITLE_BAR: u32 = 0x00_1C_25_35;
 /// Empty content area colour.
-pub const CONTENT_EMPTY: u32 = 0x00_0A_0E_16;
+pub const CONTENT_EMPTY: u32 = 0x000A0E16;
 /// Close-button hover/pressed accent and close glyph colour.
 pub const CLOSE_BUTTON: u32 = 0x00_D9_4A_4A;
 /// Focused title text mark colour.
@@ -92,58 +92,8 @@ pub(crate) fn fill_rect(
     }
 }
 
-/// Draws a one-pixel rectangle outline, clipped to `clip`.
-pub(crate) fn stroke_rect(
-    pixels: &mut [u32],
-    display_width: u32,
-    display_height: u32,
-    rect: Rect,
-    clip: Rect,
-    color: u32,
-) {
-    let Some(area) = clipped(rect, clip, display_width, display_height) else {
-        return;
-    };
-    if area.width == 0 || area.height == 0 {
-        return;
-    }
-    // Top and bottom edges.
-    fill_rect(
-        pixels,
-        display_width,
-        display_height,
-        Rect::new(area.x, area.y, area.width, 1),
-        clip,
-        color,
-    );
-    fill_rect(
-        pixels,
-        display_width,
-        display_height,
-        Rect::new(area.x, area.y + area.height as i32 - 1, area.width, 1),
-        clip,
-        color,
-    );
-    // Left and right edges.
-    fill_rect(
-        pixels,
-        display_width,
-        display_height,
-        Rect::new(area.x, area.y, 1, area.height),
-        clip,
-        color,
-    );
-    fill_rect(
-        pixels,
-        display_width,
-        display_height,
-        Rect::new(area.x + area.width as i32 - 1, area.y, 1, area.height),
-        clip,
-        color,
-    );
-}
-
 /// Draws a clipped line with integer Bresenham stepping.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_line(
     pixels: &mut [u32],
     display_width: u32,
@@ -172,10 +122,7 @@ pub(crate) fn draw_line(
     let max_steps = (dx as i64 + dy as i64).min(8192);
     let mut steps = 0i64;
     while steps <= max_steps {
-        if x >= clip.x
-            && y >= clip.y
-            && i64::from(x) < clip.right()
-            && i64::from(y) < clip.bottom()
+        if x >= clip.x && y >= clip.y && i64::from(x) < clip.right() && i64::from(y) < clip.bottom()
         {
             let stride = display_width as usize;
             let index = (y as usize) * stride + (x as usize);
@@ -204,6 +151,7 @@ pub(crate) fn draw_line(
 /// `frame_pixels` is the displayed frame, which may be smaller or larger than
 /// the current content rectangle after a configure request. Pixels outside the
 /// frame or the clip rectangle are left untouched.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn blit_content(
     pixels: &mut [u32],
     display_width: u32,

@@ -23,18 +23,18 @@ pub mod toml_io;
 
 pub use migrate::{MigrationReport, MigrationRunner, MigrationStep};
 pub use model::{
-    KeyName, Layer, List, ListItemKind, Scalar, Section, Text, Value, ValueKind, MAX_KEY_BYTES,
-    MAX_LIST_ITEMS, MAX_TEXT_BYTES,
+    KeyName, Layer, List, ListItemKind, MAX_KEY_BYTES, MAX_LIST_ITEMS, MAX_TEXT_BYTES, Scalar,
+    Section, Text, Value, ValueKind,
 };
 pub use schema::{
     APP_CAPABILITIES, SCHEMA, SCHEMA_VERSION, SecretReference, default_value, is_secret_key,
     key_spec, valid_app_id, validate_key_registered, validate_value,
 };
 pub use store::{
-    ApplyReport, Draft, Preview, ResetReport, SettingsStore, Snapshot, MAX_ENTRIES, MAX_LOCKS,
-    MAX_UNKNOWN,
+    ApplyReport, Draft, MAX_ENTRIES, MAX_LOCKS, MAX_UNKNOWN, Preview, ResetReport, SettingsStore,
+    Snapshot,
 };
-pub use toml_io::{ImportReport, MAX_TOML_BYTES};
+pub use toml_io::{ImportReport, MAX_TOML_BYTES, export_toml, import_toml};
 
 /// Errors returned by the settings core.
 ///
@@ -80,3 +80,6 @@ pub enum SettingsError {
 /// Maximum number of static schema keys plus override entries accepted in one
 /// import document.
 pub const MAX_IMPORT_ENTRIES: usize = 80;
+
+#[cfg(test)]
+mod tests;
