@@ -19,7 +19,7 @@
   <!-- Ring-3 caller -->
   <rect x="70" y="160" width="1060" height="100" rx="12" fill="#FFFFFF" fill-opacity="0.05" stroke="#A9B8E8" stroke-opacity="0.4" stroke-width="2"/>
   <text x="94" y="188" font-size="19" font-weight="700" fill="#FFFFFF">Ring-3 Terminal process</text>
-  <text x="94" y="212" font-size="14" fill="#FFFFFF">Native NOVA application · userland/terminal/src/main.rs + nova_terminal core (no_std, allocation-free)</text>
+  <text x="94" y="212" font-size="14" fill="#FFFFFF">Native NOVA application · applications/terminal/src/main.rs + nova_terminal core (no_std, allocation-free)</text>
   <text x="94" y="232" font-size="14" fill="#FFFFFF">Core has no OS or syscall access; userland builds read-only information snapshots before submitting a command.</text>
   <text x="94" y="250" font-size="13" fill="#A9B8E8">Entry: rax = number · rdi, rsi, rdx = up to three arguments · result in rax · callee-saved registers preserved</text>
 

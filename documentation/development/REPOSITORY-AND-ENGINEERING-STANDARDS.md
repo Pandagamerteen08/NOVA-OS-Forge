@@ -19,7 +19,9 @@ diverge.
 | `crates/` | Reusable Rust subsystems | 23 workspace members; several with working code, the rest scaffolds |
 | `assets/` | Branding, custom badges, fonts and future real runtime assets | Branding, custom badge SVGs (`static/` and `generated/`) and the Spleen font are real; no empty asset category placeholders remain |
 | `media/` | Project screenshots, videos and conceptual diagrams (visual media only) | Four genuine QEMU screenshots, six conceptual diagrams and `media/README.md`; no logs, evidence files or empty placeholders |
-| `userland/` | Native userland application sources | `terminal/` and `terminal-security/` (embedded in the kernel at build time) |
+| `services/` | Trusted ring-3 service sources | `supervisor/` and `storage/` (embedded in the kernel at build time) |
+| `applications/` | Native end-user application sources | `terminal/` (embedded in the kernel at build time) |
+| `tests/` | Cross-component probes and integration test sources | `probes/storage-probe/` and `probes/terminal-security/` (embedded in the kernel at build time) |
 | `boot/limine/` | Bootloader configuration | Real |
 | `tools/` | Protected Limine and OVMF payloads and notes | Protected; no empty category placeholders |
 | `core/` | Shared Python host tooling used by both platform folders | Real |

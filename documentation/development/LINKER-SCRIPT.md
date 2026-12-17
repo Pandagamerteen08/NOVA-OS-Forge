@@ -97,7 +97,7 @@ Cargo's linker selection, so the build script:
   `x86_64-unknown-none` target;
 - passes `-C linker=rust-lld` for each ELF link, with the GNU linker flavor
   supplied by the target specification;
-- passes `-C link-arg=-T<absolute path to userland/terminal/linker.ld>` and
+- passes `-C link-arg=-T<absolute path to applications/terminal/linker.ld>` and
   `-C link-arg=-nostdlib` directly to that linker;
 - validates that each linked image is a little-endian ELF64 x86-64 executable
   before compiling it into the kernel.

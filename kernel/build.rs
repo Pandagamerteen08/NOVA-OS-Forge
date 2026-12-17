@@ -1,4 +1,4 @@
-//! Builds the embedded native NOVA Terminal and security-probe ELFs.
+//! Builds the embedded native NOVA services, Terminal and test-probe ELFs.
 //!
 //! The host toolchain compiles `no_std` rlibs (`nova_syscall` and
 //! `nova_terminal`) and links static `x86_64-unknown-none` ELFs. The kernel
@@ -42,12 +42,12 @@ fn main() {
         root.join("crates/terminal/src/history.rs"),
         root.join("crates/terminal/src/font.rs"),
         root.join("crates/syscall/src/lib.rs"),
-        root.join("userland/terminal/src/main.rs"),
-        root.join("userland/terminal-security/src/main.rs"),
-        root.join("userland/terminal/linker.ld"),
-        root.join("userland/storage-service/src/main.rs"),
-        root.join("userland/storage-probe/src/main.rs"),
-        root.join("userland/supervisor/src/main.rs"),
+        root.join("applications/terminal/src/main.rs"),
+        root.join("tests/probes/terminal-security/src/main.rs"),
+        root.join("applications/terminal/linker.ld"),
+        root.join("services/storage/src/main.rs"),
+        root.join("tests/probes/storage-probe/src/main.rs"),
+        root.join("services/supervisor/src/main.rs"),
         root.join("crates/storage/src/lib.rs"),
         root.join("crates/storage/src/fat.rs"),
         root.join("crates/storage/src/gpt.rs"),
@@ -110,7 +110,7 @@ fn main() {
     let syscall_rlib = out.join("libnova_syscall.rlib");
     let terminal_rlib = out.join("libnova_terminal.rlib");
     let filesystem_rlib = out.join("libnova_filesystem.rlib");
-    let linker = root.join("userland/terminal/linker.ld");
+    let linker = root.join("applications/terminal/linker.ld");
 
     // Build the probe and survivor first: the exit-test Terminal variant
     // embeds the probe ELF and spawns it while holding live ownership.
@@ -190,7 +190,7 @@ fn main() {
         ],
         "storage_service.elf",
         "nova_storage_service",
-        root.join("userland/storage-service/src/main.rs"),
+        root.join("services/storage/src/main.rs"),
         &remap,
     );
     build_service_elf(
@@ -203,7 +203,7 @@ fn main() {
         &[],
         "storage_probe.elf",
         "nova_storage_probe",
-        root.join("userland/storage-probe/src/main.rs"),
+        root.join("tests/probes/storage-probe/src/main.rs"),
         &remap,
     );
     build_service_elf(
@@ -216,7 +216,7 @@ fn main() {
         &[],
         "supervisor.elf",
         "nova_supervisor",
-        root.join("userland/supervisor/src/main.rs"),
+        root.join("services/supervisor/src/main.rs"),
         &remap,
     );
 }
@@ -324,7 +324,7 @@ fn build_terminal_elf(
         .arg(format!("dependency={}", out.display()))
         .arg("-o")
         .arg(&elf)
-        .arg(root.join("userland/terminal/src/main.rs"))
+        .arg(root.join("applications/terminal/src/main.rs"))
         .status()
         .expect("run rustc for the Terminal ELF");
 
@@ -374,7 +374,7 @@ fn build_probe_elf(
         .arg(format!("dependency={}", out.display()))
         .arg("-o")
         .arg(&elf)
-        .arg(root.join("userland/terminal-security/src/main.rs"))
+        .arg(root.join("tests/probes/terminal-security/src/main.rs"))
         .status()
         .expect("run rustc for the security probe ELF");
 

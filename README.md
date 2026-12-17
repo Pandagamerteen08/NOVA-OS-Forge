@@ -434,7 +434,9 @@ tools/            Limine, OVMF and tool provenance
 core/             Shared Python host tooling
 scripts/          Platform launchers in unix/ and windows/
 documentation/    Current technical documents
-userland/         Native Terminal and security-probe sources
+services/         Trusted ring-3 services (supervisor, storage)
+applications/     Native end-user applications (Terminal)
+tests/            Cross-component probes and integration test sources
 assets/branding/  NOVA mark and brand notes; excluded from the ISO
 assets/badges/    Custom NOVA badge SVGs (static and generated); excluded from the ISO
 assets/fonts/     Spleen bitmap font assets; excluded from the ISO

@@ -38,7 +38,7 @@ Normal boot (kernel/src/main.rs)
   user_sched::run_terminal(TERMINAL_ELF)
         |
         v
-Ring-3 Terminal process (userland/terminal/src/main.rs)
+Ring-3 Terminal process (applications/terminal/src/main.rs)
   nova_terminal::Session (screen, editor, history, parser, registry)
   Spleen 8x16 glyph renderer -> XRGB8888 dirty bands
         |  int 0x80, ABI 0x0410
@@ -67,8 +67,8 @@ Kernel mechanisms
 | `crates/terminal/src/screen.rs` | 128x48 text grid, attributes, wrapping, scrolling, 256-line scrollback ring. |
 | `crates/terminal/src/session.rs` | One session: prompt, editing, history recall, completion, submit and display. |
 | `crates/terminal/src/font.rs` | Spleen 8x16 ASCII glyph table (`GLYPHS`, `glyph`). |
-| `userland/terminal/src/main.rs` | Ring-3 entry point, syscall wrappers, key mapping, renderer, surface presents, console diagnostics. |
-| `userland/terminal/linker.ld` | User-space static ELF layout at `0x6000000000` with separate text, rodata and data PHDRs. |
+| `applications/terminal/src/main.rs` | Ring-3 entry point, syscall wrappers, key mapping, renderer, surface presents, console diagnostics. |
+| `applications/terminal/linker.ld` | User-space static ELF layout at `0x6000000000` with separate text, rodata and data PHDRs. |
 | `kernel/build.rs` | Reproducible build of the core/syscall rlibs and the Terminal ELF into `OUT_DIR/terminal.elf`. |
 | `kernel/src/terminal_image.rs` | `include_bytes!` embedding of `OUT_DIR/terminal.elf`. |
 | `kernel/src/display_service.rs` | Kernel-owned bounded full-screen surface geometry, rectangle validation and present. |
@@ -432,7 +432,7 @@ Kernel rules in `validate_rect` and `surface_present_user`:
   kernel-only. This surface boundary is generic and can be reused by a future
   compositor.
 
-Terminal rendering in `userland/terminal/src/main.rs`:
+Terminal rendering in `applications/terminal/src/main.rs`:
 
 - The text model is 128 columns x 48 rows, rendered with Spleen 8x16 into
   1024x768 pixels. The Terminal requires surface dimensions at least that size
@@ -536,7 +536,7 @@ components:
   and end lines without allocating.
 - **`TerminalInfo`** is a bounded `Copy` snapshot of system, memory, process and
   uptime data with explicit per-section availability flags. The terminal crate
-  contains no syscall access; `userland/terminal/src/main.rs` queries syscalls
+  contains no syscall access; `applications/terminal/src/main.rs` queries syscalls
   13-16 on Enter, converts the records and calls `Session::set_info`. Any failed
   query stays unavailable and is never replaced by a fabricated zero. Host
   contexts default to a static unavailable snapshot unless tests inject data.
@@ -616,7 +616,7 @@ when its syscall or availability flag says the data is unavailable.
 
 ## 8. Keyboard mapping, editing and completion
 
-`userland/terminal/src/main.rs` maps ABI key records to `nova_terminal::EditKey`:
+`applications/terminal/src/main.rs` maps ABI key records to `nova_terminal::EditKey`:
 
 - Letters `A..Z` produce lowercase unless Shift and Caps Lock differ; digits
   `0..9` produce shifted symbols with Shift; printable US punctuation
@@ -672,18 +672,18 @@ no anti-aliasing or external rendering dependency.
    `opt-level=2`, `debuginfo=0`, `panic=abort`, `codegen-units=1`, and a
    `--remap-path-prefix` from the repository root to `/nova`. The build script
    rejects any Cargo `TARGET` other than `x86_64-unknown-none`.
-2. Compiles `userland/terminal/src/main.rs` against those rlibs as a static
+2. Compiles `applications/terminal/src/main.rs` against those rlibs as a static
    ELF at `OUT_DIR/terminal.elf` with `relocation-model=static`,
    `code-model=large` (required for the `0x6000000000` user window),
    `-C linker=rust-lld` (GNU flavor from the target specification),
    `-nostdlib`, `-C link-arg=-T<absolute path to
-   userland/terminal/linker.ld>`, debug info suppressed and symbols stripped.
+   applications/terminal/linker.ld>`, debug info suppressed and symbols stripped.
 3. Checks that the image is an ELF64 x86-64 executable, non-empty and no
    larger than 512 KiB (the loader limit is `MAX_IMAGE_BYTES = 512 * 1024`).
 4. `kernel/src/terminal_image.rs` embeds the bytes with `include_bytes!`; no
    filesystem-backed executable loader is involved.
 
-`userland/terminal/linker.ld` starts at `0x6000000000` and emits four PHDRs:
+`applications/terminal/linker.ld` starts at `0x6000000000` and emits four PHDRs:
 `.text` (`FLAGS(5)`, R+X; includes `.text*` and `.ltext*`), `.rodata`
 (`FLAGS(4)`, R; includes `.rodata*`, `.lrodata*`, `.srodata*`), writable
 `.data`/`.bss` (`FLAGS(6)`, R+W; includes `.data*`, `.ldata*`, `.sdata*`,
@@ -761,7 +761,7 @@ Security self-test markers are also required in the normal entry:
 - Two `[SEC] Survivor process ran after failed Terminal.` markers and
   `[SEC] Security self-tests passed.`; no probe failure or cleanup failure.
 
-The ring-3 probe (`userland/terminal-security`) exercises the exact bounded
+The ring-3 probe (`tests/probes/terminal-security`) exercises the exact bounded
 check set required by `core/test_boot.py` from ring 3: `SYS_SURFACE_INFO`,
 `SYS_SURFACE_PRESENT` and `SYS_KEY_READ` with incorrect lengths,
 null/unmapped/kernel-space/noncanonical pointers, invalid flags, nonzero

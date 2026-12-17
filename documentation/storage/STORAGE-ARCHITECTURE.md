@@ -225,7 +225,7 @@ its i440fx legacy IDE path.
 
 ### Service protocol and limits
 
-The trusted service (`userland/storage-service`) reuses `nova-storage`
+The trusted service (`services/storage`) reuses `nova-storage`
 and `nova-filesystem` rather than duplicating GPT/FAT parsers. It discovers
 up to `MAX_STORAGE_VOLUMES = 5` valid FAT GPT partitions on the read-only
 disk, mounts them read-only, and serves fixed-size records carried inside

@@ -9,7 +9,7 @@
 
 //! Embedded native Terminal and security-probe user-space ELFs.
 //!
-//! `kernel/build.rs` builds `userland/terminal` and `userland/terminal-security`
+//! `kernel/build.rs` builds `applications/terminal` and `tests/probes/terminal-security`
 //! for `x86_64-unknown-none` and places the static ELFs in `OUT_DIR`. The kernel
 //! loads these bytes through the normal ring-3 ELF loader; no filesystem is
 //! involved.
