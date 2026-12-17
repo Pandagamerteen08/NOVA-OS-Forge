@@ -45,6 +45,9 @@ fn main() {
         root.join("applications/terminal/src/main.rs"),
         root.join("tests/probes/terminal-security/src/main.rs"),
         root.join("applications/terminal/linker.ld"),
+        root.join("startup/linker.ld"),
+        root.join("startup/src/main.rs"),
+        root.join("startup/src/protocol.rs"),
         root.join("services/storage/src/main.rs"),
         root.join("tests/probes/storage-probe/src/main.rs"),
         root.join("services/supervisor/src/main.rs"),
@@ -175,6 +178,20 @@ fn main() {
         "terminal_fault_test.elf",
         "nova_terminal_fault_test",
         &["--cfg", "terminal_test_fault"],
+        &remap,
+    );
+    let startup_linker = root.join("startup/linker.ld");
+    build_service_elf(
+        &rustc,
+        FREESTANDING_TARGET,
+        &root,
+        &out,
+        &startup_linker,
+        &syscall_rlib,
+        &[("nova_terminal", terminal_rlib.as_path())],
+        "startup.elf",
+        "nova_startup_app",
+        root.join("startup/src/main.rs"),
         &remap,
     );
     build_service_elf(

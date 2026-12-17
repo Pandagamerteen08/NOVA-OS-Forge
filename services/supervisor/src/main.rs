@@ -1,10 +1,11 @@
 //! Minimal ring-3 bootstrap supervisor.
 //!
 //! The kernel grants one `ServiceControl` handle (raw `0x10001` in the fresh
-//! handle table). This supervisor starts the trusted storage service, runs one
-//! ordinary client probe against it, then starts the existing Terminal. It
-//! holds no block-device handle and grants nothing to itself beyond the
-//! kernel-granted control capability.
+//! handle table). This supervisor starts the ring-3 startup overlay, reports
+//! real service progress to it over one endpoint, starts the trusted storage
+//! service, runs one ordinary client probe against it, then starts Terminal
+//! after the startup overlay exits cleanly. It holds no block-device handle
+//! and grants nothing to itself beyond the kernel-granted control capability.
 
 #![no_std]
 #![no_main]
@@ -14,9 +15,11 @@ use core::mem::size_of;
 use core::panic::PanicInfo;
 
 use nova_syscall::{
-    ABI_RECORD_VERSION, ERROR_STATE, RecordHeader, SERVICE_ID_STORAGE,
-    SERVICE_ID_STORAGE_PROBE, SERVICE_ID_TERMINAL, STATUS_OK, SYS_EXIT, SYS_SERVICE_START,
-    SYS_WAIT, SYS_WRITE, ServiceStartRequest, ServiceStartResponse, is_error,
+    ABI_RECORD_VERSION, ERROR_STATE, HandleTransfer, IpcSendRequest, IpcSendResponse,
+    MAX_IPC_PAYLOAD_BYTES, MAX_TRANSFER_HANDLES, RecordHeader, SERVICE_ID_STARTUP,
+    SERVICE_ID_STORAGE, SERVICE_ID_STORAGE_PROBE, SERVICE_ID_TERMINAL, STATUS_OK, SYS_EXIT,
+    SYS_IPC_SEND, SYS_SERVICE_START, SYS_WAIT, SYS_WRITE, ServiceStartRequest,
+    ServiceStartResponse, is_error,
 };
 
 const CONTROL_HANDLE: u64 = 0x0001_0001;
@@ -108,10 +111,7 @@ fn fail(message: &'static str, code: u64) -> ! {
     exit_process(code)
 }
 
-fn start_service(
-    service_id: u32,
-    arg_handle: u64,
-) -> Result<(u64, u64), &'static str> {
+fn start_service(service_id: u32, arg_handle: u64) -> Result<(u64, u64), &'static str> {
     let request = ServiceStartRequest {
         header: RecordHeader::new(size_of::<ServiceStartRequest>() as u32),
         service_id,
@@ -160,9 +160,92 @@ fn wait_child(child_pid: u64) -> u64 {
     }
 }
 
+/// Sends one bounded one-way progress line to the startup overlay.
+fn send_startup(endpoint_handle: u64, payload: &[u8]) -> Result<(), &'static str> {
+    if endpoint_handle == 0 || payload.is_empty() || payload.len() > MAX_IPC_PAYLOAD_BYTES {
+        return Err("startup IPC payload rejected");
+    }
+
+    let request = IpcSendRequest {
+        header: RecordHeader::new(size_of::<IpcSendRequest>() as u32),
+        flags: 0,
+        handle_count: 0,
+        endpoint_handle,
+        payload_ptr: payload.as_ptr() as u64,
+        payload_len: payload.len() as u32,
+        reserved: 0,
+        timeout_ticks: 100,
+        transfers: [HandleTransfer {
+            handle: 0,
+            rights: 0,
+            reserved: 0,
+        }; MAX_TRANSFER_HANDLES],
+    };
+    let mut response = IpcSendResponse {
+        header: nova_syscall::ResponseHeader::new(0),
+        bytes_transferred: 0,
+        reserved: 0,
+    };
+    let result = unsafe {
+        syscall4(
+            SYS_IPC_SEND,
+            (&raw const request) as u64,
+            size_of::<IpcSendRequest>() as u64,
+            (&raw mut response) as u64,
+            size_of::<IpcSendResponse>() as u64,
+        )
+    };
+
+    if is_error(result) {
+        return Err("startup IPC send syscall failed");
+    }
+    if response.header.version != ABI_RECORD_VERSION || response.header.status != STATUS_OK {
+        return Err("startup IPC send rejected");
+    }
+
+    Ok(())
+}
+
+fn abort_with_startup_error(startup_pid: u64, startup_endpoint: u64, message: &[u8]) -> ! {
+    let _ = send_startup(startup_endpoint, message);
+    let _ = wait_child(startup_pid);
+    fail("storage probe status was not zero", 4)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     log_text("[SVC] Supervisor started.\n");
+
+    let (startup_pid, startup_endpoint) = match start_service(SERVICE_ID_STARTUP, 0) {
+        Ok(pair) => pair,
+        Err(message) => fail(message, 2),
+    };
+
+    log_text("[SVC] Supervisor started startup process PID ");
+    log_number(startup_pid);
+    log_text(".\n");
+
+    if send_startup(startup_endpoint, b"MODE:Normal").is_err()
+        || send_startup(
+            startup_endpoint,
+            b"PROGRESS:storage|starting|Mounting volumes",
+        )
+        .is_err()
+        || send_startup(
+            startup_endpoint,
+            b"PROGRESS:display|starting|Acquiring surface",
+        )
+        .is_err()
+        || send_startup(
+            startup_endpoint,
+            b"PROGRESS:input|pending|Waiting for services",
+        )
+        .is_err()
+        || send_startup(startup_endpoint, b"PROGRESS:network|pending|Not configured").is_err()
+        || send_startup(startup_endpoint, b"PROGRESS:audio|pending|Not configured").is_err()
+    {
+        fail("startup progress delivery failed", 7);
+    }
 
     let (storage_pid, storage_endpoint) = match start_service(SERVICE_ID_STORAGE, 0) {
         Ok(pair) => pair,
@@ -172,6 +255,25 @@ pub extern "C" fn _start() -> ! {
     log_text("[SVC] Supervisor started storage service PID ");
     log_number(storage_pid);
     log_text(".\n");
+
+    if send_startup(
+        startup_endpoint,
+        b"PROGRESS:storage|ready|Volumes available",
+    )
+    .is_err()
+        || send_startup(
+            startup_endpoint,
+            b"PROGRESS:display|ready|Startup surface granted",
+        )
+        .is_err()
+        || send_startup(
+            startup_endpoint,
+            b"PROGRESS:input|ready|PS/2 keyboard service",
+        )
+        .is_err()
+    {
+        fail("startup progress delivery failed", 7);
+    }
 
     let (probe_pid, _) = match start_service(SERVICE_ID_STORAGE_PROBE, storage_endpoint) {
         Ok(pair) => pair,
@@ -188,10 +290,31 @@ pub extern "C" fn _start() -> ! {
         log_text("[SVC] Supervisor FAILED: storage probe status ");
         log_number(probe_status);
         log_text(".\n");
-        exit_process(4);
+        abort_with_startup_error(
+            startup_pid,
+            startup_endpoint,
+            b"ERROR:storage|Storage probe reported a failure",
+        );
     }
 
     log_text("[SVC] Supervisor observed storage probe exit 0.\n");
+
+    if send_startup(startup_endpoint, b"READY").is_err() {
+        fail("startup READY delivery failed", 7);
+    }
+
+    log_text("[SVC] Supervisor sent startup READY.\n");
+
+    let startup_status = wait_child(startup_pid);
+    log_text("[SVC] Supervisor observed startup exit status ");
+    log_number(startup_status);
+    log_text(".\n");
+
+    if startup_status != 0 {
+        fail("startup overlay did not complete", 6);
+    }
+
+    log_text("[SVC] Supervisor observed startup exit 0.\n");
 
     let (terminal_pid, _) = match start_service(SERVICE_ID_TERMINAL, storage_endpoint) {
         Ok(pair) => pair,

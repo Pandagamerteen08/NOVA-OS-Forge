@@ -243,10 +243,7 @@ mod tests {
             parse_message(b"REDUCED_MOTION"),
             StartupMessage::ReducedMotion
         );
-        assert_eq!(
-            parse_message(b"MODE:safe"),
-            StartupMessage::Mode("safe")
-        );
+        assert_eq!(parse_message(b"MODE:safe"), StartupMessage::Mode("safe"));
         assert_eq!(
             parse_message(b"PROGRESS:storage|starting|Opening volumes"),
             StartupMessage::Progress {

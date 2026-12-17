@@ -10,10 +10,10 @@ use core::mem::size_of;
 use nova_security::{ObjectType, Rights};
 use nova_syscall::{
     BLOCK_DEVICE_ATA, BlockInfoRequest, BlockInfoResponse, BlockReadRequest, BlockReadResponse,
-    MAX_BLOCK_READ_BYTES, SERVICE_ID_STORAGE, SERVICE_ID_STORAGE_PROBE, SERVICE_ID_TERMINAL,
-    STATUS_BUSY, STATUS_FAULT, STATUS_INVALID_ARGUMENT, STATUS_IO, STATUS_NO_DEVICE,
-    STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_PERMISSION, STATUS_STATE, STATUS_WRONG_TYPE,
-    ServiceStartRequest, ServiceStartResponse,
+    MAX_BLOCK_READ_BYTES, SERVICE_ID_STARTUP, SERVICE_ID_STORAGE, SERVICE_ID_STORAGE_PROBE,
+    SERVICE_ID_TERMINAL, STATUS_BUSY, STATUS_FAULT, STATUS_INVALID_ARGUMENT, STATUS_IO,
+    STATUS_NO_DEVICE, STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_PERMISSION, STATUS_STATE,
+    STATUS_WRONG_TYPE, ServiceStartRequest, ServiceStartResponse,
 };
 
 use crate::capability;
@@ -257,6 +257,65 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     crate::ipc::free_unreferenced_endpoint(endpoint_id);
                     capability::error_status(error)
                 })?;
+
+                response.pid = child_pid;
+                response.endpoint_handle = endpoint_handle.raw();
+                Ok(())
+            }
+            SERVICE_ID_STARTUP => {
+                if req.arg_handle != 0 {
+                    return Err(STATUS_INVALID_ARGUMENT);
+                }
+
+                let child_pid =
+                    crate::user_sched::spawn_service(crate::service_images::STARTUP_ELF, pid)
+                        .map_err(spawn_error_status)?;
+
+                if crate::display_service::grant_owner(child_pid).is_err() {
+                    let _ = crate::user_sched::terminate_unstarted_service(child_pid);
+                    return Err(STATUS_STATE);
+                }
+
+                let Some(endpoint_id) = crate::ipc::create_endpoint_object() else {
+                    let _ = crate::display_service::release_owner(child_pid);
+                    let _ = crate::user_sched::terminate_unstarted_service(child_pid);
+                    return Err(STATUS_BUSY);
+                };
+
+                if capability::install(
+                    child_pid,
+                    ObjectType::Endpoint,
+                    endpoint_id,
+                    Rights::RECEIVE,
+                )
+                .is_err()
+                {
+                    let _ = crate::display_service::release_owner(child_pid);
+                    let _ = crate::user_sched::terminate_unstarted_service(child_pid);
+                    crate::ipc::free_unreferenced_endpoint(endpoint_id);
+                    return Err(STATUS_STATE);
+                }
+
+                let endpoint_handle = match capability::install(
+                    pid,
+                    ObjectType::Endpoint,
+                    endpoint_id,
+                    Rights::SEND.union(Rights::CALL).union(Rights::TRANSFER),
+                ) {
+                    Ok(handle) => handle,
+                    Err(error) => {
+                        let _ = crate::display_service::release_owner(child_pid);
+                        let _ = crate::user_sched::terminate_unstarted_service(child_pid);
+                        crate::ipc::free_unreferenced_endpoint(endpoint_id);
+                        return Err(capability::error_status(error));
+                    }
+                };
+
+                unsafe {
+                    crate::serial::write_string("[STARTUP] Launching native startup, PID ");
+                    crate::write_number(child_pid);
+                    crate::serial::write_line(".");
+                }
 
                 response.pid = child_pid;
                 response.endpoint_handle = endpoint_handle.raw();

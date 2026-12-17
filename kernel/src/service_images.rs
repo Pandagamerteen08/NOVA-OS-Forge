@@ -23,3 +23,6 @@ pub static STORAGE_PROBE_ELF: &[u8] =
 
 /// Minimal trusted supervisor that starts the storage service and Terminal.
 pub static SUPERVISOR_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/supervisor.elf"));
+
+/// Ring-3 startup overlay that displays real supervisor progress.
+pub static STARTUP_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/startup.elf"));

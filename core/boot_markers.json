@@ -728,6 +728,30 @@
       "description": "minimal ring-3 supervisor started"
     },
     {
+      "text": "[STARTUP] Launching native startup, PID ",
+      "description": "kernel launched the ring-3 startup overlay through ServiceControl"
+    },
+    {
+      "text": "[SVC] Supervisor started startup process PID ",
+      "description": "supervisor started the ring-3 startup overlay"
+    },
+    {
+      "text": "[STARTUP] Startup overlay ready, PID ",
+      "description": "startup overlay owned the surface and presented its first frame"
+    },
+    {
+      "text": "[SVC] Supervisor sent startup READY.",
+      "description": "supervisor reported real startup progress and READY over IPC"
+    },
+    {
+      "text": "[STARTUP] Startup complete; handing off.",
+      "description": "startup overlay held the completed frame and exited cleanly"
+    },
+    {
+      "text": "[SVC] Supervisor observed startup exit 0.",
+      "description": "supervisor reaped startup with exit status zero before Terminal"
+    },
+    {
       "text": "[SVC] Supervisor started storage service PID ",
       "description": "supervisor started trusted storage service through ServiceControl"
     },

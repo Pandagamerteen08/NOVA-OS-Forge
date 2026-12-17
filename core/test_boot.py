@@ -825,6 +825,68 @@ def _send_terminal_sequence(monitor, serial_path, process, deadline):
         _type_terminal_line(monitor, serial_path, line, process, deadline)
 
 
+STARTUP_LAUNCH = re.compile(
+    r"\[STARTUP\] Launching native startup, PID (\d+)\."
+)
+STARTUP_READY = re.compile(
+    r"\[STARTUP\] Startup overlay ready, PID (\d+), ABI (0x[0-9a-f]+)\."
+)
+
+
+def _check_startup(text, missing):
+    """Independently check the ring-3 startup overlay and handoff evidence."""
+    launches = STARTUP_LAUNCH.findall(text)
+    ready = STARTUP_READY.findall(text)
+    supervisor_started = re.findall(
+        r"\[SVC\] Supervisor started startup process PID (\d+)\.", text
+    )
+    ready_sent = text.count("[SVC] Supervisor sent startup READY.")
+    complete = text.count("[STARTUP] Startup complete; handing off.")
+    exited = text.count("[SVC] Supervisor observed startup exit 0.")
+
+    if (
+        len(launches) != 1
+        or len(supervisor_started) != 1
+        or len(ready) != 1
+        or ready_sent != 1
+        or complete != 1
+        or exited != 1
+    ):
+        p.failed("The ring-3 startup overlay did not start, complete and hand off once.")
+        missing.append("single startup overlay lifecycle")
+    elif (
+        launches[0] != ready[0][0]
+        or launches[0] != supervisor_started[0]
+        or int(ready[0][1], 16) != 0x0410
+    ):
+        p.failed("The startup overlay PID or syscall ABI version is inconsistent.")
+        missing.append("startup PID and ABI consistency")
+    else:
+        p.ok(
+            "Ring-3 startup overlay verified: PID "
+            + ready[0][0]
+            + ", ABI "
+            + ready[0][1]
+            + ", real progress, clean handoff"
+        )
+
+    failures = (
+        "[STARTUP] PANIC",
+        "[STARTUP] Startup TIMEOUT",
+        "[STARTUP] Startup receive failed",
+        "[STARTUP] Startup ERROR:",
+        "[STARTUP] Surface present failed",
+        "[SVC] Supervisor FAILED: startup",
+    )
+    bad = [item for item in failures if item in text]
+
+    if bad:
+        p.failed("The startup overlay reported a failure: " + "; ".join(bad))
+        missing.append("clean startup overlay completion")
+    else:
+        p.ok("No startup overlay failure markers.")
+
+
 def _check_terminal(text, missing):
     """Independently check the persistent Terminal and command evidence."""
     launches = re.findall(
@@ -3394,6 +3456,7 @@ def _run_one_impl(argv, run_temp):
         _check_keyboard(serial, missing)
 
     if mode_key == "normal":
+        _check_startup(serial, missing)
         if terminal_error is not None:
             p.failed("The Terminal keyboard injection failed: " + terminal_error)
             missing.append("Terminal keyboard injection")

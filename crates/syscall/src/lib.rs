@@ -532,6 +532,7 @@ pub const MAX_STORAGE_VOLUMES: usize = 5;
 pub const SERVICE_ID_STORAGE: u32 = 1;
 pub const SERVICE_ID_TERMINAL: u32 = 2;
 pub const SERVICE_ID_STORAGE_PROBE: u32 = 3;
+pub const SERVICE_ID_STARTUP: u32 = 4;
 
 /// Kernel-granted block-device object identifier.
 pub const BLOCK_DEVICE_ATA: u32 = 1;
@@ -1305,6 +1306,7 @@ mod extension_tests {
         assert_eq!(SERVICE_ID_STORAGE, 1);
         assert_eq!(SERVICE_ID_TERMINAL, 2);
         assert_eq!(SERVICE_ID_STORAGE_PROBE, 3);
+        assert_eq!(SERVICE_ID_STARTUP, 4);
         assert_eq!(BLOCK_DEVICE_ATA, 1);
         assert_eq!(STORAGE_FS_UNKNOWN, 0);
         assert_eq!(STORAGE_FS_FAT12, 1);
