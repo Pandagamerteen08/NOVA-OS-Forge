@@ -13,6 +13,43 @@ NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
 usable general-purpose OS. Kernel v1 targets its declared single-processor,
 QEMU-supported profile. Physical-hardware verification is outstanding.
 
+### Scheduler blocking and sleeping milestone (2026-12-16)
+
+- Added the shared `nova-sched` policy crate and kernel integration for
+  explicit Ready, Running, Blocked and Sleeping task states, a fixed
+  `KeyboardInput` wait descriptor, timed sleeps, a dedicated idle stack and
+  round-robin timer preemption with EOI before any switch.
+- `SYS_KEY_READ` now blocks the Terminal task when the keyboard queue is empty
+  instead of spinning with scheduler mutation suppressed. The keyboard IRQ
+  only queues an event and wakes the exact blocked owner. Resume context
+  revalidates ownership, process state, address space and writable user range
+  before peeking, copying and popping; a copy fault keeps the event queued and
+  revocation returns `ERROR_PERMISSION`.
+- Parent exit/fault cleanup now cancels blocked and sleeping descendant waits,
+  clears the slot and rejects stale wakes. Tests cover immediate read, blocking
+  input with a survivor task, copy fault, revocation, blocked-frame corruption,
+  sleep timer, wait idle, cleanup while sleeping, cleanup while blocked and
+  MXCSR rejection. A test-only 250-tick fallback keeps manual boots from
+  hanging; the QEMU harness rejects the fallback marker.
+- Fixed MSI destination addressing to use the validated bootstrap processor
+  local APIC ID instead of hardcoded zero, required a running process in
+  `SYS_WRITE`, and tightened harness key-injection timing and the driver/DMA
+  phase-boundary handling.
+- Updated scheduler, keyboard, process, syscall, security, testing, completion,
+  readiness, status, roadmap, ISO/evidence and media documentation, and redrew
+  the `keyboard-ownership.svg` and `process-lifecycle.svg` conceptual diagrams.
+
+Validation on the current tree: 1,214 workspace tests, 114 Python tooling
+tests, formatting, host/freestanding/kernel-feature Clippy, `nova verify`,
+links, badge check, Markdown lint and `git diff --check` passed. The six-entry
+QEMU/OVMF suite passed on 2026-12-16 against clean candidate ISO
+`build/candidate/nova-os-uefi-candidate.iso` (23,678,976 bytes, SHA-256
+`f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) built from
+`2080ca0`; the candidate is unpromoted and the known-good ISO remains
+18,962,432 bytes, SHA-256
+`a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.
+Physical hardware is **NOT RUN**.
+
 ### Editor target, freestanding linker and repository tooling cleanup (2026-12-16)
 
 - Configured `.vscode/settings.json` so rust-analyzer analyzes and runs Clippy
@@ -29,7 +66,7 @@ QEMU-supported profile. Physical-hardware verification is outstanding.
   generated report, CI step and documentation references. The unrelated
   `.gitkeep` placeholder invariant is preserved in `core/test_repository.py`.
 
-Validation on the current tree: 1,201 workspace tests, 94 Python tooling tests,
+Validation at that milestone: 1,201 workspace tests, 94 Python tooling tests,
 formatting, host/freestanding/feature Clippy, Windows security-probe ELF build,
 `nova verify`, links, badge check, Markdown lint and `git diff --check` passed.
 The embedded userland ELF hashes are unchanged, so the `1af5432` candidate and
@@ -114,8 +151,7 @@ the validation badges and GitHub Actions; baseline `226c515` passed run
 - Added Spleen 8x16 2.3.0 (BSD-2-Clause, Frederic Cambus) under
   `assets/fonts/spleen/` with licence, attribution and reproducible bitmap
   conversion. Genuine Terminal captures are under `media/screenshots/terminal/`.
-- Limits: one keyboard queue and one surface/input owner; the blocking keyboard
-  wait suppresses scheduler mutation while it waits; no `date`, `reboot`,
+- Limits: one keyboard queue and one surface/input owner; no `date`, `reboot`,
   `shutdown`, scrollback paging, caret blink, tabs, mouse, filesystem commands,
   external command loading, desktop/compositor or physical-hardware validation.
 

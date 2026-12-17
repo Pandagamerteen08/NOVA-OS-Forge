@@ -178,12 +178,13 @@ trigger, so it cannot loop. The custom badge guide is
 - The FreeBSD path is not confirmed on native hardware.
 - CI evidence applies only to the commit that the run tested. Check the six
   job results for the exact commit under test; no earlier run proves a later
-  change. The current clean candidate ISO was built from `1af5432`
-  (23,191,552 bytes, SHA-256
-  `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`) and
+  change. The current clean candidate ISO was built from `2080ca0`
+  (23,678,976 bytes, SHA-256
+  `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) and
   passed the local six-entry QEMU suite. Implementation commit `1e72a6b`
-  passed run `49893573628` with all six jobs successful; historical baseline
-  `226c515` passed run `49840335323`. Evidence is documented in
+  passed run `49893573628` with all six jobs successful; later commits have
+  their own tracked runs; historical baseline `226c515` passed run
+  `49840335323`. Evidence is documented in
   [EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md).
 - macOS is validated for host checks only. A macOS QEMU boot job was not
   added, because nested virtualisation on macOS runners is less reliable.

@@ -13,7 +13,7 @@ pointer/mouse support exists. See
 
 ![Conceptual keyboard ownership and event flow diagram](../../media/diagrams/kernel/keyboard-ownership.svg)
 
-*Conceptual diagram of the implemented i8042 IRQ1 to `SYS_KEY_READ` path and its single-owner check. It is a conceptual illustration, not a runtime screenshot; the limitation note in the diagram reflects the current single-task wait behavior described below.*
+*Conceptual diagram of the implemented i8042 IRQ1 to `SYS_KEY_READ` path, its single-owner check and the blocking wait/resume model (task `Blocked` in a `KeyboardInput` wait, other tasks or idle running, wake by the exact owner and resume-time validation). It is a conceptual illustration, not a runtime screenshot.*
 
 ## 1. Layers
 

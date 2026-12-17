@@ -148,6 +148,11 @@ test and before the security probe:
   until the child exits.
 - **Cleanup while sleeping:** parent exit cancels a sleeping descendant's wait,
   clears the slot and rejects a simulated late expiry.
+- **Cleanup while blocked:** parent exit cancels a descendant parked in a
+  `KeyboardInput` wait, clears the slot and rejects both a direct late keyboard
+  wake and a simulated late timer expiry. The sleeping and blocked cases print
+  distinct cancel markers (`Cleanup canceled sleeping wait.` and `Cleanup
+  canceled blocked wait.`).
 - **FPU state rejection:** a corrupted saved MXCSR value is rejected before
   restore as one contained vector-0xd fault.
 

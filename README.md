@@ -207,7 +207,10 @@ The detailed capability table, evidence and limits are in
   validated syscalls with bounded spawn/wait/yield, process isolation,
   retryable teardown, descendant reaping after parent exit or fault, and a
   concurrent two-process timer-preemption test with CR3 switching, FPU/SSE
-  isolation and frame reclamation.
+  isolation and frame reclamation. The scheduler also supports explicit
+  Blocked and Sleeping task waits: an empty keyboard queue blocks the Terminal
+  task while other tasks and a dedicated idle loop run, and the keyboard IRQ
+  wakes only the exact blocked owner.
 - Enumerates PCI and PCI Express ECAM devices; has one QEMU `edu` driver with MSI
   and constrained DMA, a read-only ATA PIO path used only by the block-test
   entry, a PS/2 keyboard driver over i8042 IRQ1 with a bounded key queue, and a
@@ -220,12 +223,13 @@ The detailed capability table, evidence and limits are in
   storage paths are read-only.
 - The six-entry QEMU suite (normal, exception, page-fault, block, driver and
   DMA) and the six-job GitHub Actions workflow define the required validation.
-  The current clean candidate ISO was built from `1af5432` (23,191,552 bytes,
-  SHA-256 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`);
-  all six QEMU entries passed on 2026-12-16. The candidate is unpromoted and
-  the known-good ISO is unchanged. Implementation commit `1e72a6b` passed all
-  six jobs in GitHub Actions run `49893573628`; remote `main` at `4444bd0`
-  also includes automatic badge-refresh commits. Historical baseline `226c515`
+  The current clean candidate ISO was built from `2080ca0` (23,678,976 bytes,
+  SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`);
+  all six QEMU entries passed on 2026-12-16, including the scheduler blocking
+  and blocked/sleeping descendant cleanup tests. The candidate is unpromoted
+  and the known-good ISO is unchanged. Implementation commit `1e72a6b` passed
+  all six jobs in GitHub Actions run `49893573628`; later commits have their
+  own runs tracked by the validation workflow. Historical baseline `226c515`
   passed run `49840335323`. Current evidence is in
   [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). Physical hardware
   has not been tested.
@@ -298,12 +302,13 @@ and availability flags. It is not a runtime capture.*
   outstanding** (see [the completion report](documentation/reports/KERNEL-COMPLETION-REPORT.md)).
 - Input is limited to a PS/2 keyboard over i8042 scan-code set 1 with no layout
   translation. The keyboard runs as a persistent kernel service with a bounded
-  event queue, an ownership check and Ctrl+Alt+T focus notification. While the
-  Terminal waits for a key, the single-task wait keeps the task running and
-  suppresses scheduler mutation, so other ready tasks cannot run; the future
-  Blocked-task design is documented as a proposal, not implemented. There is
-  no pointer input, USB/HID, network stack, audio, GPU driver, compositor or
-  desktop.
+  event queue, an ownership check and Ctrl+Alt+T focus notification. An empty
+  keyboard queue blocks the Terminal task with a fixed wait descriptor; the
+  keyboard IRQ queues the event and wakes only the exact owner, and resume
+  context revalidates ownership, address space and the user range before
+  copying and popping the event. Other ready tasks and the dedicated idle loop
+  run while the Terminal waits. There is no pointer input, USB/HID, network
+  stack, audio, GPU driver, compositor or desktop.
 - The kernel logging core is wired to a COM1 sink at boot; existing boot
   diagnostics still call the serial helpers directly. No installer, release or
   stable ABI exists. The project is pre-1.0 and experimental.

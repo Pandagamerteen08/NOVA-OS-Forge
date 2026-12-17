@@ -8,8 +8,9 @@ for the current candidate and validation evidence.
 **Status:** Kernel-foundation completion record for the approved uniprocessor
 reference scope. The classification is unchanged by later Terminal, badge and
 language-documentation work at `1af5432`, the build/linker/tooling fix at
-`1e72a6b`, the media/logging/placeholder cleanup and the scheduler blocking
-pass; current candidate and validation evidence are in [PROJECT-STATUS.md](../../PROJECT-STATUS.md) and
+`1e72a6b`, the media/logging/placeholder cleanup and the scheduler
+blocking/sleeping commits (`348c374`, `2080ca0`); current candidate and
+validation evidence are in [PROJECT-STATUS.md](../../PROJECT-STATUS.md) and
 [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md).
 **Baseline assessed:** `55b5b81b534d506b7238d4c0c26b27cc16f8b142` (`main`).
 **Kernel-foundation code commit recorded:** `6bc19008116324b8854e82af48b2cd521c7b78e5` (`main`).
@@ -108,9 +109,9 @@ uniprocessor scope and open owner decisions are in
 | --- | --- | --- |
 | Single-processor boot, descriptors, IDT and exceptions | Implemented | Host and QEMU tests; controlled `#UD`/`#PF` and IST probes. NMI, double-fault and machine-check delivery remains untested. |
 | Physical frames, page tables, W^X, address spaces | Implemented with failure-path tests | Host allocator/page-table tests and QEMU process tests; owned traversal, shared-table gating, retryable unmap/destroy and adopted-table cleanup retry are covered. Sustained corrupted-table stress and OOM soak are not present. |
-| Scheduler, preemption, blocked/wait/yield | Implemented for a fixed bounded task table | QEMU concurrent preemption, spawn/wait, keyboard blocking, internal timed sleep, dedicated idle scheduling, cleanup-while-sleeping and fault-containment tests; no priorities, user sleep/timeout API, signals or general thread API. |
+| Scheduler, preemption, blocked/wait/yield | Implemented for a fixed bounded task table | QEMU concurrent preemption, spawn/wait, keyboard blocking, internal timed sleep, dedicated idle scheduling, cleanup-while-sleeping, cleanup-while-blocked and fault-containment tests; no priorities, user sleep/timeout API, signals or general thread API. |
 | FPU/x87/SSE isolation | Implemented | Host layout tests and QEMU per-task XMM0/FCW/MXCSR isolation across preemption. A dedicated user `#XM`/`#MF` QEMU test is not present. |
-| Process creation, wait and cleanup | Implemented bounded | `SYS_SPAWN`, `SYS_WAIT`, `SYS_YIELD` and `SYS_GETPPID`. A parent exit or fault reaps its descendant subtree; failed cleanup is retried and task slots are released. QEMU verifies 7 sequential spawn children, 4 orphan cycles with 4 reaped descendants, and 9 scheduled children with exact parent PIDs. No disk-backed loader, signals or process-tree service beyond bounded cleanup. |
+| Process creation, wait and cleanup | Implemented bounded | `SYS_SPAWN`, `SYS_WAIT`, `SYS_YIELD` and `SYS_GETPPID`. A parent exit or fault reaps its descendant subtree; failed cleanup is retried and task slots are released. QEMU verifies 7 sequential spawn children, orphan/cleanup parent exits reaping 6 descendants, and 9 scheduled children with exact parent PIDs. No disk-backed loader, signals or process-tree service beyond bounded cleanup. |
 | Syscall validation | Implemented | User pointer, canonical address, selector, frame and RFLAGS validation; QEMU malformed pointer, DF=1 and NT tests. This snapshot predates the ABI `0x0410` checked copy-out interface added for surface, keyboard and information calls. |
 | Storage/filesystem boundary | Read-only block-test path only | FAT/GPT/partition/mount boundary in the block-test build; no general VFS, file-descriptor inheritance, file syscalls or writable filesystem. |
 | Drivers and MMIO | QEMU profile only | PS/2 keyboard self-test, ATA PIO read-only, PCI/ACPI/ECAM, APIC MMIO window memory-map validation and QEMU `edu` MSI/DMA. No production driver model, IOMMU, networking, audio, GPU stack, mouse, AHCI or physical-hardware validation. |

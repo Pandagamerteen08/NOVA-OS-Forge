@@ -1,9 +1,9 @@
 # NOVA OS Repository Structure
 
 **Status:** Owner-approved cleanup applied; future layout changes remain proposals.
-**Assessment:** Current working tree on 2026-12-16, starting from `main` at
-`4444bd0a774fd5337da655a0fdbbb3b1ff35b590` (implementation commit `1e72a6b`;
-`1af5432` built the current candidate ISO).
+**Assessment:** Current working tree on 2026-12-16 at the scheduler
+blocking/sleeping milestone (`2080ca0` built the current candidate ISO; `1e72a6b`
+and `1af5432` remain historical CI and screenshot-capture records).
 **Last updated:** 2026-12-16
 **Owner decisions applied:** all placeholder trees removed, `media/` made
 visual-only, empty root trees removed and Terminal location deferred.

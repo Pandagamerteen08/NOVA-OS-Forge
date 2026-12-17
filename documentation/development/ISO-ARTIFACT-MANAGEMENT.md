@@ -19,9 +19,9 @@ delete any ISO.
 
 | Role | Path | Size (bytes) | SHA-256 | State |
 | --- | --- | ---: | --- | --- |
-| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | 23,191,552 | `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a` | Clean candidate built from `1af5432` (`source_dirty: false`); six-entry QEMU suite passed; **not promoted** |
+| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | 23,678,976 | `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719` | Clean candidate built from `2080ca0` (`source_dirty: false`); six-entry QEMU suite passed; **not promoted** |
 | Previous known-good UEFI ISO | `build/known-good/nova-os-uefi-working.iso` | 18,962,432 | `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` | Retained, unchanged |
-| Previous candidate backup | `build/candidate/nova-os-uefi-previous.iso` | 23,191,552 | `71b53afdf2a00fb1aefa0b2ae9dd112e19a6be84a5f1e3b5232c8f7fe3d2f376` | Preserved development backup; not active or promoted |
+| Previous candidate backup | `build/candidate/nova-os-uefi-previous.iso` | 23,678,976 | `2b9697fb958a7b2b4aaaffadd416757d77b01b5a060f4b199112f2cb864f1478` | Preserved development backup from `348c374`; not active or promoted |
 | Previous known-good backup | `build/known-good/nova-os-uefi-previous.iso` | 4,675,584 | `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676` | Preserved legacy backup; not the current known-good |
 | Legacy ISO path | `build/nova-os-uefi.iso` | 4,675,584 | `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676` | Documented legacy path; not present locally; same bytes as the legacy known-good backup |
 
@@ -29,7 +29,7 @@ Known-good hashes above were measured with `sha256sum` on 2026-12-15 and
 remain valid. The current candidate's exact size, SHA-256, `source_commit` and
 `source_dirty` are in `build/candidate/nova-os-uefi-candidate.json` and
 `build/candidate/nova-os-uefi-candidate.iso.sha256`, which must match the ISO.
-The current candidate was built from clean commit `1af5432`; the manifest,
+The current candidate was built from clean commit `2080ca0`; the manifest,
 `.sha256` and ISO match, and the six-entry QEMU suite passed against it. The
 known-good checksum file matches the known-good ISO. The candidate manifest
 and machine-readable validation record remain local under `build/candidate/`;
@@ -93,7 +93,7 @@ same commit with `source_dirty: false`. The earlier baseline candidate `5a7e7c95
 was added, so it has no commit fields and cannot be promoted by the hardened
 check. An earlier interim candidate recorded `source_dirty: true` and was not
 promotable. The current candidate records `source_commit`
-`1af5432f6aa6b4a5372efe6d13533295a985ce08` and `source_dirty: false` in its
+`2080ca0e45302996b35405928d58b90e018296da` and `source_dirty: false` in its
 manifest and boot evidence.
 
 That enforces local Git correspondence only. A Git commit is not a signature
@@ -279,13 +279,13 @@ Do not promote or roll back by hand-editing the manifest or evidence files.
 
 ## Current state and owner decisions
 
-- The clean candidate built from `1af5432` (23,191,552 bytes, SHA-256
-  `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`) passed
+- The clean candidate built from `2080ca0` (23,678,976 bytes, SHA-256
+  `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) passed
   the local six-entry QEMU suite on 2026-12-16. Implementation commit
   `1e72a6b` passed GitHub Actions run `49893573628` with all six jobs
-  successful; remote `main` is at `4444bd0` plus badge-only commits. Earlier
-  baseline `226c515` passed run `49840335323`. No candidate has been promoted.
-  The known-good ISO remains `a90508b4...`.
+  successful; later commits have their own tracked runs. Earlier baseline
+  `226c515` passed run `49840335323`. No candidate has been promoted. The
+  known-good ISO remains `a90508b4...`.
 - Promotion of the candidate requires explicit owner approval before running
   `promote-known-good`.
 - Legacy/untracked files (the legacy files under `build/known-good/`, the

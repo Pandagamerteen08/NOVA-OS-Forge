@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 860" width="1200" height="860" role="img" aria-labelledby="ko-title ko-desc" font-family="system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
   <title id="ko-title">NOVA OS keyboard ownership and event flow (conceptual diagram)</title>
-  <desc id="ko-desc">Conceptual diagram of keyboard ownership: i8042 IRQ1 enters the kernel keyboard service, which decodes scan-code set 1, maintains a bounded queue, detects Ctrl+Alt+T, and checks the single input owner PID in SYS_KEY_READ. When the queue is empty, input_wait uses KEY_WAIT_ACTIVE and sti; hlt while the task stays Running, so other ready tasks cannot run during the wait. Not a screenshot or runtime capture.</desc>
+  <desc id="ko-desc">Conceptual diagram of keyboard ownership: i8042 IRQ1 enters the kernel keyboard service, which decodes scan-code set 1, maintains a bounded queue, detects Ctrl+Alt+T, and checks the single input owner PID in SYS_KEY_READ. When the queue is empty, SYS_KEY_READ saves the task frame and FPU state and parks the task Blocked with a KeyboardInput wait, so the scheduler runs other ready tasks or the idle loop. The keyboard IRQ only queues an event and wakes the exact blocked owner; resume context revalidates ownership, address space and the user range before copying and popping the event. Not a screenshot or runtime capture.</desc>
   <defs>
     <marker id="ko-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 z" fill="#F2B84B"/>
@@ -91,17 +91,18 @@
 
   <rect x="630" y="545" width="500" height="150" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#F2B84B" stroke-width="1.5"/>
   <text x="648" y="575" font-size="16" font-weight="700" fill="#F2B84B">Empty queue → input_wait (blocking)</text>
-  <text x="648" y="601" font-size="13.5" fill="#FFFFFF">saves 22-word frame + FPU; restores kernel CR3</text>
-  <text x="648" y="623" font-size="13.5" fill="#FFFFFF">KEY_WAIT_ACTIVE = true → sti; hlt loop → cli</text>
-  <text x="648" y="645" font-size="13.5" fill="#FFFFFF">keyboard or timer IRQ wakes; queue rechecked</text>
-  <text x="648" y="667" font-size="13.5" fill="#FFFFFF">task stays Running; tick suppresses scheduling</text>
+  <text x="648" y="599" font-size="13" fill="#FFFFFF">saves 22-word frame + FPU; restores kernel CR3</text>
+  <text x="648" y="619" font-size="13" fill="#FFFFFF">task becomes Blocked with a KeyboardInput wait</text>
+  <text x="648" y="639" font-size="13" fill="#FFFFFF">scheduler runs other ready tasks or the idle loop</text>
+  <text x="648" y="659" font-size="13" fill="#FFFFFF">keyboard IRQ queues event and wakes exact owner only</text>
+  <text x="648" y="679" font-size="13" fill="#FFFFFF">resume revalidates owner, root and range; copy then pop</text>
 
   <!-- Limitation note -->
   <rect x="70" y="720" width="1060" height="75" rx="10" fill="#101C3D" stroke="#F2B84B" stroke-width="1.5"/>
   <rect x="70" y="720" width="8" height="75" rx="4" fill="#F2B84B"/>
-  <text x="96" y="748" font-size="14" font-weight="700" fill="#F2B84B">Single-task limitation</text>
-  <text x="96" y="770" font-size="13" fill="#FFFFFF">While input_wait runs, KEY_WAIT_ACTIVE keeps the task Running and tick() suppresses scheduler mutation; other ready user tasks cannot run.</text>
-  <text x="96" y="790" font-size="13" fill="#FFFFFF">Keyboard or 100 Hz timer interrupts wake sti; hlt. A future multi-task model needs a true Blocked scheduler path.</text>
+  <text x="96" y="748" font-size="14" font-weight="700" fill="#F2B84B">Blocking wait model</text>
+  <text x="96" y="770" font-size="13" fill="#FFFFFF">An empty keyboard queue parks the Terminal task in Blocked; the scheduler runs other ready tasks or the idle loop until an event wakes the exact owner.</text>
+  <text x="96" y="790" font-size="13" fill="#FFFFFF">The IRQ only queues and wakes. Resume context revalidates owner, address space and user range, then copies and pops the event; a copy fault keeps it queued.</text>
 
   <text x="600" y="835" text-anchor="middle" font-size="12" fill="#A9B8E8">NOVA OS conceptual diagram · implementation boundary shown · not a screenshot or runtime capture · CC BY 4.0</text>
 </svg>

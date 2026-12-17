@@ -2,9 +2,24 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-16
-**Repository baseline:** `main` at `4444bd0a774fd5337da655a0fdbbb3b1ff35b590` (automatic badge-refresh commits on top of implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260`). Implementation commit `1e72a6b` passed all six GitHub Actions jobs in run `49893573628`; earlier baselines `226c515` (run `49840335323`) and `7be787a` (run `49870248564`) remain historical records. The clean candidate ISO built from `1af5432` (23,191,552 bytes, SHA-256 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`) passed the six-entry QEMU suite on 2026-12-16 and remains unpromoted; the known-good ISO is unchanged. Earlier closeout and milestone CI runs below are historical records for their own commits. The native Terminal is implemented as a full-screen ring-3 process with ten built-in commands, ABI `0x0410`, a kernel-owned bounded surface/present boundary, persistent keyboard service and Ctrl+Alt+T single-instance focus; it is host-tested and QEMU/OVMF-verified (see [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md)). Scrollback paging, tabs, desktop integration, `date`, `reboot`, `shutdown` and external command loading are not implemented. See [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md), [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) and [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
+**Implementation baseline:** `2080ca0e45302996b35405928d58b90e018296da` (scheduler blocking/sleeping milestone and MSI destination APIC fix; earlier implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260` passed all six GitHub Actions jobs in run `49893573628`). Earlier baselines `226c515` (run `49840335323`) and `7be787a` (run `49870248564`) remain historical records. The clean candidate ISO built from `2080ca0` (23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) passed the six-entry QEMU suite on 2026-12-16 and remains unpromoted; the known-good ISO is unchanged. Earlier closeout and milestone CI runs below are historical records for their own commits. The native Terminal is implemented as a full-screen ring-3 process with ten built-in commands, ABI `0x0410`, a kernel-owned bounded surface/present boundary, persistent keyboard service and Ctrl+Alt+T single-instance focus; it is host-tested and QEMU/OVMF-verified (see [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md)). Scrollback paging, tabs, desktop integration, `date`, `reboot`, `shutdown` and external command loading are not implemented. See [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md), [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) and [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
+
+## Scheduler blocking and sleeping milestone (2026-12-16)
+
+The kernel scheduler now has explicit task states with a shared `nova-sched`
+policy crate: a fixed `KeyboardInput` wait descriptor, timed sleeps, a dedicated
+idle loop and timer preemption with EOI before any switch. An empty Terminal
+keyboard queue blocks only the Terminal task; the keyboard IRQ queues the event
+and wakes the exact owner, and resume context revalidates ownership, address
+space and user range before peeking, copying and popping. Parent exit/fault
+cleanup cancels blocked and sleeping descendant waits, clears the slot and
+rejects stale wakes. The normal QEMU entry passed the new blocking, wake,
+cleanup and MXCSR tests, and the six-entry suite passed against clean candidate
+ISO built from `2080ca0`; the candidate remains unpromoted and physical hardware
+is untested. See [SCHEDULER](documentation/scheduling/SCHEDULER.md) and
+[CONCURRENT-USER-PREEMPTION](documentation/scheduling/CONCURRENT-USER-PREEMPTION.md).
 
 ## Native Terminal milestone (2026-12-16)
 
@@ -19,9 +34,10 @@ single-owner surface/keyboard capabilities, 43 malformed/unauthorized syscall
 checks and exit/fault containment remains. QEMU/OVMF normal boot exercises all
 ten commands; genuine captures live under `media/screenshots/terminal/`
 (`terminal-qemu-ovmf.png`, `terminal-help-qemu-ovmf.png`,
-`terminal-commands-qemu-ovmf.png`). Current QEMU evidence is for clean candidate
-ISO built from `1af5432`; the candidate is unpromoted and the known-good ISO is
-unchanged. Next: scrollback paging/UI and caret blink; multi-client
+`terminal-commands-qemu-ovmf.png`). Screenshot captures are from the clean
+`1af5432` candidate ISO; the current clean candidate for the latest six-entry
+QEMU pass is built from `2080ca0`. The candidate is unpromoted and the
+known-good ISO is unchanged. Next: scrollback paging/UI and caret blink; multi-client
 compositor-era input focus and per-surface capability tables belong with the
 desktop milestone, and only after ACPI plus a permission boundary `date`,
 `reboot` and `shutdown`. See

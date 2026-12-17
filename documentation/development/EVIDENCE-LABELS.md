@@ -35,21 +35,19 @@ CI result.
 ## Current state (2026-12-16)
 
 Local host verification is **host-tested** for the declared single-processor
-x86-64 QEMU profile. The recorded `1e72a6b` baseline passed 1,201 workspace
-tests, 94 Python tooling tests, host/freestanding/feature Clippy, formatting,
-repository verification, links, badge check and Markdown lint; current tooling
-changes add focused tests and visual-only media validation. The six-entry QEMU
-suite passed on 2026-12-16 against the clean candidate ISO built from `1af5432`
-(23,191,552 bytes, SHA-256
-`48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). The
+x86-64 QEMU profile. The current tree passed 1,214 workspace tests, 114 Python
+tooling tests, host/freestanding/feature Clippy, formatting, repository
+verification, links, badge check and Markdown lint. The six-entry QEMU suite
+passed on 2026-12-16 against the clean candidate ISO built from `2080ca0`
+(23,678,976 bytes, SHA-256
+`f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`). The
 candidate ISO, checksum, manifest and machine-readable validation record remain
 local under `build/`; historical tracked test records remain in Git history
 rather than under `media/`.
 
 Implementation commit `1e72a6b` passed GitHub Actions run `49893573628` with
-all six jobs successful; remote `main` is at `4444bd0a` plus automatic
-badge-refresh commits. Earlier baseline `226c515` passed run `49840335323` as
-a historical record.
+all six jobs successful; later commits have their own tracked runs. Earlier
+baseline `226c515` passed run `49840335323` as a historical record.
 
 **CI-verified** applies only when a specific pushed commit has a recorded run
 with all required jobs successful. **Physically hardware-tested** remains NOT

@@ -295,7 +295,7 @@ preemption counts vary per run.
 
 | Check | Result |
 | --- | --- |
-| Host workspace tests recorded on 2026-12-16 (scheduler blocking pass) | 1,213 passed, 0 failed |
+| Host workspace tests recorded on 2026-12-16 (scheduler blocking pass) | 1,214 passed, 0 failed |
 | `nova-process` | 29 tests |
 | `nova-sched` | 44 tests, including wait descriptors, keyboard wake matching, stale wakes, copy failure and revocation decisions |
 | K4 close-out `cargo test --workspace` (historical) | 522 passed, 0 failed |

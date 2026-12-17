@@ -11,9 +11,9 @@ State every check as **PASS**, **FAIL** or **NOT RUN**.
 
 | Category | Status |
 | --- | --- |
-| Host-tested | **PASS (scheduler blocking pass, 2026-12-16)** — 1,213 workspace tests passed with 0 failures (`cargo test --workspace --exclude nova-kernel -j 1`), including 44 `nova-sched` and 29 `nova-process` tests. Formatting, host and freestanding checks, all Clippy variants, `nova verify` (including media integrity), `nova links`, badge check, Markdown lint and 114 Python tooling tests passed. |
-| QEMU-tested | **PASS** — the six-entry suite passed on 2026-12-16 against the candidate ISO built from the working tree at `4444bd0` with the scheduler changes (`source_dirty: true`; 23,646,208 bytes, SHA-256 `c14c421f2618d32bbe911e368d515a91a10c5c20986557d6258cb75712cb7382`). The candidate is unpromoted. |
-| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; remote `main` also contains automatic badge-only commits. Earlier baseline `226c515` run `49840335323` is historical; the scheduler-blocking commit needs its own run. |
+| Host-tested | **PASS (scheduler blocking pass, 2026-12-16)** — 1,214 workspace tests passed with 0 failures (`cargo test --workspace --exclude nova-kernel -j 1`), including 44 `nova-sched`, 29 `nova-process` and 64 `nova-drivers` tests. Formatting, host and freestanding checks, all Clippy variants, `nova verify` (including media integrity), `nova links`, badge check, Markdown lint and 114 Python tooling tests passed. |
+| QEMU-tested | **PASS** — the six-entry suite passed on 2026-12-16 against the clean candidate ISO built from `2080ca0` (`source_dirty: false`; 23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`), including the blocking, sleep, idle, cleanup-while-sleeping, cleanup-while-blocked and MXCSR tests. The candidate is unpromoted. |
+| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. Earlier baseline `226c515` run `49840335323` is historical; the scheduler-blocking commits are validated locally and their pushed run is tracked by the validation workflow. |
 | Physically hardware-tested | **NOT RUN** — all hardware checklist items remain open. |
 | Deliberately deferred | SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, networking, audio, GPU acceleration and desktop. |
 

@@ -54,10 +54,13 @@ Detailed capture commands, source hashes, validation provenance and historical
 notes are in
 [`documentation/reports/EVIDENCE-INDEX.md`](../documentation/reports/EVIDENCE-INDEX.md).
 
-Current candidate for the tracked screenshots: commit
-`1af5432f6aa6b4a5372efe6d13533295a985ce08`, clean candidate ISO
-`build/candidate/nova-os-uefi-candidate.iso` (23,191,552 bytes, SHA-256
-`48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). All
+Tracked screenshots were captured from the clean candidate ISO built from
+commit `1af5432f6aa6b4a5372efe6d13533295a985ce08` (23,191,552 bytes, SHA-256
+`48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). The
+current clean candidate ISO for the latest six-entry validation is
+`build/candidate/nova-os-uefi-candidate.iso` built from `2080ca0`
+(23,678,976 bytes, SHA-256
+`f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`). All
 QEMU evidence below is **QEMU/OVMF evidence only**, not physical-hardware
 validation. The known-good ISO is unchanged at 18,962,432 bytes, SHA-256
 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`; the
@@ -67,10 +70,10 @@ candidate has not been promoted.
 
 | Path | Kind | Provenance |
 | --- | --- | --- |
-| `screenshots/boot/boot-normal.png` | Genuine QEMU framebuffer capture, 5,860 bytes, SHA-256 `cc6c2f03888924705924430769622393fc0b4f4a06071945dc8821b4b9b40e2b` | Normal Limine entry after `[GRAPHICS] NOVA screen rendered.`; `core/capture_evidence.py` and QEMU `screendump`; clean candidate ISO above. |
-| `screenshots/terminal/terminal-qemu-ovmf.png` | Genuine QEMU framebuffer capture, 5,157 bytes, SHA-256 `2e67052afe3ad2541acd705fdeaa43b365d59ee038b956c724c5d38575a1c09e` | Normal entry after `[TERMINAL] Prompt ready.`; shows the `nova>` prompt, vertical caret and ABI `0x0410`; clean candidate ISO above. |
-| `screenshots/terminal/terminal-help-qemu-ovmf.png` | Genuine QEMU framebuffer capture, 12,345 bytes, SHA-256 `4e4b78bb4be57ad4f657ca2973029d410db4daba8aaf294c91bcb50ac94aef6e` | Normal entry after typing `help` through the QEMU monitor; shows all ten registered commands; clean candidate ISO above. |
-| `screenshots/terminal/terminal-commands-qemu-ovmf.png` | Genuine QEMU framebuffer capture, 10,951 bytes, SHA-256 `c99d02f9cac0f020ab47b7dec6fda27859f569a9288ccec36b2963866f55c312` | Normal entry after typing `system`, `memory`, `processes` and `uptime`; shows real read-only output from ABI `0x0410`; clean candidate ISO above. |
+| `screenshots/boot/boot-normal.png` | Genuine QEMU framebuffer capture, 5,860 bytes, SHA-256 `cc6c2f03888924705924430769622393fc0b4f4a06071945dc8821b4b9b40e2b` | Normal Limine entry after `[GRAPHICS] NOVA screen rendered.`; `core/capture_evidence.py` and QEMU `screendump`; the `1af5432` clean candidate ISO. |
+| `screenshots/terminal/terminal-qemu-ovmf.png` | Genuine QEMU framebuffer capture, 5,157 bytes, SHA-256 `2e67052afe3ad2541acd705fdeaa43b365d59ee038b956c724c5d38575a1c09e` | Normal entry after `[TERMINAL] Prompt ready.`; shows the `nova>` prompt, vertical caret and ABI `0x0410`; the `1af5432` clean candidate ISO. |
+| `screenshots/terminal/terminal-help-qemu-ovmf.png` | Genuine QEMU framebuffer capture, 12,345 bytes, SHA-256 `4e4b78bb4be57ad4f657ca2973029d410db4daba8aaf294c91bcb50ac94aef6e` | Normal entry after typing `help` through the QEMU monitor; shows all ten registered commands; the `1af5432` clean candidate ISO. |
+| `screenshots/terminal/terminal-commands-qemu-ovmf.png` | Genuine QEMU framebuffer capture, 10,951 bytes, SHA-256 `c99d02f9cac0f020ab47b7dec6fda27859f569a9288ccec36b2963866f55c312` | Normal entry after typing `system`, `memory`, `processes` and `uptime`; shows real read-only output from ABI `0x0410`; the `1af5432` clean candidate ISO. |
 
 ### Conceptual diagrams
 
@@ -83,9 +86,9 @@ that label it as a conceptual diagram, not a screenshot or runtime capture.
 | `diagrams/architecture/terminal-architecture.svg` | Ring-3 Terminal, renderer and kernel display/keyboard mechanisms | `d56af41ed96d0cfca2ed404fe5987d18ef6276c743c46e8e64208a66d988b7da` |
 | `diagrams/architecture/terminal-syscall-boundary.svg` | ABI `0x0410` boundary and validation order | `1d2840585fd0e6a9550877ebe8758edc60df374b608c3cdbf3f75551c5e9fa7f` |
 | `diagrams/graphics/display-ownership.svg` | Single-owner display surface and present path | `d5711b97cef00be9d52b4912f3bc082ca1fb60022a14c889725d68eac0a2fa90` |
-| `diagrams/kernel/keyboard-ownership.svg` | Keyboard ownership, queue, shortcut and wait path | `9d0da10aa972bf7f6910121e2bd58f65ea5a99a4381125fa40b65fa8b6d55eeb` |
+| `diagrams/kernel/keyboard-ownership.svg` | Keyboard ownership, queue, shortcut, Blocked wait and resume revalidation path | `04985fc15e8a66e83f3e89db2b43650a5d2e3212a59643c920af2c6a1a54cded` |
 | `diagrams/memory/memory-info-flow.svg` | Frame and heap data copied by `SYS_MEMORY_INFO` | `e569ae8769f7ddd1198558bfe362b511ec591f6ee45ffd9ee71cb5880e63e3f5` |
-| `diagrams/processes/process-lifecycle.svg` | Process states, spawn/wait, cleanup and reclamation | `6ccd4e95addd54cc2e2d737d43c9d124ef1a57f4ddb8dc7f311390c4f7cc8e02` |
+| `diagrams/processes/process-lifecycle.svg` | Process states, spawn/wait, waiting-descendant cleanup and reclamation | `3119a3229f1ac9a928b8eecbe6c5e8e72dc89ad590f233b007b1b798d80109e4` |
 
 No third-party media is tracked. No video is tracked; the current updates are
 shown by screenshots and diagrams. Earlier tracked logs and rendered excerpts

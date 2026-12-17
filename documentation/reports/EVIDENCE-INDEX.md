@@ -1,7 +1,8 @@
 # NOVA OS Evidence Index (2026-12-16)
 
-**Status:** Current index of genuine visual evidence for the Terminal
-information-command, custom-badge, language-documentation and media pass.
+**Status:** Current index of genuine visual evidence for the scheduler
+blocking/sleeping milestone, Terminal information-command, custom-badge,
+language-documentation and media pass.
 **Scope:** QEMU/OVMF visual evidence and the recorded validation provenance for
 the approved uniprocessor reference scope. This is not physical-hardware
 evidence and not a release-readiness claim. Evidence labels are defined in
@@ -17,11 +18,11 @@ monitor `screendump` command.
 
 ## Current candidate and validation provenance
 
-- **Tracked screenshot source commit:** `1af5432f6aa6b4a5372efe6d13533295a985ce08` (`source_dirty: false` at build start and end).
-- **Candidate ISO:** `build/candidate/nova-os-uefi-candidate.iso`, 23,191,552 bytes, SHA-256 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`.
-- **QEMU suite:** all six entries (`normal`, `exception`, `page_fault`, `block`, `driver`, `dma`) passed on 2026-12-16 against this ISO. The normal entry reported `[SEC] Security probe passed: 43 checks, 0 failed.` and exercised all ten Terminal commands, including `system`, `memory`, `processes` and `uptime`.
-- **Candidate state:** unpromoted. The known-good ISO remains 18,962,432 bytes, SHA-256 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` (unchanged).
-- **CI and live badges:** implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260` passed GitHub Actions run `49893573628` (all six jobs succeeded); remote `main` also contains automatic badge-refresh commits. The latest results are tracked by the [validation workflow](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml) and the [custom NOVA validation badges](../../assets/badges/README.md). Earlier baseline `226c515` run `49840335323` is historical and does not cover this candidate.
+- **Tracked screenshot source commit:** `1af5432f6aa6b4a5372efe6d13533295a985ce08` (`source_dirty: false` at build start and end). The four framebuffer captures below were taken from that clean candidate ISO.
+- **Current candidate ISO:** `build/candidate/nova-os-uefi-candidate.iso`, 23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`, built from clean commit `2080ca0e45302996b35405928d58b90e018296da` (`source_dirty: false`).
+- **QEMU suite:** all six entries (`normal`, `exception`, `page_fault`, `block`, `driver`, `dma`) passed on 2026-12-16 against this candidate ISO. The normal entry reported `[SEC] Security probe passed: 43 checks, 0 failed.`, exercised all ten Terminal commands and verified the scheduler blocking, sleep, idle and blocked/sleeping descendant cleanup tests.
+- **Candidate state:** unpromoted. The known-good ISO remains 18,962,432 bytes, SHA-256 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` (unchanged). The previous candidate backup is `2b9697fb958a7b2b4aaaffadd416757d77b01b5a060f4b199112f2cb864f1478` (23,678,976 bytes).
+- **CI and live badges:** implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260` passed GitHub Actions run `49893573628` (all six jobs succeeded); later commits have their own tracked runs. The latest results are tracked by the [validation workflow](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml) and the [custom NOVA validation badges](../../assets/badges/README.md). Earlier baseline `226c515` run `49840335323` is historical and does not cover this candidate.
 
 Machine-readable validation JSON is produced as a build/CI artifact outside
 `media/` (including the candidate validation record used for promotion).
@@ -31,8 +32,8 @@ in Git.
 
 ## QEMU framebuffer captures
 
-All four captures are 1024x768 framebuffer PNGs from the clean candidate ISO
-above, captured with `core/capture_evidence.py` on the normal entry. They are
+All four captures are 1024x768 framebuffer PNGs from the `1af5432` clean
+candidate ISO, captured with `core/capture_evidence.py` on the normal entry. They are
 QEMU/OVMF evidence only, not physical-hardware proof. Capture serial
 diagnostics default to a temporary file that is cleaned after the run; pass
 `--serial-log PATH` only for deliberate evidence capture.
@@ -56,9 +57,9 @@ screenshot or runtime capture.
 | [`terminal-architecture.svg`](../../media/diagrams/architecture/terminal-architecture.svg) | Native ring-3 Terminal, 128x48 text grid, dirty-band renderer, display service and keyboard path. | `d56af41ed96d0cfca2ed404fe5987d18ef6276c743c46e8e64208a66d988b7da` |
 | [`terminal-syscall-boundary.svg`](../../media/diagrams/architecture/terminal-syscall-boundary.svg) | ABI `0x0410` syscall boundary: calls 0-12 plus read-only calls 13-16 and validation order. | `1d2840585fd0e6a9550877ebe8758edc60df374b608c3cdbf3f75551c5e9fa7f` |
 | [`display-ownership.svg`](../../media/diagrams/graphics/display-ownership.svg) | Single-owner display surface grant, bounded present and denial of another PID. | `d5711b97cef00be9d52b4912f3bc082ca1fb60022a14c889725d68eac0a2fa90` |
-| [`keyboard-ownership.svg`](../../media/diagrams/kernel/keyboard-ownership.svg) | i8042 IRQ1, bounded event queue, Ctrl+Alt+T detection, owner check and current blocking wait limitation. | `9d0da10aa972bf7f6910121e2bd58f65ea5a99a4381125fa40b65fa8b6d55eeb` |
+| [`keyboard-ownership.svg`](../../media/diagrams/kernel/keyboard-ownership.svg) | i8042 IRQ1, bounded event queue, Ctrl+Alt+T detection, owner check, Blocked keyboard wait and resume-time revalidation. | `04985fc15e8a66e83f3e89db2b43650a5d2e3212a59643c920af2c6a1a54cded` |
 | [`memory-info-flow.svg`](../../media/diagrams/memory/memory-info-flow.svg) | Frame allocator and locked heap totals flowing into the 104-byte `MemoryInfo` record with availability flags. | `e569ae8769f7ddd1198558bfe362b511ec591f6ee45ffd9ee71cb5880e63e3f5` |
-| [`process-lifecycle.svg`](../../media/diagrams/processes/process-lifecycle.svg) | Process states, spawn/wait rules, orphan cleanup, ownership release and resource reclamation. | `6ccd4e95addd54cc2e2d737d43c9d124ef1a57f4ddb8dc7f311390c4f7cc8e02` |
+| [`process-lifecycle.svg`](../../media/diagrams/processes/process-lifecycle.svg) | Process states including Blocked/Sleeping waits, spawn/wait rules, orphaning and waiting-descendant cleanup, ownership release and resource reclamation. | `3119a3229f1ac9a928b8eecbe6c5e8e72dc89ad590f233b007b1b798d80109e4` |
 
 No video is tracked; still screenshots and diagrams show the current visual
 evidence. Do not add an empty video category placeholder; create

@@ -116,11 +116,14 @@ Kernel mechanisms
 6. The Terminal requests its PID, verifies `SYS_VERSION == 0x0410`, reads the
    surface geometry, requires at least 1024x768 and the XRGB8888 format, starts
    its single `Session`, renders the full screen and waits in `SYS_KEY_READ`.
-7. The process remains alive. `SYS_KEY_READ` waits in an interrupt-enabled
-   `sti; hlt` loop while the keyboard queue is empty, keeping its task
-   scheduler-`Running` and suppressing scheduler mutation; a keyboard interrupt
-   queues an event and wakes the processor (timer interrupts also wake the halt
-   loop, which rechecks the queue). There is no busy-wait loop.
+7. The process remains alive. When its keyboard queue is empty, `SYS_KEY_READ`
+   saves the frame and FPU state and parks the task `Blocked` with a fixed
+   `KeyboardInput` wait. The scheduler runs other ready tasks or the dedicated
+   idle loop; the keyboard IRQ only queues an event and wakes the exact blocked
+   owner. In resume context the kernel revalidates ownership, process state,
+   address space and the writable user range before peeking, copying and
+   popping the event. There is no busy-wait loop and no scheduler-mutation
+   suppression.
 
 The normal build gate is a compile-time configuration:
 `kernel/src/main.rs` launches the service and Terminal only when none of
