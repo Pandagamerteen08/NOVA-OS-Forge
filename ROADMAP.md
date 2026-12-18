@@ -2,13 +2,17 @@
 
 **Status:** Active development roadmap
 **Last reviewed:** 2026-12-17
-**Historical implementation baseline:** `2080ca0e45302996b35405928d58b90e018296da` (scheduler blocking/sleeping milestone and MSI destination APIC fix; earlier implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260` passed all six GitHub Actions jobs in run `49893573628`). Earlier baselines `226c515` (run `49840335323`) and `7be787a` (run `49870248564`) remain historical records. The historical clean candidate ISO built from `2080ca0` (23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) passed the then-defined six-entry QEMU suite on 2026-12-16 and remains unpromoted; the known-good ISOs are unchanged. The current stabilization working tree uses a single production `NOVA OS` entry and a seven-test sequential suite; see the stabilization section below and [PROJECT-STATUS.md](PROJECT-STATUS.md). Earlier closeout and milestone CI runs below are historical records for their own commits. The native Terminal is implemented as a full-screen ring-3 process with ten built-in commands, ABI `0x0410`, a kernel-owned bounded surface/present boundary, persistent keyboard service and Ctrl+Alt+T single-instance focus; it is host-tested and QEMU/OVMF-verified (see [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md)). Scrollback paging, tabs, desktop integration, `date`, `reboot`, `shutdown` and external command loading are not implemented. See [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md), [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) and [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
+**Historical implementation baseline:** `2080ca0e45302996b35405928d58b90e018296da` (scheduler blocking/sleeping milestone and MSI destination APIC fix; earlier implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260` passed all six GitHub Actions jobs in run `49893573628`). Earlier baselines `226c515` (run `49840335323`) and `7be787a` (run `49870248564`) remain historical records. The historical clean candidate ISO built from `2080ca0` (23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) passed the then-defined six-entry QEMU suite on 2026-12-16 and remains unpromoted; the known-good ISOs are unchanged. The stabilization change is committed at `606de54701898a11af4f5f0883afc753a04b5429`; its clean candidate ISO (10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`, `source_dirty: false`) uses a single production `NOVA OS` entry and passed the seven-test sequential suite; see the stabilization section below and [PROJECT-STATUS.md](PROJECT-STATUS.md). Earlier closeout and milestone CI runs below are historical records for their own commits. The native Terminal is implemented as a full-screen ring-3 process with ten built-in commands, ABI `0x0410`, a kernel-owned bounded surface/present boundary, persistent keyboard service and Ctrl+Alt+T single-instance focus; it is host-tested and QEMU/OVMF-verified (see [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md)). Scrollback paging, tabs, desktop integration, `date`, `reboot`, `shutdown` and external command loading are not implemented. See [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md), [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) and [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
 
 ## Stabilization: single production boot entry, isolated diagnostics and startup optimization (2026-12-17)
 
-The owner-approved stabilization change is implemented in the working tree. The
+The owner-approved stabilization change is committed at
+`606de54701898a11af4f5f0883afc753a04b5429` and validated on the clean candidate
+ISO (10,110,976 bytes, SHA-256
+`c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`,
+`source_dirty: false`). The
 production ISO contains one Limine 12.11.3 entry named `NOVA OS`
 (`default_entry: 1`, `timeout: 0`), one normal kernel `/boot/limine/nova-kernel`
 and only the explicit runtime-asset allowlist
@@ -30,10 +34,14 @@ for about 1.0 s (`READY_HOLD_STEPS` reduced from 3 to 2). The original NOVA
 startup WAV replaces the old chime; it remains disabled by default and no audio
 playback service exists yet (host-tested `nova-audio` core only). Measured on
 the 2026-12-17 Windows/QEMU TCG host, the five boot stages improved from
-1.952 / 0.782 / 30.277 / 7.440 / 2.420 s (total 42.871 s) to 1.976 / 0.796 /
-14.596 / 1.484 / 1.765 s (total 20.616 s) on the same-code provisional build;
-ECAM validation fell from about 19.5 s to about 4.85-5.27 s. Final clean-build
-validation and CI for the stabilization commit are recorded in
+1.952 / 0.782 / 30.277 / 7.440 / 2.420 s (total 42.871 s) to 2.631 / 0.744 /
+12.797 / 1.662 / 1.884 s (total 19.718 s) on the final clean candidate build
+(an intermediate optimized provisional run measured 20.616 s); single runs vary
+by about one second. ECAM validation fell from about 19.5 s to about 4.85-5.27 s.
+All seven sequential QEMU tests passed against the clean candidate, and local
+host checks passed (1,757 workspace tests, 138 Python tests, formatting, Clippy
+configurations, `nova verify`, links, badge check and Markdown lint). CI results
+for the stabilization commit are checked after push and recorded in
 [PROJECT-STATUS.md](PROJECT-STATUS.md) and [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md).
 
 ## Scheduler blocking and sleeping milestone (2026-12-16)

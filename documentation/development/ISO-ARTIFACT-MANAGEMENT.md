@@ -19,7 +19,7 @@ delete any ISO.
 
 | Role | Path | Size (bytes) | SHA-256 | State |
 | --- | --- | ---: | --- | --- |
-| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | In manifest and `.sha256` | In manifest and `.sha256` | Production ISO (one `NOVA OS` entry, one normal kernel, allowlisted runtime assets); provisional stabilization candidate built from a modified working tree (`source_dirty: true`) until the coordinator's clean build; **not promoted** |
+| Current candidate UEFI ISO | `build/candidate/nova-os-uefi-candidate.iso` | 10,110,976 | `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04` | Production ISO (one `NOVA OS` entry, one normal kernel, allowlisted runtime assets); clean stabilization candidate built from `606de54701898a11af4f5f0883afc753a04b5429` (`source_dirty: false`), passed all seven tests; **not promoted** |
 | Previous known-good UEFI ISO | `build/known-good/nova-os-uefi-working.iso` | 18,962,432 | `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` | Retained, unchanged |
 | Previous candidate backup | `build/candidate/nova-os-uefi-previous.iso` | In manifest/hash of that build | In manifest/hash of that build | Preserved development backup of the preceding candidate; not active or promoted |
 | Previous known-good backup | `build/known-good/nova-os-uefi-previous.iso` | 4,675,584 | `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676` | Preserved legacy backup; not the current known-good |
@@ -30,9 +30,12 @@ stabilization work. The current candidate's exact size, SHA-256,
 `source_commit`, `source_dirty` and runtime-asset records are in
 `build/candidate/nova-os-uefi-candidate.json` and
 `build/candidate/nova-os-uefi-candidate.iso.sha256`, which must match the ISO.
-A provisional candidate can carry `source_dirty: true` while work is in
-progress; the coordinator builds and validates the final clean candidate only
-after the clean commit. The historical clean candidate from `2080ca0` passed
+A working-build candidate can carry `source_dirty: true`; the final candidate is
+built and validated only from a clean commit. The current clean candidate
+(`606de54`, 10,110,976 bytes, SHA-256
+`c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`) passed all
+seven tests and records that result in
+`build/candidate/nova-os-uefi-candidate.validation.json`. The historical clean candidate from `2080ca0` passed
 the then-defined six-entry suite; that record remains history and does not
 describe the current seven-test suite. The known-good checksum file matches
 the known-good ISO. The candidate manifest and machine-readable validation
@@ -304,12 +307,15 @@ Do not promote or roll back by hand-editing the manifest or evidence files.
 
 ## Current state and owner decisions
 
-- The stabilization working tree (2026-12-17) implements the single-entry
+- The 2026-12-17 stabilization commit
+  `606de54701898a11af4f5f0883afc753a04b5429` implements the single-entry
   production ISO, seven-test sequential suite, isolated diagnostic images and
-  allowlisted runtime assets. Final clean candidate metadata, full seven-test
-  validation and CI are recorded in [PROJECT-STATUS.md](../../PROJECT-STATUS.md)
-  after the coordinator's clean build. No candidate has been promoted; both
-  known-good ISOs remain unchanged (`a90508b4...` and `bdb2fd46...`).
+  allowlisted runtime assets. The clean candidate ISO is 10,110,976 bytes,
+  SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`
+  (`source_dirty: false`) and passed all seven tests; CI results for the pushed
+  commit are recorded in [PROJECT-STATUS.md](../../PROJECT-STATUS.md). No
+  candidate has been promoted; both known-good ISOs remain unchanged
+  (`a90508b4...` and `bdb2fd46...`).
 - Historical record: the clean candidate built from `2080ca0` (23,678,976
   bytes, SHA-256
   `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) passed

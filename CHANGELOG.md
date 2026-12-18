@@ -44,8 +44,9 @@ QEMU-supported profile. Physical-hardware verification is outstanding.
   ACPI validates each ECAM window in one pass (ECAM probe measured about 19.5 s
   -> 4.85-5.27 s on the Windows TCG host); the startup overlay uses dirty-band
   presentation for progress changes and holds the completed frame about 1.0 s
-  (hold reduced from 1.5 s). On the same-code provisional build the measured
-  QEMU launch-to-Terminal-prompt time improved from 42.871 s to 20.616 s; see
+  (hold reduced from 1.5 s). On the final clean candidate build the measured
+  QEMU launch-to-Terminal-prompt time improved from 42.871 s to 19.718 s (an
+  intermediate optimized provisional run measured 20.616 s); see
   [BOOT-PLAN](documentation/boot/BOOT-PLAN.md) for the five-stage table and
   environment. QEMU TCG is not physical hardware.
 - Language badge percentages now use exact integer arithmetic, one decimal and
@@ -62,12 +63,7 @@ QEMU-supported profile. Physical-hardware verification is outstanding.
   `target/` and `devtools/target/` while preserving all candidate/known-good
   artifacts and evidence.
 
-Provisional validation on the working tree: the normal production QEMU boot
-test passed (real no-device storage state, no probe/legacy storage markers,
-startup handoff and Terminal checks), Python tooling tests and badge check
-passed. Final clean candidate, full seven-test suite, host checks and CI are
-recorded in [PROJECT-STATUS.md](PROJECT-STATUS.md). Physical hardware is
-**NOT RUN**; audio playback is **NOT RUN**.
+Final validation on committed source `606de54701898a11af4f5f0883afc753a04b5429`: the clean candidate ISO is 10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04` (`source_dirty: false`), and all seven sequential QEMU tests passed (`normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver`, `dma`). Local host checks passed: 1,757 workspace tests across 70 test binaries, 138 Python tooling tests, formatting, host/freestanding and four kernel-feature Clippy configurations, `nova verify`, links, badge check and Markdown lint. CI results for the pushed stabilization commit are checked in GitHub Actions and recorded in [PROJECT-STATUS.md](PROJECT-STATUS.md). Physical hardware is **NOT RUN**; audio playback is **NOT RUN**.
 
 ### Capability, IPC, read-only storage service and complete language reporting (2026-12-17)
 

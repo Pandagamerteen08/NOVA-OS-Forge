@@ -99,19 +99,24 @@ not physical-hardware timings. Single runs can vary by about one second.
 
 Five measured stages (seconds):
 
-| Stage | Baseline before optimization | Current stabilization run |
+| Stage | Baseline before optimization | Final clean stabilization run |
 | --- | ---: | ---: |
-| 1. QEMU launch -> firmware handoff (BdsDxe to Limine) | 1.952 | 1.976 |
-| 2. Firmware handoff -> kernel entry | 0.782 | 0.796 |
-| 3. Kernel entry -> startup first display | 30.277 | 14.596 |
-| 4. Startup first display -> completed state | 7.440 | 1.484 |
-| 5. Completed state -> Terminal prompt | 2.420 | 1.765 |
-| Total QEMU launch -> Terminal prompt | 42.871 | 20.616 |
+| 1. QEMU launch -> firmware handoff (BdsDxe to Limine) | 1.952 | 2.631 |
+| 2. Firmware handoff -> kernel entry | 0.782 | 0.744 |
+| 3. Kernel entry -> startup first display | 30.277 | 12.797 |
+| 4. Startup first display -> completed state | 7.440 | 1.662 |
+| 5. Completed state -> Terminal prompt | 2.420 | 1.884 |
+| Total QEMU launch -> Terminal prompt | 42.871 | 19.718 |
 
 The baseline used the same single-entry, `timeout: 0` boot configuration before
 the kernel and startup optimizations and had a 1.5 s completed-frame hold. The
-current run used the same-code provisional build with the final hold of 1.0 s;
-final clean-build validation re-measures these values.
+final clean candidate run used the final hold of 1.0 s and `source_dirty: false`
+at commit `606de54701898a11af4f5f0883afc753a04b5429`; its total was 19.718 s,
+compared with 20.616 s on an intermediate optimized provisional run. Single runs
+vary by about one second: stage 1 was 0.679 s slower than baseline in the final
+run, while the total fell by 23.153 s (54.0%). The final clean candidate's serial
+log also records the ECAM scan: 256 buses, 8,209 configuration reads, 5 devices
+found and the 5-of-5 legacy comparison passed.
 
 Measured bottlenecks and changes:
 

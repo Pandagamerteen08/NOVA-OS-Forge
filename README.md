@@ -259,12 +259,16 @@ The detailed capability table, evidence and limits are in
   `exception`, `page_fault`, `block`, `driver` and `dma`. The production ISO
   has one auto-booting `NOVA OS` entry and the normal kernel only; diagnostic
   images are built temporarily outside the repository and removed. The
-  six-job GitHub Actions workflow defines the required validation. The final
-  clean-build validation result and current candidate details are recorded in
+  six-job GitHub Actions workflow defines the required validation. The clean
+  candidate built from commit `606de54701898a11af4f5f0883afc753a04b5429`
+  (`source_dirty: false`, 10,110,976 bytes, SHA-256
+  `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`) passed all
+  seven QEMU tests; local checks and candidate details are recorded in
   [PROJECT-STATUS.md](PROJECT-STATUS.md) and
-  [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md); earlier candidate
-  passes (including the historical clean candidate from `2080ca0`) remain
-  historical records. Implementation commit `1e72a6b` passed GitHub Actions
+  [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). CI results for the
+  pushed commit are checked in GitHub Actions. Earlier candidate passes
+  (including the historical clean candidate from `2080ca0`) remain historical
+  records. Implementation commit `1e72a6b` passed GitHub Actions
   run `49893573628`; later commits have their own tracked runs. Physical
   hardware has not been tested.
 
@@ -283,9 +287,10 @@ captures. Provenance and validation records are in
 ![Genuine QEMU/OVMF capture of the completed NOVA OS startup overlay showing NOVA OS, Startup complete, Mode: Normal, Storage Ready with no storage device detected, Display and Input Ready, Network and Audio Pending, and All required services ready](media/screenshots/boot/boot-normal.png)
 
 *Genuine QEMU/OVMF framebuffer capture of the completed NOVA startup overlay
-from the stabilization candidate. It shows the real no-device storage state
-and the completed startup screen; it is QEMU evidence, not physical-hardware
-validation.*
+from a provisional stabilization candidate, before the final clean candidate
+built from commit `606de54` passed the seven-test validation. It shows the real
+no-device storage state and the completed startup screen; it is QEMU evidence,
+not physical-hardware validation.*
 
 ### Terminal commands
 

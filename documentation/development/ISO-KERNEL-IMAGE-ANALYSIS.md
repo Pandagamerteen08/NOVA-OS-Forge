@@ -1,7 +1,7 @@
 # ISO Kernel Image Analysis
 
-**Status:** Investigation complete; no kernel images were combined, removed or renamed.
-**Date:** 2026-12-15.
+**Status:** Historical investigation (2026-12-15); packaging superseded by the 2026-12-17 stabilization. No kernel images were combined, removed or renamed.
+**Date:** 2026-12-15; packaging note updated 2026-12-17.
 **Baseline:** `fa12b844bcdda553900285c9b61815af9165beda`.
 **Artifact examined:** `build/candidate/nova-os-uefi-candidate.iso`, 21,137,408
 bytes, SHA-256
@@ -10,12 +10,15 @@ bytes, SHA-256
 > **Historical investigation note:** The baseline, sizes and hash above
 > describe the 2026-12-15 investigation. The compile-time feature isolation
 > rationale remains current, but the packaging changed on 2026-12-17: the
-> production ISO now contains one `NOVA OS` entry and one normal
+> production ISO contains one `NOVA OS` entry and one normal
 > `/boot/limine/nova-kernel`, with the runtime-asset allowlist. The exception,
 > page-fault, block and storage-probe diagnostic kernels are built as
 > temporary single-entry images outside the repository and removed after each
-> test. Current candidate provenance is in
-> [ISO-ARTIFACT-MANAGEMENT.md](ISO-ARTIFACT-MANAGEMENT.md),
+> test. The clean candidate built from
+> `606de54701898a11af4f5f0883afc753a04b5429` (10,110,976 bytes, SHA-256
+> `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`,
+> `source_dirty: false`) passed all seven sequential tests. Current candidate
+> provenance is in [ISO-ARTIFACT-MANAGEMENT.md](ISO-ARTIFACT-MANAGEMENT.md),
 > [ISO-CONTENTS.md](ISO-CONTENTS.md) and
 > [EVIDENCE-INDEX.md](../reports/EVIDENCE-INDEX.md).
 
@@ -26,10 +29,10 @@ Can `nova-kernel-normal`, `nova-kernel-exception`,
 binary while preserving the normal, exception, page-fault and block test
 capabilities?
 
-## Current ISO contents
+## Historical ISO contents (2026-12-15)
 
-The build stages four separately compiled kernels under `boot/limine/`. The
-manifest records these sizes and source features:
+At the 2026-12-15 baseline, the build staged four separately compiled kernels
+under `boot/limine/`. The manifest recorded these sizes and source features:
 
 | ISO path | Feature | Size (bytes) | Purpose |
 | --- | --- | ---: | --- |
@@ -43,9 +46,10 @@ The four kernel images total 17,196,624 bytes. The other staged files are
 bytes) and `boot/limine/limine.conf` (1,267 bytes). The generated ISO also
 contains `boot.catalog`.
 
-There are **four Limine menu entries**, but **six QEMU tests**. The normal
-kernel is used by the `normal`, `driver` and `dma` tests. The driver and DMA
-tests add QEMU's `edu` device; they are not separate kernel images.
+At that baseline there were **four Limine menu entries** and **six QEMU
+tests**. The normal kernel was used by the `normal`, `driver` and `dma` tests;
+driver and DMA add QEMU's `edu` device and are not separate kernel images. The
+current production ISO has one `NOVA OS` entry and seven sequential tests.
 
 ## Evidence for the current separate-image design
 
@@ -107,7 +111,7 @@ future design, but it needs all of the following together:
   checks and serial-log assertions;
 - updated `BOOT_ENTRIES`, `limine.conf`, `core/build.py`, `core/test_boot.py`
   and the ISO allowlist;
-- a full six-entry QEMU run and a normal-entry check proving that no test-only
+- a full six-entry QEMU run (at the 2026-12-15 baseline) and a normal-entry check proving that no test-only
   code executes;
 - a decision about whether shipping test code in the release kernel is
   acceptable. It is not recommended.
@@ -125,16 +129,23 @@ development ISO.
 
 ## Recommendation
 
-**Keep the four separate kernel images for now.** Do not combine, remove,
+The owner subsequently approved the single-production-entry design on
+2026-12-17: the production ISO packages only the normal kernel, while the four
+diagnostic features remain compile-time isolated and are exercised through
+temporary single-entry diagnostic images in the seven-test suite. The original
+recommendation below is retained as historical rationale.
+
+At the 2026-12-15 baseline, the recommendation was: **Keep the four separate kernel images for now.** Do not combine, remove,
 rename or replace them. The current separation is enforced by compile-time
 features, build-time marker checks, ISO validation and harness kernel-path
-checks. All four capabilities are exercised by the six-entry QEMU suite.
+checks. At that time, all four capabilities were exercised by the six-entry
+QEMU suite.
 
 If the owner later wants a single image, treat it as a boot-architecture
 change, not a cleanup. Start with a written design and a throwaway prototype
-under Option B, then demonstrate on a clean build that all six QEMU entries
-pass and that the normal entry executes no test-only code. Keep the four-image
-development ISO until that evidence exists.
+under Option B, then demonstrate on a clean build that all six then-defined
+QEMU entries pass and that the normal entry executes no test-only code. Keep
+the four-image development ISO until that evidence exists.
 
 For eventual release media, use a separate release manifest that selects the
 normal kernel only. Do not delete the diagnostic entries from the development

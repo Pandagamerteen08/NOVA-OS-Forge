@@ -1,16 +1,16 @@
 # NOVA OS Project Status
 
 **Status date:** 2026-12-17
-**Validated source baseline:** the recorded CI-verified baseline is implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260` (GitHub Actions run `49893573628`, all six jobs); later commits have their own tracked runs. **Historical candidate ISO source commit (before stabilization):** `2080ca0e45302996b35405928d58b90e018296da` (scheduler blocking/sleeping milestone, blocked and sleeping descendant cleanup tests and MSI destination APIC fix). The current stabilization candidate in `build/candidate/` is provisional until the coordinator's clean commit build; its exact source fields are in the manifest. Earlier baselines `7be787a` (run `49870248564`), `226c515` (run `49840335323`) and the `6bc1900`/`08e70d8` closeout records remain historical.
-**Current stabilization evidence (2026-12-17):** the single-production-entry, isolated-diagnostic, startup-optimization and cleanup changes are in the working tree. The production ISO has one `NOVA OS` entry and the normal kernel only; the suite now defines seven sequential tests (`normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver`, `dma`). A provisional normal production boot test passed: single-entry auto-boot, real no-device storage state reported by the supervisor, no storage-probe or legacy ATA/storage markers, startup overlay handoff and Terminal checks. Final clean candidate hash, full seven-test validation and CI are recorded by the coordinator after the clean build. Historical capability-milestone record (2026-12-17): candidate ISO 26,587,136 bytes, SHA-256 `acef814c9f918d64003daef98e7d454121ad847bc3972bb22a6af52a606a2a55`; all six then-defined QEMU/OVMF entries passed against it. Historical evidence state recorded on 2026-12-16: the tree then passed 1,214 workspace tests, 114 Python tooling tests, host/freestanding/block-test/exception-test/page-fault-test and kernel Clippy, freestanding check, formatting, `nova verify`, links, badge check, Markdown lint and `git diff --check`. The six-entry QEMU/OVMF suite passed on 2026-12-16 against the clean candidate ISO built from `2080ca0` (23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`), including the 43-check ring-3 security probe, live-owner denial, Terminal exit/fault containment, survivor scheduling, orphan subtree reaping, scheduler blocking and blocked/sleeping descendant cleanup, saved-slot frame containment, FPU/SSE isolation, FAT mount checks and all ten Terminal commands. Physical hardware is **NOT RUN**. The native Terminal is a full-screen persistent ring-3 process with ten built-in commands (`about`, `clear`, `echo`, `help`, `history`, `memory`, `processes`, `system`, `uptime`, `version`), ABI `0x0410`, kernel-granted surface and keyboard input ownership, persistent keyboard delivery, keyboard editing and Ctrl+Alt+T single-instance focus; it is host-tested and QEMU/OVMF-tested. `date`, `reboot`, `shutdown`, tabs and desktop integration are not implemented. The uniprocessor reference scope and deferred advanced features in [KERNEL-ARCHITECTURE-SCOPE.md](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) are the reference scope used for the recorded validation; the document's mixed approval/recommendation wording remains open as Q-013 in [NOVA-OS-PROJECT-DECISIONS.md](documentation/development/NOVA-OS-PROJECT-DECISIONS.md). Classification for that reference scope: **Kernel foundation complete for the uniprocessor reference scope, physical hardware validation outstanding.** See [TERMINAL-IMPLEMENTATION.md](documentation/terminal/TERMINAL-IMPLEMENTATION.md), [KERNEL-COMPLETION-REPORT.md](documentation/reports/KERNEL-COMPLETION-REPORT.md), [KERNEL-V1-READINESS.md](documentation/reports/KERNEL-V1-READINESS.md) and [EVIDENCE-INDEX.md](documentation/reports/EVIDENCE-INDEX.md). K4 and Phase 3 are complete and QEMU-verified. Read-only storage and FAT layers are complete through the mount boundary at their recorded milestones; earlier CI run IDs below remain historical for those commits.
+**Validated source baseline:** the recorded CI-verified baseline is implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260` (GitHub Actions run `49893573628`, all six jobs); later commits have their own tracked runs. **Historical candidate ISO source commit (before stabilization):** `2080ca0e45302996b35405928d58b90e018296da` (scheduler blocking/sleeping milestone, blocked and sleeping descendant cleanup tests and MSI destination APIC fix). The current stabilization candidate in `build/candidate/` was built from clean commit `606de54701898a11af4f5f0883afc753a04b5429` (`source_dirty: false`, 10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`). Earlier baselines `7be787a` (run `49870248564`), `226c515` (run `49840335323`) and the `6bc1900`/`08e70d8` closeout records remain historical.
+**Current stabilization evidence (2026-12-17):** the single-production-entry, isolated-diagnostic, startup-optimization and cleanup changes are committed on `main` as `606de54701898a11af4f5f0883afc753a04b5429`. The clean candidate ISO is 10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04` (`source_dirty: false`), with one `NOVA OS` entry and the normal kernel `/boot/limine/nova-kernel` (5,606,040 bytes, SHA-256 `0b9aa4d5eec6cc6b98e97219a15dffb601f2dfe551595cffb692175451dd2053`). All seven sequential QEMU/OVMF tests passed against this ISO (`normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver`, `dma`), recorded in `build/candidate/nova-os-uefi-candidate.validation.json`. The normal test verified single-entry auto-boot, real no-device storage state reported by the supervisor, zero storage-probe or legacy ATA/storage markers, startup overlay handoff and Terminal checks; the isolated storage probe passed `volumes=3 dirs=3 reads=10 negative=21`. Local host checks passed: 1,757 workspace tests across 70 test binaries, 138 Python tooling tests, formatting, host/freestanding and all four kernel-feature Clippy configurations, `nova verify`, links, badge check and Markdown lint (119 files). Physical hardware is **NOT RUN**; audible startup audio is **NOT RUN**. CI status for the pushed stabilization commit is checked in GitHub Actions and noted in the final report. Historical capability-milestone record (2026-12-17): candidate ISO 26,587,136 bytes, SHA-256 `acef814c9f918d64003daef98e7d454121ad847bc3972bb22a6af52a606a2a55`; all six then-defined QEMU/OVMF entries passed against it. Historical evidence state recorded on 2026-12-16: the tree then passed 1,214 workspace tests, 114 Python tooling tests, host/freestanding/block-test/exception-test/page-fault-test and kernel Clippy, freestanding check, formatting, `nova verify`, links, badge check, Markdown lint and `git diff --check`. The six-entry QEMU/OVMF suite passed on 2026-12-16 against the clean candidate ISO built from `2080ca0` (23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`), including the 43-check ring-3 security probe, live-owner denial, Terminal exit/fault containment, survivor scheduling, orphan subtree reaping, scheduler blocking and blocked/sleeping descendant cleanup, saved-slot frame containment, FPU/SSE isolation, FAT mount checks and all ten Terminal commands. Physical hardware is **NOT RUN**. The native Terminal is a full-screen persistent ring-3 process with ten built-in commands (`about`, `clear`, `echo`, `help`, `history`, `memory`, `processes`, `system`, `uptime`, `version`), ABI `0x0410`, kernel-granted surface and keyboard input ownership, persistent keyboard delivery, keyboard editing and Ctrl+Alt+T single-instance focus; it is host-tested and QEMU/OVMF-tested. `date`, `reboot`, `shutdown`, tabs and desktop integration are not implemented. The uniprocessor reference scope and deferred advanced features in [KERNEL-ARCHITECTURE-SCOPE.md](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) are the reference scope used for the recorded validation; the document's mixed approval/recommendation wording remains open as Q-013 in [NOVA-OS-PROJECT-DECISIONS.md](documentation/development/NOVA-OS-PROJECT-DECISIONS.md). Classification for that reference scope: **Kernel foundation complete for the uniprocessor reference scope, physical hardware validation outstanding.** See [TERMINAL-IMPLEMENTATION.md](documentation/terminal/TERMINAL-IMPLEMENTATION.md), [KERNEL-COMPLETION-REPORT.md](documentation/reports/KERNEL-COMPLETION-REPORT.md), [KERNEL-V1-READINESS.md](documentation/reports/KERNEL-V1-READINESS.md) and [EVIDENCE-INDEX.md](documentation/reports/EVIDENCE-INDEX.md). K4 and Phase 3 are complete and QEMU-verified. Read-only storage and FAT layers are complete through the mount boundary at their recorded milestones; earlier CI run IDs below remain historical for those commits.
 **Important:** The claims below come from the source, the recorded tests and the recorded ISO and QEMU runs. Checks made only by this documentation reconciliation are labelled as such.
 
 This is the detailed evidence record. The root [README](README.md) has the short overview and links back here.
 
 ## Stabilization: single production boot entry, isolated diagnostics, startup optimization and cleanup (2026-12-17)
 
-This owner-approved stabilization change is implemented in the working tree
-and is not yet committed or promoted.
+This owner-approved stabilization change is committed on `main` as
+`606de54701898a11af4f5f0883afc753a04b5429` and is not promoted.
 
 - **Production ISO and boot flow:** the production ISO contains exactly one
   Limine 12.11.3 entry named `NOVA OS` (`default_entry: 1`, `timeout: 0`) and
@@ -52,13 +52,17 @@ and is not yet committed or promoted.
   16,849,264,640 bytes RAM, QEMU 11.1.0 TCG q35 512 MiB, tracked OVMF). Five
   stages (QEMU launch -> firmware handoff -> kernel entry -> startup first
   display -> completed state -> Terminal prompt) improved from 1.952 / 0.782 /
-  30.277 / 7.440 / 2.420 s (total 42.871 s) to 1.976 / 0.796 / 14.596 / 1.484 /
-  1.765 s (total 20.616 s) on the same-code provisional build. ECAM validation
+  30.277 / 7.440 / 2.420 s (total 42.871 s) to 2.631 / 0.744 / 12.797 / 1.662 /
+  1.884 s (total 19.718 s) on the final clean candidate build (commit
+  `606de54`); an earlier optimized provisional run measured 20.616 s. Single
+  runs vary by about one second: the launch-to-firmware stage was 0.66 s slower
+  in the final run while the total fell by 23.15 s (54.0%). ECAM validation
   cost fell from about 19.5 s to about 4.85-5.27 s via the validated
-  page-table-base cache and single-pass reserved-window validation; startup
-  dirty-band rendering reduced first-display-to-completed from 7.440 s to
-  1.484-1.658 s. The final clean build re-measures these values; details and
-  method are in [BOOT-PLAN.md](documentation/boot/BOOT-PLAN.md).
+  page-table-base cache and single-pass reserved-window validation; final
+  serial markers report 256 buses scanned, 8,209 configuration reads, 5
+  devices found and the 5-of-5 legacy comparison passed. Startup dirty-band
+  rendering reduced first-display-to-completed from 7.440 s to 1.484-1.662 s.
+  Details and method are in [BOOT-PLAN.md](documentation/boot/BOOT-PLAN.md).
 - **Badge rounding:** language percentages now use exact integer arithmetic,
   one decimal, round-half-up to match GitHub display precision while keeping
   the complete byte inventory. Current display: Rust 91.4%, Python 8.3%,
@@ -71,7 +75,8 @@ and is not yet committed or promoted.
   by default; `--include-target` removes `target/` and `devtools/target/`.
   Candidate/known-good ISOs, manifests, checksums, validation evidence and boot
   inputs are preserved. The known-good ISOs remain unchanged (see below); the
-  provisional candidate in `build/candidate/` is not clean or promoted.
+  clean candidate in `build/candidate/` passed all seven tests but is **not
+  promoted**.
 
 ## Capability, IPC and read-only storage-service milestone (2026-12-17)
 
@@ -81,9 +86,10 @@ and is not yet committed or promoted.
 > and storage service, queries real volume state, and never launches the probe;
 > the probe runs only in the isolated `storage_probe` diagnostic test.
 
-This milestone is implemented in the working tree on top of baseline
-`68f36770faea6df66dd57a0b293d1b2d6bc46151` and is not yet committed or
-promoted. ABI `0x0410` adds calls 17-27 with four-argument versioned records:
+This historical milestone was implemented on baseline
+`68f36770faea6df66dd57a0b293d1b2d6bc46151`; its earlier provisional candidate
+was built with `source_dirty: true` and is superseded by the clean
+stabilization candidate above. ABI `0x0410` adds calls 17-27 with four-argument versioned records:
 per-process generation-tagged handles (32 slots), explicit object types and
 rights, bounded synchronous copy-through IPC (Option A: endpoint create, send,
 call, receive, reply, cancel; 512-byte payloads; four transfer descriptors;
@@ -95,7 +101,7 @@ resolved: `SYS_EXIT` rejects the top-five error values with `ERROR_ARGUMENT`,
 new calls return zero with detailed signed 32-bit `STATUS_*` in the response
 record, and host tests cover the rule.
 
-Ordinary boot now starts a minimal ring-3 supervisor with one kernel-granted
+In that superseded milestone, ordinary boot started a minimal ring-3 supervisor with one kernel-granted
 `ServiceControl` handle. It starts the trusted ring-3 storage service (which
 alone receives a read-only block handle), runs an ordinary storage probe with
 a rights-limited endpoint capability, waits for probe exit 0, then starts the
@@ -123,19 +129,19 @@ explicit 8-page (32 KiB) stack after the default 16 KiB stack faulted in nested
 GPT/FAT parsing with live 4 KiB sector buffers. Full accounting is in
 [KERNEL-VIRTUAL-LAYOUT.md](documentation/memory/KERNEL-VIRTUAL-LAYOUT.md).
 
-The current candidate ISO built from this working tree on base `68f3677` is
-26,587,136 bytes, SHA-256
+The historical candidate ISO for this superseded milestone was built from a
+modified tree on base `68f3677`: 26,587,136 bytes, SHA-256
 `acef814c9f918d64003daef98e7d454121ad847bc3972bb22a6af52a606a2a55` (manifest
-records `source_commit` `68f3677` and `source_dirty: true`). All six QEMU/OVMF
+records `source_commit` `68f3677` and `source_dirty: true`). All six then-defined QEMU/OVMF
 entries (normal, exception, page-fault, block, driver and DMA) passed on
-2026-12-17 against this exact ISO. The normal entry verified
+2026-12-17 against that ISO. The normal entry verified
 `volumes=3 dirs=3 reads=10 negative=21`, no service/probe/supervisor failure
 markers, no legacy ATA/storage/GPT/partition/FAT markers, and an unchanged
 disposable disk. The validation evidence is
 `build/candidate/nova-os-uefi-candidate.validation.json`. The candidate is
 unpromoted and the known-good ISO is untouched.
 
-Local validation of the current tree: 1,255 workspace tests, 113 Python tooling
+Local validation recorded for that earlier tree: 1,255 workspace tests, 113 Python tooling
 tests, formatting, host/freestanding/block-test/exception-test/page-fault-test
 Clippy, `nova verify`, links, badge/language-panel check, Markdown lint and
 `git diff --check` passed. Complete language reporting now uses the generated

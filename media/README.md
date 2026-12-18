@@ -59,13 +59,15 @@ candidate ISO built from commit
 `1af5432f6aa6b4a5372efe6d13533295a985ce08` (23,191,552 bytes, SHA-256
 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). The
 replaced `boot-normal.png` was captured during the 2026-12-17 stabilization
-work from the then-current provisional production candidate ISO built from a
-modified tree (`source_dirty: true`, 10,100,736 bytes, SHA-256
-`3015f823c05278ae2465bae20892f7f3a833b92223064a709159f62c69e60d12`); the final
-clean candidate is produced by the coordinator after the clean commit. The
-suite now defines seven sequential tests; validation records are kept outside
-`media/`. All QEMU evidence below is **QEMU/OVMF evidence only**, not
-physical-hardware validation. The known-good ISO is unchanged at 18,962,432
+work from a provisional production candidate ISO built from a modified tree
+(`source_dirty: true`, 10,100,736 bytes, SHA-256
+`3015f823c05278ae2465bae20892f7f3a833b92223064a709159f62c69e60d12`), before the
+final clean candidate (10,110,976 bytes, SHA-256
+`c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`, source
+commit `606de54701898a11af4f5f0883afc753a04b5429`, `source_dirty: false`) passed
+all seven tests. The suite defines seven sequential tests; validation records
+are kept outside `media/`. All QEMU evidence below is **QEMU/OVMF evidence
+only**, not physical-hardware validation. The known-good ISO is unchanged at 18,962,432
 bytes, SHA-256
 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`; the
 candidate has not been promoted.
@@ -74,7 +76,7 @@ candidate has not been promoted.
 
 | Path | Kind | Provenance |
 | --- | --- | --- |
-| `screenshots/boot/boot-normal.png` | Genuine QEMU framebuffer capture, 8,028 bytes, SHA-256 `7f1ee39a86b94ce1372fcda98c43a450649bdd1724e35b89c7b5211c9b3107b0` | Single `NOVA OS` production entry after `[STARTUP] Startup READY received; completed state displayed.`; shows completed startup overlay, real no-device storage state, Display/Input Ready and Network/Audio Pending; `core/capture_evidence.py` and QEMU `screendump`; provisional stabilization candidate ISO SHA-256 `3015f823c05278ae2465bae20892f7f3a833b92223064a709159f62c69e60d12`. |
+| `screenshots/boot/boot-normal.png` | Genuine QEMU framebuffer capture, 8,028 bytes, SHA-256 `7f1ee39a86b94ce1372fcda98c43a450649bdd1724e35b89c7b5211c9b3107b0` | Single `NOVA OS` production entry after `[STARTUP] Startup READY received; completed state displayed.`; shows completed startup overlay, real no-device storage state, Display/Input Ready and Network/Audio Pending; `core/capture_evidence.py` and QEMU `screendump`; provisional stabilization candidate ISO SHA-256 `3015f823c05278ae2465bae20892f7f3a833b92223064a709159f62c69e60d12` (clean validation candidate: 10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`, commit `606de54`). |
 | `screenshots/terminal/terminal-qemu-ovmf.png` | Genuine QEMU framebuffer capture, 5,157 bytes, SHA-256 `2e67052afe3ad2541acd705fdeaa43b365d59ee038b956c724c5d38575a1c09e` | Normal entry after `[TERMINAL] Prompt ready.`; shows the `nova>` prompt, vertical caret and ABI `0x0410`; the `1af5432` clean candidate ISO. |
 | `screenshots/terminal/terminal-help-qemu-ovmf.png` | Genuine QEMU framebuffer capture, 12,345 bytes, SHA-256 `4e4b78bb4be57ad4f657ca2973029d410db4daba8aaf294c91bcb50ac94aef6e` | Normal entry after typing `help` through the QEMU monitor; shows all ten registered commands; the `1af5432` clean candidate ISO. |
 | `screenshots/terminal/terminal-commands-qemu-ovmf.png` | Genuine QEMU framebuffer capture, 10,951 bytes, SHA-256 `c99d02f9cac0f020ab47b7dec6fda27859f569a9288ccec36b2963866f55c312` | Normal entry after typing `system`, `memory`, `processes` and `uptime`; shows real read-only output from ABI `0x0410`; the `1af5432` clean candidate ISO. |

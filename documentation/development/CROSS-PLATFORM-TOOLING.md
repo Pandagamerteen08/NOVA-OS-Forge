@@ -185,8 +185,11 @@ trigger, so it cannot loop. The custom badge guide is
   change. Implementation commit `1e72a6b` passed run `49893573628` with all six
   jobs successful; later commits have their own tracked runs. The historical
   clean candidate from `2080ca0` passed the then-defined six-entry QEMU suite;
-  the stabilization working tree defines the seven-test suite and its final
-  clean candidate/CI results are recorded in
+  the 2026-12-17 stabilization commit `606de54701898a11af4f5f0883afc753a04b5429`
+  defines the seven-test suite, and its clean candidate (10,110,976 bytes,
+  SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`,
+  `source_dirty: false`) passed all seven tests. CI results for the pushed commit
+  are checked in GitHub Actions and recorded in
   [PROJECT-STATUS.md](../../PROJECT-STATUS.md) and
   [EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md).
 - macOS is validated for host checks only. A macOS QEMU boot job was not

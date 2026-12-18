@@ -5,11 +5,11 @@ approved dependency sequence.
 **Date:** 2026-12-17.
 **Baseline:** `c05cc8f3e9ab71d34cd3aeb95b2ec3af5b92b907` on `origin/main`
 (the automatic badge refresh after `80f7844`, the capability/IPC/read-only
-storage milestone). The previous candidate ISO remains
-`build/candidate/nova-os-uefi-candidate.iso`, 26,587,136 bytes, SHA-256
-`acef814c9f918d64003daef98e7d454121ad847bc3972bb22a6af52a606a2a55`, built from
-`68f3677` with `source_dirty: true`. Both known-good ISOs are unchanged and
-unpromoted.
+storage milestone). The earlier capability candidate was 26,587,136 bytes,
+SHA-256 `acef814c9f918d64003daef98e7d454121ad847bc3972bb22a6af52a606a2a55`,
+built from `68f3677` with `source_dirty: true`; the current clean stabilization
+candidate is recorded in [PROJECT-STATUS.md](../../PROJECT-STATUS.md). Both
+known-good ISOs are unchanged and unpromoted.
 
 **Phase 0 CI finding:** run `50127287541` for `80f7844` completed with
 conclusion `failure`. Jobs `host_linux`, `host_windows`, `qemu_linux` and
@@ -22,7 +22,11 @@ failure must be investigated or re-run before any new CI claim; it is not
 hidden or called a pass.
 
 **Stabilization status (2026-12-17):** the owner-approved stabilization work is
-implemented in the working tree. The production ISO has one auto-booting
+committed at `606de54701898a11af4f5f0883afc753a04b5429`. The clean candidate
+ISO is 10,110,976 bytes, SHA-256
+`c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`
+(`source_dirty: false`) and passed all seven sequential QEMU tests. The
+production ISO has one auto-booting
 `NOVA OS` Limine entry (`timeout: 0`) and the normal kernel only; diagnostic
 tests build isolated temporary images outside the repository. The production
 supervisor starts the native startup overlay and trusted storage service,
@@ -37,8 +41,8 @@ the host-testable `nova-audio` core exists, so audible HDA playback is not
 implemented or validated. The QEMU suite defines seven tests: `normal`,
 `storage_probe`, `exception`, `page_fault`, `block`, `driver` and `dma`. See
 [BOOT-PLAN](../boot/BOOT-PLAN.md) for measured QEMU TCG timings and
-[ISO-CONTENTS](ISO-CONTENTS.md) for the ISO allowlist. Final clean-build
-validation and CI results for the stabilization commit are recorded in
+[ISO-CONTENTS](ISO-CONTENTS.md) for the ISO allowlist. CI results for the
+pushed stabilization commit are checked in GitHub Actions and recorded in
 [PROJECT-STATUS.md](../../PROJECT-STATUS.md).
 
 **Scope boundary:** this plan covers every pre-desktop system approved in the

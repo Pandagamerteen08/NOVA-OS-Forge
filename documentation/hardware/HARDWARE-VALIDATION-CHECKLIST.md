@@ -15,9 +15,9 @@ hardware support. The current software classification and evidence are in
 
 | Evidence category | Current state |
 | --- | --- |
-| Implemented and host-tested | Provisional stabilization checks include workspace tests, formatting, host and freestanding checks, Clippy variants (including `storage-probe-test`), Python tests, `nova verify`, `nova links`, badge check and Markdown lint as recorded by the coordinator; the historical 2026-12-16 record (1,214 workspace tests, 114 Python tests) is unchanged below in history. |
-| Implemented and QEMU-tested | **PASS (provisional normal production test)** — single `NOVA OS` entry, real no-device storage state, no probe/legacy ATA/storage markers, startup overlay handoff and Terminal checks passed on the stabilization candidate. The seven-test suite (including isolated `storage_probe`) and final clean candidate validation are recorded by the coordinator after the clean build. Historical six-entry pass for `2080ca0` remains a record of that commit. |
-| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. Historical baseline `226c515` passed earlier run `49840335323`. The stabilization commit's CI result is recorded after push. |
+| Implemented and host-tested | **PASS** — 1,757 workspace tests across 70 test binaries, 138 Python tooling tests, formatting, host/freestanding checks, all four kernel-feature Clippy variants (including `storage-probe-test`), `nova verify`, `nova links`, badge check and Markdown lint (119 files); the historical 2026-12-16 record (1,214 workspace tests, 114 Python tests) is unchanged below in history. |
+| Implemented and QEMU-tested | **PASS** — the clean candidate ISO built from `606de54701898a11af4f5f0883afc753a04b5429` (`source_dirty: false`; 10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`) passed all seven sequential tests (`normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver`, `dma`). Normal proved the single `NOVA OS` entry, real no-device storage state, no probe/legacy ATA/storage markers, startup overlay handoff and Terminal checks; isolated `storage_probe` passed volumes=3 dirs=3 reads=10 negative=21. Historical six-entry pass for `2080ca0` remains a record of that commit. |
+| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. Historical baseline `226c515` passed earlier run `49840335323`. CI results for the pushed stabilization commit are checked in GitHub Actions after push. |
 | Physically hardware-tested | **NOT RUN** — every checklist item below is open. |
 | Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration/desktop, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, disk-backed ELF, signals and threads. |
 
@@ -41,11 +41,12 @@ Record these fields once per machine and boot run before any result is accepted:
 | Serial capture | COM1 cable/adapter, baud rate, log file name and hash |
 | Result | Pass, fail, blocked or not tested, with exact failing step |
 
-Start from the current unpromoted candidate ISO and record its exact size,
-SHA-256, `source_commit` and `source_dirty` from
+Start from the current unpromoted clean candidate ISO (10,110,976 bytes,
+SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`,
+source commit `606de54701898a11af4f5f0883afc753a04b5429`, `source_dirty: false`)
+and record its exact size, SHA-256, `source_commit` and `source_dirty` from
 `build/candidate/nova-os-uefi-candidate.json` and the matching `.sha256` file
-before testing. Use the clean committed candidate for physical testing once the
-coordinator records its exact metadata. The historical clean candidate from
+before testing. The historical clean candidate from
 `2080ca0` remains recorded in older reports. Keep the known-good ISOs unchanged
 at 18,962,432 bytes, SHA-256
 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`

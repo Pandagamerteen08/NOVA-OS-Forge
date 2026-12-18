@@ -24,19 +24,20 @@ The tree has eight staged files plus the generated `boot.catalog`:
 | Field | Value |
 | --- | --- |
 | ISO path | `build/candidate/nova-os-uefi-candidate.iso` |
-| ISO size and SHA-256 | Recorded in `build/candidate/nova-os-uefi-candidate.json` and `build/candidate/nova-os-uefi-candidate.iso.sha256` |
-| Source commit and clean state | `source_commit`, `source_dirty`, `source_revision_start` and `source_revision_end` in the candidate manifest |
+| ISO size and SHA-256 | 10,110,976 bytes; SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04` |
+| Source commit and clean state | `606de54701898a11af4f5f0883afc753a04b5429`; `source_dirty: false`; `source_revision_start` and `source_revision_end` both clean in the candidate manifest |
 | Manifest kind | `production-iso` |
 | Manifest boot entries | Exactly one entry: key `normal`, label `NOVA OS`, kernel `nova-kernel`, features `[]` |
 | Manifest runtime assets | The four allowlisted runtime paths with source, size and SHA-256 |
 | Volume ID | `NOVA_OS` |
 | Boot record | El Torito, UEFI |
 
-The candidate currently in `build/candidate/` may be a provisional build from a
-modified working tree (`source_dirty: true`); its exact size and SHA-256 are
-always in its manifest and checksum file. A final clean-build candidate and
-seven-test validation record are produced by the coordinator after the clean
-commit. Do not treat a provisional candidate as a clean or promoted artifact.
+The candidate currently in `build/candidate/` was built from clean committed
+source `606de54701898a11af4f5f0883afc753a04b5429` (`source_dirty: false`) and
+passed all seven tests in the sequential QEMU suite; its validation record is
+`build/candidate/nova-os-uefi-candidate.validation.json`. It is validated but
+**not promoted**. A working-build candidate can carry `source_dirty: true`; do
+not treat a dirty or unvalidated candidate as a clean or promoted artifact.
 
 ## Files in the production ISO
 

@@ -11,9 +11,9 @@ State every check as **PASS**, **FAIL** or **NOT RUN**.
 
 | Category | Status |
 | --- | --- |
-| Host-tested | Provisional stabilization checks include 1,255 workspace tests, Python tooling tests (138 at the latest host run), custom badge check, formatting, Clippy configurations and `nova verify`/`nova links` as recorded by the coordinator. The earlier 2026-12-16 scheduler-blocking record (1,214 workspace tests and 114 Python tooling tests) remains historical. |
-| QEMU-tested | **PASS (provisional normal production test)** — `python core/cli.py boot-test` passed on the stabilization provisional candidate: the single `NOVA OS` entry booted without a menu, the production supervisor queried the storage service and reported `no device`, no storage-probe or legacy ATA/storage markers appeared, startup overlay handed off cleanly and Terminal passed. The seven-test suite (including isolated `storage_probe`) and final clean candidate validation are recorded by the coordinator after the clean build. Historical 2026-12-16 six-entry results for `2080ca0` remain records of that commit. |
-| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. Earlier baseline `226c515` run `49840335323` is historical. The stabilization commit's CI run is recorded only after push. |
+| Host-tested | **PASS** — 1,757 workspace tests across 70 test binaries, 138 Python tooling tests, custom badge check, formatting, host/freestanding and four kernel-feature Clippy configurations, `nova verify`, `nova links` and Markdown lint (119 files). The earlier 2026-12-16 scheduler-blocking record (1,214 workspace tests and 114 Python tooling tests) remains historical. |
+| QEMU-tested | **PASS** — the clean candidate ISO built from `606de54701898a11af4f5f0883afc753a04b5429` (`source_dirty: false`; 10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`) passed all seven sequential tests: `normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver` and `dma`. Normal proved single-entry auto-boot, real no-device storage state, zero storage-probe or legacy ATA/storage markers, startup overlay handoff and Terminal checks; isolated `storage_probe` passed volumes=3 dirs=3 reads=10 negative=21 on its disposable disk. Historical 2026-12-16 six-entry results for `2080ca0` remain records of that commit. |
+| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. Earlier baseline `226c515` run `49840335323` is historical. CI for the pushed stabilization commits is tracked in GitHub Actions for the exact commit SHA. |
 | Physically hardware-tested | **NOT RUN** — all hardware checklist items remain open. |
 | Deliberately deferred | SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, networking, audio playback/HDA service, GPU acceleration and desktop. |
 
@@ -240,14 +240,16 @@ revocation and re-blocking policy.
 - Cleanup-while-waiting QEMU coverage handles a `Sleeping` descendant; cleanup
   of a descendant blocked on `KeyboardInput`/`ChildExit` uses the same path and
   host-tested wait policy, without a separate QEMU case.
-- The blocking-input test depends on monitor-injected keyboard timing; the key
-  hold is short and ownership grants clear the queue, but timing remains an
-  emulator assumption.
+- The blocking-input test uses monitor-injected keyboard events; self-test
+  owners now ignore stray hardware key-up events, synthetic wakes are queued
+  only when the owner is Blocked on `KeyboardInput`, and the harness waits for
+  the blocking marker before injecting the scheduler key. Emulator timing
+  assumptions remain.
 - Single processor only; no SMP, IOMMU, KPTI, demand paging or copy-on-write.
-- Startup timing is measured manually for the stabilization report (see
-  [BOOT-PLAN](../boot/BOOT-PLAN.md)); it is not yet an automated regression
-  gate. QEMU TCG timings include kernel self-tests and are not physical
-  hardware performance.
+- Startup timing is measured from host monotonic timestamps of serial markers
+  for the stabilization report (see [BOOT-PLAN](../boot/BOOT-PLAN.md)); it is
+  not yet an automated regression gate. QEMU TCG timings include kernel
+  self-tests and are not physical hardware performance.
 - Audible startup chime playback is not tested because no production audio
   playback service or HDA driver path exists; the packaged WAV is validated by
   host audio-core tests only.

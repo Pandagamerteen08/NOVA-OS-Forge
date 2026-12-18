@@ -35,17 +35,20 @@ CI result.
 ## Current state (2026-12-17)
 
 Local host verification is **host-tested** for the declared single-processor
-x86-64 QEMU profile. The 2026-12-17 stabilization working tree defines a
-seven-test QEMU suite: `normal` and `driver`/`dma` use the production ISO, and
-`storage_probe`, `exception`, `page_fault` and `block` build isolated temporary
-diagnostic images outside the repository. The provisional normal production
-boot test passed (single `NOVA OS` entry, real no-device storage state, no probe
-or legacy ATA/storage markers, startup overlay handoff and Terminal checks).
-Final clean candidate size, SHA-256, seven-test suite results, host checks and
-CI are recorded in [PROJECT-STATUS.md](../../PROJECT-STATUS.md) after the clean
-build. Historical 2026-12-16 results (1,214 workspace tests, 114 Python tooling
-tests, and the six-entry QEMU pass for clean candidate `2080ca0`, 23,678,976
-bytes, SHA-256
+x86-64 QEMU profile. The 2026-12-17 stabilization commit
+`606de54701898a11af4f5f0883afc753a04b5429` defines a seven-test QEMU suite:
+`normal`, `driver` and `dma` use the production ISO, and `storage_probe`,
+`exception`, `page_fault` and `block` build isolated temporary diagnostic
+images outside the repository. The clean candidate ISO (10,110,976 bytes,
+SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`,
+`source_dirty: false`) passed all seven tests. Local host checks passed: 1,757
+workspace tests across 70 test binaries, 138 Python tooling tests, formatting,
+host/freestanding and four kernel-feature Clippy configurations, `nova verify`,
+links, badge check and Markdown lint. CI results for the pushed stabilization
+commit are checked in GitHub Actions and recorded in
+[PROJECT-STATUS.md](../../PROJECT-STATUS.md). Historical 2026-12-16 results
+(1,214 workspace tests, 114 Python tooling tests, and the six-entry QEMU pass
+for clean candidate `2080ca0`, 23,678,976 bytes, SHA-256
 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) remain
 records of that earlier tree. The candidate ISO, checksum, manifest and
 machine-readable validation record remain local under `build/`; historical
