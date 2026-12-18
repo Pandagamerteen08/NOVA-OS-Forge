@@ -640,7 +640,9 @@
     {
       "text": "[SESSION] Neutral session ready, PID ",
       "description": "neutral session ready for input"
-    },
+    }
+  ],
+  "terminal": [
     {
       "text": "[SESSION] Terminal launch requested via Ctrl+Alt+T.",
       "description": "neutral session requested explicit Terminal launch"
@@ -660,9 +662,7 @@
     {
       "text": "[SVC] Terminal closed cleanly; returning to neutral session.",
       "description": "supervisor returned to neutral session after Terminal closed"
-    }
-  ],
-  "terminal": [
+    },
     {
       "text": "[INPUT] Persistent keyboard service started.",
       "description": "persistent keyboard service started"

@@ -912,43 +912,44 @@ def _check_session(text, missing, expect_return):
             + " clean launch(es), ABI 0x0410, screen presented"
         )
 
-    events = [
-        tuple(int(value) for value in match)
-        for match in POINTER_EVENT.findall(text)
-    ]
-    moved_right = any(event[0] > 0 for event in events)
-    moved_down = any(event[1] > 0 for event in events)
-    moved_left = any(event[0] < 0 for event in events)
-    moved_up = any(event[1] < 0 for event in events)
-    left_press = any(event[2] & 1 for event in events)
-    right_press = any(event[2] & 2 for event in events)
-    released = any(event[2] == 0 for event in events)
-    wheel_seen = any(event[3] != 0 for event in events)
-    positions = {(event[4], event[5]) for event in events}
+    if expect_return:
+        events = [
+            tuple(int(value) for value in match)
+            for match in POINTER_EVENT.findall(text)
+        ]
+        moved_right = any(event[0] > 0 for event in events)
+        moved_down = any(event[1] > 0 for event in events)
+        moved_left = any(event[0] < 0 for event in events)
+        moved_up = any(event[1] < 0 for event in events)
+        left_press = any(event[2] & 1 for event in events)
+        right_press = any(event[2] & 2 for event in events)
+        released = any(event[2] == 0 for event in events)
+        wheel_seen = any(event[3] != 0 for event in events)
+        positions = {(event[4], event[5]) for event in events}
 
-    missing_pointer = []
-    if len(events) < 7:
-        missing_pointer.append("at least 7 pointer events")
-    if not (moved_right and moved_down):
-        missing_pointer.append("right/down pointer movement")
-    if not (moved_left and moved_up):
-        missing_pointer.append("left/up pointer movement")
-    if not left_press or not right_press or not released:
-        missing_pointer.append("left/right button press and release")
-    if not wheel_seen:
-        missing_pointer.append("wheel event")
-    if len(positions) < 2:
-        missing_pointer.append("cursor position changes")
+        missing_pointer = []
+        if len(events) < 7:
+            missing_pointer.append("at least 7 pointer events")
+        if not (moved_right and moved_down):
+            missing_pointer.append("right/down pointer movement")
+        if not (moved_left and moved_up):
+            missing_pointer.append("left/up pointer movement")
+        if not left_press or not right_press or not released:
+            missing_pointer.append("left/right button press and release")
+        if not wheel_seen:
+            missing_pointer.append("wheel event")
+        if len(positions) < 2:
+            missing_pointer.append("cursor position changes")
 
-    if missing_pointer:
-        p.failed("The QEMU PS/2 mouse check failed: " + ", ".join(missing_pointer))
-        missing.append("QEMU PS/2 mouse pointer events")
-    else:
-        p.ok(
-            "QEMU PS/2 mouse verified: movement, buttons, wheel and cursor repaint ("
-            + str(len(events))
-            + " events)"
-        )
+        if missing_pointer:
+            p.failed("The QEMU PS/2 mouse check failed: " + ", ".join(missing_pointer))
+            missing.append("QEMU PS/2 mouse pointer events")
+        else:
+            p.ok(
+                "QEMU PS/2 mouse verified: movement, buttons, wheel and cursor repaint ("
+                + str(len(events))
+                + " events)"
+            )
 
     forbidden = (
         "[SESSION] PANIC",
