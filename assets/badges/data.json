@@ -21,7 +21,7 @@
   "repository": "Pandagamerteen08/NOVA-OS-Forge",
   "schema": 1,
   "validation": {
-    "conclusion": null,
+    "conclusion": "success",
     "head_sha": "34834a545f73c14ff2e71067418e6798a8c6d69d",
     "jobs": {
       "freebsd_advisory": {
@@ -35,9 +35,9 @@
         "status": "completed"
       },
       "host_macos": {
-        "conclusion": null,
+        "conclusion": "success",
         "name": "Host checks (macos-latest)",
-        "status": "in_progress"
+        "status": "completed"
       },
       "host_windows": {
         "conclusion": "success",
@@ -56,7 +56,7 @@
       }
     },
     "run_id": 50190846958,
-    "status": "in_progress",
+    "status": "completed",
     "workflow": "NOVA OS Validation"
   }
 }
