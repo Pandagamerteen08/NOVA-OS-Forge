@@ -582,7 +582,7 @@ class DiagnosticIsoTests(unittest.TestCase):
                     ))
                     kernel_binary.assert_called_once()
                     validate_iso.assert_called_once_with(
-                        Path("xorriso"), iso_path, entry
+                        Path("xorriso"), iso_path.resolve(), entry
                     )
 
                     cargo_call = calls[0]

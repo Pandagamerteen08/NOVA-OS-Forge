@@ -314,7 +314,7 @@ class BootHarnessTests(unittest.TestCase):
             self.assertEqual(len(production_calls), 3)
             self.assertEqual(len(diagnostic_calls), 4)
             for call in production_calls:
-                self.assertIn(str(candidate_iso), call)
+                self.assertIn(str(candidate_iso.resolve()), call)
             self.assertTrue(any("--storage-probe-test" in call for call in diagnostic_calls))
             self.assertTrue(validation.is_file())
             raw = validation.read_bytes()
