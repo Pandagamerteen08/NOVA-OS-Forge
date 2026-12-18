@@ -273,9 +273,11 @@ The detailed capability table, evidence and limits are in
   seven QEMU tests; local checks and candidate details are recorded in
   [PROJECT-STATUS.md](PROJECT-STATUS.md) and
   [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). CI results for the
-  pushed commit are checked in GitHub Actions. Earlier candidate passes
-  (including the historical clean candidate from `2080ca0`) remain historical
-  records. Implementation commit `1e72a6b` passed GitHub Actions
+  pushed commit are checked in GitHub Actions. The current testing ISO,
+  checksum, manifest and validation record are the files under
+  `build/testing/`; read those files for the latest clean rebuild's source
+  commit, SHA-256 and seven-test result. Earlier candidate passes (including
+  the historical clean candidate from `2080ca0`) remain historical records. Implementation commit `1e72a6b` passed GitHub Actions
   run `49893573628`; later commits have their own tracked runs. Physical
   hardware has not been tested.
 

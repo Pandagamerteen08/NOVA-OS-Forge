@@ -26,9 +26,13 @@ This is the detailed evidence record. The root [README](README.md) has the short
   commit identity, verifies the commit matches `$GITHUB_SHA`, and runs the
   compileall, CLI help, links and verify sequence twice. Link and media checks
   now fail instead of silently skipping tracked-file validation when Git
-  metadata is present. The job is a blocking required CI job after verified
-  success. Its scope is Python tooling and repository checks inside a FreeBSD
-  15.2 VM only; it is not a native FreeBSD Rust build or QEMU boot.
+  metadata is present. The repaired job passed both tooling passes on
+  `95f2ec2` (run `50200191134`), then `continue-on-error` was removed and the
+  job became a blocking required CI job named `FreeBSD tooling check`. Run
+  `50201312949` on `4f60b4c` passed all six jobs, including the blocking
+  FreeBSD tooling check. Its scope is Python tooling and repository checks
+  inside a FreeBSD 15.2 VM only; it is not a native FreeBSD Rust build or
+  QEMU boot.
 - **Badge semantics and reliability:** `validation-overall.svg` is now labelled
   `COMPLETE VALIDATION` and aggregates all six tracked validation jobs plus
   workflow completeness, so a failed tracked job cannot be hidden by a green
@@ -37,8 +41,15 @@ This is the detailed evidence record. The root [README](README.md) has the short
   result; host, QEMU/OVMF and FreeBSD states remain separately visible. The
   badge workflow only commits changes under `assets/badges` (including new
   untracked files), keeps its concurrency and anti-loop guards, and the custom
-  NOVA artwork and offline safety checks are unchanged. See
-  [assets/badges/README.md](assets/badges/README.md).
+  NOVA artwork and offline safety checks are unchanged. Badge workflow run
+  `50202126001` succeeded and recorded validation run `50201312949` with all
+  six jobs passing. See [assets/badges/README.md](assets/badges/README.md).
+- **Final testing candidate:** after the pipeline changes were committed, the
+  testing ISO was rebuilt from the final clean pushed source tree and all
+  seven sequential QEMU tests passed. The manifest, checksum and validation
+  record under `build/testing/` are authoritative for its exact source commit,
+  SHA-256 and test results; the local host check also passed the expanded
+  161-test Python suite.
 - **Scope limits:** physical hardware is **NOT RUN**; audible startup audio is
   **NOT RUN** because no production HDA playback service exists. QEMU TCG
   results are not physical-hardware evidence.

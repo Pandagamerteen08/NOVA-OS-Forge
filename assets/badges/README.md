@@ -178,8 +178,9 @@ The initial tracked snapshot recorded the 2026-12-16 baseline: 1 star, 0 forks,
 0 open issues, GPL-3.0, last commit `226c515`, no release, and validation run
 `49840335323` with all six jobs successful. That paragraph is historical;
 `data.json` and the refresh workflow are the live source. The latest recorded
-validation in that historical snapshot was run `49893573628` at `1e72a6b`;
-later commits and badge refreshes are tracked by the workflow.
+snapshot at the 2026-12-18 closeout records validation run `50201312949` at
+`4f60b4c` with all six jobs successful, refreshed by badge workflow run
+`50202126001`; later commits and badge refreshes are tracked by the workflow.
 
 ### API sources and edge cases
 
