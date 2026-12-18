@@ -183,8 +183,9 @@ before this document claims support.
 4. **FreeBSD tooling check (FreeBSD VM)**: blocking required job after the
    2026-12-18 repair; configures Git safe directory, verifies the checked-out
    commit, and runs Python syntax, help, link and structure checks twice inside
-   a FreeBSD 15.2 VM only. The badge key and filename retain the historical
-   `advisory` name.
+   a FreeBSD 15.2 VM only. The displayed badge label is `FREEBSD · TOOLING`;
+   the internal key and filename retain the historical `advisory` identifier
+   for compatibility.
 
 The x86-64 freestanding kernel is always checked with `x86_64-unknown-none`.
 Host compilation is not a substitute for that check.

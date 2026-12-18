@@ -222,15 +222,14 @@ jobs:
   # build or a QEMU boot on FreeBSD; a native FreeBSD host must confirm
   # those separately. The action copies the host checkout into the VM
   # preserving host UID/GID, while commands run as root, so Git needs the
-  # VM workspace added to safe.directory before tracked-file checks.
-  # continue-on-error stays true until the repaired check has passed
-  # reliably; it is then removed to make this a blocking tooling gate.
+  # VM workspace added to safe.directory before tracked-file checks. The
+  # repaired check passed both tooling passes on commit 95f2ec2 (run
+  # 50200191134), so it is now a blocking required tooling gate.
   # ----------------------------------------------------------------
-  freebsd-advisory:
-    name: FreeBSD tooling check (advisory)
+  freebsd-tooling:
+    name: FreeBSD tooling check
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: true
     steps:
       - name: Check out repository
         uses: actions/checkout@v7

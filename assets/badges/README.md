@@ -110,21 +110,23 @@ stale data.
 | `assets/badges/generated/validation-qemu-overall.svg` | QEMU/OVMF VALIDATION / combined Windows and Linux QEMU state word | Validation | GitHub Actions jobs API | `documentation/testing/TESTING-STRATEGY.md` |
 | `assets/badges/generated/validation-qemu-windows.svg` | QEMU/OVMF · WINDOWS / Windows QEMU state word | Validation | GitHub Actions jobs API | `documentation/testing/TESTING-STRATEGY.md` |
 | `assets/badges/generated/validation-qemu-linux.svg` | QEMU/OVMF · LINUX / Linux QEMU state word | Validation | GitHub Actions jobs API | `documentation/testing/TESTING-STRATEGY.md` |
-| `assets/badges/generated/validation-freebsd-advisory.svg` | FREEBSD · ADVISORY / FreeBSD VM tooling check state word | Validation | GitHub Actions jobs API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
+| `assets/badges/generated/validation-freebsd-advisory.svg` | FREEBSD · TOOLING / FreeBSD VM tooling check state word | Validation | GitHub Actions jobs API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
 
 The complete validation badge aggregates all six tracked jobs and the workflow
 completeness state. It is green only when every tracked job is `passing` and
 the workflow completed successfully. A failed FreeBSD job therefore makes the
-complete badge red/failing even when GitHub reports the overall workflow
-conclusion as success because that job was non-blocking. The separate
-`validation-workflow.svg` badge reports GitHub's actual workflow conclusion;
-host, QEMU/OVMF and FreeBSD VM results remain separately visible.
+complete badge red/failing even if GitHub's workflow conclusion and the
+separate workflow-result badge are green. The `validation-workflow.svg` badge
+reports GitHub's actual workflow conclusion; host, QEMU/OVMF and FreeBSD VM
+results remain separately visible.
 
-The FreeBSD tooling check runs Python tooling and repository checks inside a
-FreeBSD VM and is a blocking required job after the 2026-12-18 repair. The
-badge key `freebsd_advisory` and filename `validation-freebsd-advisory.svg`
-retain the earlier `advisory` terminology; the badge always reports the real
-job state. The check does not prove a native FreeBSD Rust build or QEMU boot.
+The FreeBSD VM tooling check runs Python tooling and repository checks inside a
+FreeBSD VM and is a blocking required job after the 2026-12-18 repair (run
+`50200191134` passed both tooling passes before `continue-on-error` was
+removed). The displayed label is `FREEBSD · TOOLING`; the internal key
+`freebsd_advisory` and filename `validation-freebsd-advisory.svg` retain the
+historical identifier for compatibility. The check does not prove a native
+FreeBSD Rust build or QEMU boot.
 
 ### Static project facts (static)
 

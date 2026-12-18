@@ -81,7 +81,7 @@ def sample_data():
                     "conclusion": "success",
                 },
                 "freebsd_advisory": {
-                    "name": "FreeBSD tooling check (advisory)",
+                    "name": "FreeBSD tooling check",
                     "status": "completed",
                     "conclusion": "success",
                 },
@@ -203,7 +203,7 @@ def baseline_responses():
                     "conclusion": "success",
                 },
                 {
-                    "name": "FreeBSD tooling check (advisory)",
+                    "name": "FreeBSD tooling check",
                     "status": "completed",
                     "conclusion": "success",
                 },
@@ -458,6 +458,10 @@ class ValidationResolutionTests(unittest.TestCase):
         assert_rendered_status(
             self, svgs["generated/validation-freebsd-advisory.svg"], "failing", "#E05D44"
         )
+        self.assertIn(
+            "FREEBSD \u00b7 TOOLING",
+            svg_texts(svgs["generated/validation-freebsd-advisory.svg"]),
+        )
 
     def test_all_six_jobs_success_is_complete_passing(self):
         data = sample_data()
@@ -477,6 +481,10 @@ class ValidationResolutionTests(unittest.TestCase):
             with self.subTest(path=path):
                 assert_rendered_status(self, svgs[path], "passing", "#2EA043")
                 self.assertIn("passing", svgs[path])
+        self.assertIn(
+            "FREEBSD \u00b7 TOOLING",
+            svg_texts(svgs["generated/validation-freebsd-advisory.svg"]),
+        )
 
     def test_required_job_failure_wins_over_passing_jobs(self):
         data = sample_data()

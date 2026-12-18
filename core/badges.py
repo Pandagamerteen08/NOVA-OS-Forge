@@ -110,7 +110,7 @@ JOB_NAMES = {
     "host_macos": "Host checks (macos-latest)",
     "qemu_windows": "Consolidated QEMU boot validation (Windows)",
     "qemu_linux": "Consolidated QEMU boot validation (Linux)",
-    "freebsd_advisory": "FreeBSD tooling check (advisory)",
+    "freebsd_advisory": "FreeBSD tooling check",
 }
 HOST_JOB_KEYS = ("host_windows", "host_linux", "host_macos")
 QEMU_JOB_KEYS = ("qemu_windows", "qemu_linux")
@@ -556,15 +556,15 @@ DYNAMIC_BADGES: Tuple[DynamicBadge, ...] = (
     DynamicBadge(
         slug="validation-freebsd-advisory",
         filename="generated/validation-freebsd-advisory.svg",
-        name="FreeBSD advisory check",
-        label="FREEBSD \u00b7 ADVISORY",
+        name="FreeBSD VM tooling check",
+        label="FREEBSD \u00b7 TOOLING",
         category="validation",
         icon="monitor",
         accent="blue",
         kind="validation",
         key="freebsd_advisory",
         link=ACTIONS_URL,
-        source="GitHub Actions API (FreeBSD tooling check (advisory))",
+        source="GitHub Actions API (FreeBSD tooling check)",
     ),
 )
 
