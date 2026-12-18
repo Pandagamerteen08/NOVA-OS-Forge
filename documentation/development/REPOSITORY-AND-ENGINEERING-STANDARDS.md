@@ -77,7 +77,7 @@ cross-component fixtures and `sdk/` when public SDK content exists.
 - Do not store logs, test output, diagnostic text, JSON validation records or
   rendered log/test excerpts under `media/`. Routine diagnostics use terminal
   output or temporary system files; the machine-readable validation record is
-  `build/candidate/nova-os-uefi-candidate.validation.json`, and historical
+  `build/testing/nova-os-uefi-candidate.validation.json`, and historical
   tracked evidence remains in Git history.
 - Do not duplicate an image. Keep one canonical copy and link it. Genuine QEMU
   screenshots must be labeled QEMU/OVMF evidence, never physical-hardware
@@ -130,9 +130,12 @@ message:
 - `tools/limine/limine.c` is the protected C source. It may be read and
   described. It must not be reformatted.
 - `licenses/` and `LICENSE`: legal text is preserved exactly.
-- `build/known-good/`, `build/candidate/`, `build/tests/` and
-  `build/ovmf-vars.fd` are local, untracked and preserved. A failed build must
-  never remove them.
+- `build/production/`, `build/testing/`, `build/known good ISO/`,
+  `build/tests/` and `build/ovmf-vars.fd` are local, untracked and preserved.
+  A failed build must never remove them. The testing collection holds current
+  and previous testing ISO/manifest/checksum/validation files; the known-good
+  collection preserves both known-good ISOs with manifests and checksums;
+  `build/production/` is reserved for an owner-approved public release.
 - `Cargo.lock`: change only when a dependency change is intended.
 
 If a protected file contains a factual error, record the error in the audit or
@@ -274,11 +277,13 @@ metadata without owner approval.
 
 ## 8. Build and output policy
 
-- A failed build never removes or replaces the previous candidate ISO.
-- `build/candidate/nova-os-uefi-candidate.iso` is only replaced after the new
-  image passes ISO9660 and El Torito validation.
-- `build/known-good/` is never written by a build or a boot test. Promotion
-  is a separate command that preserves the previous image first.
+- A failed build never removes or replaces the previous testing ISO.
+- `build/testing/nova-os-uefi-candidate.iso` is only replaced after the new
+  image passes ISO9660 and El Torito validation, with the old current ISO and
+  its metadata preserved as the previous testing files.
+- `build/production/` and `build/known good ISO/` are never written by an
+  ordinary build or boot test. Promotion is a separate owner-approved command
+  that preserves the previous known-good ISO, checksum and manifest first.
 - `build/ovmf-vars.fd` and `tools/ovmf/x64/vars.fd` are never modified by a
   test; every run uses a temporary copy.
 - The build writes a SHA-256 next to the candidate.
@@ -289,7 +294,7 @@ metadata without owner approval.
   `--serial-log PATH`; `capture_evidence.py` accepts an explicit
   `--serial-log PATH`.
 - The machine-readable validation record is
-  `build/candidate/nova-os-uefi-candidate.validation.json`.
+  `build/testing/nova-os-uefi-candidate.validation.json`.
 - `Clean.ps1` forwards to shared `nova clean`: it removes disposable staging
   and legacy logs/reports by default while preserving candidates, known-good
   images, checksums, manifests, validation records, previous backups, OVMF
@@ -309,12 +314,15 @@ request and manual dispatch. It has these jobs:
   excluding the kernel, structure verification, link checks, shared-tooling
   tests, host Clippy and freestanding Clippy with `-D warnings`. Ubuntu also
   runs the offline custom badge check and Markdown lint.
-- Consolidated QEMU boot validation on Windows and Linux: build the four-entry
-  ISO and run all six boot tests through `boot-test --all`. These jobs upload
-  the candidate manifest, checksum and validation JSON; routine logs rely on
-  GitHub Actions step output.
-- An advisory FreeBSD tooling check inside a VM. It is not a Rust build or a
-  QEMU boot on FreeBSD.
+- Consolidated QEMU boot validation on Windows and Linux: build the
+  single-entry production-format testing ISO and run all seven sequential
+  boot tests through `boot-test --all`. These jobs upload the testing
+  manifest, checksum and validation JSON; routine logs rely on GitHub Actions
+  step output.
+- A blocking FreeBSD VM tooling check inside `vmactions/freebsd-vm@v1`: it
+  configures the Git safe directory, verifies the checked-out commit and runs
+  Python compile, CLI help, link and verification checks twice. It is not a
+  native FreeBSD Rust build or QEMU boot.
 
 The Windows job pins QEMU 11.1.0. The harness uses `-monitor stdio`, waits for
 the target Limine label and verifies the loaded kernel path. A default-boot
@@ -330,7 +338,8 @@ secrets. Its commit pattern avoids validation loops.
 - No physical-hardware runner.
 - No dependency, licence or vulnerability audit.
 - No sanitizer or fuzz job.
-- The FreeBSD check is advisory only.
+- The FreeBSD check covers VM Python tooling and repository checks only; it
+  does not cover a native FreeBSD Rust build or QEMU boot.
 
 These are recorded gaps. Closing them is a separate, owner-approved change to
 the workflow.

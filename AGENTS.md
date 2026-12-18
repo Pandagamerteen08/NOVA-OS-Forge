@@ -89,10 +89,10 @@ number of agents, generated lines or finished tasks is not quality evidence.
   silently; document a change and test it.
 - Protected paths need an explicit owner exception recorded in the commit
   message before any change: `tools/` in full (including
-  `tools/limine/limine.c`), `licenses/` and `LICENSE`, `build/known-good/`,
-  `build/candidate/`, `build/tests/`, `build/ovmf-vars.fd`, and `Cargo.lock`
-  (except an intended dependency change). Never edit legal or licence text
-  without approval.
+  `tools/limine/limine.c`), `licenses/` and `LICENSE`, `build/production/`,
+  `build/testing/`, `build/known good ISO/`, `build/tests/`, `build/ovmf-vars.fd`,
+  and `Cargo.lock` (except an intended dependency change). Never edit legal or
+  licence text without approval.
 
 ## Required verification
 
@@ -125,8 +125,11 @@ python core/cli.py build
 python core/cli.py boot-test --all
 ```
 
-The production ISO at `build/candidate/` has one Limine entry named `NOVA OS`
-and the normal kernel only; it auto-boots with `timeout: 0`. The QEMU suite
+The testing candidate ISO at `build/testing/` has one Limine entry named
+`NOVA OS` and the normal kernel only; it auto-boots with `timeout: 0`.
+`build/production/` is reserved for an owner-approved production release and
+currently holds no ISO. The known-good ISOs are preserved under
+`build/known good ISO/`. The QEMU suite
 runs seven sequential tests: `normal`, `storage_probe`, `exception`,
 `page_fault`, `block`, `driver` and `dma`. Normal, driver and DMA boot the
 production ISO (`normal` attaches no disk). The storage-probe, exception,
@@ -162,10 +165,10 @@ checks.
   serial log is not proof of screen appearance.
 - State each check as **PASS**, **FAIL** or **NOT RUN**, with the exact command.
   Never report NOT RUN as PASS. If a tool is missing or a run times out, say so.
-- Use the current candidate ISO under `build/candidate/`. Never write, change,
-  move or delete `build/known-good/` during ordinary development, builds or
-  tests. Promotion is a separate owner-approved command; do not run it unless
-  the owner explicitly asks.
+- Use the current testing candidate ISO under `build/testing/`. Never write,
+  change, move or delete `build/known good ISO/` (or `build/production/`)
+  during ordinary development, builds or tests. Promotion is a separate
+  owner-approved command; do not run it unless the owner explicitly asks.
 - `python core/cli.py clean` removes disposable staging, the Python bytecode
   cache and legacy generated logs/reports; `--include-target` also removes
   `target/` and `devtools/target/`. It preserves candidate and known-good

@@ -13,10 +13,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova vm",
         description=(
-            "Launch the production NOVA ISO in a graphical QEMU window with "
-            "OVMF and a disposable variable store. The single NOVA OS entry "
-            "boots automatically. Guest serial output is streamed to the "
-            "terminal unless --serial-log is given."
+            "Launch the testing candidate NOVA ISO from build/testing/ in a "
+            "graphical QEMU window with OVMF and a disposable variable store. "
+            "The single NOVA OS entry boots automatically. Guest serial output "
+            "is streamed to the terminal unless --serial-log is given."
         ),
     )
     parser.add_argument(
@@ -28,7 +28,7 @@ def main(argv=None):
 
     if not p.CANDIDATE_ISO.is_file():
         raise p.ToolError(
-            "No candidate ISO found at "
+            "No testing candidate ISO found at "
             + str(p.CANDIDATE_ISO)
             + ". Run 'nova build' first."
         )

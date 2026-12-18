@@ -337,10 +337,22 @@ def check_tree(root, tracked=None):
 
 
 def check_repository(root=None):
-    """Check a repository tree using Git's inventory or a filesystem walk."""
+    """Check a repository tree using Git's inventory or a filesystem walk.
+
+    A Git checkout must provide its tracked-file list. A filesystem walk is
+    used only outside Git so an unreadable Git inventory cannot silently make
+    untracked files count as tracked media.
+    """
     base = p.ROOT if root is None else Path(root)
-    try:
-        tracked = p.tracked_files(base)
-    except (OSError, p.ToolError):
+    if (base / ".git").exists():
+        try:
+            tracked = p.tracked_files(base)
+        except (OSError, p.ToolError) as error:
+            return 0, [
+                "cannot determine tracked media files in the Git checkout: "
+                + str(error)
+                + ". Check Git and the repository safe.directory setting."
+            ]
+    else:
         tracked = _walk_files(base)
     return check_tree(base, tracked)

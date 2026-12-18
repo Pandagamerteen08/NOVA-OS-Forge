@@ -8,7 +8,7 @@
 supplied by Limine and not downloaded. Git tracks it with mode `100644` and LF
 line endings.
 
-The copy at `build/known-good/kernel/linker.ld` is an ignored local snapshot
+The copy at `build/known good ISO/kernel/linker.ld` is an ignored local snapshot
 from an older build. It is not the source of truth. `build/` is intentionally
 in `.gitignore` and in the VS Code search exclusions because it holds generated
 ISOs and reports.

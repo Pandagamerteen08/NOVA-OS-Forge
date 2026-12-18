@@ -48,9 +48,13 @@ every run.
   `nova.ps1` and the shared CLI.
 - `python core/cli.py env` checks the host tools, firmware payloads and
   required source files; `build` builds and writes
-  `build/candidate/nova-os-uefi-candidate.iso` with a SHA-256 checksum and
-  manifest; `boot-test --all` boots all six QEMU entries with OVMF and checks
-  the kernel markers.
+  `build/testing/nova-os-uefi-candidate.iso` with a SHA-256 checksum and
+  manifest; `boot-test --all` runs the seven sequential QEMU/OVMF tests
+  (`normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver`,
+  `dma`) and checks the kernel markers. The production-format ISO has one
+  auto-booting `NOVA OS` entry; diagnostic kernels exist only in temporary
+  single-entry images outside the repository. Known-good ISOs are preserved
+  under `build/known good ISO/`.
 
 ## Safe use
 

@@ -28,8 +28,13 @@ directories or `.gitkeep` files are added.
 | `media/` | Visual-only screenshots, diagrams and videos; no logs, scripts or text evidence. | Visual media only |
 | `licenses/`, `third-party/` | Canonical licence texts and third-party inventory. | Protected/real |
 
-`build/` and `target/` are ignored local outputs. Known-good ISOs under
-`build/known-good/` are preserved and never changed by an ordinary build.
+`build/` and `target/` are ignored local outputs. Local ISO artifacts use
+three sibling directories directly under `build/`: `build/production/` (reserved
+for an owner-approved public production release; currently no ISO),
+`build/testing/` (current and previous testing ISO, manifests, checksums and
+validation records) and `build/known good ISO/` (current and previous known-good
+ISOs, manifests and checksums). Known-good ISOs are never changed by an ordinary
+build.
 
 ## 2. Approved move map and dependency rules
 

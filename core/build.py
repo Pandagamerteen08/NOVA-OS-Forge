@@ -2,7 +2,8 @@
 
 The ISO contains one normal kernel, one Limine menu entry named ``NOVA OS``
 and only the explicitly allowlisted runtime audio and font assets. It is
-written to build/candidate/ only. The build never writes known-good.
+written to build/testing/ only. The build never writes the
+``build/known good ISO/`` collection and never creates a production release.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ REQUIRED_FILES = [
 MINIMUM_ISO_SIZE = 34816
 
 MANIFEST_KIND = "production-iso"
+KNOWN_GOOD_MANIFEST_KIND = "known-good-iso"
 REQUIRED_BOOT_TESTS = (
     "normal",
     "storage_probe",
@@ -187,14 +189,18 @@ def _checksum_record_matches(path, digest, iso_name):
 
 
 class _Output:
-    """Output locations for the one production build."""
+    """Output locations for the one testing-candidate build."""
 
     def __init__(self):
         self.label = "production single-entry ISO"
-        self.root = p.CANDIDATE
+        self.root = p.TESTING
         self.iso_root = p.ISO_ROOT
         self.iso = p.CANDIDATE_ISO
         self.previous = p.PREVIOUS_ISO
+        self.previous_checksum = p.PREVIOUS_CHECKSUM_FILE
+        self.previous_manifest = p.PREVIOUS_MANIFEST
+        self.previous_validation = p.PREVIOUS_VALIDATION_REPORT
+        self.validation = p.VALIDATION_REPORT
         self.building = p.BUILDING_ISO
         self.checksum = p.CHECKSUM_FILE
         self.manifest = p.CANDIDATE_MANIFEST
@@ -820,9 +826,9 @@ def build_diagnostic_iso(entry_key, output_root):
     """Build one temporary diagnostic test ISO outside the repository.
 
     The image contains only the requested development kernel, Limine and the
-    single-entry generated configuration. It never touches build/candidate or
-    known-good. The caller owns the external output directory and must remove
-    it after the test.
+    single-entry generated configuration. It never touches build/testing/ or
+    the known-good collection. The caller owns the external output directory
+    and must remove it after the test.
     """
     entry = p.DIAGNOSTIC_ENTRY_BY_KEY.get(entry_key)
     if entry is None:
@@ -918,14 +924,109 @@ def _write_optional_report(path, label):
         p.warn("Could not write the " + label.lower() + " report: " + str(error))
 
 
+def _write_json_file(path, data):
+    """Write one JSON metadata file with stable two-space formatting and LF."""
+    p.write_text_lf(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+
+
+def _previous_manifest(current_manifest, previous_name):
+    """Return the previous-testing manifest derived from the current one."""
+    if not isinstance(current_manifest, dict):
+        raise p.ToolError("The current testing manifest is not a JSON object.")
+    previous = dict(current_manifest)
+    previous["iso"] = previous_name
+    return previous
+
+
+def _rotate_previous_testing(output, old_digest, old_size):
+    """Preserve the replaced testing ISO with matching checksum and manifest.
+
+    The previous backup keeps the same source provenance as the current
+    manifest and validation evidence, with only ``iso`` updated to the backup
+    filename. Missing or mismatched current metadata is rejected before the
+    current ISO is replaced so the previous record cannot silently drift.
+    """
+    p.require_file(output.manifest, "Current testing manifest")
+    current_manifest = _promotion_read_json(
+        output.manifest, "Current testing manifest"
+    )
+    _validate_candidate_manifest(current_manifest, old_digest, old_size)
+    if not _checksum_record_matches(
+        output.checksum, old_digest, output.iso.name
+    ):
+        raise p.ToolError(
+            "The current testing checksum file is missing, malformed or does not match."
+        )
+
+    shutil.copy2(output.iso, output.previous)
+    _verify_promotion_file(
+        output.previous, old_digest, old_size, "Previous testing ISO"
+    )
+
+    previous_manifest = _previous_manifest(
+        current_manifest, output.previous.name
+    )
+    _validate_candidate_manifest(
+        previous_manifest,
+        old_digest,
+        old_size,
+        iso_name=output.previous.name,
+    )
+    p.write_text_lf(
+        output.previous_checksum,
+        _checksum_record(old_digest, output.previous.name),
+    )
+    temporary_manifest = output_sibling(output.previous_manifest, ".building")
+    try:
+        _write_json_file(temporary_manifest, previous_manifest)
+        os.replace(temporary_manifest, output.previous_manifest)
+    finally:
+        if temporary_manifest.exists():
+            try:
+                temporary_manifest.unlink()
+            except OSError:
+                pass
+
+    if output.validation.is_file():
+        try:
+            evidence = _promotion_read_json(
+                output.validation, "Current testing validation record"
+            )
+        except p.ToolError:
+            evidence = None
+        if (
+            isinstance(evidence, dict)
+            and evidence.get("sha256") == old_digest
+            and evidence.get("size") == old_size
+        ):
+            previous_evidence = dict(evidence)
+            previous_evidence["iso"] = str(output.previous.resolve())
+            temporary_validation = output_sibling(
+                output.previous_validation, ".building"
+            )
+            try:
+                _write_json_file(temporary_validation, previous_evidence)
+                os.replace(temporary_validation, output.previous_validation)
+            finally:
+                if temporary_validation.exists():
+                    try:
+                        temporary_validation.unlink()
+                    except OSError:
+                        pass
+        elif output.previous_validation.exists():
+            output.previous_validation.unlink()
+    elif output.previous_validation.exists():
+        output.previous_validation.unlink()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova build",
         description=(
             "Check formatting, build the production kernel, generate the "
             "single-entry NOVA OS UEFI ISO with approved runtime assets, "
-            "validate it and promote it to the candidate location. The "
-            "known-good ISO is never written."
+            "validate it and promote it to the build/testing/ candidate "
+            "location. The known-good collection is never written."
         ),
     )
     parser.add_argument(
@@ -942,7 +1043,7 @@ def main(argv=None):
 
     try:
         p.info("NOVA OS build")
-        p.info("Mode: " + output.label)
+        p.info("Mode: " + output.label + " (stored in build/testing/)")
         p.info("Host: " + p.host_description())
         p.info("Project: " + str(p.ROOT))
 
@@ -1015,20 +1116,18 @@ def main(argv=None):
         # Prepare both metadata files before replacing the ISO so a write
         # error cannot leave a new candidate with stale metadata.
         p.write_text_lf(output.building_checksum, checksum)
-        p.write_text_lf(
-            output.building_manifest,
-            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        )
+        _write_json_file(output.building_manifest, manifest)
 
         p.section("Promote validated ISO")
         if output.iso.is_file():
             old_digest = p.sha256_file(output.iso)
-            shutil.copy2(output.iso, output.previous)
-            if p.sha256_file(output.previous) != old_digest:
-                raise p.ToolError(
-                    "The previous candidate backup does not match the original."
-                )
-            p.info("[KEPT] Previous candidate: " + str(output.previous))
+            old_size = output.iso.stat().st_size
+            _rotate_previous_testing(output, old_digest, old_size)
+            p.info("[KEPT] Previous testing ISO: " + str(output.previous))
+            p.info(
+                "[KEPT] Previous testing metadata: "
+                + str(output.previous_manifest)
+            )
 
         os.replace(output.building, output.iso)
 
@@ -1059,8 +1158,8 @@ def main(argv=None):
                     "Could not remove stale boot-test evidence: " + str(error)
                 ) from error
 
-        p.ok("Production ISO created")
-        p.info("Candidate ISO: " + str(output.iso))
+        p.ok("Testing candidate ISO created")
+        p.info("Testing candidate ISO: " + str(output.iso))
         p.info("Size: " + str(output.iso.stat().st_size) + " bytes")
         p.info("SHA-256: " + digest)
         p.info("Checksum file: " + str(output.checksum))
@@ -1146,13 +1245,16 @@ def _validate_manifest_runtime_assets(manifest):
         )
 
 
-def _validate_candidate_manifest(manifest, candidate_hash, candidate_size):
+def _validate_candidate_manifest(
+    manifest, candidate_hash, candidate_size, iso_name=None
+):
     """Validate the candidate manifest schema and its identity fields."""
     if not isinstance(manifest, dict):
         raise p.ToolError("The candidate manifest is not a JSON object.")
     if manifest.get("kind") != MANIFEST_KIND:
         raise p.ToolError("The candidate manifest has an unexpected kind.")
-    if manifest.get("iso") != p.CANDIDATE_ISO.name:
+    expected_iso = p.CANDIDATE_ISO.name if iso_name is None else iso_name
+    if manifest.get("iso") != expected_iso:
         raise p.ToolError("The candidate manifest names a different ISO file.")
     if manifest.get("sha256") != candidate_hash:
         raise p.ToolError("The candidate manifest hash does not match.")
@@ -1227,6 +1329,111 @@ def _validate_candidate_manifest(manifest, candidate_hash, candidate_size):
             )
 
 
+_COMMIT_HEX = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _known_good_metadata_paths(iso_path):
+    """Return the checksum and manifest paths beside a known-good ISO."""
+    path = Path(iso_path)
+    return path.with_name(path.name + ".sha256"), path.with_suffix(".json")
+
+
+def _known_good_manifest(
+    iso_name,
+    role,
+    digest,
+    size,
+    provenance,
+    source_commit=None,
+    source_dirty=None,
+):
+    """Create the provenance manifest for one known-good ISO version."""
+    return {
+        "kind": KNOWN_GOOD_MANIFEST_KIND,
+        "iso": iso_name,
+        "role": role,
+        "sha256": digest,
+        "size": size,
+        "source_commit": source_commit,
+        "source_dirty": source_dirty,
+        "provenance": provenance,
+    }
+
+
+def _validate_known_good_manifest(
+    manifest, iso_name, digest, size, role=None
+):
+    """Validate a known-good provenance manifest against the ISO identity."""
+    if not isinstance(manifest, dict):
+        raise p.ToolError("The known-good manifest is not a JSON object.")
+    if manifest.get("kind") != KNOWN_GOOD_MANIFEST_KIND:
+        raise p.ToolError("The known-good manifest has an unexpected kind.")
+    if manifest.get("iso") != iso_name:
+        raise p.ToolError("The known-good manifest names a different ISO file.")
+    if manifest.get("sha256") != digest:
+        raise p.ToolError("The known-good manifest hash does not match.")
+    manifest_size = manifest.get("size")
+    if (
+        isinstance(manifest_size, bool)
+        or not isinstance(manifest_size, int)
+        or manifest_size != size
+    ):
+        raise p.ToolError("The known-good manifest size does not match.")
+    manifest_role = manifest.get("role")
+    if manifest_role not in ("current", "previous"):
+        raise p.ToolError("The known-good manifest role is invalid.")
+    if role is not None and manifest_role != role:
+        raise p.ToolError("The known-good manifest role does not match.")
+    source_commit = manifest.get("source_commit")
+    if source_commit is not None and (
+        not isinstance(source_commit, str)
+        or not _COMMIT_HEX.fullmatch(source_commit)
+    ):
+        raise p.ToolError("The known-good manifest source commit is malformed.")
+    source_dirty = manifest.get("source_dirty")
+    if source_dirty is not None and not isinstance(source_dirty, bool):
+        raise p.ToolError("The known-good manifest source dirty flag is invalid.")
+    provenance = manifest.get("provenance")
+    if not isinstance(provenance, str) or not provenance.strip():
+        raise p.ToolError("The known-good manifest provenance is missing.")
+
+
+def _write_known_good_metadata(iso_path, manifest, digest):
+    """Write checksum and manifest beside one known-good ISO version."""
+    path = Path(iso_path)
+    checksum_path, manifest_path = _known_good_metadata_paths(path)
+    p.write_text_lf(checksum_path, _checksum_record(digest, path.name))
+    temporary_manifest = output_sibling(manifest_path, ".building")
+    try:
+        _write_json_file(temporary_manifest, manifest)
+        os.replace(temporary_manifest, manifest_path)
+    finally:
+        if temporary_manifest.exists():
+            try:
+                temporary_manifest.unlink()
+            except OSError:
+                pass
+
+
+def _restore_optional_file(path, data):
+    """Restore one optional metadata file to bytes, or remove it when absent."""
+    if data is None:
+        if path.exists():
+            path.unlink()
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output_sibling(path, ".restore")
+    try:
+        temporary.write_bytes(data)
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
+
+
 def _verify_promotion_file(path, expected_hash, expected_size, label):
     if not path.is_file():
         raise p.ToolError(label + " is missing: " + str(path))
@@ -1263,7 +1470,7 @@ def _promotion_backup_path(old_hash):
 
 
 def _restore_known_good(backup, old_hash, old_size):
-    restore = p.CANDIDATE / "nova-os-uefi-known-good-restore.iso"
+    restore = p.TESTING / "nova-os-uefi-known-good-restore.iso"
 
     shutil.copy2(backup, restore)
     _verify_promotion_file(restore, old_hash, old_size, "Known-good restore copy")
@@ -1281,7 +1488,7 @@ def promote_main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova promote-known-good",
         description=(
-            "Promote the production candidate only after all seven required "
+            "Promote the testing candidate only after all seven required "
             "boot tests and the full suite have passed."
         ),
     )
@@ -1309,7 +1516,7 @@ def _promote_known_good():
     candidate = p.CANDIDATE_ISO
     if not candidate.is_file():
         raise p.ToolError(
-            "The production candidate is missing: " + str(candidate)
+            "The testing candidate is missing: " + str(candidate)
         )
 
     candidate_hash = p.sha256_file(candidate)
@@ -1395,6 +1602,33 @@ def _promote_known_good():
     p.info("Current SHA-256: " + old_hash)
     p.info("Current size: " + str(old_size) + " bytes")
 
+    if not _checksum_record_matches(
+        p.KNOWN_GOOD_CHECKSUM_FILE, old_hash, p.KNOWN_GOOD_ISO.name
+    ):
+        raise p.ToolError(
+            "The current known-good checksum file is missing, malformed or does not match."
+        )
+    p.ok("Current known-good checksum record matches")
+
+    existing_manifest = None
+    if p.KNOWN_GOOD_MANIFEST.is_file():
+        existing_manifest = _promotion_read_json(
+            p.KNOWN_GOOD_MANIFEST, "Current known-good manifest"
+        )
+        _validate_known_good_manifest(
+            existing_manifest,
+            p.KNOWN_GOOD_ISO.name,
+            old_hash,
+            old_size,
+            role="current",
+        )
+        p.ok("Current known-good manifest matches the ISO and schema")
+    else:
+        p.warn(
+            "Current known-good manifest is missing; the preserved previous "
+            "manifest will record that provenance is unavailable."
+        )
+
     backup = _promotion_backup_path(old_hash)
 
     if backup.exists():
@@ -1411,43 +1645,184 @@ def _promote_known_good():
         _verify_promotion_file(backup, old_hash, old_size, "Known-good backup")
         p.ok("Known-good backup verified: " + str(backup))
 
-    p.section("Stage validated candidate")
-    if p.KNOWN_GOOD_BUILDING_ISO.exists():
-        p.KNOWN_GOOD_BUILDING_ISO.unlink()
+    if existing_manifest is not None:
+        backup_manifest = dict(existing_manifest)
+        backup_manifest["iso"] = backup.name
+        backup_manifest["role"] = "previous"
+        backup_manifest["provenance"] = (
+            "Preserved as the previous known-good ISO when a newer validated "
+            "testing candidate was promoted. Source provenance is retained "
+            "from the prior current known-good manifest."
+        )
+    else:
+        backup_manifest = _known_good_manifest(
+            backup.name,
+            "previous",
+            old_hash,
+            old_size,
+            "Preserved existing known-good ISO replaced during owner-approved "
+            "promotion; original manifest, source commit and build provenance "
+            "were not available locally.",
+        )
+    _validate_known_good_manifest(
+        backup_manifest, backup.name, old_hash, old_size, role="previous"
+    )
+    _write_known_good_metadata(backup, backup_manifest, old_hash)
+    p.ok("Previous known-good checksum and manifest written: " + str(backup))
 
-    shutil.copy2(candidate, p.KNOWN_GOOD_BUILDING_ISO)
-    _verify_promotion_file(
-        p.KNOWN_GOOD_BUILDING_ISO,
+    new_manifest = _known_good_manifest(
+        p.KNOWN_GOOD_ISO.name,
+        "current",
         candidate_hash,
         candidate_size,
-        "Staged known-good candidate",
+        "Promoted from a validated testing candidate after all seven required "
+        "boot tests and independent ISO validation passed.",
+        source_commit=manifest.get("source_commit"),
+        source_dirty=manifest.get("source_dirty"),
     )
-    p.ok("Staged candidate matches the validated ISO")
+    new_manifest["promoted_from"] = p.relative_posix(candidate)
+    for field in (
+        "entries",
+        "runtime_assets",
+        "build",
+        "toolchain",
+        "source_revision_start",
+        "source_revision_end",
+    ):
+        if field in manifest:
+            new_manifest[field] = manifest[field]
+    _validate_known_good_manifest(
+        new_manifest,
+        p.KNOWN_GOOD_ISO.name,
+        candidate_hash,
+        candidate_size,
+        role="current",
+    )
 
-    p.section("Replace known-good")
-    os.replace(p.KNOWN_GOOD_BUILDING_ISO, p.KNOWN_GOOD_ISO)
+    p.section("Stage validated candidate")
+    old_checksum_bytes = (
+        p.KNOWN_GOOD_CHECKSUM_FILE.read_bytes()
+        if p.KNOWN_GOOD_CHECKSUM_FILE.is_file()
+        else None
+    )
+    old_manifest_bytes = (
+        p.KNOWN_GOOD_MANIFEST.read_bytes()
+        if p.KNOWN_GOOD_MANIFEST.is_file()
+        else None
+    )
+    building_files = (
+        p.KNOWN_GOOD_BUILDING_ISO,
+        p.KNOWN_GOOD_BUILDING_CHECKSUM,
+        p.KNOWN_GOOD_BUILDING_MANIFEST,
+    )
+    for temporary in building_files:
+        if temporary.exists():
+            temporary.unlink()
 
     try:
+        shutil.copy2(candidate, p.KNOWN_GOOD_BUILDING_ISO)
         _verify_promotion_file(
-            p.KNOWN_GOOD_ISO,
+            p.KNOWN_GOOD_BUILDING_ISO,
             candidate_hash,
             candidate_size,
-            "Promoted known-good ISO",
+            "Staged known-good candidate",
         )
-
-        checksum_text = _checksum_record(candidate_hash, p.KNOWN_GOOD_ISO.name)
-        p.write_text_lf(p.KNOWN_GOOD_BUILDING_CHECKSUM, checksum_text)
-        os.replace(
+        p.write_text_lf(
             p.KNOWN_GOOD_BUILDING_CHECKSUM,
-            p.KNOWN_GOOD_CHECKSUM_FILE,
+            _checksum_record(candidate_hash, p.KNOWN_GOOD_ISO.name),
         )
-        p.ok("Promoted known-good checksum written")
-    except Exception as error:
-        _restore_known_good(backup, old_hash, old_size)
-        p.failed("Promotion verification failed. The previous known-good was restored.")
-        raise p.ToolError(
-            "Known-good promotion failed after replacement: " + str(error)
-        ) from error
+        _write_json_file(p.KNOWN_GOOD_BUILDING_MANIFEST, new_manifest)
+        p.ok("Staged candidate matches the validated ISO")
+
+        p.section("Replace known-good")
+        os.replace(p.KNOWN_GOOD_BUILDING_ISO, p.KNOWN_GOOD_ISO)
+
+        try:
+            _verify_promotion_file(
+                p.KNOWN_GOOD_ISO,
+                candidate_hash,
+                candidate_size,
+                "Promoted known-good ISO",
+            )
+
+            os.replace(
+                p.KNOWN_GOOD_BUILDING_CHECKSUM,
+                p.KNOWN_GOOD_CHECKSUM_FILE,
+            )
+            os.replace(
+                p.KNOWN_GOOD_BUILDING_MANIFEST,
+                p.KNOWN_GOOD_MANIFEST,
+            )
+            if not _checksum_record_matches(
+                p.KNOWN_GOOD_CHECKSUM_FILE,
+                candidate_hash,
+                p.KNOWN_GOOD_ISO.name,
+            ):
+                raise p.ToolError(
+                    "Promoted known-good checksum verification failed."
+                )
+            promoted_manifest = _promotion_read_json(
+                p.KNOWN_GOOD_MANIFEST, "Promoted known-good manifest"
+            )
+            _validate_known_good_manifest(
+                promoted_manifest,
+                p.KNOWN_GOOD_ISO.name,
+                candidate_hash,
+                candidate_size,
+                role="current",
+            )
+            p.ok("Promoted known-good checksum and manifest written")
+
+            _verify_promotion_file(
+                backup,
+                old_hash,
+                old_size,
+                "Preserved previous known-good",
+            )
+            backup_checksum, backup_manifest = _known_good_metadata_paths(
+                backup
+            )
+            if not _checksum_record_matches(
+                backup_checksum, old_hash, backup.name
+            ):
+                raise p.ToolError(
+                    "Previous known-good checksum verification failed."
+                )
+            preserved_manifest = _promotion_read_json(
+                backup_manifest, "Previous known-good manifest"
+            )
+            _validate_known_good_manifest(
+                preserved_manifest,
+                backup.name,
+                old_hash,
+                old_size,
+                role="previous",
+            )
+            p.ok("Previous known-good checksum and manifest remain valid")
+        except Exception as error:
+            _restore_known_good(backup, old_hash, old_size)
+            try:
+                _restore_optional_file(
+                    p.KNOWN_GOOD_CHECKSUM_FILE, old_checksum_bytes
+                )
+                _restore_optional_file(
+                    p.KNOWN_GOOD_MANIFEST, old_manifest_bytes
+                )
+            except OSError:
+                p.warn("Could not restore all known-good metadata files.")
+            p.failed(
+                "Promotion verification failed. The previous known-good was restored."
+            )
+            raise p.ToolError(
+                "Known-good promotion failed after replacement: " + str(error)
+            ) from error
+    finally:
+        for temporary in building_files:
+            if temporary.exists():
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
 
     _verify_promotion_file(
         backup, old_hash, old_size, "Preserved previous known-good"
@@ -1465,6 +1840,7 @@ def _promote_known_good():
     p.info("KNOWN-GOOD PROMOTION PASSED")
     p.info("Known-good ISO: " + str(p.KNOWN_GOOD_ISO))
     p.info("Known-good SHA-256: " + candidate_hash)
+    p.info("Known-good manifest: " + str(p.KNOWN_GOOD_MANIFEST))
     p.info("Previous version: " + str(backup))
     p.info("Previous SHA-256: " + old_hash)
     p.info("Required tests: " + ", ".join(REQUIRED_BOOT_TESTS))

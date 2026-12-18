@@ -816,7 +816,7 @@ each run, with failure diagnostics printed to the terminal; use explicit
 `--report-dir` or `--show-serial` for deliberate local copies.
 `capture_evidence.py` keeps a serial log only when `--serial-log` is explicitly
 given. The seven-test validation record is
-`build/candidate/nova-os-uefi-candidate.validation.json`. Exact image hashes,
+`build/testing/nova-os-uefi-candidate.validation.json`. Exact image hashes,
 sizes, capture commands and provenance are recorded in
 [`media/README.md`](../../media/README.md) and
 [`EVIDENCE-INDEX.md`](../reports/EVIDENCE-INDEX.md).

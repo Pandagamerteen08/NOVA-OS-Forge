@@ -12,8 +12,8 @@ State every check as **PASS**, **FAIL** or **NOT RUN**.
 | Category | Status |
 | --- | --- |
 | Host-tested | **PASS** — 1,757 workspace tests across 70 test binaries, 138 Python tooling tests, custom badge check, formatting, host/freestanding and four kernel-feature Clippy configurations, `nova verify`, `nova links` and Markdown lint (119 files). The earlier 2026-12-16 scheduler-blocking record (1,214 workspace tests and 114 Python tooling tests) remains historical. |
-| QEMU-tested | **PASS** — the clean candidate ISO built from `606de54701898a11af4f5f0883afc753a04b5429` (`source_dirty: false`; 10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`) passed all seven sequential tests: `normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver` and `dma`. Normal proved single-entry auto-boot, real no-device storage state, zero storage-probe or legacy ATA/storage markers, startup overlay handoff and Terminal checks; isolated `storage_probe` passed volumes=3 dirs=3 reads=10 negative=21 on its disposable disk. Historical 2026-12-16 six-entry results for `2080ca0` remain records of that commit. |
-| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. Earlier baseline `226c515` run `49840335323` is historical. CI for the pushed stabilization commits is tracked in GitHub Actions for the exact commit SHA. |
+| QEMU-tested | **PASS (2026-12-17 migration baseline)** — the clean candidate ISO built from `606de54701898a11af4f5f0883afc753a04b5429` (`source_dirty: false`; 10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`) passed all seven sequential tests: `normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver` and `dma`. Normal proved single-entry auto-boot, real no-device storage state, zero storage-probe or legacy ATA/storage markers, startup overlay handoff and Terminal checks; isolated `storage_probe` passed volumes=3 dirs=3 reads=10 negative=21 on its disposable disk. Historical 2026-12-16 six-entry results for `2080ca0` remain records of that commit. |
+| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. Earlier baseline `226c515` run `49840335323` is historical. CI for later commits is tracked in GitHub Actions for the exact commit SHA. From 2026-12-18 the FreeBSD VM tooling check is a blocking required job, so a clean run requires all six jobs to pass and contains no advisory exception. |
 | Physically hardware-tested | **NOT RUN** — all hardware checklist items remain open. |
 | Deliberately deferred | SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, networking, audio playback/HDA service, GPU acceleration and desktop. |
 
@@ -38,7 +38,14 @@ The checks run locally and in the `NOVA OS Validation` workflow:
 - Repository verification: `python core/cli.py verify`. This includes internal
   Markdown link and heading-anchor checks from `core/links.py`, the offline
   custom badge check and the offline media-integrity check from `core/media.py`.
-- Link check: `python core/cli.py links`.
+- Link check: `python core/cli.py links`. When Git metadata is present, link
+  and media checks use the tracked-file list; an unreadable tracked-file list
+  is reported as a failure instead of silently falling back to untracked files.
+- FreeBSD VM tooling check: inside a FreeBSD 15.2 VM, `vmactions/freebsd-vm@v1`
+  configures the synced workspace as a Git safe directory, verifies the checked-out
+  commit, and runs `python3 -m compileall -q core`, `python3 core/cli.py --help`,
+  `python3 core/cli.py links` and `python3 core/cli.py verify` twice. It covers
+  Python repository tooling only, not a native FreeBSD Rust build or QEMU boot.
 - Custom badge check: `python core/cli.py badges --check` validates the badge
   snapshot, deterministic SVGs, SVG safety, inventory and badge README without
   network access.
@@ -51,9 +58,10 @@ The checks run locally and in the `NOVA OS Validation` workflow:
   `--report-dir DIR`, `--show-serial` or `--serial-log PATH` for deliberate
   local diagnostics/evidence. The passing seven-test suite writes one
   validation record at
-  `build/candidate/nova-os-uefi-candidate.validation.json`; CI uploads the
-  candidate manifest, checksum and validation record, and relies on Actions
-  logs for diagnostics.
+  `build/testing/nova-os-uefi-candidate.validation.json`; CI uploads the
+  testing manifest, checksum and validation record, and relies on Actions logs
+  for diagnostics. Local ISO artifacts are separated into `build/production/`,
+  `build/testing/` and `build/known good ISO/`.
 
 ## QEMU suite
 
@@ -166,7 +174,7 @@ The workflow `.github/workflows/rust-check.yml` has six jobs:
 3. Host checks on macOS.
 4. Consolidated QEMU boot validation on Windows.
 5. Consolidated QEMU boot validation on Linux.
-6. FreeBSD tooling check, advisory (`continue-on-error: true`).
+6. FreeBSD tooling check in a FreeBSD 15.2 VM (blocking required job; Python tooling, links and repository verification twice, with Git safe-directory setup and checked-out commit verification).
 
 The host jobs run tooling syntax and help, host and freestanding checks,
 formatting, workspace tests, structure verification, link checks, shared

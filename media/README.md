@@ -67,10 +67,11 @@ final clean candidate (10,110,976 bytes, SHA-256
 commit `606de54701898a11af4f5f0883afc753a04b5429`, `source_dirty: false`) passed
 all seven tests. The suite defines seven sequential tests; validation records
 are kept outside `media/`. All QEMU evidence below is **QEMU/OVMF evidence
-only**, not physical-hardware validation. The known-good ISO is unchanged at 18,962,432
-bytes, SHA-256
-`a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`; the
-candidate has not been promoted.
+only**, not physical-hardware validation. The known-good ISO is unchanged at
+18,962,432 bytes, SHA-256
+`a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad` under
+`build/known good ISO/`; the testing candidate is under `build/testing/` and
+has not been promoted or classified as a released production ISO.
 
 ### Screenshots
 

@@ -104,6 +104,12 @@ def svg_value(svg):
     return texts[1] if len(texts) > 1 else ""
 
 
+def assert_rendered_status(testcase, svg, value, color):
+    """Assert both the visible status word and its accent stroke colour."""
+    testcase.assertEqual(svg_value(svg), value)
+    testcase.assertIn('stroke="' + color + '"', svg)
+
+
 def make_temp_repo(directory):
     badges_dir = Path(directory) / "assets" / "badges"
     data = sample_data()
@@ -275,7 +281,14 @@ class StateMappingTests(unittest.TestCase):
         self.assertEqual(badges.combine_states(["success", "skipped"]), "skipped")
         self.assertEqual(badges.combine_states(["success", "missing"]), "missing")
         self.assertEqual(badges.combine_states(["success", "unavailable"]), "unavailable")
+        self.assertEqual(badges.combine_states(["success", "neutral"]), "neutral")
+        self.assertEqual(badges.combine_states(["success", "stale"]), "stale")
+        self.assertEqual(badges.combine_states(["success", "action_required"]), "action_required")
+        self.assertEqual(badges.combine_states(["success", "startup_failure"]), "startup_failure")
         self.assertEqual(badges.combine_states(["failure", "unavailable"]), "failure")
+        self.assertEqual(badges.combine_states(["running", "failure"]), "failure")
+        self.assertEqual(badges.combine_states(["timed_out", "failure"]), "failure")
+        self.assertEqual(badges.combine_states(["missing", "cancelled"]), "missing")
         self.assertEqual(badges.combine_states([]), "missing")
 
 
@@ -284,6 +297,7 @@ class ValidationResolutionTests(unittest.TestCase):
         states = badges.resolve_validation_states(sample_data())
         for key in [
             "overall",
+            "workflow",
             "host_overall",
             "qemu_overall",
             "host_windows",
@@ -302,6 +316,7 @@ class ValidationResolutionTests(unittest.TestCase):
         data["validation"]["jobs"] = {key: None for key in badges.JOB_KEYS}
         states = badges.resolve_validation_states(data)
         self.assertEqual(states["overall"], "queued")
+        self.assertEqual(states["workflow"], "queued")
         for key in badges.JOB_KEYS:
             self.assertEqual(states[key], "queued", key)
         self.assertEqual(states["host_overall"], "queued")
@@ -314,6 +329,7 @@ class ValidationResolutionTests(unittest.TestCase):
         data["validation"]["jobs"] = {key: None for key in badges.JOB_KEYS}
         states = badges.resolve_validation_states(data)
         self.assertEqual(states["overall"], "running")
+        self.assertEqual(states["workflow"], "running")
         for key in badges.JOB_KEYS:
             self.assertEqual(states[key], "pending", key)
         self.assertEqual(states["host_overall"], "queued")
@@ -325,6 +341,7 @@ class ValidationResolutionTests(unittest.TestCase):
         data["validation"]["jobs"]["host_linux"]["conclusion"] = "failure"
         states = badges.resolve_validation_states(data)
         self.assertEqual(states["overall"], "failure")
+        self.assertEqual(states["workflow"], "failure")
         self.assertEqual(states["host_linux"], "failure")
         self.assertEqual(states["host_overall"], "failure")
         self.assertEqual(states["qemu_overall"], "success")
@@ -333,9 +350,39 @@ class ValidationResolutionTests(unittest.TestCase):
         data = sample_data()
         data["validation"]["jobs"]["host_macos"]["conclusion"] = "skipped"
         states = badges.resolve_validation_states(data)
-        self.assertEqual(states["overall"], "success")
+        self.assertEqual(states["overall"], "skipped")
+        self.assertEqual(states["workflow"], "success")
         self.assertEqual(states["host_macos"], "skipped")
         self.assertEqual(states["host_overall"], "skipped")
+        svgs = badges.expected_badges(data)
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "skipped", "#6B7280"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-host-overall.svg"], "skipped", "#6B7280"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "passing", "#2EA043"
+        )
+
+    def test_cancelled_job_prevents_aggregate_success(self):
+        data = sample_data()
+        data["validation"]["jobs"]["qemu_linux"]["conclusion"] = "cancelled"
+        states = badges.resolve_validation_states(data)
+        self.assertEqual(states["overall"], "cancelled")
+        self.assertEqual(states["workflow"], "success")
+        self.assertEqual(states["qemu_linux"], "cancelled")
+        self.assertEqual(states["qemu_overall"], "cancelled")
+        svgs = badges.expected_badges(data)
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "cancelled", "#6B7280"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-qemu-linux.svg"], "cancelled", "#6B7280"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-qemu-overall.svg"], "cancelled", "#6B7280"
+        )
 
     def test_api_failure_state_is_unavailable(self):
         data = sample_data()
@@ -351,10 +398,18 @@ class ValidationResolutionTests(unittest.TestCase):
         }
         states = badges.resolve_validation_states(data)
         self.assertEqual(states["overall"], "unavailable")
+        self.assertEqual(states["workflow"], "unavailable")
         for key in badges.JOB_KEYS:
             self.assertEqual(states[key], "unavailable", key)
         self.assertEqual(states["host_overall"], "unavailable")
         self.assertEqual(states["qemu_overall"], "unavailable")
+        svgs = badges.expected_badges(data)
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "unavailable", "#6B7280"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "unavailable", "#6B7280"
+        )
 
     def test_missing_run_is_not_run(self):
         data = sample_data()
@@ -364,8 +419,272 @@ class ValidationResolutionTests(unittest.TestCase):
         data["validation"]["jobs"] = {key: None for key in badges.JOB_KEYS}
         states = badges.resolve_validation_states(data)
         self.assertEqual(states["overall"], "missing")
+        self.assertEqual(states["workflow"], "missing")
         self.assertEqual(states["host_windows"], "missing")
         self.assertEqual(states["host_overall"], "missing")
+        svgs = badges.expected_badges(data)
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "not run", "#6B7280"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "not run", "#6B7280"
+        )
+
+    def test_freebsd_failure_with_successful_workflow_is_complete_failure(self):
+        data = sample_data()
+        data["validation"]["conclusion"] = "success"
+        data["validation"]["jobs"]["freebsd_advisory"]["conclusion"] = "failure"
+        states = badges.resolve_validation_states(data)
+        self.assertEqual(states["overall"], "failure")
+        self.assertEqual(states["workflow"], "success")
+        self.assertEqual(states["host_overall"], "success")
+        self.assertEqual(states["qemu_overall"], "success")
+        self.assertEqual(states["freebsd_advisory"], "failure")
+        svgs = badges.expected_badges(data)
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "failing", "#E05D44"
+        )
+        self.assertIn("COMPLETE VALIDATION", svg_texts(svgs["generated/validation-overall.svg"]))
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "passing", "#2EA043"
+        )
+        self.assertIn("WORKFLOW RESULT", svg_texts(svgs["generated/validation-workflow.svg"]))
+        assert_rendered_status(
+            self, svgs["generated/validation-host-overall.svg"], "passing", "#2EA043"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-qemu-overall.svg"], "passing", "#2EA043"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-freebsd-advisory.svg"], "failing", "#E05D44"
+        )
+
+    def test_all_six_jobs_success_is_complete_passing(self):
+        data = sample_data()
+        svgs = badges.expected_badges(data)
+        for path in (
+            "generated/validation-overall.svg",
+            "generated/validation-workflow.svg",
+            "generated/validation-host-overall.svg",
+            "generated/validation-qemu-overall.svg",
+            "generated/validation-host-windows.svg",
+            "generated/validation-host-linux.svg",
+            "generated/validation-host-macos.svg",
+            "generated/validation-qemu-windows.svg",
+            "generated/validation-qemu-linux.svg",
+            "generated/validation-freebsd-advisory.svg",
+        ):
+            with self.subTest(path=path):
+                assert_rendered_status(self, svgs[path], "passing", "#2EA043")
+                self.assertIn("passing", svgs[path])
+
+    def test_required_job_failure_wins_over_passing_jobs(self):
+        data = sample_data()
+        data["validation"]["conclusion"] = "success"
+        data["validation"]["jobs"]["host_linux"]["conclusion"] = "failure"
+        states = badges.resolve_validation_states(data)
+        self.assertEqual(states["overall"], "failure")
+        self.assertEqual(states["host_overall"], "failure")
+        self.assertEqual(states["workflow"], "success")
+        svgs = badges.expected_badges(data)
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "failing", "#E05D44"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-host-overall.svg"], "failing", "#E05D44"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-host-linux.svg"], "failing", "#E05D44"
+        )
+
+    def test_required_job_running_blocks_complete_success(self):
+        data = sample_data()
+        data["validation"]["status"] = "in_progress"
+        data["validation"]["conclusion"] = None
+        data["validation"]["jobs"]["host_windows"] = {
+            "name": badges.JOB_NAMES["host_windows"],
+            "status": "in_progress",
+            "conclusion": None,
+        }
+        states = badges.resolve_validation_states(data)
+        self.assertEqual(states["overall"], "running")
+        self.assertEqual(states["workflow"], "running")
+        self.assertEqual(states["host_windows"], "running")
+        self.assertEqual(states["host_overall"], "running")
+        svgs = badges.expected_badges(data)
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "running", "#2F5BFF"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "running", "#2F5BFF"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-host-overall.svg"], "running", "#2F5BFF"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-host-windows.svg"], "running", "#2F5BFF"
+        )
+        self.assertNotIn("#2EA043", svgs["generated/validation-overall.svg"])
+
+    def test_missing_job_is_not_run_and_blocks_success(self):
+        data = sample_data()
+        del data["validation"]["jobs"]["qemu_linux"]
+        states = badges.resolve_validation_states(data)
+        self.assertEqual(states["qemu_linux"], "missing")
+        self.assertEqual(states["qemu_overall"], "missing")
+        self.assertEqual(states["overall"], "missing")
+        self.assertEqual(states["workflow"], "success")
+        self.assertEqual(states["host_overall"], "success")
+        svgs = badges.expected_badges(data)
+        assert_rendered_status(
+            self, svgs["generated/validation-qemu-linux.svg"], "not run", "#6B7280"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-qemu-overall.svg"], "not run", "#6B7280"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "not run", "#6B7280"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-host-overall.svg"], "passing", "#2EA043"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "passing", "#2EA043"
+        )
+
+    def test_incomplete_workflow_with_all_jobs_success_is_not_green(self):
+        for status, expected, color in (
+            ("in_progress", "running", "#2F5BFF"),
+            ("queued", "queued", "#F2B84B"),
+        ):
+            with self.subTest(status=status):
+                data = sample_data()
+                data["validation"]["status"] = status
+                data["validation"]["conclusion"] = None
+                states = badges.resolve_validation_states(data)
+                self.assertEqual(states["overall"], expected)
+                self.assertEqual(states["workflow"], expected)
+                self.assertEqual(states["host_overall"], "success")
+                self.assertEqual(states["qemu_overall"], "success")
+                svgs = badges.expected_badges(data)
+                assert_rendered_status(
+                    self, svgs["generated/validation-overall.svg"], expected, color
+                )
+                assert_rendered_status(
+                    self, svgs["generated/validation-workflow.svg"], expected, color
+                )
+                self.assertNotIn("#2EA043", svgs["generated/validation-overall.svg"])
+
+    def test_timeout_startup_action_required_neutral_and_stale_are_not_green(self):
+        cases = {
+            "timed_out": ("timed out", "#E05D44"),
+            "startup_failure": ("startup failure", "#E05D44"),
+            "action_required": ("action required", "#E05D44"),
+            "neutral": ("neutral", "#6B7280"),
+            "stale": ("stale", "#6B7280"),
+        }
+        for conclusion, (word, color) in cases.items():
+            with self.subTest(conclusion=conclusion):
+                data = sample_data()
+                data["validation"]["jobs"]["host_macos"]["conclusion"] = conclusion
+                states = badges.resolve_validation_states(data)
+                self.assertEqual(states["overall"], conclusion)
+                self.assertEqual(states["host_macos"], conclusion)
+                self.assertEqual(states["host_overall"], conclusion)
+                self.assertEqual(states["workflow"], "success")
+                svgs = badges.expected_badges(data)
+                assert_rendered_status(
+                    self, svgs["generated/validation-overall.svg"], word, color
+                )
+                assert_rendered_status(
+                    self, svgs["generated/validation-host-overall.svg"], word, color
+                )
+                assert_rendered_status(
+                    self, svgs["generated/validation-host-macos.svg"], word, color
+                )
+                assert_rendered_status(
+                    self, svgs["generated/validation-workflow.svg"], "passing", "#2EA043"
+                )
+
+    def test_jobs_api_failure_with_successful_workflow_is_unavailable_not_green(self):
+        responses = baseline_responses()
+        responses["/repos/" + REPO + "/actions/runs/321/jobs?per_page=100"] = (
+            badges.GitHubApiError("jobs", "simulated", 500)
+        )
+        data, errors = badges.collect_snapshot(FakeClient(responses), REPO)
+        self.assertTrue(any("validation jobs" in error for error in errors))
+        states = badges.resolve_validation_states(data)
+        self.assertEqual(states["workflow"], "success")
+        self.assertEqual(states["overall"], "unavailable")
+        self.assertEqual(states["host_overall"], "unavailable")
+        svgs = badges.expected_badges(data)
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "unavailable", "#6B7280"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "passing", "#2EA043"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-host-overall.svg"], "unavailable", "#6B7280"
+        )
+        self.assertNotIn("#2EA043", svgs["generated/validation-overall.svg"])
+
+    def test_newer_validation_run_replaces_older_run(self):
+        responses = baseline_responses()
+        responses[
+            "/repos/"
+            + REPO
+            + "/actions/workflows/rust-check.yml/runs?branch=main&per_page=1"
+        ] = {
+            "workflow_runs": [
+                {
+                    "id": 322,
+                    "status": "in_progress",
+                    "conclusion": None,
+                    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                },
+                {
+                    "id": 321,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "head_sha": "abcdef1234567890abcdef1234567890abcdef12",
+                },
+            ]
+        }
+        responses["/repos/" + REPO + "/actions/runs/322/jobs?per_page=100"] = {
+            "jobs": [
+                {
+                    "name": badges.JOB_NAMES[key],
+                    "status": "completed",
+                    "conclusion": "success",
+                }
+                for key in badges.JOB_KEYS
+            ]
+        }
+        responses["/repos/" + REPO + "/actions/runs/321/jobs?per_page=100"] = {
+            "jobs": []
+        }
+        client = FakeClient(responses)
+        data, errors = badges.collect_snapshot(client, REPO)
+        self.assertEqual(errors, [])
+        self.assertEqual(data["validation"]["run_id"], 322)
+        self.assertEqual(data["validation"]["status"], "in_progress")
+        self.assertEqual(data["validation"]["head_sha"], "b" * 40)
+        called_paths = [path for path, _allow_404 in client.calls]
+        self.assertIn("/repos/" + REPO + "/actions/runs/322/jobs?per_page=100", called_paths)
+        self.assertNotIn(
+            "/repos/" + REPO + "/actions/runs/321/jobs?per_page=100", called_paths
+        )
+        states = badges.resolve_validation_states(data)
+        self.assertEqual(states["workflow"], "running")
+        self.assertEqual(states["overall"], "running")
+        svgs = badges.expected_badges(data)
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "running", "#2F5BFF"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "running", "#2F5BFF"
+        )
 
 
 class MetricFormattingTests(unittest.TestCase):
@@ -481,7 +800,12 @@ class FixtureCollectionTests(unittest.TestCase):
         svgs = badges.expected_badges(data)
         self.assertEqual(svg_value(svgs["generated/repo-stars.svg"]), "unavailable")
         self.assertIn("#6B7280", svgs["generated/repo-stars.svg"])
-        self.assertEqual(svg_value(svgs["generated/validation-overall.svg"]), "unavailable")
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "unavailable", "#6B7280"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "unavailable", "#6B7280"
+        )
         self.assertNotIn("#2EA043", svgs["generated/validation-overall.svg"])
         self.assertEqual(svg_value(svgs["generated/languages.svg"]), "unavailable")
         self.assertIn("GitHub Languages API data is unavailable.", svgs["generated/languages.svg"])
@@ -509,7 +833,42 @@ class FixtureCollectionTests(unittest.TestCase):
         self.assertEqual(data["validation"]["jobs"]["host_windows"]["status"], "unavailable")
         states = badges.resolve_validation_states(data)
         self.assertEqual(states["overall"], "failure")
+        self.assertEqual(states["workflow"], "failure")
         self.assertEqual(states["host_windows"], "unavailable")
+        svgs = badges.expected_badges(data)
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "failing", "#E05D44"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "failing", "#E05D44"
+        )
+
+    def test_job_missing_from_api_response_is_not_run_and_not_green(self):
+        responses = baseline_responses()
+        jobs_path = "/repos/" + REPO + "/actions/runs/321/jobs?per_page=100"
+        responses[jobs_path]["jobs"] = [
+            job
+            for job in responses[jobs_path]["jobs"]
+            if job["name"] != badges.JOB_NAMES["qemu_linux"]
+        ]
+        data, errors = badges.collect_snapshot(FakeClient(responses), REPO)
+        self.assertEqual(errors, [])
+        self.assertIsNone(data["validation"]["jobs"]["qemu_linux"])
+        states = badges.resolve_validation_states(data)
+        self.assertEqual(states["qemu_linux"], "missing")
+        self.assertEqual(states["qemu_overall"], "missing")
+        self.assertEqual(states["overall"], "missing")
+        self.assertEqual(states["workflow"], "success")
+        svgs = badges.expected_badges(data)
+        assert_rendered_status(
+            self, svgs["generated/validation-qemu-linux.svg"], "not run", "#6B7280"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "not run", "#6B7280"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "passing", "#2EA043"
+        )
 
     def test_invalid_language_payload_becomes_unavailable(self):
         for payload in (["Rust"], {"Rust": -1}, {"Rust": True}, {"": 1}):
@@ -567,8 +926,16 @@ class FixtureCollectionTests(unittest.TestCase):
         self.assertEqual(errors, [])
         states = badges.resolve_validation_states(data)
         self.assertEqual(states["overall"], "queued")
+        self.assertEqual(states["workflow"], "queued")
         for key in badges.JOB_KEYS:
             self.assertEqual(states[key], "queued")
+        svgs = badges.expected_badges(data)
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "queued", "#F2B84B"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "queued", "#F2B84B"
+        )
 
 
 class RenderingTests(unittest.TestCase):
@@ -577,11 +944,11 @@ class RenderingTests(unittest.TestCase):
         first = badges.expected_badges(data)
         second = badges.expected_badges(copy.deepcopy(data))
         self.assertEqual(first, second)
-        self.assertEqual(len(first), 31)
+        self.assertEqual(len(first), 32)
         static = [path for path in first if path.startswith("static/")]
         generated = [path for path in first if path.startswith("generated/")]
         self.assertEqual(len(static), 15)
-        self.assertEqual(len(generated), 16)
+        self.assertEqual(len(generated), 17)
         for relative, svg in first.items():
             slug = Path(relative).stem
             self.assertEqual(badges.validate_svg(svg, slug), [], relative)
@@ -598,8 +965,18 @@ class RenderingTests(unittest.TestCase):
             "abcdef1 \u00b7 2026-01-02",
         )
         self.assertEqual(svg_value(svgs["generated/repo-release.svg"]), "v1.2.3")
-        self.assertEqual(svg_value(svgs["generated/validation-overall.svg"]), "passing")
-        self.assertIn("#2EA043", svgs["generated/validation-overall.svg"])
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "passing", "#2EA043"
+        )
+        self.assertIn(
+            "COMPLETE VALIDATION", svg_texts(svgs["generated/validation-overall.svg"])
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "passing", "#2EA043"
+        )
+        self.assertIn(
+            "WORKFLOW RESULT", svg_texts(svgs["generated/validation-workflow.svg"])
+        )
         self.assertEqual(svg_value(svgs["static/terminal-native.svg"]), "10 native commands")
         self.assertEqual(svg_value(svgs["static/platform-architecture.svg"]), "x86-64")
         self.assertEqual(
@@ -705,8 +1082,12 @@ class RenderingTests(unittest.TestCase):
             "conclusion": "cancelled",
         }
         svgs = badges.expected_badges(data)
-        self.assertEqual(svg_value(svgs["generated/validation-overall.svg"]), "failing")
-        self.assertIn("#E05D44", svgs["generated/validation-overall.svg"])
+        assert_rendered_status(
+            self, svgs["generated/validation-overall.svg"], "failing", "#E05D44"
+        )
+        assert_rendered_status(
+            self, svgs["generated/validation-workflow.svg"], "failing", "#E05D44"
+        )
         self.assertEqual(
             svg_value(svgs["generated/validation-host-windows.svg"]), "running"
         )
@@ -728,7 +1109,7 @@ class RenderingTests(unittest.TestCase):
             badges_dir = Path(directory) / "assets" / "badges"
             data = sample_data()
             first = badges.write_badges(badges_dir, data)
-            self.assertEqual(len(first), 31)
+            self.assertEqual(len(first), 32)
             self.assertEqual(badges.write_badges(badges_dir, data), [])
             target = badges_dir / "generated" / "repo-stars.svg"
             target.write_bytes(b"stale\n")
@@ -990,8 +1371,8 @@ class CheckTests(unittest.TestCase):
     def test_manifest_inventory_is_unique_and_complete(self):
         self.assertEqual(badges._manifest_issues(), [])
         slugs = [badge.slug for badge in badges.STATIC_BADGES + badges.DYNAMIC_BADGES]
-        self.assertEqual(len(slugs), 30)
-        self.assertEqual(len(set(slugs)), 30)
+        self.assertEqual(len(slugs), 31)
+        self.assertEqual(len(set(slugs)), 31)
         self.assertNotIn(badges.LANGUAGE_PANEL_SLUG, slugs)
         self.assertNotIn(
             badges.LANGUAGE_PANEL_FILENAME,
@@ -1034,7 +1415,13 @@ class WorkflowAndCliTests(unittest.TestCase):
             "python3 core/badges.py --update",
             "python3 core/badges.py --check",
             "python3 -m unittest discover -s core -p 'test_badges.py'",
+            "timeout-minutes: 10",
             "git diff --quiet -- assets/badges",
+            "[ -z \"$(git status --porcelain -- assets/badges)\" ]",
+            "outside=\"$(git diff --cached --name-only | grep -v '^assets/badges/' || true)\"",
+            "Refusing to commit changes outside assets/badges:",
+            "git fetch origin main",
+            "main advanced during this badge refresh; refusing to overwrite newer data.",
             "chore(badges):",
             "[skip ci]",
             "github.event.workflow_run.event == 'push'",
@@ -1046,6 +1433,8 @@ class WorkflowAndCliTests(unittest.TestCase):
         self.assertNotIn("pull_request_target", workflow)
         self.assertNotIn("\n  push:", workflow)
         self.assertNotIn("shields.io", workflow.lower())
+        self.assertNotIn("git pull --rebase origin main", workflow)
+        self.assertNotIn("git push --force", workflow)
 
     def test_update_requires_token_without_network(self):
         with mock.patch.dict(os.environ, {}, clear=True), mock.patch("builtins.print"):
@@ -1058,7 +1447,7 @@ class WorkflowAndCliTests(unittest.TestCase):
             data = sample_data()
             self.assertTrue(badges.write_data(badges_dir / "data.json", data))
             self.assertEqual(badges.write_data(badges_dir / "data.json", data), False)
-            self.assertEqual(len(badges.write_badges(badges_dir, data)), 31)
+            self.assertEqual(len(badges.write_badges(badges_dir, data)), 32)
             self.assertEqual(badges.write_badges(badges_dir, data), [])
             client = FakeClient(baseline_responses())
             updated, errors, changed = badges.update_repository(
@@ -1081,7 +1470,7 @@ class WorkflowAndCliTests(unittest.TestCase):
                 "builtins.print"
             ):
                 self.assertEqual(badges.main(["--render"]), 0)
-            self.assertEqual(len(list((badges_dir / "generated").glob("*.svg"))), 16)
+            self.assertEqual(len(list((badges_dir / "generated").glob("*.svg"))), 17)
             self.assertEqual(len(list((badges_dir / "static").glob("*.svg"))), 15)
 
 

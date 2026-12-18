@@ -178,7 +178,7 @@ Full detail:
 | D-072 | Documents are named `UPPERCASE-WITH-HYPHENS.md`; directories are lowercase. | accepted |
 | D-073 | C and C++ remain under evaluation. No C/C++ toolchain or NOVA-owned C/C++ code is adopted until a named component justifies it with owner approval. Vendored Limine C is protected third-party input. C#, Go, Kotlin, Java, JavaScript, TypeScript, Lua, WebAssembly, GLSL, HLSL and WGSL remain not adopted; Rust, Python, PowerShell, Shell and x86-64 assembly keep their documented host/kernel roles. | accepted |
 | D-074 | Cargo remains the primary Rust build system. Do not add a project-owned Makefile now; the only tracked Makefile belongs to vendored Limine. Add a Makefile only for a concrete non-Cargo workflow need with owner approval. | accepted |
-| D-075 | Local tooling is log-free by default: build/promotion print to the terminal with optional `--report PATH`; boot-test uses cleaned system-temp diagnostics with optional `--report-dir DIR`; VM and capture use terminal/temp serial output with optional `--serial-log PATH`. The single validation record is `build/candidate/nova-os-uefi-candidate.validation.json`; routine legacy logs/reports are disposable. | accepted |
+| D-075 | Local tooling is log-free by default: build/promotion print to the terminal with optional `--report PATH`; boot-test uses cleaned system-temp diagnostics with optional `--report-dir DIR`; VM and capture use terminal/temp serial output with optional `--serial-log PATH`. The single validation record is `build/testing/nova-os-uefi-candidate.validation.json`; routine legacy logs/reports are disposable. | accepted |
 | D-076 | `media/` is visual-only. The nonvisual `media/evidence/` tree is retired; old records remain in Git history/CI, and `core/media.py` rejects nonvisual files under `media/`. | accepted |
 | D-077 | All 372 `.gitkeep` placeholder files and their empty directories are removed, including empty placeholders under protected `tools/` and `boot/` under an explicit owner exception. Real files stay; create directories with their first real file. | accepted |
 | D-078 | Terminal stays under `userland/terminal` during the scheduling milestone; a separate owner-approved move to `applications/terminal/` is deferred and the security probe moves to a test/tooling path when that move happens. Future NOVA development tools live in `devtools/`; `applications/<app>/` is only for end-user applications; engines stay deferred until real code exists. | superseded by D-109 (move map) |
@@ -258,7 +258,16 @@ Summary records for the approved workstreams:
 
 ---
 
-## 14. Superseded summary
+## 14. 2026-12-18 pipeline reliability and artifact organization
+
+| ID | Decision | Status |
+| --- | --- | --- |
+| D-112 | Local ISO artifacts use three sibling directories directly under `build/`: `build/production/`, `build/testing/` and `build/known good ISO/`. The testing collection keeps current and previous testing ISO, manifest, checksum and validation evidence; the known-good collection preserves both existing known-good ISOs with manifests, checksums and provenance; `build/production/` is reserved for an owner-approved public release and currently has no ISO. A testing candidate is not automatically a production release or known-good ISO. | accepted (owner directive, 2026-12-18) |
+| D-113 | The custom NOVA validation badge `validation-overall.svg` shows the aggregate result of all tracked validation jobs plus workflow completeness; a failed tracked job prevents an unqualified green complete-validation badge even when GitHub's workflow conclusion is green. A separate `validation-workflow.svg` badge shows GitHub's actual workflow conclusion, while host, QEMU and FreeBSD states remain separately visible. No third-party badge service is used. | accepted (owner directive, 2026-12-18) |
+| D-114 | The FreeBSD VM tooling check is repaired by configuring the synced workspace as a Git safe directory inside the FreeBSD guest, logging the guest environment and checked-out commit, and running the Python compile/help/links/verify sequence twice. It becomes a required blocking CI job after verified success, with scope limited to FreeBSD VM Python tooling and repository checks — not a native FreeBSD Rust build or QEMU boot. Link checking rejects an unreadable tracked-file list instead of silently walking untracked files. | accepted (owner directive, 2026-12-18) |
+| D-115 | The owner authorized the 2026-12-18 migration of protected `build/candidate/` and `build/known-good/` contents into the new layout and a factual correction to protected `tools/README.md` (QEMU suite count and current testing path). The exception is recorded in the commit message; the existing known-good ISO bytes and both known-good hashes remain unchanged. | accepted (owner exception, 2026-12-18) |
+
+## 15. Superseded summary
 
 The following statements appeared in earlier documents and are no longer the
 project direction. They are recorded so a reader who finds them knows why they

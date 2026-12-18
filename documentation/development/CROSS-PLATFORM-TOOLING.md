@@ -2,7 +2,7 @@
 
 **Status:** Implemented in `core/` with platform launchers in `scripts/unix/`
 and `scripts/windows/`.
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-18
 
 ## 1. Why one implementation
 
@@ -90,10 +90,12 @@ default covers FreeBSD as well.
 ## 4. Safety rules kept by the shared build
 
 - Formatting is checked before the kernel is built.
-- A failed build never replaces `build/candidate/nova-os-uefi-candidate.iso`.
-- The previous candidate is copied to `nova-os-uefi-previous.iso` before a
-  new candidate is promoted.
-- `build/known-good/` is never written by a build or a boot test.
+- A failed build never replaces `build/testing/nova-os-uefi-candidate.iso`.
+- The previous testing ISO and its checksum, manifest and validation record
+  are kept as the previous testing files before a new tested ISO replaces the
+  current one.
+- `build/production/` (reserved for an owner-approved public release) and
+  `build/known good ISO/` are never written by an ordinary build or a boot test.
 - Promotion requires matching boot-test evidence and preserves the old
   known-good before replacing it.
 - The tracked Limine and OVMF files are read-only inputs. A boot test copies
@@ -111,7 +113,9 @@ default covers FreeBSD as well.
   tails on failure; `vm` streams serial or accepts `--serial-log PATH`; capture
   defaults to a temporary serial log with `--serial-log PATH` as opt-in. The
   one machine-readable validation record is
-  `build/candidate/nova-os-uefi-candidate.validation.json`.
+  `build/testing/nova-os-uefi-candidate.validation.json`. Local ISO artifacts
+  use the three sibling directories `build/production/`, `build/testing/` and
+  `build/known good ISO/`.
 
 ## 5. Platform differences
 
@@ -142,10 +146,21 @@ entry point runs under `/bin/sh` and the Python code uses `pathlib`, so no
 GNU-specific utility is required.
 
 FreeBSD needs Python 3 and the QEMU and xorriso packages installed. GitHub
-has no native FreeBSD runner. The workflow therefore has an advisory job that
-runs the structure and tooling checks inside a FreeBSD VM. It does not prove a
-Rust build or a QEMU boot on FreeBSD. A native FreeBSD host must confirm
-those before this document claims support.
+has no native FreeBSD runner. The workflow therefore runs the structure and
+tooling checks inside a FreeBSD 15.2 VM using `vmactions/freebsd-vm@v1`.
+
+That job failed earlier because the action's rsync copies the host checkout
+with owner and group IDs preserved (`-artopg`), while the commands run as
+root inside the VM; Git 2.56.1 rejected `git ls-files` for dubious ownership,
+and the link checker silently fell back to walking untracked files. The repair
+adds `git config --global --add safe.directory "$GITHUB_WORKSPACE"` inside the
+guest, prints the FreeBSD, Python, Git, workspace and commit identity, verifies
+that `git rev-parse HEAD` equals `$GITHUB_SHA`, and runs the compileall, CLI
+help, links and verify sequence twice. The link checker now reports a checked
+failure instead of silently skipping tracked-file validation. The job is a
+blocking required CI job after verified success; it still does not prove a
+Rust build or a QEMU boot on FreeBSD. A native FreeBSD host must confirm those
+before this document claims support.
 
 ## 7. Continuous integration
 
@@ -165,8 +180,11 @@ those before this document claims support.
    boot isolated temporary diagnostic images outside the repository.
 3. **QEMU boot validation (Linux)**: the same production build and seven-test
    suite with `xorriso` and QEMU installed.
-4. **FreeBSD tooling check (advisory)**: `continue-on-error: true`; runs
-   Python syntax, help, link and structure checks inside a FreeBSD VM only.
+4. **FreeBSD tooling check (FreeBSD VM)**: blocking required job after the
+   2026-12-18 repair; configures Git safe directory, verifies the checked-out
+   commit, and runs Python syntax, help, link and structure checks twice inside
+   a FreeBSD 15.2 VM only. The badge key and filename retain the historical
+   `advisory` name.
 
 The x86-64 freestanding kernel is always checked with `x86_64-unknown-none`.
 Host compilation is not a substitute for that check.
@@ -179,10 +197,12 @@ trigger, so it cannot loop. The custom badge guide is
 
 ## 8. Known limits
 
-- The FreeBSD path is not confirmed on native hardware.
-- CI evidence applies only to the commit that the run tested. Check the six
-  job results for the exact commit under test; no earlier run proves a later
-  change. Implementation commit `1e72a6b` passed run `49893573628` with all six
+- The FreeBSD path is confirmed only for Python tooling and repository checks
+  inside a FreeBSD VM; it is not confirmed on native FreeBSD hardware and does
+  not cover a native FreeBSD Rust build or QEMU boot.
+- CI evidence applies only to the commit that the run tested. Check all six
+  job results for the exact commit under test, including the now-blocking
+  FreeBSD VM job; no earlier run proves a later change. Implementation commit `1e72a6b` passed run `49893573628` with all six
   jobs successful; later commits have their own tracked runs. The historical
   clean candidate from `2080ca0` passed the then-defined six-entry QEMU suite;
   the 2026-12-17 stabilization commit `606de54701898a11af4f5f0883afc753a04b5429`

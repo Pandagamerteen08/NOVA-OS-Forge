@@ -314,8 +314,8 @@ Observed local evidence:
 - Host, freestanding and block-test-feature kernel Clippy with `-D warnings`:
   pass.
 - `cargo fmt --all -- --check`, `nova check`, `nova verify`: pass.
-- Local `boot-test --all`: all six entries passed with a temporary external
-  QEMU memory-size adjustment; the committed harness is unchanged.
+- Local `boot-test --all`: the then-defined six entries passed with a temporary
+  external QEMU memory-size adjustment; the committed harness is unchanged.
 - Candidate ISO: 20,078,592 bytes, SHA-256
   `138c19196dc6b5ef0d382b87a7a937933df6c070458b0b6fb5a137c0aa0fb87e`.
   It was not promoted. The known-good ISO remains 18,962,432 bytes, SHA-256

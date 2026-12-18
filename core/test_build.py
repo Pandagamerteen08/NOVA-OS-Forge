@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import shutil
 import sys
 import tempfile
@@ -20,6 +21,46 @@ import project as p
 
 def _quiet_stdout(test):
     return contextlib.redirect_stdout(io.StringIO())
+
+
+def _sample_manifest(iso_name=None):
+    entries = []
+    for index, entry in enumerate(p.BOOT_ENTRIES):
+        entries.append(
+            {
+                "features": list(entry["features"]),
+                "kernel": entry["kernel"],
+                "key": entry["key"],
+                "label": entry["label"],
+                "sha256": str(index + 1) * 64,
+                "size": 1000 + index,
+            }
+        )
+    runtime_assets = [
+        {
+            "path": iso_path,
+            "source": source,
+            "sha256": "e" * 64,
+            "size": 100 + index,
+        }
+        for index, (iso_path, source) in enumerate(
+            sorted(p.ISO_RUNTIME_ASSETS.items())
+        )
+    ]
+    return {
+        "build": {"timestamp_utc": "2026-01-01T00:00:00Z"},
+        "entries": entries,
+        "iso": iso_name or p.CANDIDATE_ISO.name,
+        "kind": build.MANIFEST_KIND,
+        "runtime_assets": runtime_assets,
+        "sha256": "a" * 64,
+        "size": 123456,
+        "source_commit": "c" * 40,
+        "source_dirty": False,
+        "source_revision_end": {"commit": "c" * 40, "dirty": False},
+        "source_revision_start": {"commit": "c" * 40, "dirty": False},
+        "toolchain": {"rustc": "rustc 1.0"},
+    }
 
 
 class ChecksumTests(unittest.TestCase):
@@ -119,6 +160,65 @@ class MetadataTests(unittest.TestCase):
 
 
 class ProductionMetadataTests(unittest.TestCase):
+    def test_artifact_directories_and_metadata_paths_match_layout(self):
+        self.assertEqual(p.BUILD, p.ROOT / "build")
+        self.assertEqual(p.PRODUCTION, p.BUILD / "production")
+        self.assertEqual(p.TESTING, p.BUILD / "testing")
+        self.assertEqual(p.KNOWN_GOOD_DIR, p.BUILD / "known good ISO")
+        self.assertIs(p.CANDIDATE, p.TESTING)
+        self.assertEqual(
+            p.CANDIDATE_ISO, p.TESTING / "nova-os-uefi-candidate.iso"
+        )
+        self.assertEqual(
+            p.CANDIDATE_MANIFEST, p.TESTING / "nova-os-uefi-candidate.json"
+        )
+        self.assertEqual(
+            p.CHECKSUM_FILE,
+            p.TESTING / "nova-os-uefi-candidate.iso.sha256",
+        )
+        self.assertEqual(
+            p.VALIDATION_REPORT,
+            p.TESTING / "nova-os-uefi-candidate.validation.json",
+        )
+        self.assertEqual(
+            p.PREVIOUS_ISO, p.TESTING / "nova-os-uefi-previous.iso"
+        )
+        self.assertEqual(
+            p.PREVIOUS_MANIFEST, p.TESTING / "nova-os-uefi-previous.json"
+        )
+        self.assertEqual(
+            p.PREVIOUS_CHECKSUM_FILE,
+            p.TESTING / "nova-os-uefi-previous.iso.sha256",
+        )
+        self.assertEqual(
+            p.PREVIOUS_VALIDATION_REPORT,
+            p.TESTING / "nova-os-uefi-previous.validation.json",
+        )
+        self.assertEqual(
+            p.KNOWN_GOOD_ISO,
+            p.KNOWN_GOOD_DIR / "nova-os-uefi-working.iso",
+        )
+        self.assertEqual(
+            p.KNOWN_GOOD_PREVIOUS_ISO,
+            p.KNOWN_GOOD_DIR / "nova-os-uefi-previous.iso",
+        )
+        self.assertEqual(
+            p.KNOWN_GOOD_MANIFEST,
+            p.KNOWN_GOOD_DIR / "nova-os-uefi-working.json",
+        )
+        self.assertEqual(
+            p.KNOWN_GOOD_PREVIOUS_MANIFEST,
+            p.KNOWN_GOOD_DIR / "nova-os-uefi-previous.json",
+        )
+        self.assertEqual(
+            p.KNOWN_GOOD_CHECKSUM_FILE,
+            p.KNOWN_GOOD_DIR / "nova-os-uefi-working.iso.sha256",
+        )
+        self.assertEqual(
+            p.KNOWN_GOOD_PREVIOUS_CHECKSUM_FILE,
+            p.KNOWN_GOOD_DIR / "nova-os-uefi-previous.iso.sha256",
+        )
+
     def test_production_has_one_nova_os_entry(self):
         self.assertEqual(
             p.BOOT_ENTRIES,
@@ -258,48 +358,19 @@ class LimineConfigTests(unittest.TestCase):
 
 class ManifestTests(unittest.TestCase):
     def _manifest(self):
-        entries = []
-        for index, entry in enumerate(p.BOOT_ENTRIES):
-            entries.append(
-                {
-                    "features": list(entry["features"]),
-                    "kernel": entry["kernel"],
-                    "key": entry["key"],
-                    "label": entry["label"],
-                    "sha256": str(index + 1) * 64,
-                    "size": 1000 + index,
-                }
-            )
-        runtime_assets = [
-            {
-                "path": iso_path,
-                "source": source,
-                "sha256": "e" * 64,
-                "size": 100 + index,
-            }
-            for index, (iso_path, source) in enumerate(
-                sorted(p.ISO_RUNTIME_ASSETS.items())
-            )
-        ]
-        return {
-            "build": {"timestamp_utc": "2026-01-01T00:00:00Z"},
-            "entries": entries,
-            "iso": p.CANDIDATE_ISO.name,
-            "kind": build.MANIFEST_KIND,
-            "runtime_assets": runtime_assets,
-            "sha256": "a" * 64,
-            "size": 123456,
-            "source_commit": "c" * 40,
-            "source_dirty": False,
-            "source_revision_end": {"commit": "c" * 40, "dirty": False},
-            "source_revision_start": {"commit": "c" * 40, "dirty": False},
-            "toolchain": {"rustc": "rustc 1.0"},
-        }
+        return _sample_manifest()
 
     def test_valid_manifest_passes(self):
         manifest = self._manifest()
         build._validate_candidate_manifest(manifest, "a" * 64, 123456)
-
+        previous = _sample_manifest(p.PREVIOUS_ISO.name)
+        build._validate_candidate_manifest(
+            previous, "a" * 64, 123456, iso_name=p.PREVIOUS_ISO.name
+        )
+        with self.assertRaises(p.ToolError):
+            build._validate_candidate_manifest(
+                manifest, "a" * 64, 123456, iso_name=p.PREVIOUS_ISO.name
+            )
     def test_legacy_manifest_without_optional_metadata_passes(self):
         manifest = self._manifest()
         for field in (
@@ -522,7 +593,7 @@ class DiagnosticIsoTests(unittest.TestCase):
                 build.build_diagnostic_iso("missing", outside)
             self.assertFalse(outside.exists())
 
-        inside = p.ROOT / "build" / "candidate" / "diagnostic-never-created"
+        inside = p.TESTING / "diagnostic-never-created"
         self.assertFalse(inside.exists())
         with self.assertRaises(p.ToolError):
             build.build_diagnostic_iso("exception", inside)
@@ -685,9 +756,338 @@ class CandidateManifestTests(unittest.TestCase):
             )
 
 
+class TestingRotationTests(unittest.TestCase):
+    def _prepare(self, directory):
+        root = Path(directory) / "testing"
+        root.mkdir()
+        iso = root / "nova-os-uefi-candidate.iso"
+        iso.write_bytes(b"old-testing-iso")
+        digest = p.sha256_file(iso)
+        size = iso.stat().st_size
+        manifest = _sample_manifest()
+        manifest["sha256"] = digest
+        manifest["size"] = size
+        checksum = root / "nova-os-uefi-candidate.iso.sha256"
+        p.write_text_lf(checksum, build._checksum_record(digest, iso.name))
+        manifest_path = root / "nova-os-uefi-candidate.json"
+        build._write_json_file(manifest_path, manifest)
+        validation = root / "nova-os-uefi-candidate.validation.json"
+        build._write_json_file(
+            validation,
+            {
+                "iso": str(iso.resolve()),
+                "required_entries": ["normal"],
+                "sha256": digest,
+                "size": size,
+                "source_commit": "c" * 40,
+                "source_dirty": False,
+                "tests": {"normal": "passed"},
+            },
+        )
+        output = SimpleNamespace(
+            iso=iso,
+            previous=root / "nova-os-uefi-previous.iso",
+            checksum=checksum,
+            manifest=manifest_path,
+            validation=validation,
+            previous_checksum=root / "nova-os-uefi-previous.iso.sha256",
+            previous_manifest=root / "nova-os-uefi-previous.json",
+            previous_validation=root / "nova-os-uefi-previous.validation.json",
+        )
+        return output, digest, size
+
+    def test_rotation_preserves_previous_iso_checksum_manifest_and_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, digest, size = self._prepare(directory)
+            build._rotate_previous_testing(output, digest, size)
+
+            self.assertEqual(output.previous.read_bytes(), b"old-testing-iso")
+            self.assertTrue(
+                build._checksum_record_matches(
+                    output.previous_checksum, digest, output.previous.name
+                )
+            )
+            previous = json.loads(
+                output.previous_manifest.read_text(encoding="utf-8")
+            )
+            self.assertEqual(previous["iso"], output.previous.name)
+            self.assertEqual(previous["sha256"], digest)
+            self.assertEqual(previous["size"], size)
+            self.assertEqual(previous["source_commit"], "c" * 40)
+            build._validate_candidate_manifest(
+                previous, digest, size, iso_name=output.previous.name
+            )
+            evidence = json.loads(
+                output.previous_validation.read_text(encoding="utf-8")
+            )
+            self.assertEqual(evidence["iso"], str(output.previous.resolve()))
+            self.assertEqual(evidence["sha256"], digest)
+            self.assertEqual(evidence["size"], size)
+            self.assertFalse(
+                (output.previous_manifest.parent / (output.previous_manifest.name + ".building")).exists()
+            )
+
+    def test_rotation_rejects_broken_current_metadata_before_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, digest, size = self._prepare(directory)
+            output.manifest.unlink()
+            with self.assertRaises(p.ToolError):
+                build._rotate_previous_testing(output, digest, size)
+            self.assertFalse(output.previous.exists())
+            self.assertFalse(output.previous_manifest.exists())
+
+    def test_rotation_removes_stale_previous_validation_without_current_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, digest, size = self._prepare(directory)
+            output.validation.unlink()
+            output.previous_validation.write_text("stale\n", encoding="utf-8")
+            build._rotate_previous_testing(output, digest, size)
+            self.assertFalse(output.previous_validation.exists())
+
+
+class KnownGoodManifestTests(unittest.TestCase):
+    def _write_iso(self, directory):
+        iso = Path(directory) / "nova-os-uefi-working.iso"
+        iso.write_bytes(b"known-good-bytes")
+        return iso, p.sha256_file(iso), iso.stat().st_size
+
+    def test_known_good_manifest_round_trip_writes_checksum_and_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            iso, digest, size = self._write_iso(directory)
+            manifest = build._known_good_manifest(
+                iso.name,
+                "current",
+                digest,
+                size,
+                "Retained pre-existing known-good ISO; original manifest unavailable.",
+            )
+            build._validate_known_good_manifest(
+                manifest, iso.name, digest, size, role="current"
+            )
+            build._write_known_good_metadata(iso, manifest, digest)
+            checksum_path, manifest_path = build._known_good_metadata_paths(iso)
+            self.assertEqual(checksum_path, Path(directory) / (iso.name + ".sha256"))
+            self.assertEqual(manifest_path, Path(directory) / "nova-os-uefi-working.json")
+            self.assertTrue(
+                build._checksum_record_matches(checksum_path, digest, iso.name)
+            )
+            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(loaded, manifest)
+            self.assertNotIn(b"\r\n", manifest_path.read_bytes())
+            self.assertFalse(
+                (Path(directory) / (manifest_path.name + ".building")).exists()
+            )
+
+    def test_known_good_manifest_accepts_missing_source_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            iso, digest, size = self._write_iso(directory)
+            manifest = build._known_good_manifest(
+                iso.name,
+                "previous",
+                digest,
+                size,
+                "Migrated legacy backup; source provenance is not available.",
+            )
+            self.assertIsNone(manifest["source_commit"])
+            self.assertIsNone(manifest["source_dirty"])
+            build._validate_known_good_manifest(
+                manifest, iso.name, digest, size, role="previous"
+            )
+
+    def test_known_good_manifest_rejects_invalid_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            iso, digest, size = self._write_iso(directory)
+            base = build._known_good_manifest(
+                iso.name,
+                "current",
+                digest,
+                size,
+                "Retained known-good ISO.",
+                source_commit="c" * 40,
+                source_dirty=False,
+            )
+            cases = (
+                ("kind", "production-iso"),
+                ("iso", "nova-os-uefi-previous.iso"),
+                ("sha256", "b" * 64),
+                ("size", size + 1),
+                ("size", True),
+                ("role", "extra"),
+                ("source_commit", "short"),
+                ("source_dirty", "no"),
+                ("provenance", "   "),
+            )
+            for field, value in cases:
+                with self.subTest(field=field, value=value):
+                    manifest = dict(base)
+                    manifest[field] = value
+                    with self.assertRaises(p.ToolError):
+                        build._validate_known_good_manifest(
+                            manifest, iso.name, digest, size
+                        )
+            with self.assertRaises(p.ToolError):
+                build._validate_known_good_manifest(
+                    base, iso.name, digest, size, role="previous"
+                )
+
+
+class KnownGoodPromotionTests(unittest.TestCase):
+    def test_promotion_writes_current_and_previous_known_good_manifests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            testing = root / "build" / "testing"
+            known_good = root / "build" / "known good ISO"
+            testing.mkdir(parents=True)
+            known_good.mkdir(parents=True)
+            candidate = testing / "nova-os-uefi-candidate.iso"
+            candidate.write_bytes(b"new-candidate-iso")
+            candidate_hash = p.sha256_file(candidate)
+            candidate_size = candidate.stat().st_size
+            manifest = _sample_manifest()
+            manifest["sha256"] = candidate_hash
+            manifest["size"] = candidate_size
+            manifest_path = testing / "nova-os-uefi-candidate.json"
+            build._write_json_file(manifest_path, manifest)
+            checksum_path = testing / "nova-os-uefi-candidate.iso.sha256"
+            p.write_text_lf(
+                checksum_path,
+                build._checksum_record(candidate_hash, candidate.name),
+            )
+            validation = testing / "nova-os-uefi-candidate.validation.json"
+            build._write_json_file(
+                validation,
+                {
+                    "iso": str(candidate.resolve()),
+                    "required_entries": list(build.REQUIRED_BOOT_TESTS),
+                    "sha256": candidate_hash,
+                    "size": candidate_size,
+                    "source_commit": "c" * 40,
+                    "source_dirty": False,
+                    "tests": {
+                        name: "passed" for name in build.REQUIRED_BOOT_TESTS
+                    },
+                },
+            )
+
+            working = known_good / "nova-os-uefi-working.iso"
+            working.write_bytes(b"old-known-good-iso")
+            old_hash = p.sha256_file(working)
+            old_size = working.stat().st_size
+            working_checksum = known_good / "nova-os-uefi-working.iso.sha256"
+            p.write_text_lf(
+                working_checksum,
+                build._checksum_record(old_hash, working.name),
+            )
+            old_manifest = build._known_good_manifest(
+                working.name,
+                "current",
+                old_hash,
+                old_size,
+                "Retained known-good manifest.",
+                source_commit="d" * 40,
+                source_dirty=False,
+            )
+            working_manifest = known_good / "nova-os-uefi-working.json"
+            build._write_json_file(working_manifest, old_manifest)
+
+            values = {
+                "ROOT": root,
+                "BUILD": root / "build",
+                "TESTING": testing,
+                "CANDIDATE_ISO": candidate,
+                "CANDIDATE_MANIFEST": manifest_path,
+                "CHECKSUM_FILE": checksum_path,
+                "VALIDATION_REPORT": validation,
+                "KNOWN_GOOD_DIR": known_good,
+                "KNOWN_GOOD_ISO": working,
+                "KNOWN_GOOD_PREVIOUS_ISO": known_good
+                / "nova-os-uefi-previous.iso",
+                "KNOWN_GOOD_CHECKSUM_FILE": working_checksum,
+                "KNOWN_GOOD_PREVIOUS_CHECKSUM_FILE": known_good
+                / "nova-os-uefi-previous.iso.sha256",
+                "KNOWN_GOOD_MANIFEST": working_manifest,
+                "KNOWN_GOOD_PREVIOUS_MANIFEST": known_good
+                / "nova-os-uefi-previous.json",
+                "KNOWN_GOOD_BUILDING_ISO": testing
+                / "nova-os-uefi-known-good-building.iso",
+                "KNOWN_GOOD_BUILDING_CHECKSUM": testing
+                / "nova-os-uefi-known-good-building.iso.sha256",
+                "KNOWN_GOOD_BUILDING_MANIFEST": testing
+                / "nova-os-uefi-known-good-building.json",
+            }
+            with mock.patch.multiple(p, **values), mock.patch.object(
+                build.p, "source_revision", return_value=("c" * 40, False)
+            ), mock.patch.object(
+                build.p, "find_xorriso", return_value=Path("xorriso")
+            ), mock.patch.object(build, "validate_iso"), contextlib.redirect_stdout(
+                io.StringIO()
+            ):
+                code = build._promote_known_good()
+
+            self.assertEqual(code, 0)
+            self.assertEqual(working.read_bytes(), b"new-candidate-iso")
+            self.assertTrue(
+                build._checksum_record_matches(
+                    working_checksum, candidate_hash, working.name
+                )
+            )
+            current_manifest = json.loads(
+                working_manifest.read_text(encoding="utf-8")
+            )
+            build._validate_known_good_manifest(
+                current_manifest,
+                working.name,
+                candidate_hash,
+                candidate_size,
+                role="current",
+            )
+            self.assertEqual(current_manifest["source_commit"], "c" * 40)
+            self.assertEqual(
+                current_manifest["promoted_from"],
+                "build/testing/nova-os-uefi-candidate.iso",
+            )
+
+            previous = values["KNOWN_GOOD_PREVIOUS_ISO"]
+            self.assertEqual(previous.read_bytes(), b"old-known-good-iso")
+            self.assertTrue(
+                build._checksum_record_matches(
+                    values["KNOWN_GOOD_PREVIOUS_CHECKSUM_FILE"],
+                    old_hash,
+                    previous.name,
+                )
+            )
+            previous_manifest = json.loads(
+                values["KNOWN_GOOD_PREVIOUS_MANIFEST"].read_text(
+                    encoding="utf-8"
+                )
+            )
+            build._validate_known_good_manifest(
+                previous_manifest,
+                previous.name,
+                old_hash,
+                old_size,
+                role="previous",
+            )
+            self.assertEqual(previous_manifest["source_commit"], "d" * 40)
+            for key in (
+                "KNOWN_GOOD_BUILDING_ISO",
+                "KNOWN_GOOD_BUILDING_CHECKSUM",
+                "KNOWN_GOOD_BUILDING_MANIFEST",
+            ):
+                self.assertFalse(Path(values[key]).exists(), key)
+
+
 class OutputTests(unittest.TestCase):
     def test_building_metadata_paths_are_siblings(self):
         output = build._Output()
+        self.assertEqual(output.root, p.TESTING)
+        self.assertEqual(output.iso, p.CANDIDATE_ISO)
+        self.assertEqual(output.manifest, p.CANDIDATE_MANIFEST)
+        self.assertEqual(output.previous_manifest, p.PREVIOUS_MANIFEST)
+        self.assertEqual(output.previous_checksum, p.PREVIOUS_CHECKSUM_FILE)
+        self.assertEqual(
+            output.previous_validation, p.PREVIOUS_VALIDATION_REPORT
+        )
         self.assertEqual(
             output.building_checksum,
             output.checksum.with_name(output.checksum.name + ".building"),

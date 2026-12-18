@@ -85,7 +85,7 @@ $ git check-ignore -v kernel/linker.ld
 (no output; exit status 1)
 ```
 
-`build/known-good/kernel/linker.ld` is a stale ignored snapshot from an older
+`build/known good ISO/kernel/linker.ld` is a stale ignored snapshot from an older
 build. `build/` is ignored and excluded from VS Code search, but the source file
 under `kernel/` is not. There is no `files.exclude` entry for it and no
 `.git/info/exclude` entry.

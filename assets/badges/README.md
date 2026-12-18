@@ -56,7 +56,8 @@ refresh workflow from the GitHub API.
 - **Status never relies on colour alone.** Every validation badge includes a
   state word (`passing`, `failing`, `running`, `queued`, `cancelled`,
   `unavailable`, and so on). Green is used only for a completed successful
-  run, or an aggregate whose jobs are all successful.
+  run, or an aggregate whose tracked jobs are all successful and whose
+  workflow is complete.
 - **Accessibility:** every SVG has one unique `<title>` id, one unique
   `<desc>` id, `role="img"` and `aria-labelledby` that references both. Text is
   XML-escaped. SVGs contain no scripts, event handlers, `foreignObject`,
@@ -100,7 +101,8 @@ stale data.
 
 | Badge file | Label / value | Category | Data source | Link target |
 | --- | --- | --- | --- | --- |
-| `assets/badges/generated/validation-overall.svg` | VALIDATION / overall `NOVA OS Validation` state word | Validation | GitHub Actions runs API on `main` | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
+| `assets/badges/generated/validation-overall.svg` | COMPLETE VALIDATION / aggregate state of all six tracked validation jobs plus workflow completeness | Validation | GitHub Actions runs and jobs APIs on `main` | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
+| `assets/badges/generated/validation-workflow.svg` | WORKFLOW RESULT / GitHub workflow conclusion (`NOVA OS Validation`) | Validation | GitHub Actions runs API for `rust-check.yml` on `main` | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
 | `assets/badges/generated/validation-host-overall.svg` | HOST CHECKS / combined Windows, Linux and macOS state word | Validation | GitHub Actions jobs API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
 | `assets/badges/generated/validation-host-windows.svg` | HOST · WINDOWS / Windows host-check state word | Validation | GitHub Actions jobs API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
 | `assets/badges/generated/validation-host-linux.svg` | HOST · LINUX / Linux host-check state word | Validation | GitHub Actions jobs API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
@@ -108,11 +110,21 @@ stale data.
 | `assets/badges/generated/validation-qemu-overall.svg` | QEMU/OVMF VALIDATION / combined Windows and Linux QEMU state word | Validation | GitHub Actions jobs API | `documentation/testing/TESTING-STRATEGY.md` |
 | `assets/badges/generated/validation-qemu-windows.svg` | QEMU/OVMF · WINDOWS / Windows QEMU state word | Validation | GitHub Actions jobs API | `documentation/testing/TESTING-STRATEGY.md` |
 | `assets/badges/generated/validation-qemu-linux.svg` | QEMU/OVMF · LINUX / Linux QEMU state word | Validation | GitHub Actions jobs API | `documentation/testing/TESTING-STRATEGY.md` |
-| `assets/badges/generated/validation-freebsd-advisory.svg` | FREEBSD · ADVISORY / advisory FreeBSD tooling state word | Validation | GitHub Actions jobs API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
+| `assets/badges/generated/validation-freebsd-advisory.svg` | FREEBSD · ADVISORY / FreeBSD VM tooling check state word | Validation | GitHub Actions jobs API | `https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml` |
 
-The FreeBSD job is advisory in the validation workflow. Its badge reports the
-real job result accurately; it does not imply that FreeBSD is a required or
-native QEMU validation platform.
+The complete validation badge aggregates all six tracked jobs and the workflow
+completeness state. It is green only when every tracked job is `passing` and
+the workflow completed successfully. A failed FreeBSD job therefore makes the
+complete badge red/failing even when GitHub reports the overall workflow
+conclusion as success because that job was non-blocking. The separate
+`validation-workflow.svg` badge reports GitHub's actual workflow conclusion;
+host, QEMU/OVMF and FreeBSD VM results remain separately visible.
+
+The FreeBSD tooling check runs Python tooling and repository checks inside a
+FreeBSD VM and is a blocking required job after the 2026-12-18 repair. The
+badge key `freebsd_advisory` and filename `validation-freebsd-advisory.svg`
+retain the earlier `advisory` terminology; the badge always reports the real
+job state. The check does not prove a native FreeBSD Rust build or QEMU boot.
 
 ### Static project facts (static)
 
@@ -188,10 +200,16 @@ later commits and badge refreshes are tracked by the workflow.
   no `.gitattributes` change or separate generator is involved.
 - **Validation:** the latest run of `rust-check.yml` on `main`, then all jobs
   for that run. The job badges use exact job names from the validation
-  workflow. If the jobs request fails, the affected job badges render
-  `unavailable`; the overall badge still reports the run state. If no run
-  exists, badges show `not run`. The workflow always fetches the latest run
-  from the API instead of trusting an older event payload.
+  workflow. `validation-workflow.svg` uses the actual workflow status and
+  conclusion from the runs API. `validation-overall.svg` (COMPLETE VALIDATION)
+  combines every tracked job state with workflow completeness, so it can never
+  be green while any tracked job is failing, missing, unavailable, queued or
+  running, or while the workflow is incomplete. If the jobs request fails, the
+  job badges and complete validation badge render `unavailable` while the
+  workflow-result badge still reports the actual run state. If no run exists,
+  badges show `not run`. The workflow always fetches the latest run from the
+  API instead of trusting an older event payload; an older run cannot overwrite
+  newer data because each refresh queries the latest API state.
 - **Rate limits:** a run uses about nine to eleven authenticated API requests
   against the built-in token's 5,000-request-per-hour limit. A 403 with zero
   remaining or a 429 is retried once after a bounded `Retry-After` delay; if it
@@ -215,9 +233,14 @@ later commits and badge refreshes are tracked by the workflow.
 | Missing job in a completed run | `not run` | grey | No result exists. |
 | API failure or unknown state | `unavailable` | grey | Data could not be verified. |
 
-An aggregate host-check or QEMU/OVMF badge is green only when every job in
-that group is `passing`. Any failure wins, then running, then queued, then
-unavailable or cancelled; a partial success is never shown as green.
+An aggregate host-check, QEMU/OVMF or complete-validation badge is green only
+when every member is `passing` and the workflow is complete. Failure states
+(`failure`, `timed_out`, `startup_failure`, `action_required`) win, followed by
+running, queued/pending, unavailable, cancelled, skipped, missing and neutral
+or stale states. A missing job is never treated as success, an API failure is
+never treated as success, and a partial success or incomplete run is never
+shown as green. The complete validation badge includes all six tracked jobs,
+the host and QEMU aggregates and the separate FreeBSD job.
 
 ## Refresh workflow
 
@@ -236,9 +259,13 @@ unavailable or cancelled; a partial success is never shown as green.
   `cancel-in-progress: true`, so overlapping refreshes cannot race.
 - **Steps:** check out `main`, run `--update` (repository metrics, validation
   and the complete GitHub Languages API list), run `--check` and the badge
-  tests, then commit only when `assets/badges` changed. The commit message is
-  `chore(badges): refresh custom badge data [skip ci]` and is pushed to
-  `origin/main` after a rebase pull.
+  tests, then commit only changes under `assets/badges` (including new untracked
+  badge files). The commit step exits without a commit when nothing under
+  `assets/badges` changed, rejects staged paths outside `assets/badges`, uses
+  the message `chore(badges): refresh custom badge data [skip ci]`. Immediately
+  before pushing it fetches `origin/main` and aborts with a clear failure if
+  `main` advanced during the refresh, so it never rebases or force-pushes an
+  older snapshot over newer data.
 - **No loop:** this workflow has no `push` trigger, so its own commit cannot
   trigger it. `[skip ci]` keeps the validation workflow from running for a
   badge-only commit. Last-commit selection also skips badge commits.
@@ -286,7 +313,8 @@ instead of repeating a number or status that changes:
 
 ```markdown
 [![NOVA OS repository stars](assets/badges/generated/repo-stars.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge)
-[![NOVA OS validation status](assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+[![NOVA OS complete validation status](assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+[![NOVA OS GitHub workflow result](assets/badges/generated/validation-workflow.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
 [![NOVA OS complete language inventory](assets/badges/generated/languages.svg)](documentation/languages/README.md)
 [![NOVA OS architecture: x86-64](assets/badges/static/platform-architecture.svg)](#current-target)
 ```
@@ -303,13 +331,16 @@ that uses it.
 `core/test_badges.py` covers all state mappings (success, failure, timed out,
 startup failure, action required, cancelled, skipped, neutral, stale, queued,
 requested, in progress, waiting, pending, missing job, missing run and API
-failure), combined host/QEMU states, fixture API payload collection, complete
-language fetch and percentage rendering including below-1% languages and the
-unavailable state, deterministic rendering, inactive-write behavior, XML
-escaping of hostile labels and values, SVG safety rejection, `--check` failure
-for stale, missing or unexpected files, README inventory coverage, and the
-refresh workflow's triggers, permissions, loop guards and commit guard. Tests
-never use the network.
+failure), combined host/QEMU/FreeBSD/complete-validation states including the
+five-success-plus-FreeBSD-failure case, rendered text and status colours,
+incomplete runs, missing jobs, API failures and a newer run replacing an older
+run, fixture API payload collection, complete language fetch and percentage
+rendering including below-1% languages and the unavailable state,
+deterministic rendering, inactive-write behavior, XML escaping of hostile
+labels and values, SVG safety rejection, `--check` failure for stale, missing
+or unexpected files, README inventory coverage, and the refresh workflow's
+triggers, permissions, concurrency, loop guards and badge-only commit guard.
+Tests never use the network.
 
 No badge SVG embeds a raster image, external stylesheet, web font, script,
 animation or link. The only URL-looking string in an SVG is the standard XML

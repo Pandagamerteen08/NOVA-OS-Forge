@@ -136,7 +136,7 @@ top of the kernel image a second time.
   message reports `115,057` available frames after initialization.
 - **Kernel image (historical measurement):** the page-rounded static ELF image
   measured from the earlier four-kernel staging path
-  `build/candidate/iso-root/boot/limine/nova-kernel-normal` and confirmed by
+  `build/testing/iso-root/boot/limine/nova-kernel-normal` and confirmed by
   the boot layout output. It occupied `1,060` pages = `4,341,760` bytes
   (4.14 MiB). The current production image is
   `/boot/limine/nova-kernel`; the stabilization adds the startup app and

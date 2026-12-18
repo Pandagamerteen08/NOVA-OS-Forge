@@ -2,7 +2,7 @@
 
 > **Historical snapshot note:** Candidate ISO and CI values in this report
 > describe the kernel-foundation completion pass at `6bc1900`. They are not the
-> current `build/candidate/` artifact. Later work adds the capability/IPC ABI
+> current `build/testing/` artifact. Later work adds the capability/IPC ABI
 > `0x0410`, native Terminal, trusted storage service, startup overlay, single
 > production `NOVA OS` boot entry and isolated seven-test QEMU suite; the
 > classification is unchanged. See [PROJECT-STATUS.md](../../PROJECT-STATUS.md)

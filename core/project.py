@@ -18,13 +18,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 BUILD = ROOT / "build"
-CANDIDATE = BUILD / "candidate"
-ISO_ROOT = CANDIDATE / "iso-root"
-CANDIDATE_ISO = CANDIDATE / "nova-os-uefi-candidate.iso"
-PREVIOUS_ISO = CANDIDATE / "nova-os-uefi-previous.iso"
-BUILDING_ISO = CANDIDATE / "nova-os-uefi-building.iso"
-CHECKSUM_FILE = CANDIDATE / "nova-os-uefi-candidate.iso.sha256"
-CANDIDATE_MANIFEST = CANDIDATE / "nova-os-uefi-candidate.json"
+
+# Local build artifacts are split into three sibling collections. The
+# production collection is reserved for owner-approved public releases and is
+# intentionally empty until a release is approved. Ordinary builds produce the
+# current testing candidate in build/testing/ only.
+PRODUCTION = BUILD / "production"
+TESTING = BUILD / "testing"
+# Historical name kept for candidate-focused code and tests. It is an alias for
+# the testing collection.
+CANDIDATE = TESTING
+
+ISO_ROOT = TESTING / "iso-root"
+CANDIDATE_ISO = TESTING / "nova-os-uefi-candidate.iso"
+PREVIOUS_ISO = TESTING / "nova-os-uefi-previous.iso"
+TESTING_PREVIOUS_ISO = PREVIOUS_ISO
+BUILDING_ISO = TESTING / "nova-os-uefi-building.iso"
+CHECKSUM_FILE = TESTING / "nova-os-uefi-candidate.iso.sha256"
+CANDIDATE_MANIFEST = TESTING / "nova-os-uefi-candidate.json"
+PREVIOUS_CHECKSUM_FILE = TESTING / "nova-os-uefi-previous.iso.sha256"
+PREVIOUS_MANIFEST = TESTING / "nova-os-uefi-previous.json"
+PREVIOUS_VALIDATION_REPORT = TESTING / "nova-os-uefi-previous.validation.json"
+VALIDATION_REPORT = TESTING / "nova-os-uefi-candidate.validation.json"
 
 # One production ISO carries one default entry and the normal kernel only.
 BOOT_ENTRIES = (
@@ -87,24 +102,32 @@ ISO_RUNTIME_ASSETS = {
 RUNTIME_ASSETS = ISO_RUNTIME_ASSETS
 
 LEGACY_ISO = BUILD / "nova-os-uefi.iso"
-KNOWN_GOOD_DIR = BUILD / "known-good"
+# The exact directory name "known good ISO" is intentional. Both retained
+# known-good ISOs and the legacy known-good contents were moved here.
+KNOWN_GOOD_DIR = BUILD / "known good ISO"
 KNOWN_GOOD_ISO = KNOWN_GOOD_DIR / "nova-os-uefi-working.iso"
 KNOWN_GOOD_PREVIOUS_ISO = KNOWN_GOOD_DIR / "nova-os-uefi-previous.iso"
 KNOWN_GOOD_CHECKSUM_FILE = (
     KNOWN_GOOD_DIR / "nova-os-uefi-working.iso.sha256"
 )
+KNOWN_GOOD_PREVIOUS_CHECKSUM_FILE = (
+    KNOWN_GOOD_DIR / "nova-os-uefi-previous.iso.sha256"
+)
+KNOWN_GOOD_MANIFEST = KNOWN_GOOD_DIR / "nova-os-uefi-working.json"
+KNOWN_GOOD_PREVIOUS_MANIFEST = KNOWN_GOOD_DIR / "nova-os-uefi-previous.json"
 KNOWN_GOOD_BUILDING_ISO = (
-    CANDIDATE / "nova-os-uefi-known-good-building.iso"
+    TESTING / "nova-os-uefi-known-good-building.iso"
 )
 KNOWN_GOOD_BUILDING_CHECKSUM = (
-    CANDIDATE / "nova-os-uefi-known-good-building.iso.sha256"
+    TESTING / "nova-os-uefi-known-good-building.iso.sha256"
 )
-
-VALIDATION_REPORT = CANDIDATE / "nova-os-uefi-candidate.validation.json"
+KNOWN_GOOD_BUILDING_MANIFEST = (
+    TESTING / "nova-os-uefi-known-good-building.json"
+)
 
 # Legacy generated output locations. The tooling no longer writes routine
 # reports or serial logs here; ``nova clean`` removes the old logs and keeps
-# the validation record until it is migrated to VALIDATION_REPORT.
+# the validation record in build/testing/.
 LEGACY_REPORTS = BUILD / "reports"
 LEGACY_HISTORY = LEGACY_REPORTS / "history"
 LEGACY_LATEST_BUILD_REPORT = LEGACY_REPORTS / "latest-build.txt"

@@ -30,10 +30,11 @@ Obtain these before touching a test machine:
    and permission to overwrite it. AHCI-only systems are blocked for the
    current block-test kernel.
 6. A review of the current reviewed commit and a clean candidate build. The
-   final candidate must be built from a clean, identified commit, have a passing
-   six-entry QEMU suite, and have a passing GitHub Actions run before physical
-   testing. Record `source_commit`, `source_dirty: false`, size and SHA-256 from
-   `build/candidate/nova-os-uefi-candidate.json` and the matching `.sha256`
+   final testing candidate must be built from a clean, identified commit, have
+   a passing seven-test sequential QEMU suite, and have a passing GitHub Actions
+   run with all six jobs successful before physical testing. Record
+   `source_commit`, `source_dirty: false`, size and SHA-256 from
+   `build/testing/nova-os-uefi-candidate.json` and the matching `.sha256`
    file. Do not copy hashes from old reports.
 
 Stop and ask the owner before changing Secure Boot, TPM, storage-controller
@@ -46,17 +47,17 @@ Those are owner-level and potentially destructive decisions.
 Run these commands in the repository root and record the exact output:
 
 ```sh
-sha256sum build/candidate/nova-os-uefi-candidate.iso
-(cd build/candidate && sha256sum -c nova-os-uefi-candidate.iso.sha256)
-cat build/candidate/nova-os-uefi-candidate.json
+sha256sum build/testing/nova-os-uefi-candidate.iso
+(cd build/testing && sha256sum -c nova-os-uefi-candidate.iso.sha256)
+cat build/testing/nova-os-uefi-candidate.json
 ```
 
 On Windows PowerShell:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 build/candidate/nova-os-uefi-candidate.iso
-Get-Content build/candidate/nova-os-uefi-candidate.iso.sha256
-Get-Content build/candidate/nova-os-uefi-candidate.json
+Get-FileHash -Algorithm SHA256 build/testing/nova-os-uefi-candidate.iso
+Get-Content build/testing/nova-os-uefi-candidate.iso.sha256
+Get-Content build/testing/nova-os-uefi-candidate.json
 ```
 
 Record all of these in the test ledger:
@@ -64,7 +65,7 @@ Record all of these in the test ledger:
 - ISO path and size in bytes.
 - ISO SHA-256 and checksum-file match.
 - Manifest `source_commit` and `source_dirty` (must be `false`).
-- Git commit, CI run ID and six-entry QEMU result for that commit.
+- Git commit, CI run ID and seven-test QEMU result for that commit.
 - Copy the ISO to a read-only test directory or record a second hash after
   copying to the USB/disc image. The tested media must match that hash.
 
@@ -77,7 +78,7 @@ not use the known-good ISO as a substitute; it is preserved for rollback.
 
 - Linux: identify the device with `lsblk`, confirm the model and size with the
   owner, unmount every partition, then write the ISO in raw mode. Example only:
-  `sudo dd if=build/candidate/nova-os-uefi-candidate.iso of=/dev/sdX bs=4M status=progress conv=fsync`.
+  `sudo dd if=build/testing/nova-os-uefi-candidate.iso of=/dev/sdX bs=4M status=progress conv=fsync`.
   Replace `/dev/sdX` with the confirmed device and nothing else.
 - Windows: use Rufus or equivalent in **DD image mode**, GPT/UEFI target, and
   verify the selected device with the owner. Do not use file-copy mode.

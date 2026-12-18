@@ -33,7 +33,7 @@ the design you propose, and what you will not change.
 | Windows 10 and 11 | Primary host. The Windows scripts are in `scripts/windows/`. |
 | macOS on Apple silicon and Intel | Shared tooling provided. CI covers the host checks. |
 | Linux (Ubuntu, Debian, Fedora, Arch and others) | Shared tooling provided. CI covers the host checks. |
-| FreeBSD | Shared tooling provided. Not confirmed on a native FreeBSD host. |
+| FreeBSD | Shared tooling provided; CI runs Python tooling and repository checks inside a FreeBSD VM. Not confirmed on a native FreeBSD host, and no native FreeBSD Rust build or QEMU boot is claimed. |
 
 The development host is not the target. Every host builds the kernel for
 `x86_64-unknown-none`. Building on macOS does not make NOVA a macOS program.
@@ -94,10 +94,12 @@ tasks select the correct entry point for the host automatically.
 ## Build and test
 
 1. Check the environment: `sh scripts/unix/nova.sh env`.
-2. Build the production ISO: `sh scripts/unix/nova.sh build`. The result is
-   `build/candidate/nova-os-uefi-candidate.iso` with a SHA-256 file and one
-   auto-booting Limine entry named `NOVA OS` with the normal kernel. The build
-   packages only the allowlisted boot files and runtime assets.
+2. Build the production-format testing ISO: `sh scripts/unix/nova.sh build`.
+   The result is `build/testing/nova-os-uefi-candidate.iso` with a SHA-256
+   file, manifest and one auto-booting Limine entry named `NOVA OS` with the
+   normal kernel. The build packages only the allowlisted boot files and
+   runtime assets. `build/production/` is reserved for an owner-approved
+   production release and currently has no ISO.
 3. Run all seven QEMU tests: `sh scripts/unix/nova.sh boot-test --all`. The
    command runs `normal`, `storage_probe`, `exception`, `page_fault`, `block`,
    `driver` and `dma` sequentially. Normal, driver and DMA use the production
@@ -108,8 +110,9 @@ tasks select the correct entry point for the host automatically.
 5. Optionally remove disposable caches with `clean` or `clean --include-target`;
    candidate and known-good artifacts and validation evidence are preserved.
 
-A failed build never removes the previous candidate ISO. The known-good ISO
-in `build/known-good/` and the OVMF variable store are never written by a
+A failed build never removes the previous testing candidate ISO, which is
+rotated to `build/testing/nova-os-uefi-previous.iso`. The known-good ISOs in
+`build/known good ISO/` and the OVMF variable store are never written by a
 build or a test. Candidate verification, SHA-256 commands, promotion criteria
 and rollback are defined in
 [`documentation/development/ISO-ARTIFACT-MANAGEMENT.md`](documentation/development/ISO-ARTIFACT-MANAGEMENT.md).

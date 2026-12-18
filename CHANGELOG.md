@@ -7,7 +7,47 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
-## Current state (2026-12-17)
+## Current state (2026-12-18)
+
+NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
+usable general-purpose OS. Physical-hardware verification is outstanding.
+
+### FreeBSD validation repair, badge audit, ISO layout and CI reliability (2026-12-18)
+
+- Reorganized local ISO artifacts under the three sibling directories
+  `build/production/`, `build/testing/` and `build/known good ISO/`.
+  `build/testing/` holds the current and previous testing ISO, manifest,
+  checksum and validation record; `build/known good ISO/` preserves both
+  existing known-good ISOs with JSON manifests and checksums; and
+  `build/production/` is reserved for an owner-approved public release and
+  currently has no ISO. All existing ISO hashes were preserved during
+  migration; no candidate was promoted or reclassified as a production
+  release. The final clean rebuild replaces the testing ISO, manifest,
+  checksum and validation record together; those files under `build/testing/`
+  are authoritative for the current hash and source commit.
+- Repaired the FreeBSD VM tooling check: the action's rsync preserved host
+  ownership while commands ran as root in the guest, so Git rejected
+  `git ls-files`; link checking also silently fell back to walking files.
+  The job now configures the workspace as a Git safe directory in the guest,
+  prints environment and commit identity, verifies the checked-out commit, and
+  runs compileall, CLI help, links and verify twice. Link and media checks
+  reject an unreadable tracked-file list. The job is a blocking required check
+  after verified success; its scope remains FreeBSD VM Python tooling and
+  repository checks only, not a native FreeBSD Rust build or QEMU boot.
+- Corrected validation badge semantics: `validation-overall.svg` now shows
+  `COMPLETE VALIDATION` as the aggregate of all six tracked validation jobs
+  plus workflow completeness, so a failed tracked job cannot look green. A new
+  `validation-workflow.svg` badge separately shows GitHub's actual workflow
+  conclusion; host, QEMU/OVMF and FreeBSD results remain separately visible.
+  The badge workflow commits only `assets/badges` changes (including untracked
+  files) and keeps its concurrency and anti-loop guards.
+- Corrected protected `tools/README.md` under an explicit owner exception to
+  name the current testing path and the seven-test QEMU suite, and updated
+  status, ISO, testing, FreeBSD, badge and evidence documentation for the new
+  layout and behavior. Physical hardware and audible startup playback remain
+  **NOT RUN**.
+
+## 2026-12-17 state record
 
 NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
 usable general-purpose OS. Kernel v1 targets its declared single-processor,
@@ -133,7 +173,7 @@ Validation on the current tree: 1,214 workspace tests, 114 Python tooling
 tests, formatting, host/freestanding/kernel-feature Clippy, `nova verify`,
 links, badge check, Markdown lint and `git diff --check` passed. The six-entry
 QEMU/OVMF suite passed on 2026-12-16 against clean candidate ISO
-`build/candidate/nova-os-uefi-candidate.iso` (23,678,976 bytes, SHA-256
+`build/testing/nova-os-uefi-candidate.iso` (23,678,976 bytes, SHA-256
 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) built from
 `2080ca0`; the candidate is unpromoted and the known-good ISO remains
 18,962,432 bytes, SHA-256
@@ -204,7 +244,7 @@ Validation for `1af5432`: 1,201 workspace tests passed (`cargo test --workspace
 host/freestanding/feature Clippy, `nova verify` (including media integrity),
 links, badge check, Markdown lint and `git diff --check`
 passed. The six-entry QEMU/OVMF suite passed on 2026-12-16 against clean
-candidate ISO `build/candidate/nova-os-uefi-candidate.iso` (23,191,552 bytes,
+candidate ISO `build/testing/nova-os-uefi-candidate.iso` (23,191,552 bytes,
 SHA-256
 `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`); the
 candidate is unpromoted. The known-good ISO remains 18,962,432 bytes, SHA-256

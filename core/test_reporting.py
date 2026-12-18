@@ -26,9 +26,17 @@ class ValidationRecordTests(unittest.TestCase):
     def test_validation_record_is_written_beside_the_candidate(self):
         self.assertEqual(
             p.VALIDATION_REPORT,
-            p.CANDIDATE / "nova-os-uefi-candidate.validation.json",
+            p.TESTING / "nova-os-uefi-candidate.validation.json",
         )
-        self.assertNotEqual(p.VALIDATION_REPORT, p.LEGACY_VALIDATION_REPORT)
+        self.assertEqual(
+            p.CANDIDATE_ISO,
+            p.TESTING / "nova-os-uefi-candidate.iso",
+        )
+        self.assertEqual(
+            p.PREVIOUS_VALIDATION_REPORT,
+            p.TESTING / "nova-os-uefi-previous.validation.json",
+        )
+        self.assertEqual(capture_evidence.DEFAULT_ISO, p.CANDIDATE_ISO)
 
     def test_failed_messages_are_included_in_the_optional_report_log(self):
         p.clear_log()
@@ -79,23 +87,33 @@ class BuildReportTests(unittest.TestCase):
 
 
 class CleanTests(unittest.TestCase):
-    def _path_values(self, root, build_root, candidate, iso_root, reports):
+    def _path_values(self, root, build_root, testing, iso_root, reports):
         qemu = reports / "qemu"
-        validation = candidate / "nova-os-uefi-candidate.validation.json"
+        validation = testing / "nova-os-uefi-candidate.validation.json"
+        known_good = build_root / "known good ISO"
         return {
             "ROOT": root,
             "BUILD": build_root,
-            "CANDIDATE": candidate,
+            "PRODUCTION": build_root / "production",
+            "TESTING": testing,
+            "CANDIDATE": testing,
             "ISO_ROOT": iso_root,
             "LEGACY_ISO": build_root / "legacy.iso",
             "OVMF_VARS": root / "ovmf.fd",
-            "KNOWN_GOOD_ISO": build_root / "known-good.iso",
-            "CANDIDATE_ISO": candidate / "candidate.iso",
-            "CANDIDATE_MANIFEST": candidate / "candidate.json",
-            "CHECKSUM_FILE": candidate / "candidate.iso.sha256",
-            "PREVIOUS_ISO": candidate / "previous.iso",
-            "KNOWN_GOOD_PREVIOUS_ISO": build_root / "known-good-previous.iso",
-            "KNOWN_GOOD_CHECKSUM_FILE": build_root / "known-good.sha256",
+            "KNOWN_GOOD_DIR": known_good,
+            "KNOWN_GOOD_ISO": known_good / "working.iso",
+            "KNOWN_GOOD_PREVIOUS_ISO": known_good / "previous.iso",
+            "KNOWN_GOOD_CHECKSUM_FILE": known_good / "working.iso.sha256",
+            "KNOWN_GOOD_PREVIOUS_CHECKSUM_FILE": known_good / "previous.iso.sha256",
+            "KNOWN_GOOD_MANIFEST": known_good / "working.json",
+            "KNOWN_GOOD_PREVIOUS_MANIFEST": known_good / "previous.json",
+            "CANDIDATE_ISO": testing / "candidate.iso",
+            "CANDIDATE_MANIFEST": testing / "candidate.json",
+            "CHECKSUM_FILE": testing / "candidate.iso.sha256",
+            "PREVIOUS_ISO": testing / "previous.iso",
+            "PREVIOUS_MANIFEST": testing / "previous.json",
+            "PREVIOUS_CHECKSUM_FILE": testing / "previous.iso.sha256",
+            "PREVIOUS_VALIDATION_REPORT": testing / "previous.validation.json",
             "VALIDATION_REPORT": validation,
             "LEGACY_VALIDATION_REPORT": qemu / "consolidated-validation.json",
             "LEGACY_HISTORY": reports / "history",
@@ -106,10 +124,10 @@ class CleanTests(unittest.TestCase):
 
     def _run_clean(self, root, argv):
         build_root = root / "build"
-        candidate = build_root / "candidate"
-        iso_root = candidate / "iso-root"
+        testing = build_root / "testing"
+        iso_root = testing / "iso-root"
         reports = build_root / "reports"
-        values = self._path_values(root, build_root, candidate, iso_root, reports)
+        values = self._path_values(root, build_root, testing, iso_root, reports)
         output = io.StringIO()
         with mock.patch.multiple(p, **values), mock.patch.object(
             clean, "PRESERVED", []
@@ -121,12 +139,12 @@ class CleanTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             build_root = root / "build"
-            candidate = build_root / "candidate"
-            iso_root = candidate / "iso-root"
+            testing = build_root / "testing"
+            iso_root = testing / "iso-root"
             reports = build_root / "reports"
             history = reports / "history"
             qemu = reports / "qemu"
-            validation = candidate / "nova-os-uefi-candidate.validation.json"
+            validation = testing / "nova-os-uefi-candidate.validation.json"
             legacy_validation = qemu / "consolidated-validation.json"
 
             for path in (
@@ -141,27 +159,7 @@ class CleanTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("evidence\n", encoding="utf-8")
 
-            values = {
-                "ROOT": root,
-                "BUILD": build_root,
-                "CANDIDATE": candidate,
-                "ISO_ROOT": iso_root,
-                "LEGACY_ISO": build_root / "legacy.iso",
-                "OVMF_VARS": root / "ovmf.fd",
-                "KNOWN_GOOD_ISO": build_root / "known-good.iso",
-                "CANDIDATE_ISO": candidate / "candidate.iso",
-                "CANDIDATE_MANIFEST": candidate / "candidate.json",
-                "CHECKSUM_FILE": candidate / "candidate.iso.sha256",
-                "PREVIOUS_ISO": candidate / "previous.iso",
-                "KNOWN_GOOD_PREVIOUS_ISO": build_root / "known-good-previous.iso",
-                "KNOWN_GOOD_CHECKSUM_FILE": build_root / "known-good.sha256",
-                "VALIDATION_REPORT": validation,
-                "LEGACY_VALIDATION_REPORT": legacy_validation,
-                "LEGACY_HISTORY": history,
-                "LEGACY_QEMU_REPORTS": qemu,
-                "LEGACY_LATEST_BUILD_REPORT": reports / "latest-build.txt",
-                "LEGACY_PROMOTION_REPORT": reports / "known-good-promotion.txt",
-            }
+            values = self._path_values(root, build_root, testing, iso_root, reports)
             with mock.patch.multiple(p, **values), mock.patch.object(
                 clean, "PRESERVED", [validation, legacy_validation]
             ):
@@ -215,7 +213,7 @@ class CleanTests(unittest.TestCase):
             target = root / "target" / "debug" / "nova-kernel"
             devtools_target = root / "devtools" / "target" / "debug" / "tool"
             devtools_source = root / "devtools" / "src" / "tool.rs"
-            build_sentinel = root / "build" / "known-good" / "keep.iso"
+            build_sentinel = root / "build" / "known good ISO" / "keep.iso"
             for path in (target, devtools_target, devtools_source, build_sentinel):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b"kept or removed")
@@ -249,7 +247,7 @@ class CleanTests(unittest.TestCase):
     def test_clean_preview_removes_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            iso_root = root / "build" / "candidate" / "iso-root"
+            iso_root = root / "build" / "testing" / "iso-root"
             cache = root / "core" / "__pycache__"
             target = root / "target" / "debug" / "nova-kernel"
             devtools_target = root / "devtools" / "target" / "debug" / "tool"
@@ -270,6 +268,58 @@ class CleanTests(unittest.TestCase):
             self.assertIn("[PREVIEW] Would remove target", output)
             self.assertIn("[PREVIEW] Would remove devtools/target", output)
             self.assertNotIn("[REMOVED]", output)
+
+
+    def test_clean_preserves_testing_and_known_good_metadata_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            build_root = root / "build"
+            testing = build_root / "testing"
+            iso_root = testing / "iso-root"
+            reports = build_root / "reports"
+            values = self._path_values(root, build_root, testing, iso_root, reports)
+            metadata_keys = (
+                "CANDIDATE_ISO",
+                "CANDIDATE_MANIFEST",
+                "CHECKSUM_FILE",
+                "PREVIOUS_ISO",
+                "PREVIOUS_MANIFEST",
+                "PREVIOUS_CHECKSUM_FILE",
+                "PREVIOUS_VALIDATION_REPORT",
+                "VALIDATION_REPORT",
+                "KNOWN_GOOD_ISO",
+                "KNOWN_GOOD_PREVIOUS_ISO",
+                "KNOWN_GOOD_CHECKSUM_FILE",
+                "KNOWN_GOOD_PREVIOUS_CHECKSUM_FILE",
+                "KNOWN_GOOD_MANIFEST",
+                "KNOWN_GOOD_PREVIOUS_MANIFEST",
+            )
+            preserved = [values[key] for key in metadata_keys]
+            for path in preserved:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("evidence\n", encoding="utf-8")
+            (iso_root / "stale.txt").parent.mkdir(parents=True, exist_ok=True)
+            (iso_root / "stale.txt").write_text("stale\n", encoding="utf-8")
+            (testing / "nova-os-uefi-building.iso").write_bytes(b"building")
+            (testing / "candidate.iso.sha256.building").write_text(
+                "building\n", encoding="utf-8"
+            )
+
+            values["ROOT"] = root
+            values["BUILD"] = build_root
+            values["PRODUCTION"] = build_root / "production"
+            values["TESTING"] = testing
+            with mock.patch.multiple(p, **values), mock.patch.object(
+                clean, "PRESERVED", preserved
+            ), contextlib.redirect_stdout(io.StringIO()):
+                code = clean.main([])
+
+            self.assertEqual(code, 0)
+            self.assertFalse(iso_root.exists())
+            self.assertFalse((testing / "nova-os-uefi-building.iso").exists())
+            self.assertFalse((testing / "candidate.iso.sha256.building").exists())
+            for path in preserved:
+                self.assertTrue(path.is_file(), str(path))
 
 
 class BootHarnessTests(unittest.TestCase):

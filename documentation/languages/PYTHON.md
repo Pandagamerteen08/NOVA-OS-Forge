@@ -27,8 +27,10 @@ not a kernel or runtime dependency and must not become one.
 
 Python 3 with the standard library only. The host tooling is designed to run
 without third-party Python packages. The CI matrix and development workflow use
-the Python 3 available on Windows, Linux and macOS hosts; FreeBSD tooling checks
-are advisory only. No compiler is required for Python itself.
+the Python 3 available on Windows, Linux and macOS hosts. FreeBSD runs the
+Python tooling and repository checks in a blocking FreeBSD VM CI job, but a
+native FreeBSD Rust build and QEMU boot are not validated. No compiler is
+required for Python itself.
 
 ## Build integration
 

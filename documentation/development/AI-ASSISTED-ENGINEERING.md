@@ -139,7 +139,7 @@ If approval was not given, leave the workspace unchanged and report the
 decision needed.
 
 - Promoting a candidate to known-good or replacing, moving, overwriting or
-  deleting `build/known-good/` or its ISO. Never promote from an AI workflow
+  deleting `build/known good ISO/` or its ISO. Never promote from an AI workflow
   by default.
 - Editing protected paths: `tools/` (including `tools/limine/limine.c`),
   `licenses/`, `LICENSE`, legal/trademark/SPDX text, `CODEOWNERS`,

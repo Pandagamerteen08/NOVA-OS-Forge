@@ -272,7 +272,7 @@ class ValidationTests(unittest.TestCase):
 
 
 class TrackedFileTests(unittest.TestCase):
-    def test_falls_back_to_walk_when_repository_tracking_fails(self):
+    def test_non_git_directory_falls_back_to_walk(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "README.md").write_text("# Home\n", encoding="utf-8")
@@ -284,7 +284,7 @@ class TrackedFileTests(unittest.TestCase):
                 files = links.tracked_markdown_files(root)
             self.assertEqual(files, ["README.md", "docs/guide.md"])
 
-    def test_falls_back_to_walk_when_git_command_is_missing(self):
+    def test_git_checkout_does_not_fall_back_when_git_is_missing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / ".git").mkdir()
@@ -292,8 +292,42 @@ class TrackedFileTests(unittest.TestCase):
             with mock.patch.object(
                 links.subprocess, "run", side_effect=FileNotFoundError("git")
             ):
-                files = links.tracked_markdown_files(root)
-            self.assertEqual(files, ["README.md"])
+                with self.assertRaises(links.p.ToolError) as raised:
+                    links.tracked_markdown_files(root)
+            self.assertIn("Cannot run git ls-files", str(raised.exception))
+
+    def test_git_checkout_does_not_fall_back_when_tracked_listing_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".git").mkdir()
+            (root / "README.md").write_text("# Home\n", encoding="utf-8")
+            with mock.patch.object(links.p, "ROOT", root), mock.patch.object(
+                links.p,
+                "tracked_files",
+                side_effect=links.p.ToolError("git ls-files failed"),
+            ):
+                with self.assertRaises(links.p.ToolError):
+                    links.tracked_markdown_files(root)
+                count, issues = links.check_repository(root)
+            self.assertEqual(count, 0)
+            self.assertEqual(len(issues), 1)
+            self.assertIn("cannot determine tracked Markdown files", issues[0].message)
+
+    def test_git_checkout_reports_git_failure_detail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".git").mkdir()
+            (root / "README.md").write_text("# Home\n", encoding="utf-8")
+            completed = mock.Mock(
+                returncode=128,
+                stdout=b"",
+                stderr=b"fatal: detected dubious ownership in repository",
+            )
+            with mock.patch.object(links.subprocess, "run", return_value=completed):
+                with self.assertRaises(links.p.ToolError) as raised:
+                    links.tracked_markdown_files(root)
+            self.assertIn("dubious ownership", str(raised.exception))
+            self.assertIn("exit code 128", str(raised.exception))
 
 
 class CommandTests(unittest.TestCase):

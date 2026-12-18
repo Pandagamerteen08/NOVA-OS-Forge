@@ -382,27 +382,51 @@ def markdown_files(root):
 
 
 def tracked_markdown_files(root=None):
-    """Return tracked Markdown files, falling back to a walk outside Git."""
+    """Return tracked Markdown files, walking only outside a Git checkout.
+
+    A Git checkout must provide its tracked-file list. If Git metadata is
+    present but ``git ls-files`` cannot run (for example missing Git, a broken
+    repository, or a dubious-ownership rejection), fail instead of silently
+    validating untracked files from a filesystem walk.
+    """
     root = p.ROOT if root is None else Path(root)
+    git_checkout = (root / ".git").exists()
     tracked = None
 
-    if root.resolve() == p.ROOT.resolve():
-        try:
-            tracked = p.tracked_files()
-        except (OSError, p.ToolError):
-            tracked = None
-    elif (root / ".git").exists():
-        try:
-            completed = subprocess.run(
-                ["git", "ls-files", "-z"],
-                cwd=str(root),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
-            )
-        except OSError:
-            completed = None
-        if completed is not None and completed.returncode == 0:
+    if git_checkout:
+        if root.resolve() == p.ROOT.resolve():
+            try:
+                tracked = p.tracked_files()
+            except (OSError, p.ToolError) as error:
+                raise p.ToolError(
+                    "Cannot list tracked Markdown files in the Git checkout: "
+                    + str(error)
+                    + ". Check Git and the repository safe.directory setting."
+                ) from error
+        else:
+            try:
+                completed = subprocess.run(
+                    ["git", "ls-files", "-z"],
+                    cwd=str(root),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                )
+            except OSError as error:
+                raise p.ToolError(
+                    "Cannot run git ls-files in the Git checkout: " + str(error)
+                ) from error
+            if completed.returncode != 0:
+                detail = completed.stderr.decode("utf-8", "replace").strip()
+                message = "git ls-files failed with exit code " + str(
+                    completed.returncode
+                )
+                if detail:
+                    message += ": " + detail
+                raise p.ToolError(
+                    "Cannot list tracked Markdown files in the Git checkout: "
+                    + message
+                )
             tracked = sorted(
                 item
                 for item in completed.stdout.decode("utf-8", "replace").split("\0")
@@ -591,7 +615,17 @@ def check_tree(root):
 def check_repository(root=None):
     """Return the tracked Markdown count and all internal link problems."""
     root = p.ROOT if root is None else Path(root)
-    files = tracked_markdown_files(root)
+    try:
+        files = tracked_markdown_files(root)
+    except p.ToolError as error:
+        return 0, [
+            LinkIssue(
+                source=".git",
+                line=1,
+                target="git ls-files",
+                message="cannot determine tracked Markdown files: " + str(error),
+            )
+        ]
     return len(files), validate_files(root, files)
 
 

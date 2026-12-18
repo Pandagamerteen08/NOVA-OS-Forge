@@ -65,7 +65,7 @@ change must retain its own before/after evidence.
 
 `python core/cli.py build` was run twice from the same worktree. Before each
 build, `target/` and `build/` inside that temporary worktree were removed. The
-main checkout's `build/candidate/` and `build/known-good/` were not touched.
+main checkout's `build/testing/` and `build/known good ISO/` were not touched.
 
 Kernel hashes, identical in both clean builds:
 

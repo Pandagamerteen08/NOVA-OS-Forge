@@ -1,9 +1,13 @@
 # NOVA OS ISO Contents
 
 **Status:** Current production-ISO inventory.
-**Last verified:** 2026-12-17.
-**Scope:** The files inside `build/candidate/nova-os-uefi-candidate.iso`, as
+**Last verified:** 2026-12-18.
+**Scope:** The files inside `build/testing/nova-os-uefi-candidate.iso`, as
 produced by `core/build.py` and inspected with `xorriso` and the staging tree.
+The testing collection retains the current validated candidate and its previous
+backup; `build/production/` is reserved for an owner-approved public production
+release and currently has no ISO, and the known-good ISOs are preserved under
+`build/known good ISO/`.
 
 This document is an inventory, not a promotion policy. Artifact paths, hashes,
 promotion and rollback are in
@@ -23,21 +27,24 @@ The tree has eight staged files plus the generated `boot.catalog`:
 
 | Field | Value |
 | --- | --- |
-| ISO path | `build/candidate/nova-os-uefi-candidate.iso` |
-| ISO size and SHA-256 | 10,110,976 bytes; SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04` |
-| Source commit and clean state | `606de54701898a11af4f5f0883afc753a04b5429`; `source_dirty: false`; `source_revision_start` and `source_revision_end` both clean in the candidate manifest |
+| ISO path | `build/testing/nova-os-uefi-candidate.iso` |
+| ISO size and SHA-256 | Read the current values from `build/testing/nova-os-uefi-candidate.json` and `.iso.sha256` after each clean rebuild. Migration baseline from the 2026-12-17 stabilization build: 10,110,976 bytes; SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`. |
+| Source commit and clean state | Read `source_commit` and `source_dirty` from the current manifest; it must be `source_dirty: false` for a clean committed build. Migration baseline: `606de54701898a11af4f5f0883afc753a04b5429`; `source_revision_start` and `source_revision_end` both clean in that manifest. |
 | Manifest kind | `production-iso` |
 | Manifest boot entries | Exactly one entry: key `normal`, label `NOVA OS`, kernel `nova-kernel`, features `[]` |
 | Manifest runtime assets | The four allowlisted runtime paths with source, size and SHA-256 |
 | Volume ID | `NOVA_OS` |
 | Boot record | El Torito, UEFI |
 
-The candidate currently in `build/candidate/` was built from clean committed
-source `606de54701898a11af4f5f0883afc753a04b5429` (`source_dirty: false`) and
-passed all seven tests in the sequential QEMU suite; its validation record is
-`build/candidate/nova-os-uefi-candidate.validation.json`. It is validated but
-**not promoted**. A working-build candidate can carry `source_dirty: true`; do
-not treat a dirty or unvalidated candidate as a clean or promoted artifact.
+At migration the testing candidate in `build/testing/` was the clean build
+from source `606de54701898a11af4f5f0883afc753a04b5429` (`source_dirty: false`),
+which passed all seven tests in the sequential QEMU suite; its validation
+record is `build/testing/nova-os-uefi-candidate.validation.json`. Later clean
+rebuilds update the testing ISO, manifest, checksum and validation record
+together; the manifest next to the ISO is authoritative. The candidate is a
+testing artifact, not a public production release, and is **not promoted**. A
+working-build candidate can carry `source_dirty: true`; do not treat a dirty or
+unvalidated candidate as a clean or promoted artifact.
 
 ## Files in the production ISO
 
@@ -65,7 +72,7 @@ Joliet and El Torito metadata around these files.
 
 1. Checks required files, including the allowlisted runtime sources, and Rust
    formatting. Builds reuse the existing `target/` directory.
-2. Creates the staging tree under `build/candidate/iso-root/` and copies the
+2. Creates the staging tree under `build/testing/iso-root/` and copies the
    three static files with `_stage_static()`: `EFI/BOOT/BOOTX64.EFI`,
    `boot/limine-uefi-cd.bin` and `boot/limine/limine.conf`.
 3. Copies the four explicit runtime assets from `ISO_RUNTIME_ASSETS` into the
@@ -80,12 +87,13 @@ Joliet and El Torito metadata around these files.
 7. Runs `_validate_iso_files()` and `_validate_iso()` to check the exact file
    list, the single `NOVA OS` Limine entry, the normal kernel path, the
    allowlisted runtime assets and the UEFI El Torito record.
-8. Keeps the previous candidate as `nova-os-uefi-previous.iso`, promotes the
-   new validated ISO to `build/candidate/nova-os-uefi-candidate.iso`, and
-   writes the checksum and `production-iso` manifest with runtime-asset records.
+8. Keeps the replaced current ISO and its checksum, manifest and validation
+   record as the previous testing files in `build/testing/`, promotes the new
+   validated ISO to `build/testing/nova-os-uefi-candidate.iso`, and writes the
+   checksum and `production-iso` manifest with runtime-asset records.
 
 The staging tree is disposable output under the ignored `build/` directory.
-The build never writes `build/known-good/`.
+The build never writes `build/production/` or `build/known good ISO/`.
 
 ## Isolated diagnostic images
 
@@ -128,7 +136,7 @@ These tracked or generated items are deliberately absent:
 
 ## Verification notes
 
-- `xorriso -indev build/candidate/nova-os-uefi-candidate.iso -find / -type f`
+- `xorriso -indev build/testing/nova-os-uefi-candidate.iso -find / -type f`
   reports the eight staged files listed above and `boot.catalog`.
 - `core/build.py` validates the exact staged file list, the single `NOVA OS`
   entry in `/boot/limine/limine.conf`, the single `/boot/limine/nova-kernel`

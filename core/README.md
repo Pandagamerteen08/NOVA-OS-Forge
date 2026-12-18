@@ -38,9 +38,12 @@ Key modules:
   generated logs/reports while preserving authoritative artifacts;
   `--include-target` also removes `target/` and `devtools/target/`.
 
-Routine diagnostics use terminal output or system-temp files. The one
-machine-readable validation record is
-`build/candidate/nova-os-uefi-candidate.validation.json`.
+Routine diagnostics use terminal output or system-temp files. Local ISO
+artifacts are organized as the sibling directories `build/production/`,
+`build/testing/` and `build/known good ISO/`. The one machine-readable
+validation record is
+`build/testing/nova-os-uefi-candidate.validation.json`; current and previous
+testing manifests, checksums and validation records are rotated together.
 
 Tests live in `core/test_*.py`, including `test_badges.py`, `test_build.py`,
 `test_language_classification.py`, `test_links.py`, `test_media.py` and

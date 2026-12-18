@@ -439,15 +439,28 @@ DYNAMIC_BADGES: Tuple[DynamicBadge, ...] = (
     DynamicBadge(
         slug="validation-overall",
         filename="generated/validation-overall.svg",
-        name="Validation status",
-        label="VALIDATION",
+        name="Complete validation status",
+        label="COMPLETE VALIDATION",
         category="validation",
         icon="check",
         accent="blue",
         kind="validation",
         key="overall",
         link=ACTIONS_URL,
-        source="GitHub Actions API (NOVA OS Validation)",
+        source="GitHub Actions API (all tracked NOVA OS Validation jobs)",
+    ),
+    DynamicBadge(
+        slug="validation-workflow",
+        filename="generated/validation-workflow.svg",
+        name="GitHub workflow result",
+        label="WORKFLOW RESULT",
+        category="validation",
+        icon="check",
+        accent="blue",
+        kind="validation",
+        key="workflow",
+        link=ACTIONS_URL,
+        source="GitHub Actions API (NOVA OS Validation workflow conclusion)",
     ),
     DynamicBadge(
         slug="validation-host-overall",
@@ -729,12 +742,31 @@ def classify_workflow_state(status: Any, conclusion: Any) -> str:
 
 
 def combine_states(states: Iterable[str]) -> str:
-    """Combine several job states for an aggregate validation badge."""
-    items = list(states)
+    """Combine several job states for an aggregate validation badge.
+
+    Only a completed success for every contributing state can be green. A
+    failure state wins over every other state; in-progress and queued states
+    are never green; missing, unavailable, cancelled, skipped, stale and
+    neutral states are all non-success words. The result is independent of
+    the input ordering for mixed failure states.
+    """
+    items = []
+    for state in states:
+        if isinstance(state, str) and state in STATE_PRESENTATION:
+            items.append(state)
+        elif state == "pending":
+            items.append(state)
+        else:
+            items.append("unavailable")
     if not items:
         return "missing"
-    for state in items:
-        if state in FAILURE_STATES:
+    for state in (
+        "failure",
+        "timed_out",
+        "startup_failure",
+        "action_required",
+    ):
+        if state in items:
             return state
     if "running" in items:
         return "running"
@@ -744,36 +776,46 @@ def combine_states(states: Iterable[str]) -> str:
         return "success"
     if "unavailable" in items:
         return "unavailable"
+    if "missing" in items:
+        return "missing"
     if "cancelled" in items:
         return "cancelled"
     if "skipped" in items:
         return "skipped"
-    if "missing" in items:
-        return "missing"
+    if "stale" in items:
+        return "stale"
+    if "neutral" in items:
+        return "neutral"
     return "unavailable"
 
 
-def _missing_job_state(overall: str) -> str:
-    if overall == "queued":
+def _missing_job_state(workflow_state: str) -> str:
+    """Derive a missing job's state from the workflow state, never success."""
+    if workflow_state == "queued":
         return "queued"
-    if overall == "running":
+    if workflow_state == "running":
         return "pending"
-    if overall == "unavailable":
+    if workflow_state == "unavailable":
         return "unavailable"
-    if overall == "missing":
+    if workflow_state == "missing":
         return "missing"
     return "missing"
 
 
 def resolve_validation_states(data: Dict[str, Any]) -> Dict[str, str]:
-    """Resolve every validation badge state from the snapshot."""
+    """Resolve every validation badge state from the snapshot.
+
+    ``workflow`` is the actual GitHub workflow conclusion. ``overall`` is the
+    complete validation aggregate of all tracked jobs plus workflow
+    completeness, so a failed job cannot be hidden by continue-on-error.
+    """
     validation = data.get("validation") if isinstance(data, dict) else {}
     if not isinstance(validation, dict):
         validation = {}
-    overall = classify_workflow_state(
+    workflow = classify_workflow_state(
         validation.get("status"), validation.get("conclusion")
     )
-    states = {"overall": overall}
+    states: Dict[str, str] = {"workflow": workflow}
     jobs = validation.get("jobs")
     if not isinstance(jobs, dict):
         jobs = {}
@@ -784,7 +826,9 @@ def resolve_validation_states(data: Dict[str, Any]) -> Dict[str, str]:
                 job.get("status"), job.get("conclusion")
             )
         else:
-            states[key] = _missing_job_state(overall)
+            states[key] = _missing_job_state(workflow)
+    job_states = [states[key] for key in JOB_KEYS]
+    states["overall"] = combine_states(job_states + [workflow])
     states["host_overall"] = combine_states(
         [states[key] for key in HOST_JOB_KEYS]
     )
@@ -1344,8 +1388,8 @@ def _manifest_issues() -> List[str]:
         issues.append("language panel slug collides with a manifest badge")
     if len(STATIC_BADGES) != 15:
         issues.append("static badge inventory must contain 15 badges")
-    if len(DYNAMIC_BADGES) != 15:
-        issues.append("dynamic badge inventory must contain 15 badges")
+    if len(DYNAMIC_BADGES) != 16:
+        issues.append("dynamic badge inventory must contain 16 badges")
     return issues
 
 
@@ -1911,7 +1955,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             for issue in issues:
                 print(" - " + issue, file=sys.stderr)
             return 1
-        print("Custom badge check passed: 31 badges are current and safe.")
+        total = len(STATIC_BADGES) + len(DYNAMIC_BADGES) + 1
+        print(
+            "Custom badge check passed: "
+            + str(total)
+            + " badges are current and safe."
+        )
         return 0
     if args.render:
         try:

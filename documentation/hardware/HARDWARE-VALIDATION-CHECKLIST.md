@@ -41,14 +41,15 @@ Record these fields once per machine and boot run before any result is accepted:
 | Serial capture | COM1 cable/adapter, baud rate, log file name and hash |
 | Result | Pass, fail, blocked or not tested, with exact failing step |
 
-Start from the current unpromoted clean candidate ISO (10,110,976 bytes,
-SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`,
-source commit `606de54701898a11af4f5f0883afc753a04b5429`, `source_dirty: false`)
+Start from the current unpromoted testing candidate ISO under `build/testing/`
 and record its exact size, SHA-256, `source_commit` and `source_dirty` from
-`build/candidate/nova-os-uefi-candidate.json` and the matching `.sha256` file
-before testing. The historical clean candidate from
+`build/testing/nova-os-uefi-candidate.json` and the matching `.sha256` file
+before testing. The 2026-12-17 stabilization build used as the migration
+baseline was 10,110,976 bytes, SHA-256
+`c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`, source commit
+`606de54701898a11af4f5f0883afc753a04b5429`, `source_dirty: false`. The historical clean candidate from
 `2080ca0` remains recorded in older reports. Keep the known-good ISOs unchanged
-at 18,962,432 bytes, SHA-256
+under `build/known good ISO/` at 18,962,432 bytes, SHA-256
 `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`
 (`nova-os-uefi-working.iso`) and 4,675,584 bytes, SHA-256
 `bdb2fd46f7f468b8a52fd4fbd27773bec55e219dc861f619e9712f2535bbf676`

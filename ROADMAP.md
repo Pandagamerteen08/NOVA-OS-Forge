@@ -10,7 +10,7 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 
 The owner-approved stabilization change is committed at
 `606de54701898a11af4f5f0883afc753a04b5429` and validated on the clean candidate
-ISO (10,110,976 bytes, SHA-256
+ISO (migration baseline 2026-12-17: 10,110,976 bytes, SHA-256
 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`,
 `source_dirty: false`). The
 production ISO contains one Limine 12.11.3 entry named `NOVA OS`

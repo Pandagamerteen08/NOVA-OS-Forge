@@ -76,7 +76,7 @@ remain under `assets/badges/`, not under `media/`.
    output and Python tooling test output were once tracked under
    `media/evidence/`. The owner-approved visual-only cleanup removed them from
    the working tree; they remain in Git history and the local validation
-   record is at `build/candidate/nova-os-uefi-candidate.validation.json`.
+   record is at `build/testing/nova-os-uefi-candidate.validation.json`.
 6. **Placeholder history:** two media placeholders were removed in this pass;
    all remaining placeholder directories under `media/` and the rest of the
    repository were removed by the later owner-approved placeholder cleanup.
@@ -127,7 +127,7 @@ remain under `assets/badges/`, not under `media/`.
 - **Evidence:** do not store logs, test output or JSON records under `media/`.
   Routine diagnostics use terminal output or temporary system files; the one
   machine-readable validation record is
-  `build/candidate/nova-os-uefi-candidate.validation.json`, and historical
+  `build/testing/nova-os-uefi-candidate.validation.json`, and historical
   evidence is in Git history/CI. Label QEMU media clearly as QEMU/OVMF, not
   physical hardware. Give every QEMU capture the source commit, candidate ISO
   size/SHA-256, entry, exact command and image hash.

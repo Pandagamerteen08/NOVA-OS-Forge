@@ -39,7 +39,8 @@ sources, state meanings, SVG rules and maintenance.
 
 ### Validation
 
-[![NOVA OS validation status](assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+[![NOVA OS complete validation status](assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+[![NOVA OS GitHub workflow result](assets/badges/generated/validation-workflow.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
 [![NOVA OS host validation status](assets/badges/generated/validation-host-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
 [![NOVA OS Windows host validation](assets/badges/generated/validation-host-windows.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
 [![NOVA OS Linux host validation](assets/badges/generated/validation-host-linux.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
@@ -47,7 +48,13 @@ sources, state meanings, SVG rules and maintenance.
 [![NOVA OS QEMU/OVMF validation](assets/badges/generated/validation-qemu-overall.svg)](documentation/testing/TESTING-STRATEGY.md)
 [![NOVA OS Windows QEMU/OVMF validation](assets/badges/generated/validation-qemu-windows.svg)](documentation/testing/TESTING-STRATEGY.md)
 [![NOVA OS Linux QEMU/OVMF validation](assets/badges/generated/validation-qemu-linux.svg)](documentation/testing/TESTING-STRATEGY.md)
-[![NOVA OS FreeBSD advisory tooling check](assets/badges/generated/validation-freebsd-advisory.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+[![NOVA OS FreeBSD VM tooling check](assets/badges/generated/validation-freebsd-advisory.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
+
+The complete validation badge aggregates all six tracked validation jobs and
+requires a completed workflow. A failing tracked job makes it red even when the
+GitHub workflow conclusion is green; the separate workflow result badge shows
+GitHub's own workflow conclusion. Host, QEMU/OVMF and FreeBSD VM results remain
+separately visible.
 
 ### Platform and capabilities
 
@@ -425,7 +432,7 @@ payloads are tracked in `tools/`; do not download replacements.
 | --- | --- |
 | Windows 10 and 11 | Primary host |
 | Linux and macOS | Supported host checks in CI |
-| FreeBSD | Shared tooling; advisory CI only |
+| FreeBSD | Shared tooling; FreeBSD VM tooling check in CI (not a native FreeBSD Rust build or QEMU boot) |
 
 | Task | Linux, Unix and macOS | Windows |
 | --- | --- | --- |
@@ -434,9 +441,13 @@ payloads are tracked in `tools/`; do not download replacements.
 | Build the ISO | `sh scripts/unix/nova.sh build` | `.\scripts\windows\nova.ps1 build` |
 | Run the QEMU suite | `sh scripts/unix/nova.sh boot-test --all` | `.\scripts\windows\nova.ps1 boot-test --all` |
 
-The build writes one production ISO with a single Limine entry named `NOVA OS`,
-the normal kernel and the allowlisted runtime assets (startup WAV and Spleen
-font files). Limine `timeout: 0` boots it without a menu wait. The QEMU suite
+The build writes one production-format ISO with a single Limine entry named
+`NOVA OS`, the normal kernel and the allowlisted runtime assets (startup WAV
+and Spleen font files) to `build/testing/`. Limine `timeout: 0` boots it
+without a menu wait. The testing collection keeps current and previous ISO,
+manifest, checksum and validation records; `build/production/` is reserved for
+an owner-approved public production release and currently has no ISO; the
+known-good ISOs are preserved under `build/known good ISO/`. The QEMU suite
 runs seven sequential tests: normal, storage_probe, exception, page_fault,
 block, driver and DMA. Normal, driver and DMA use the production ISO; the
 other tests build isolated temporary diagnostic images outside the repository

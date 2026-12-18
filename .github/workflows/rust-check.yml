@@ -178,9 +178,9 @@ jobs:
           name: nova-evidence-windows
           if-no-files-found: warn
           path: |
-            build/candidate/nova-os-uefi-candidate.json
-            build/candidate/nova-os-uefi-candidate.iso.sha256
-            build/candidate/nova-os-uefi-candidate.validation.json
+            build/testing/nova-os-uefi-candidate.json
+            build/testing/nova-os-uefi-candidate.iso.sha256
+            build/testing/nova-os-uefi-candidate.validation.json
 
   boot-linux:
     name: Consolidated QEMU boot validation (Linux)
@@ -211,15 +211,20 @@ jobs:
           name: nova-evidence-linux
           if-no-files-found: warn
           path: |
-            build/candidate/nova-os-uefi-candidate.json
-            build/candidate/nova-os-uefi-candidate.iso.sha256
-            build/candidate/nova-os-uefi-candidate.validation.json
+            build/testing/nova-os-uefi-candidate.json
+            build/testing/nova-os-uefi-candidate.iso.sha256
+            build/testing/nova-os-uefi-candidate.validation.json
 
   # ----------------------------------------------------------------
-  # FreeBSD has no native GitHub runner. This job runs the repository
-  # verification and the Python tooling checks inside a FreeBSD VM. It
-  # is advisory: it does not prove a Rust build or a QEMU boot on
-  # FreeBSD. A native FreeBSD host must confirm those separately.
+  # FreeBSD has no native GitHub runner. This job runs repository
+  # verification and the Python tooling checks inside a FreeBSD 15.2 VM
+  # synced from the checkout. It does not prove a native FreeBSD Rust
+  # build or a QEMU boot on FreeBSD; a native FreeBSD host must confirm
+  # those separately. The action copies the host checkout into the VM
+  # preserving host UID/GID, while commands run as root, so Git needs the
+  # VM workspace added to safe.directory before tracked-file checks.
+  # continue-on-error stays true until the repaired check has passed
+  # reliably; it is then removed to make this a blocking tooling gate.
   # ----------------------------------------------------------------
   freebsd-advisory:
     name: FreeBSD tooling check (advisory)
@@ -236,7 +241,20 @@ jobs:
           usesh: true
           prepare: pkg install -y python3 git
           run: |
-            python3 -m compileall -q core
-            python3 core/cli.py --help
-            python3 core/cli.py links
-            python3 core/cli.py verify
+            set -eu
+            git config --global --add safe.directory "$GITHUB_WORKSPACE"
+            echo "FreeBSD: $(uname -sr)"
+            python3 --version
+            git --version
+            echo "Workspace: $(pwd)"
+            echo "Git top level: $(git rev-parse --show-toplevel)"
+            commit=$(git rev-parse HEAD)
+            echo "Checked commit: $commit"
+            test "$commit" = "$GITHUB_SHA"
+            for pass in 1 2; do
+              echo "Tooling pass $pass"
+              python3 -m compileall -q core
+              python3 core/cli.py --help
+              python3 core/cli.py links
+              python3 core/cli.py verify
+            done

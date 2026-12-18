@@ -11,12 +11,18 @@ PRESERVED = [
     p.LEGACY_ISO,
     p.OVMF_VARS,
     p.KNOWN_GOOD_ISO,
+    p.KNOWN_GOOD_PREVIOUS_ISO,
+    p.KNOWN_GOOD_CHECKSUM_FILE,
+    p.KNOWN_GOOD_PREVIOUS_CHECKSUM_FILE,
+    p.KNOWN_GOOD_MANIFEST,
+    p.KNOWN_GOOD_PREVIOUS_MANIFEST,
     p.CANDIDATE_ISO,
     p.CANDIDATE_MANIFEST,
     p.CHECKSUM_FILE,
     p.PREVIOUS_ISO,
-    p.KNOWN_GOOD_PREVIOUS_ISO,
-    p.KNOWN_GOOD_CHECKSUM_FILE,
+    p.PREVIOUS_MANIFEST,
+    p.PREVIOUS_CHECKSUM_FILE,
+    p.PREVIOUS_VALIDATION_REPORT,
     p.VALIDATION_REPORT,
     p.LEGACY_VALIDATION_REPORT,
 ]
@@ -59,7 +65,7 @@ def main(argv=None):
         prog="nova clean",
         description=(
             "Remove disposable build staging, generated Python bytecode caches "
-            "and legacy generated logs and reports. Candidate and known-good "
+            "and legacy generated logs and reports. Testing and known-good "
             "ISOs, checksums, manifests, validation evidence, boot inputs and "
             "previous backups are kept."
         ),
@@ -92,12 +98,25 @@ def main(argv=None):
         p.info("Preview mode: no file is removed.")
 
     p.section("Disposable build staging")
-    _remove(p.ISO_ROOT, "build/candidate/iso-root", args.preview)
+    _remove(p.ISO_ROOT, "build/testing/iso-root", args.preview)
     _remove(p.BUILD / "nova-iso-root", "build/nova-iso-root", args.preview)
 
-    if p.CANDIDATE.is_dir():
-        for leftover in sorted(p.CANDIDATE.glob("*-building.iso")):
-            _remove(leftover, "build/candidate/" + leftover.name, args.preview)
+    if p.TESTING.is_dir():
+        temporary = set()
+        for pattern in (
+            "*-building.iso",
+            "*-building.iso.sha256",
+            "*-building.json",
+            "*.building",
+            "*.restore",
+        ):
+            temporary.update(p.TESTING.glob(pattern))
+        for leftover in sorted(temporary):
+            _remove(
+                leftover,
+                leftover.relative_to(p.ROOT).as_posix(),
+                args.preview,
+            )
 
     p.section("Python bytecode cache")
     python_cache = p.ROOT / "core" / "__pycache__"

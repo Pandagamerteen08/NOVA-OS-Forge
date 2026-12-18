@@ -17,13 +17,16 @@ conclusion `failure`. Jobs `host_linux`, `host_windows`, `qemu_linux` and
 annotation `ssh exited with code 1` inside `vmactions/freebsd-vm@v1`, and the
 macOS host job was cancelled. Local Linux/Windows-equivalent checks, including
 all 1,255 workspace tests, 113 Python tests, all Clippy configurations and the
-then-defined six-entry QEMU suite, passed for the same code. The advisory
-failure must be investigated or re-run before any new CI claim; it is not
-hidden or called a pass.
+then-defined six-entry QEMU suite, passed for the same code. That 2026-12-17
+finding was later resolved by the 2026-12-18 FreeBSD VM repair: the job sets
+the synced workspace as a Git safe directory, logs and verifies the checked-out
+commit, repeats the Python tooling/repository checks, and is a blocking
+required job after verified success. The failure was not hidden or called a
+pass.
 
 **Stabilization status (2026-12-17):** the owner-approved stabilization work is
 committed at `606de54701898a11af4f5f0883afc753a04b5429`. The clean candidate
-ISO is 10,110,976 bytes, SHA-256
+ISO at the 2026-12-17 migration baseline was 10,110,976 bytes, SHA-256
 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`
 (`source_dirty: false`) and passed all seven sequential QEMU tests. The
 production ISO has one auto-booting
@@ -274,7 +277,7 @@ baseline and the framework remains ready for validated additions.
 | R-01 | Source-tree layout and move map? → Use `services/<name>/` for trusted system services, `applications/<app>/` for end-user utilities, `startup/` at root, `crates/` for shared libraries, `userland/` for shared client libraries/toolkit; move existing supervisor/storage services, Terminal and native probes in one approved tested move commit; fill existing scaffold crates (`audio`, `networking`, `hal`, `device-manager`) in place; canonical runtime assets in `assets/startup/` and `assets/audio/startup/`. | Major move needs one dedicated commit with all build, docs and test paths updated. | Branch workflow, build scripts, kernel embedding, tests. | Resolves D-078/D-092 and Q-010; supersedes provisional O-06 location. | Move commit: `cargo fmt`, all workspace tests/checks, Python tests, build, all QEMU entries; verify no stale paths. |
 | R-02 | Shared UI toolkit? → New `crates/ui` for host-testable layout/theme/string/accessibility tree; `userland/libs/ui/` for ring-3 rendering/input helpers; pre-desktop apps use both. | New workspace crate and client library; no copied UI code. | N-01, O-01, service/app UI. | Adds new crate with owner approval. | Host tests for UI layout/focus/semantic tree/strings; QEMU app tests. |
 | R-03 | Dependency and license policy? → Audited crates from crates.io pinned in Cargo.lock, GPL-3.0-compatible, preferring MIT/Apache-2.0/BSD/ISC; review licenses and update inventory; vendor only if offline/reproducible tests require; no public `sdk/` tree yet; host format/signing/package tools in `devtools/`; shared internal libraries in `crates/`/`userland/libs/`. | Exact crate selection remains an implementation gate requiring license/security review. | R-02, G-09, crypto/shaping/TTS choices. | Refines D-010/D-073 and Q-007 scope. | License inventory update, Cargo.lock pin checks, `cargo deny`-equivalent or repository audit, dependency review notes. |
-| R-04 | ISO artifacts, end-to-end gate and media? → Separate development/test ISO, install media with installer plus system/recovery payloads, and bootable recovery media; each has manifest/source commit/SHA-256 and canonical `/assets/...` and `/system/...` layout under `build/candidate/`; automate disposable-disk QEMU/OVMF sequence install → verify → reboot → first-run → normal session → graphical test app with input → shutdown/restart; silent real screen-capture videos with captions/title cards under `media/videos/{startup,installer,setup,graphics}/`; `media/` visual-only. | Build system needs per-artifact staging allowlists and validation; known-good remains untouched. | Q-01/Q-02, C-15, O-05, P-01, core tooling. | Extends D-076 and build rules; new artifact set. | Build all ISOs reproducibly; validate manifests/hashes/file lists; full e2e QEMU gate; video/screenshot provenance in EVIDENCE-INDEX; media validator passes. |
+| R-04 | ISO artifacts, end-to-end gate and media? → Separate development/test ISO, install media with installer plus system/recovery payloads, and bootable recovery media; each has manifest/source commit/SHA-256 and canonical `/assets/...` and `/system/...` layout under `build/testing/` (with `build/production/` for an owner-approved public release and `build/known good ISO/` for preserved rollback ISOs); automate disposable-disk QEMU/OVMF sequence install → verify → reboot → first-run → normal session → graphical test app with input → shutdown/restart; silent real screen-capture videos with captions/title cards under `media/videos/{startup,installer,setup,graphics}/`; `media/` visual-only. | Build system needs per-artifact staging allowlists and validation; known-good remains untouched. | Q-01/Q-02, C-15, O-05, P-01, core tooling. | Extends D-076 and build rules; new artifact set. | Build all ISOs reproducibly; validate manifests/hashes/file lists; full e2e QEMU gate; video/screenshot provenance in EVIDENCE-INDEX; media validator passes. |
 | R-05 | Git workflow, known-good and reproducibility? → Work directly on `main` (D-111 supersedes the earlier dedicated-branch requirement; no branch without explicit owner approval); coherent commits; commit and push completed validated work directly to `main`; verify remote SHA and CI; leave candidate unpromoted and both known-good ISOs unchanged for owner review; reproducible inputs/deterministic output where toolchains permit, record tool versions/source commit/hash/nondeterministic fields, rebuild final candidate from clean committed source. | No force push/reset; known-good protected; no automatic branch or pull request workflow. | CI, build, release docs. | Confirms D-069 and D-111 and protected-artifact rules; adds workflow. | Clean-tree final build, manifest provenance check, remote SHA and CI verification, known-good hash check. |
 | R-06 | Documentation layout and scope wording? → Keep docs in existing `documentation/development/` and subsystem folders; do not create `documentation/engineering/`; correct `KERNEL-ARCHITECTURE-SCOPE.md` wording to call the uniprocessor profile owner-approved working direction, not final universal architecture; keep `NOVA OS` working name and Q-001 open; finalize branding later. | Docs must label implemented/tested/runtime-verified/planned/deferred/unsupported accurately. | Docs update phase. | Resolves Q-008 and Q-013; keeps Q-001 open. | `core/cli.py links`, verify, markdownlint and manual doc contradiction audit. |
 | R-07 | Deferrals, TTS fallback and owner confirmation? → Owner approves recorded deferrals: Wi-Fi/Bluetooth, USB mass storage/audio/network, vendor GPU acceleration, SMP, suspend/hibernate/frequency scaling, dynamic `.nlib` loading, TPM sealing/IOMMU enforcement/Secure Boot, full IME engines/CJK fonts, public third-party publishing, physical-hardware validation and desktop shell; if no local TTS engine passes technical/legal review, ship tested accessibility tree/reader/keyboard/captions with spoken output marked unsupported; no extra requirements beyond interview. | Deferrals must appear as explicit limitations in final report; no fake completion. | Approval, docs, validation. | Updates Q-001/Q-007/Q-011 status only where relevant; Q-001/Q-007/Q-011 remain non-blocking future items. | Final report lists every deferral and limitation; docs do not claim deferred features as implemented. |
@@ -315,7 +318,7 @@ decision blocks implementation.
   `/system/installer.nexe`, `/system/...`, `/assets/...` and recovery payloads.
   Recovery media boots the signed recovery environment. Development/test media
   retains diagnostic and test entries. All artifacts live under ignored
-  `build/candidate/` with manifests and SHA-256 records; known-good stays
+  `build/testing/` with manifests and SHA-256 records; known-good stays
   untouched.
 - Kernel mechanisms remain in ring 0: paging, scheduler, syscall entry,
   capabilities/IPC, basic block/display/input/PCI/ACPI mechanisms and a minimal
@@ -431,7 +434,9 @@ decision blocks implementation.
 
 1. **Plan and move foundation:** commit this register/plan; create the move
    commit and update build/embedding/test paths; re-run host, freestanding,
-   Python and QEMU baseline. Record the failed CI advisory job for retry.
+   Python and QEMU baseline. The 2026-12-17 FreeBSD VM failure was investigated
+   and repaired on 2026-12-18; the job is now a blocking required check rather
+   than an advisory retry.
 2. **Trust, formats and host tools:** approve/pin crypto/shaping/format
    dependencies; build `devtools/` pack/verify/sign tools, public dev root,
    `.nexe/.npkg/.ndrv/.nlib` validation, trust store and signed repo metadata;
@@ -488,8 +493,11 @@ decision blocks implementation.
   migrations; service crash/restart/limits; network/DHCP/DNS/IPv6; HDA actual
   playback; USB HID; compositor focus/input/window/accessibility.
 - CI must be green for the pushed final commit, or every non-green job must be
-  reported accurately. The existing failing FreeBSD advisory job must be
-  reproduced/investigated and fixed or reported; it is not renamed as success.
+  reported accurately. The FreeBSD VM tooling job failure was investigated and
+  repaired on 2026-12-18 (Git safe directory in the guest, environment and
+  commit checks, repeated tooling sequence, blocking after verified success);
+  it is not renamed as success, and its scope remains VM Python tooling and
+  repository checks only.
 - Final candidate ISO(s) record exact clean source commit, size and SHA-256.
   Known-good ISOs stay byte-identical. Physical hardware is documented as
   untested unless owner-run tests are supplied.

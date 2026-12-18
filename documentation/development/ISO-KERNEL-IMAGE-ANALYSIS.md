@@ -3,7 +3,8 @@
 **Status:** Historical investigation (2026-12-15); packaging superseded by the 2026-12-17 stabilization. No kernel images were combined, removed or renamed.
 **Date:** 2026-12-15; packaging note updated 2026-12-17.
 **Baseline:** `fa12b844bcdda553900285c9b61815af9165beda`.
-**Artifact examined:** `build/candidate/nova-os-uefi-candidate.iso`, 21,137,408
+**Artifact examined (historical path, now migrated to `build/testing/`):**
+`build/testing/nova-os-uefi-candidate.iso`, 21,137,408
 bytes, SHA-256
 `e579ee8a49656c909c547ba6f7f9f9140164e0b3d7285a0f27b4ac6bc07c38d8`.
 
@@ -14,8 +15,9 @@ bytes, SHA-256
 > `/boot/limine/nova-kernel`, with the runtime-asset allowlist. The exception,
 > page-fault, block and storage-probe diagnostic kernels are built as
 > temporary single-entry images outside the repository and removed after each
-> test. The clean candidate built from
-> `606de54701898a11af4f5f0883afc753a04b5429` (10,110,976 bytes, SHA-256
+> test. The 2026-12-17 clean candidate built from
+> `606de54701898a11af4f5f0883afc753a04b5429` (migration baseline; later clean
+> rebuilds are identified by the manifest beside the testing ISO) (10,110,976 bytes, SHA-256
 > `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`,
 > `source_dirty: false`) passed all seven sequential tests. Current candidate
 > provenance is in [ISO-ARTIFACT-MANAGEMENT.md](ISO-ARTIFACT-MANAGEMENT.md),

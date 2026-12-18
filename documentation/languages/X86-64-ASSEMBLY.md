@@ -63,7 +63,7 @@ code.
 
 Assembly paths are exercised by the freestanding build, Clippy/format checks,
 syscall and exception tests, concurrent user preemption tests and the
-six-entry QEMU/OVMF suite. Because there are no standalone assembly source
+seven-test QEMU/OVMF suite. Because there are no standalone assembly source
 files, there is no standalone assembler test. See the
 [testing strategy](../testing/TESTING-STRATEGY.md).
 

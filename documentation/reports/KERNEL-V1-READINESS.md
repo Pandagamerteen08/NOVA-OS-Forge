@@ -211,7 +211,7 @@ Evidence collected on 2026-12-15 (local QEMU, host checks and CI):
   `page_fault`, `block`, `driver`, `dma`) and `CONSOLIDATED BOOT SUITE PASSED`.
 - **Build artifacts:** the final clean candidate ISO is recorded with its
   exact size, SHA-256, `source_commit` and `source_dirty: false` in
-  `build/candidate/nova-os-uefi-candidate.json` and the matching `.sha256`
+  `build/testing/nova-os-uefi-candidate.json` and the matching `.sha256`
   file; its boot evidence matches. It was not promoted. The known-good ISO
   remains 18,962,432 bytes with SHA-256
   `a90508b4cd2a6de6a9837122a8becb98b7bbe0e83b9e802035e3ef6bc14549ad`.

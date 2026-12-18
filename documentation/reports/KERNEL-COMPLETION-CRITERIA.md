@@ -2,7 +2,7 @@
 
 > **Historical snapshot note:** Candidate ISO and CI values in this report
 describe the kernel-foundation completion pass at `6bc1900`. They are not the
-current `build/candidate/` artifact; see [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md)
+current `build/testing/` artifact; see [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md)
 for current candidate and validation evidence.
 
 **Status:** Kernel-foundation boundary and capability record for the approved
@@ -67,9 +67,10 @@ Three completion states are used:
 - **C. Kernel foundation incomplete:** one or more required foundation items,
   tests, reviews or evidence records are missing. This is the baseline state.
 
-A kernel is not complete because it boots, because the current six-entry QEMU
-suite passes, or because a document lists a design. Physical hardware evidence
-is never inferred from QEMU.
+A kernel is not complete because it boots, because the current seven-test QEMU
+suite passes, or because a document lists a design. (The historical completion
+pass in this report used the then-defined six-entry suite.) Physical hardware
+evidence is never inferred from QEMU.
 
 ## 2. Kernel-foundation completion-pass evidence summary
 

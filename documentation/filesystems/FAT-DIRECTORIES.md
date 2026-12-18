@@ -336,7 +336,7 @@ The harness compares every short name, attribute, cluster, size and UTF-16
 unit with an independent fixture table. It checks every summary, requires the
 malformed fixture to fail with the expected reason, and keeps the existing
 GPT, partition, payload and image-SHA checks. The full local
-`nova boot-test --all` suite passed all six entries. Ordinary, exception and
+`nova boot-test --all` suite passed the then-defined six entries. Ordinary, exception and
 page-fault kernels emit no `[FAT]` marker.
 
 Local evidence:

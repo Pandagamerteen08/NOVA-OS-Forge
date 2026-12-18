@@ -25,9 +25,11 @@ import tempfile
 import time
 from pathlib import Path
 
+import project as p
+
 ROOT = Path(__file__).resolve().parents[1]
 
-DEFAULT_ISO = ROOT / "build" / "candidate" / "nova-os-uefi-candidate.iso"
+DEFAULT_ISO = p.CANDIDATE_ISO
 OVMF_CODE = ROOT / "tools" / "ovmf" / "x64" / "code.fd"
 OVMF_VARS = ROOT / "tools" / "ovmf" / "x64" / "vars.fd"
 
@@ -500,7 +502,7 @@ def main(argv=None):
     parser.add_argument(
         "--iso",
         default=str(DEFAULT_ISO),
-        help="Production ISO path (default: %(default)s)",
+        help="Production-format testing candidate ISO path (default: %(default)s)",
     )
     parser.add_argument(
         "--entry",

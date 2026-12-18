@@ -230,8 +230,8 @@ Observed local evidence:
 - Host, freestanding and block-test-feature kernel Clippy with `-D warnings`:
   pass.
 - `cargo fmt --all -- --check`, `nova check`, `nova verify`: pass.
-- Local `boot-test --all`: all six entries passed with a temporary external
-  QEMU memory-size adjustment; the committed harness is unchanged.
+- Local `boot-test --all`: the then-defined six entries passed with a temporary
+  external QEMU memory-size adjustment; the committed harness is unchanged.
 - Disposable image SHA-256 before and after the block test:
   `f6a4ac8e11f95916175e8b179347f0c193049180a59e4b07ace1a5af1f720096`.
   It is unchanged.

@@ -604,7 +604,7 @@ def _select_iso(argument):
 
     if not iso.is_file():
         raise p.ToolError(
-            "No production ISO found at "
+            "No testing candidate ISO found at "
             + str(iso)
             + ". Run 'nova build' first. Diagnostic kernels are built into "
             "temporary isolated test images only by the boot harness."
@@ -3613,7 +3613,10 @@ def _run_suite(argv):
     )
     parser.add_argument(
         "--iso",
-        help="Production ISO for normal/driver/DMA tests (default: candidate ISO)",
+        help=(
+            "Production-format ISO for normal/driver/DMA tests "
+            "(default: build/testing/nova-os-uefi-candidate.iso)"
+        ),
     )
     parser.add_argument(
         "--timeout",
@@ -3630,8 +3633,8 @@ def _run_suite(argv):
         "--evidence",
         metavar="PATH",
         help=(
-            "write validation evidence to PATH (default: candidate validation "
-            "record for the candidate ISO; required for a custom ISO)"
+            "write validation evidence to PATH (default: testing candidate "
+            "validation record for the candidate ISO; required for a custom ISO)"
         ),
     )
     args = parser.parse_args([item for item in argv if item != "--all"])

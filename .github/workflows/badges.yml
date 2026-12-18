@@ -7,7 +7,10 @@ name: NOVA Custom Badges
 # no push trigger, so a badge commit cannot trigger another badge refresh. A
 # push to main refreshes languages through the validation workflow_run below;
 # the daily schedule also refreshes them. The commit message includes [skip ci]
-# so the validation workflow does not run for a badge-only commit.
+# so the validation workflow does not run for a badge-only commit. The commit
+# step refuses to push when main advanced while the refresh ran, so an older
+# refresh cannot overwrite newer badge data, and it rejects commits containing
+# any staged path outside assets/badges/.
 
 on:
   schedule:
@@ -33,6 +36,7 @@ jobs:
   refresh-badges:
     name: Refresh custom NOVA badge SVGs
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.event == 'push' &&
@@ -60,7 +64,7 @@ jobs:
 
       - name: Commit changed badges
         run: |
-          if git diff --quiet -- assets/badges; then
+          if git diff --quiet -- assets/badges && [ -z "$(git status --porcelain -- assets/badges)" ]; then
             echo "Custom badges are already current."
             exit 0
           fi
@@ -71,6 +75,16 @@ jobs:
             echo "No badge file changes to commit."
             exit 0
           fi
+          outside="$(git diff --cached --name-only | grep -v '^assets/badges/' || true)"
+          if [ -n "$outside" ]; then
+            echo "Refusing to commit changes outside assets/badges:" >&2
+            printf '%s\n' "$outside" >&2
+            exit 1
+          fi
+          git fetch origin main
+          if [ "$(git rev-parse FETCH_HEAD)" != "$(git rev-parse HEAD)" ]; then
+            echo "main advanced during this badge refresh; refusing to overwrite newer data." >&2
+            exit 1
+          fi
           git commit -m "chore(badges): refresh custom badge data [skip ci]"
-          git pull --rebase origin main
           git push origin HEAD:main

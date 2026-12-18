@@ -8,6 +8,7 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -215,6 +216,28 @@ class MediaValidationTests(unittest.TestCase):
                 media.p.tracked_files = original
             self.assertEqual(issues, [])
             self.assertEqual(assets, 1)
+
+    def test_git_checkout_reports_unavailable_tracked_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".git").mkdir()
+            self._write(root, "README.md", "# Home\n")
+            self._write(root, "media/screenshots/boot/demo.png", _png())
+            self._write(root, "media/README.md", "demo.png\n")
+            self._write(
+                root,
+                "documentation/reports/EVIDENCE-INDEX.md",
+                "demo.png\n",
+            )
+            with mock.patch.object(
+                media.p,
+                "tracked_files",
+                side_effect=media.p.ToolError("git ls-files failed"),
+            ):
+                assets, issues = media.check_repository(root)
+            self.assertEqual(assets, 0)
+            self.assertEqual(len(issues), 1)
+            self.assertIn("cannot determine tracked media files", issues[0])
 
     def test_reports_duplicate_media_and_missing_indexes(self):
         with tempfile.TemporaryDirectory() as directory:
