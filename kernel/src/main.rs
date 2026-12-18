@@ -938,8 +938,9 @@ pub extern "C" fn _start() -> ! {
         serial::write_line("[BOOT] NOVA kernel is alive.");
     }
 
-    // The normal product build starts the persistent keyboard service and the
-    // native full-screen Terminal after every existing boot self-test passed.
+    // The normal product build starts the persistent keyboard and pointer
+    // services and then the supervisor-owned startup and neutral session.
+    // Terminal is launched only on an explicit user request.
     #[cfg(not(any(
         feature = "exception-test",
         feature = "page-fault-test",
@@ -959,6 +960,9 @@ pub extern "C" fn _start() -> ! {
 
         if keyboard_service_ok {
             let _ = user_sched::run_blocking_tests();
+            // Mouse support is additive; failure never prevents keyboard-only
+            // boot or session startup.
+            let _ = drivers::mouse::start_service();
         }
 
         // Bounded ring-3 security self-tests run before the real Terminal.

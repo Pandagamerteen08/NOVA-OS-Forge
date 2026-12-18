@@ -48,6 +48,9 @@ pub const DRIVER_VECTOR: u8 = 0x60;
 /// Vector used by the PS/2 keyboard IRQ route.
 pub const KEYBOARD_VECTOR: u8 = 0x61;
 
+/// Vector used by the PS/2 mouse IRQ12 route.
+pub const MOUSE_VECTOR: u8 = 0x62;
+
 /// PIT frequency used by the controlled route.
 const PIT_HZ: u32 = 100;
 
@@ -137,6 +140,7 @@ static IO_APIC_BASE: AtomicU64 = AtomicU64::new(0);
 static IO_APIC_ENTRIES: AtomicU32 = AtomicU32::new(0);
 static IO_APIC_GSI_BASE: AtomicU32 = AtomicU32::new(0);
 static KEYBOARD_GSI: AtomicU32 = AtomicU32::new(0);
+static MOUSE_GSI: AtomicU32 = AtomicU32::new(0);
 static LOCAL_APIC_ID: AtomicU32 = AtomicU32::new(0);
 
 /// Frame pointer of the interrupt being dispatched, or zero.
@@ -211,6 +215,7 @@ pub fn initialize(topology: &Madt) -> Result<(), &'static str> {
     // Validate the relevant MADT overrides before changing any gate or route.
     let gsi = irq_override_gsi(topology, 0)?;
     let keyboard_gsi = irq_override_gsi(topology, 1)?;
+    let mouse_gsi = irq_override_gsi(topology, 12)?;
 
     mask_legacy_pic();
 
@@ -284,6 +289,7 @@ pub fn initialize(topology: &Madt) -> Result<(), &'static str> {
     }
 
     KEYBOARD_GSI.store(keyboard_gsi, Ordering::SeqCst);
+    MOUSE_GSI.store(mouse_gsi, Ordering::SeqCst);
     let index = gsi
         .checked_sub(io_apic.gsi_base)
         .ok_or("the IRQ0 GSI is below the I/O APIC GSI base")?;
@@ -594,6 +600,91 @@ pub fn release_keyboard_vector() -> Result<(), &'static str> {
 
     IRQ_REGISTRY
         .unregister(KEYBOARD_VECTOR)
+        .map_err(|error| error.description())?;
+
+    Ok(())
+}
+
+/// Claims the PS/2 mouse vector and routes ISA IRQ12 to it.
+pub fn claim_mouse_vector(handler: nova_irq::Handler) -> Result<u8, &'static str> {
+    if IRQ_REGISTRY.is_registered(MOUSE_VECTOR) {
+        return Err(IrqError::AlreadyRegistered.description());
+    }
+
+    let io_base = IO_APIC_BASE.load(Ordering::SeqCst);
+    let entries = IO_APIC_ENTRIES.load(Ordering::SeqCst);
+    let gsi_base = IO_APIC_GSI_BASE.load(Ordering::SeqCst);
+    let gsi = MOUSE_GSI.load(Ordering::SeqCst);
+    let local_id = LOCAL_APIC_ID.load(Ordering::SeqCst) as u8;
+
+    if io_base == 0 || entries == 0 {
+        return Err("the I/O APIC route table is unavailable");
+    }
+
+    let index = gsi
+        .checked_sub(gsi_base)
+        .ok_or("the mouse GSI is below the I/O APIC GSI base")?;
+
+    if index >= entries {
+        return Err("the mouse GSI is outside the I/O APIC table");
+    }
+
+    let (masked_low, high) = encode_redirection(MOUSE_VECTOR, local_id, true)
+        .ok_or("the mouse I/O APIC vector is invalid")?;
+    let (low, _) = encode_redirection(MOUSE_VECTOR, local_id, false)
+        .ok_or("the mouse I/O APIC vector is invalid")?;
+
+    unsafe {
+        idt::install_interrupt_gate(MOUSE_VECTOR, idt::mouse_stub_address(), 0)?;
+    }
+
+    if let Err(error) = IRQ_REGISTRY.register(MOUSE_VECTOR, handler) {
+        unsafe {
+            let _ = idt::clear_interrupt_gate(MOUSE_VECTOR as usize);
+        }
+        return Err(error.description());
+    }
+
+    let gate = idt::gate(MOUSE_VECTOR as usize);
+    if !gate.is_present() || gate.handler() != idt::mouse_stub_address() {
+        let _ = IRQ_REGISTRY.unregister(MOUSE_VECTOR);
+        unsafe {
+            let _ = idt::clear_interrupt_gate(MOUSE_VECTOR as usize);
+        }
+        return Err("the mouse interrupt gate did not install");
+    }
+
+    write_io_redirection(io_base, index, masked_low, high);
+    write_io_redirection(io_base, index, low, high);
+
+    Ok(MOUSE_VECTOR)
+}
+
+/// Masks the mouse I/O APIC entry and releases the mouse vector.
+///
+/// The persistent pointer service keeps this route active for the whole
+/// pre-desktop session; the helper is retained for the future device-manager
+/// teardown path and for tests that release the route explicitly.
+#[allow(dead_code)]
+pub fn release_mouse_vector() -> Result<(), &'static str> {
+    let io_base = IO_APIC_BASE.load(Ordering::SeqCst);
+    let entries = IO_APIC_ENTRIES.load(Ordering::SeqCst);
+    let gsi_base = IO_APIC_GSI_BASE.load(Ordering::SeqCst);
+    let gsi = MOUSE_GSI.load(Ordering::SeqCst);
+
+    if io_base != 0
+        && let Some(index) = gsi.checked_sub(gsi_base)
+        && index < entries
+    {
+        write_io_redirection(io_base, index, 1 << 16, 0);
+    }
+
+    unsafe {
+        idt::clear_interrupt_gate(MOUSE_VECTOR as usize)?;
+    }
+
+    IRQ_REGISTRY
+        .unregister(MOUSE_VECTOR)
         .map_err(|error| error.description())?;
 
     Ok(())

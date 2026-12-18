@@ -2,11 +2,14 @@
 
 **Status:** The hardware-independent input core, the kernel PS/2 keyboard driver
 and the persistent keyboard service are implemented, host-tested and locally
-QEMU-verified on 2026-12-16. The driver runs a bounded boot self-test with real
-IRQ delivery and QEMU monitor key injection, then keeps i8042/IRQ1 active for
-ordered event delivery to the native ring-3 Terminal through `SYS_KEY_READ`.
-Ctrl+Alt+T focuses the single Terminal instance. No desktop input router or
-pointer/mouse support exists. See
+QEMU-verified (2026-12-16, extended 2026-12-18). The driver runs a bounded boot
+self-test with real IRQ delivery and QEMU monitor key injection, then keeps
+i8042/IRQ1 active for ordered event delivery to the neutral session (through
+`SYS_INPUT_POLL`) and to the native ring-3 Terminal (through `SYS_KEY_READ`).
+Normal boot uses a neutral session, not automatic Terminal; Ctrl+Alt+T requests
+explicit Terminal launch, and Ctrl+Alt+Q closes Terminal and returns to the
+session. PS/2 mouse support is documented in [PS2-MOUSE](PS2-MOUSE.md). There
+is no USB HID or desktop input router. See
 [TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md).
 
 [![NOVA OS validation status](../../assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
@@ -47,9 +50,10 @@ pointer/mouse support exists. See
    the I/O APIC entry for ISA IRQ1 (GSI from the MADT override, otherwise 1)
    masked first and unmasked only after the gate and handler are live.
 3. The handler runs with `IF` clear. It drains at most 16 output bytes per
-   interrupt, discards auxiliary-port bytes, counts scancode bytes, decodes each
-   byte and pushes complete events into a `KeyQueue<64>`. It does not write the
-   local APIC; the shared dispatch path sends EOI after the handler returns.
+   interrupt, forwards auxiliary-port bytes to the PS/2 mouse handler, counts
+   keyboard scancode bytes, decodes each byte and pushes complete events into a
+   `KeyQueue<64>`. It does not write the local APIC; the shared dispatch path
+   sends EOI after the handler returns.
 4. Main-loop access to the shared state happens only inside a
    `without_interrupts` critical section; the handler can therefore never race
    with the consumer on a single processor.
@@ -107,8 +111,10 @@ instead of being torn down after the check. The service keeps a bounded
 single-queue of ABI `KeyEventRecord` values with modifier snapshots, handles
 queue overflow by dropping the newest event, and detects Ctrl+Alt+T in the IRQ
 handler. A latch emits one kernel-generated
-`SHORTCUT_FOCUS_TERMINAL` (`0x0100`) event per chord press. Ring-3 Terminal
-reads events with `SYS_KEY_READ`. If the queue is empty, the caller saves its
+`SHORTCUT_FOCUS_TERMINAL` (`0x0100`) event per chord press. The neutral session polls keyboard events with `SYS_INPUT_POLL` (28), so a
+Ctrl+Alt+T event exits the session with status `42` to request Terminal. The
+Terminal reads events with `SYS_KEY_READ` and handles `SHORTCUT_CLOSE_TERMINAL`
+(`0x0101`, Ctrl+Alt+Q) by exiting cleanly. If the queue is empty, the caller saves its
 22-word frame and FPU state, records a fixed `KeyboardInput` wait descriptor,
 becomes scheduler-`Blocked` and gives up the processor; the scheduler runs
 another ready task or the dedicated idle stack. The persistent service records
@@ -169,8 +175,9 @@ original bounded self-test only.
 
 ## 5. Tests
 
-- `cargo test -p nova-input`: 30 passed (decoder sequences, modifiers, extended
-  and Pause handling, unknown codes, queue order/capacity/overflow/clear).
+- `cargo test -p nova-input`: 47 passed at the 2026-12-18 local run (keyboard
+  decoder/queue tests plus mouse decoder/queue tests covering movement,
+  buttons, wheel and invalid packets). Run the current command for exact counts.
 - QEMU normal boot verifies controller initialization, I/O APIC IRQ1 delivery,
   the IDT handler path, queue handoff, cleanup and serial markers.
 - The normal boot marker manifest requires the keyboard ready and passed
@@ -183,24 +190,27 @@ original bounded self-test only.
   serial console input, virtual keyboard or physical hardware validation.
 - Scan-code set 1 only. There is no keyboard-layout translation, character
   encoding, typematic repeat generation, LED control or key remapping.
-- No pointer/mouse driver, no desktop input router and no per-process focused
-  input queues: the MVP has one global service queue with a single kernel-granted
-owner PID for the Terminal. A spawned child cannot read the queue because
-  `SYS_KEY_READ` and `input_wait` check the owner PID and return
-  `ERROR_PERMISSION`. Multiple simultaneous input clients and focus switching
+- A PS/2 mouse driver exists (see [PS2-MOUSE](PS2-MOUSE.md)), but there is no
+  USB HID driver, no general device manager, no desktop input router and no
+  per-process focused input queues. The MVP has one global keyboard queue and
+  one global pointer queue with a single kernel-granted owner PID for the
+  neutral session or Terminal. A spawned child cannot read the queue because
+  `SYS_KEY_READ`, `SYS_INPUT_POLL` and `input_wait` check ownership and return
+  permission errors. Multiple simultaneous input clients and focus switching
   belong to the compositor/input-router milestone.
-- One handler and one fixed-capacity queue; the queue drops the newest event on
-  overflow and counts it. Character translation uses a fixed US layout for
-  printable punctuation; Ctrl/Alt normal-key shortcuts other than Ctrl+Alt+T
-  are ignored.
+- One handler, one fixed-capacity keyboard queue and one fixed-capacity
+  pointer queue; each queue drops the newest event on overflow and counts it.
+  Character translation uses a fixed US layout for printable punctuation;
+  Ctrl/Alt normal-key shortcuts other than Ctrl+Alt+T and Ctrl+Alt+Q are
+  ignored.
 - The test assumes the QEMU monitor injects keys after the ready marker. On a
   manual or physical boot without injection the first-byte wait skips after
   2 seconds and boot continues cleanly; the harness still requires the passed
   marker on the next QEMU validation run.
-- Input ownership is a single-owner capability for the Terminal lifecycle and
-  is released on exit, fault and cleanup. There is no per-process queue or
-  capability transfer API yet; a future compositor can extend the owner field
-  to a table of focused input clients.
+- Input ownership is a single-owner capability for the neutral-session and
+  Terminal lifecycle and is released on exit, fault and cleanup. There is no
+  per-process queue or capability transfer API yet; a future compositor can
+  extend the owner fields to a table of focused input clients.
 - Single processor only; no interrupt affinity or shared IRQ lines.
 
 ## 7. Code

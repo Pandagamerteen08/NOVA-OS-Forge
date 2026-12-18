@@ -4,15 +4,19 @@
 are implemented and QEMU-tested. The command registry has ten built-in
 commands: `about`, `clear`, `echo`, `help`, `history`, `memory`, `processes`,
 `system`, `uptime` and `version`. ABI `0x0410` adds the four bounded read-only
-information syscalls needed by `system`, `memory`, `processes` and `uptime`.
-The deferred commands (`date`, `reboot`, `shutdown`) are not implemented. The
-Terminal is a ring-3 NOVA application, not a kernel command interpreter.
+information syscalls needed by `system`, `memory`, `processes` and `uptime`,
+plus `SYS_INPUT_POLL`/`SYS_INPUT_STATUS` and the close shortcut. Since
+2026-12-18 Terminal is **not** launched automatically: normal boot reaches the
+neutral pre-desktop session, Ctrl+Alt+T requests Terminal, and Ctrl+Alt+Q
+closes Terminal and returns to the session. The deferred commands (`date`,
+`reboot`, `shutdown`) are not implemented. The Terminal is a ring-3 NOVA
+application, not a kernel command interpreter.
 
-**Date:** 2026-12-16.
+**Date:** 2026-12-18 (original 2026-12-16).
 
 **Scope boundary:** This document describes what is implemented in the source
 tree and exercised by the QEMU harness. It does not claim a desktop,
-compositor, window manager, mouse support, external command loading, or
+compositor, window manager, USB HID input, external command loading, or
 physical-hardware validation. The owner-approved product decisions are recorded
 in [TERMINAL-DESIGN.md](TERMINAL-DESIGN.md).
 
@@ -96,34 +100,40 @@ Kernel mechanisms
    `Display` to `display_service::initialize`. The raw framebuffer address,
    pitch and channel masks are not exposed to user space.
 3. After the liveness marker, the normal product build starts the persistent
-   keyboard service (`keyboard::start_service`). The service reinitializes the
-   i8042 controller and claims the keyboard vector permanently after the
-   self-test released its temporary route.
-4. Before launching the product Terminal, the normal build runs bounded
-   ring-3 security self-tests (`user_sched::run_security_probe`,
+   keyboard service (`keyboard::start_service`) and then the additive PS/2
+   mouse service (`drivers::mouse::start_service`). The services reinitialize
+   the i8042 controller and retain the keyboard vector and IRQ12 mouse vector
+   after the self-tests released their temporary routes.
+4. Before launching the product session, the normal build runs bounded ring-3
+   security self-tests (`user_sched::run_security_probe`,
    `run_terminal_exit_test`, `run_terminal_fault_test` and two survivor runs).
    The probe runs with no capability and proves malformed and unauthorized
    syscalls are rejected; the lifecycle variants receive ownership through the
    controlled launch path, then exit intentionally (status 23) or raise one
    contained vector-0xe user page fault, after which a separate survivor
-   process runs. See sections 4.1, 5.1 and 11.
-5. `user_sched::run_terminal` loads `terminal_image::TERMINAL_ELF` through the
-   normal W^X ELF loader as a root process, registers one user scheduler task,
-   starts the calibrated 100 Hz scheduler tick, enters the user address space
-   and resumes the first ring-3 frame. The kernel grants the surface and
-   keyboard capability to the process record PID at this controlled launch
-   point; no syscall can set or transfer ownership.
-6. The Terminal requests its PID, verifies `SYS_VERSION == 0x0410`, reads the
+   process runs. The kernel then starts the embedded ring-3 supervisor.
+5. The supervisor starts the startup overlay, the trusted storage service and
+   then the **neutral session** (`services/session`). It never starts Terminal
+   automatically. The startup overlay renders real progress, exits cleanly, and
+   releases display/input ownership before the neutral session is launched.
+6. The neutral session renders the NOVA mark, live uptime, real keyboard and
+   pointer readiness, shortcut help and a software cursor from real PS/2
+   pointer events. Ctrl+Alt+T logs the request and exits with status `42`; the
+   supervisor interprets status `42` as an explicit Terminal request and loads
+   `terminal_image::TERMINAL_ELF` through the normal W^X ELF loader, granting
+   display, keyboard and pointer ownership at the controlled launch point.
+7. The Terminal requests its PID, verifies `SYS_VERSION == 0x0410`, reads the
    surface geometry, requires at least 1024x768 and the XRGB8888 format, starts
    its single `Session`, renders the full screen and waits in `SYS_KEY_READ`.
-7. The process remains alive. When its keyboard queue is empty, `SYS_KEY_READ`
-   saves the frame and FPU state and parks the task `Blocked` with a fixed
-   `KeyboardInput` wait. The scheduler runs other ready tasks or the dedicated
-   idle loop; the keyboard IRQ only queues an event and wakes the exact blocked
-   owner. In resume context the kernel revalidates ownership, process state,
-   address space and the writable user range before peeking, copying and
-   popping the event. There is no busy-wait loop and no scheduler-mutation
-   suppression.
+   Ctrl+Alt+Q delivers `SHORTCUT_CLOSE_TERMINAL` (`0x0101`); Terminal logs the
+   event and exits cleanly, and the supervisor restarts the neutral session.
+   When the Terminal keyboard queue is empty, `SYS_KEY_READ` saves the frame
+   and FPU state and parks the task `Blocked` with a fixed `KeyboardInput`
+   wait. The scheduler runs other ready tasks or the dedicated idle loop; the
+   keyboard IRQ only queues an event and wakes the exact blocked owner. In
+   resume context the kernel revalidates ownership, process state, address
+   space and the writable user range before peeking, copying and popping the
+   event. There is no busy-wait loop and no scheduler-mutation suppression.
 
 The normal build gate is a compile-time configuration:
 `kernel/src/main.rs` launches the service and Terminal only when none of
@@ -132,36 +142,24 @@ dedicated test builds preserve their existing controlled-fault and block
 behavior. Driver and DMA tests boot the normal kernel but stop checking at
 their existing markers; they do not require Terminal interaction markers.
 
-If the Terminal calls `SYS_EXIT`, faults, or panics, the existing contained
-exit/fault path (`exit_current`/`fault_current` -> `finish_to_boot`) restores
-the kernel page tables, marks the process exited/faulted, detaches its task,
-and releases every capability held by that PID (`release_process_capabilities`:
-surface owner and keyboard input owner). `run_terminal` then stops the timer,
-destroys the process, checks task release, kernel-root activity, frame
-reclamation and that neither service retains an owner. `run_terminal` logs
-the first two lines below, and `kernel/src/main.rs` logs the final line after
-`run_terminal` returns:
+When a user process exits, faults or panics, the contained exit/fault path
+(`exit_current`/`fault_current` -> `finish_to_boot`) restores the kernel page
+tables, marks the process exited/faulted, detaches its task and releases every
+capability held by that PID (`release_process_capabilities`: surface owner,
+keyboard input owner and pointer input owner). The scheduler destroys the
+process, checks task release, kernel-root activity, frame reclamation and
+owner release. The supervisor observes the exit status:
 
-```text
-[TERMINAL] Terminal process ended, exit code <code>, contained faults <n>
-[TERMINAL] Kernel state intact after termination: yes
-[TERMINAL] Persistent Terminal ended; kernel remains intact.
-```
+- status `0` from Terminal logs `[SVC] Terminal closed cleanly; returning to
+  neutral session.` and restarts the neutral session;
+- status `42` from the neutral session requests Terminal launch;
+- any Terminal failure, fault or unexpected exit is logged honestly and the
+  supervisor restarts the neutral session instead of stopping the kernel.
 
-If `run_terminal` returns false (for example a panic or startup failure exit
-status), the kernel logs
-`[TERMINAL] Persistent Terminal ended without a clean cleanup check.` instead
-of the clean-end message.
-
-The normal boot path then halts. The Terminal's panic handler logs a marker
-with its source location and exits with status 70; startup failures exit with
-statuses 2 through 9. Dedicated QEMU coverage now intentionally terminates a
-Terminal lifecycle-test variant and intentionally faults another one, checks
-the kernel, scheduler, resources and ownership, and runs an ordinary survivor
-process after each failure. Unexpected Terminal exit has no supervisor or
-restart loop in this milestone; the kernel logs the cleanup result and halts
-to the boot context. Recovery options and the recommendation are recorded in
-section 13.
+Dedicated QEMU coverage still intentionally terminates and faults lifecycle-test
+variants and runs an ordinary survivor process after each failure. The normal
+boot path stays in the supervisor/session loop; it does not halt after
+Terminal exit.
 
 ## 3. Syscall ABI `0x0410`
 
@@ -447,12 +445,15 @@ Terminal rendering in `applications/terminal/src/main.rs`:
 - The caret is a visible two-pixel-wide vertical accent bar at the insert
   position. It is steady while typing; timer-driven blinking is not
   implemented in this milestone because the blocking keyboard read does not
-  expose a timed wait. There is no mouse pointer or mouse cursor.
+  expose a timed wait. The Terminal itself has no mouse cursor or mouse-driven
+  editing; the neutral session has a software pointer cursor, and Terminal
+  receives pointer ownership without using it for editing yet.
 
 ## 5. Persistent keyboard input service
 
 `crates/input/src/lib.rs` remains host-testable and owns PS/2 scan-code set 1
-decoding and modifier tracking. The decoder now also maps extended Home
+decoding and modifier tracking; `crates/input/src/mouse.rs` owns pointer packet
+decoding and the bounded pointer queue. The keyboard decoder also maps extended Home
 (`E0 47`), End (`E0 4F`) and Delete (`E0 53`), plus punctuation base scan codes
 for minus, equal, left bracket, right bracket, backslash, semicolon, apostrophe,
 grave/backtick, comma, period and slash. The kernel driver (`kernel/src/drivers/keyboard.rs`)
@@ -698,11 +699,14 @@ the freestanding `cargo check`/Clippy configurations.
 
 The normal boot test in `core/test_boot.py` uses the single-entry production
 candidate ISO (`NOVA OS`, Limine `timeout: 0`) and OVMF firmware; it auto-boots
-without a menu. It first injects the existing keyboard self-test keys (`a`,
-`b`, `shift-x`) after `[INPUT] PS/2 keyboard ready.` and checks the startup
-overlay handoff before Terminal.
-After `[TERMINAL] Prompt ready.` it types the following through the QEMU
-monitor (including shifted punctuation keys):
+without a menu. It injects keyboard self-test keys (`a`, `b`, `shift-x`) after
+`[INPUT] PS/2 keyboard ready.` and checks the startup overlay. It then verifies
+the neutral session, real input status and the absence of automatic Terminal.
+After `[SESSION] Neutral session ready` it injects PS/2 mouse movement, buttons
+and wheel, checks ordered pointer events and cursor repaint, and presses
+Ctrl+Alt+T to request explicit Terminal launch. After `[TERMINAL] Prompt ready.`
+it types the following through the QEMU monitor (including shifted punctuation
+keys):
 
 1. `help`
 2. `echo "Hello, NOVA!"`
@@ -823,7 +827,7 @@ sizes, capture commands and provenance are recorded in
 
 ![Terminal startup screenshot under QEMU/OVMF](../../media/screenshots/terminal/terminal-qemu-ovmf.png)
 
-*Genuine QEMU/OVMF framebuffer capture of the NOVA Terminal startup screen with its `nova>` prompt, vertical caret and ABI `0x0410`.*
+*Genuine QEMU/OVMF framebuffer capture of the NOVA Terminal screen with its `nova>` prompt, vertical caret and ABI `0x0410` (shown after explicit Ctrl+Alt+T launch from the neutral session).*
 
 ![Terminal help output screenshot under QEMU/OVMF](../../media/screenshots/terminal/terminal-help-qemu-ovmf.png)
 
@@ -902,26 +906,24 @@ the filesystem and executable-loading interfaces exist.
   cursor, GPU acceleration or double buffering. The caret is steady, not
   blinking. The scrollback ring is retained by the screen model but has no
   scrollback viewport navigation yet.
-- **Lifecycle and recovery:** the Terminal is launched only by the normal boot
-  path; there is no launcher, service manager, restart-on-crash loop or
-  persistent storage across reboot. On exit/fault/panic the kernel logs cleanup
-  status and halts. Block/exception/page-fault test builds do not launch the
-  Terminal. Recovery options considered: (a) return to a minimal kernel shell
-  or diagnostic menu; (b) a kernel-owned supervisor that relaunches the
-  Terminal with bounded restart backoff and a reboot threshold; (c) a separate
-  ring-3 service manager with spawn/wait capability and a recovery console.
-  Recommended next recovery step: a small kernel-owned supervisor for the
-  single Terminal with bounded retries and ownership re-grant on each launch,
-  because it reuses the existing controlled launch path and fails closed
-  without adding a new user-facing recovery interface yet. A ring-3 service
-  manager should wait until a more general capability and IPC model exists.
+- **Lifecycle and recovery:** the ring-3 supervisor runs startup, storage
+  service, neutral session and on-request Terminal. Terminal is launched only
+  when the neutral session exits with status `42` on Ctrl+Alt+T; Ctrl+Alt+Q
+  exits Terminal cleanly and the supervisor restarts the neutral session.
+  Terminal failure does not stop the supervisor or kernel. There is no
+  launcher grid, app service manager, persistent storage or AC power action
+  yet. Block/exception/page-fault test builds do not launch the session or
+  Terminal. A full service manager and recovery environment remain future
+  approved work.
 - **Security boundary:** syscall user pointers are range-validated and copied
   through page tables; surface bounds and input queue sizes are kernel-owned;
-  a single-owner surface and keyboard capability is bound to the active process
-  record and checked on every relevant syscall. There is no general
-  multi-surface or per-client capability table, no multiple-input-device focus
-  routing, and no IPC handle passing yet; those belong with the compositor
-  milestone. `SYS_WRITE` remains a bounded raw serial diagnostic call, not a
-  terminal device. No kernel command interpreter exists.
-- **Validation scope:** QEMU/OVMF TCG only; physical hardware, USB HID,
-  SMP and other display modes are not validated.
+  a single-owner surface, keyboard and pointer capability is bound to the
+  active process record and checked on every relevant syscall. There is no
+  general multi-surface or per-client capability table, no multiple-input-device
+  focus routing, and no general IPC handle passing from the session yet; those
+  belong with the compositor milestone. `SYS_WRITE` remains a bounded raw serial
+  diagnostic call, not a terminal device. No kernel command interpreter exists.
+- **Validation scope:** QEMU/OVMF TCG only; physical hardware, USB HID, SMP and
+  other display modes are not validated. The neutral-session cursor and
+  explicit Terminal handoff are local QEMU results, not physical-hardware
+  evidence.

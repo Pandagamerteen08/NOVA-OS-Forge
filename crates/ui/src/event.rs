@@ -320,6 +320,7 @@ impl RoutedInput {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct InputRouter {
     focused_application: u32,
+    pointer_capture: u32,
     trusted_credential_active: bool,
     shortcuts: ShortcutTable,
 }
@@ -328,6 +329,7 @@ impl InputRouter {
     pub const fn new(focused_application: u32, shortcuts: ShortcutTable) -> Self {
         Self {
             focused_application,
+            pointer_capture: 0,
             trusted_credential_active: false,
             shortcuts,
         }
@@ -345,14 +347,38 @@ impl InputRouter {
         self.focused_application = application;
     }
 
+    /// Returns the application that currently captures pointer input, or zero.
+    pub const fn pointer_capture(&self) -> u32 {
+        self.pointer_capture
+    }
+
+    /// Assigns pointer capture to one nonzero application. Trusted credential
+    /// input rejects capture requests so applications cannot claim events
+    /// destined for the credential prompt.
+    pub fn capture_pointer(&mut self, application: u32) -> bool {
+        if application == 0 || self.trusted_credential_active {
+            return false;
+        }
+        self.pointer_capture = application;
+        true
+    }
+
+    /// Releases pointer capture and returns the previous owner, if any.
+    pub fn release_pointer_capture(&mut self) -> Option<u32> {
+        let previous = self.pointer_capture;
+        self.pointer_capture = 0;
+        if previous == 0 { None } else { Some(previous) }
+    }
+
     pub const fn trusted_credential_active(&self) -> bool {
         self.trusted_credential_active
     }
 
     /// Enters trusted credential input mode. Only the trusted prompt receives
-    /// keyboard events until this ends.
+    /// input until this ends, and any application pointer capture is revoked.
     pub fn begin_trusted_credential_input(&mut self) {
         self.trusted_credential_active = true;
+        self.pointer_capture = 0;
     }
 
     pub fn end_trusted_credential_input(&mut self) {
@@ -378,10 +404,22 @@ impl InputRouter {
             };
         }
 
-        let target = if self.focused_application == 0 {
+        let pointer_event = matches!(
+            event,
+            UiEvent::PointerMove { .. }
+                | UiEvent::PointerDown { .. }
+                | UiEvent::PointerUp { .. }
+                | UiEvent::Scroll { .. }
+        );
+        let destination = if pointer_event && self.pointer_capture != 0 {
+            self.pointer_capture
+        } else {
+            self.focused_application
+        };
+        let target = if destination == 0 {
             InputTarget::None
         } else {
-            InputTarget::Application(self.focused_application)
+            InputTarget::Application(destination)
         };
         RoutedInput {
             target,
@@ -522,6 +560,155 @@ mod tests {
         assert_eq!(
             table.lookup(Key::Letter(19), caps),
             Some(ShortcutAction::OpenTerminal)
+        );
+    }
+
+    fn pointer_move(x: i32, y: i32) -> UiEvent {
+        UiEvent::PointerMove {
+            position: Point::new(x, y),
+        }
+    }
+
+    fn pointer_down(button: PointerButton, x: i32, y: i32) -> UiEvent {
+        UiEvent::PointerDown {
+            button,
+            position: Point::new(x, y),
+        }
+    }
+
+    fn pointer_up(button: PointerButton, x: i32, y: i32) -> UiEvent {
+        UiEvent::PointerUp {
+            button,
+            position: Point::new(x, y),
+        }
+    }
+
+    #[test]
+    fn pointer_events_follow_focus_changes_and_route_nowhere_without_focus() {
+        let mut router = InputRouter::defaults(0);
+        let move_event = pointer_move(12, 34);
+        let routed = router.route(move_event);
+        assert_eq!(routed.target, InputTarget::None);
+        assert_eq!(routed.event, move_event);
+        assert!(!routed.application_receives());
+        assert!(!routed.application_handlers_blocked);
+
+        router.set_focused_application(3);
+        assert_eq!(router.focused_application(), 3);
+        let routed = router.route(pointer_down(PointerButton::Primary, 5, 6));
+        assert_eq!(routed.target, InputTarget::Application(3));
+        assert!(routed.application_receives());
+
+        router.set_focused_application(8);
+        let routed = router.route(pointer_up(PointerButton::Secondary, 5, 6));
+        assert_eq!(routed.target, InputTarget::Application(8));
+        assert_eq!(routed.event, pointer_up(PointerButton::Secondary, 5, 6));
+    }
+
+    #[test]
+    fn pointer_capture_routes_pointer_events_and_releases_cleanly() {
+        let mut router = InputRouter::defaults(4);
+        assert_eq!(router.pointer_capture(), 0);
+        assert!(!router.capture_pointer(0));
+        assert_eq!(router.pointer_capture(), 0);
+        assert!(router.capture_pointer(9));
+        assert_eq!(router.pointer_capture(), 9);
+
+        let events = [
+            pointer_move(-5, 20),
+            pointer_down(PointerButton::Middle, 2, 8),
+            pointer_up(PointerButton::Primary, 2, 8),
+            UiEvent::Scroll { delta_y: -120 },
+        ];
+        for event in events {
+            let routed = router.route(event);
+            assert_eq!(routed.target, InputTarget::Application(9));
+            assert!(routed.application_receives());
+            assert!(!routed.application_handlers_blocked);
+        }
+
+        // Keyboard input still follows focus while pointer capture is held.
+        let key = router.route(key_event(Key::Letter(2), Modifiers::none()));
+        assert_eq!(key.target, InputTarget::Application(4));
+
+        router.set_focused_application(7);
+        let routed = router.route(pointer_move(3, 4));
+        assert_eq!(routed.target, InputTarget::Application(9));
+
+        assert_eq!(router.release_pointer_capture(), Some(9));
+        assert_eq!(router.pointer_capture(), 0);
+        assert_eq!(router.release_pointer_capture(), None);
+        let routed = router.route(pointer_move(3, 4));
+        assert_eq!(routed.target, InputTarget::Application(7));
+    }
+
+    #[test]
+    fn trusted_credential_input_revokes_capture_and_blocks_pointer_and_scroll() {
+        let mut router = InputRouter::defaults(6);
+        assert!(router.capture_pointer(11));
+        router.begin_trusted_credential_input();
+        assert_eq!(router.pointer_capture(), 0);
+        assert!(!router.capture_pointer(12));
+
+        let events = [
+            pointer_move(1, 2),
+            pointer_down(PointerButton::Primary, 3, 4),
+            pointer_up(PointerButton::Middle, 3, 4),
+            UiEvent::Scroll { delta_y: 120 },
+            key_event(Key::Letter(19), Modifiers::ctrl_alt()),
+        ];
+        for event in events {
+            let routed = router.route(event);
+            assert_eq!(routed.target, InputTarget::TrustedCredential);
+            assert!(routed.application_handlers_blocked);
+            assert!(!routed.application_receives());
+        }
+
+        router.end_trusted_credential_input();
+        assert!(router.capture_pointer(11));
+        assert_eq!(
+            router.route(pointer_move(9, 9)).target,
+            InputTarget::Application(11)
+        );
+    }
+
+    #[test]
+    fn keyboard_and_pointer_events_route_simultaneously_without_interference() {
+        let mut router = InputRouter::defaults(5);
+        assert!(router.capture_pointer(8));
+
+        let captured = router.route(pointer_move(40, 50));
+        let shortcut = router.route(key_event(Key::Letter(19), Modifiers::ctrl_alt()));
+        let focused_key = router.route(key_event(Key::Letter(0), Modifiers::shift()));
+        let scroll = router.route(UiEvent::Scroll { delta_y: 40 });
+        let captured_up = router.route(pointer_up(PointerButton::Secondary, 40, 50));
+
+        assert_eq!(captured.target, InputTarget::Application(8));
+        assert_eq!(
+            shortcut.target,
+            InputTarget::System(ShortcutAction::OpenTerminal)
+        );
+        assert_eq!(focused_key.target, InputTarget::Application(5));
+        assert_eq!(scroll.target, InputTarget::Application(8));
+        assert_eq!(captured_up.target, InputTarget::Application(8));
+        assert_eq!(router.pointer_capture(), 8);
+    }
+
+    #[test]
+    fn scroll_routes_to_focus_without_triggering_shortcuts() {
+        let mut router = InputRouter::defaults(13);
+        let scroll = UiEvent::Scroll { delta_y: -240 };
+        let routed = router.route(scroll);
+        assert_eq!(routed.target, InputTarget::Application(13));
+        assert_eq!(routed.event, scroll);
+        assert!(!routed.application_handlers_blocked);
+
+        router.set_focused_application(0);
+        assert_eq!(router.route(scroll).target, InputTarget::None);
+        let shortcut = router.route(key_event(Key::Letter(11), Modifiers::ctrl_alt()));
+        assert_eq!(
+            shortcut.target,
+            InputTarget::System(ShortcutAction::LockSession)
         );
     }
 }

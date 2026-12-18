@@ -302,18 +302,27 @@ override or 1) through the I/O APIC. The handler drains at most 16 bytes per
 interrupt and pushes decoded events into a `KeyQueue<64>`. On the normal entry
 (including the driver and DMA runs) the route is retained after the boot
 self-test as the persistent single-owner keyboard service and delivers ordered
-events to the Terminal; the exception, page-fault and block entries mask,
-unregister and clear the gate when the bounded test ends.
+events to the neutral session (through `SYS_INPUT_POLL`) and on-request
+Terminal (through `SYS_KEY_READ`); the exception, page-fault and block entries
+mask, unregister and clear the gate when the bounded test ends. Auxiliary-port
+bytes are forwarded to the PS/2 mouse driver, which claims vector `0x62` and
+ISA IRQ12 through the I/O APIC, negotiates IntelliMouse wheel reporting when
+available and queues bounded pointer events. A missing mouse is logged and
+never blocks keyboard-only boot. See [PS2-MOUSE.md](../input/PS2-MOUSE.md).
 
 The normal boot test waits for `sendkey a`, `sendkey b` and `sendkey shift-x`
 injected by the host harness and requires eight events (eight scan-code bytes),
 zero unsupported bytes, zero queue overflows and released modifiers. Local
 QEMU normal boot on 2026-12-15 observed eight IRQs, eight bytes and the expected
-A/B/Shift+X sequence. This is emulated PS/2 input only; there is no layout
-translation, pointer input, multi-client event delivery, focus routing or
-physical hardware test. On the normal entry the persistent service delivers
-ordered events to the single Terminal owner through `SYS_KEY_READ`. See
-[PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md).
+A/B/Shift+X sequence. QEMU normal boot on 2026-12-18 also injects mouse
+movement, left/right buttons, reverse movement and wheel; the session logs
+ordered pointer events and repaints the software cursor. This is emulated
+PS/2 input only; there is no USB HID/xHCI, general device manager, hotplug,
+layout translation, multi-client event delivery, focus routing, compositor or
+physical hardware test. On the normal entry the neutral session uses
+`SYS_INPUT_POLL` and the Terminal uses blocking `SYS_KEY_READ`. See
+[PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md) and
+[PS2-MOUSE.md](../input/PS2-MOUSE.md).
 
 ## Tests and commands
 
@@ -325,8 +334,10 @@ ordered events to the single Terminal owner through `SYS_KEY_READ`. See
   and long-name root and subdirectory enumeration, malformed long-name
   rejection, file-content streaming, absolute path resolution and the
   read-only mount/handle layer.
-- `nova-input`: 30 host tests for scan-code decoding, modifiers and bounded
-  key queues.
+- `nova-input`: keyboard and mouse host tests (run `cargo test -p nova-input`
+  for the current exact count) for scan-code decoding, modifiers, bounded key
+  queues, pointer packet decoding, buttons, wheel, invalid packets and bounded
+  pointer queues.
 - `nova-logging`: 23 host tests for levels, filtering, bounded buffers and sink
   contracts; the kernel COM1 sink is verified on boot (see
   [KERNEL-LOGGING.md](../logging/KERNEL-LOGGING.md)).
@@ -357,9 +368,10 @@ ordered events to the single Terminal owner through `SYS_KEY_READ`. See
   interface; the validated read-only FAT mount and bounded handles are a
   filesystem layer verified in the block-test build, not an application ABI.
 - FAT copy comparison, repair or recovery.
-- Input beyond an emulated PS/2 scan-code set 1 keyboard, including keyboard
-  layout translation, pointer input, multi-client event delivery, focus routing,
-  a general runtime input service or physical hardware validation.
+- Input beyond emulated PS/2 scan-code set 1 keyboard and PS/2 mouse,
+  including USB HID/xHCI, general device-manager matching, hotplug/disconnect
+  recovery, keyboard layout translation, multi-client event delivery, focus
+  routing, compositor pointer routing or physical hardware validation.
 - Physical-hardware validation.
 
 [Back to top](#device-drivers-interrupts-dma-and-block-reads)

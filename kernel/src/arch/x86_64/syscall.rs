@@ -16,17 +16,19 @@ use nova_syscall::{
     ABI_RECORD_VERSION, BlockInfoRequest, BlockInfoResponse, BlockReadRequest, BlockReadResponse,
     ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID, ERROR_PERMISSION, ERROR_STATE,
     EndpointCreateRequest, EndpointCreateResponse, HandleCloseRequest, HandleCloseResponse,
-    HandleInfoRequest, HandleInfoResponse, IpcCallRequest, IpcCallResponse, IpcCancelRequest,
-    IpcCancelResponse, IpcReceiveRequest, IpcReceiveResponse, IpcReplyRequest, IpcReplyResponse,
-    IpcSendRequest, IpcSendResponse, KEY_EVENT_BYTES, MAX_SPAWN_IMAGE_BYTES, MAX_WRITE_BYTES,
-    MEMORY_FLAG_FRAMES, MEMORY_FLAG_HEAP, MEMORY_INFO_BYTES, PROCESS_INFO_BYTES,
-    PROCESS_SNAPSHOT_BYTES, ResponseHeader, STATUS_INVALID_ARGUMENT, SURFACE_INFO_BYTES,
-    SURFACE_PRESENT_BYTES, SYS_BLOCK_INFO, SYS_BLOCK_READ, SYS_ENDPOINT_CREATE, SYS_EXIT,
-    SYS_GETPID, SYS_GETPPID, SYS_HANDLE_CLOSE, SYS_HANDLE_INFO, SYS_IPC_CALL, SYS_IPC_CANCEL,
-    SYS_IPC_RECEIVE, SYS_IPC_REPLY, SYS_IPC_SEND, SYS_KEY_READ, SYS_MEMORY_INFO, SYS_PROCESS_INFO,
-    SYS_SERVICE_START, SYS_SPAWN, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT, SYS_SYSTEM_INFO,
-    SYS_UPTIME_INFO, SYS_WAIT, SYS_WRITE, SYS_YIELD, SYSTEM_INFO_BYTES, ServiceStartRequest,
-    ServiceStartResponse, UPTIME_INFO_BYTES, dispatch, is_error, is_valid_exit_status,
+    HandleInfoRequest, HandleInfoResponse, InputPollRequest, InputPollResponse, InputStatusRequest,
+    InputStatusResponse, IpcCallRequest, IpcCallResponse, IpcCancelRequest, IpcCancelResponse,
+    IpcReceiveRequest, IpcReceiveResponse, IpcReplyRequest, IpcReplyResponse, IpcSendRequest,
+    IpcSendResponse, KEY_EVENT_BYTES, MAX_SPAWN_IMAGE_BYTES, MAX_WRITE_BYTES, MEMORY_FLAG_FRAMES,
+    MEMORY_FLAG_HEAP, MEMORY_INFO_BYTES, PROCESS_INFO_BYTES, PROCESS_SNAPSHOT_BYTES,
+    ResponseHeader, STATUS_INVALID_ARGUMENT, SURFACE_INFO_BYTES, SURFACE_PRESENT_BYTES,
+    SYS_BLOCK_INFO, SYS_BLOCK_READ, SYS_ENDPOINT_CREATE, SYS_EXIT, SYS_GETPID, SYS_GETPPID,
+    SYS_HANDLE_CLOSE, SYS_HANDLE_INFO, SYS_INPUT_POLL, SYS_INPUT_STATUS, SYS_IPC_CALL,
+    SYS_IPC_CANCEL, SYS_IPC_RECEIVE, SYS_IPC_REPLY, SYS_IPC_SEND, SYS_KEY_READ, SYS_MEMORY_INFO,
+    SYS_PROCESS_INFO, SYS_SERVICE_START, SYS_SPAWN, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT,
+    SYS_SYSTEM_INFO, SYS_UPTIME_INFO, SYS_WAIT, SYS_WRITE, SYS_YIELD, SYSTEM_INFO_BYTES,
+    ServiceStartRequest, ServiceStartResponse, UPTIME_INFO_BYTES, dispatch, is_error,
+    is_valid_exit_status,
 };
 
 use super::idt;
@@ -283,7 +285,7 @@ pub extern "C" fn nova_syscall_handler(frame: *mut u64) -> u64 {
         SYS_UPTIME_INFO if from_user => uptime_info_user(a, b),
         SYS_HANDLE_CLOSE | SYS_HANDLE_INFO | SYS_ENDPOINT_CREATE | SYS_IPC_SEND
         | SYS_IPC_RECEIVE | SYS_IPC_REPLY | SYS_IPC_CANCEL | SYS_BLOCK_INFO | SYS_BLOCK_READ
-        | SYS_SERVICE_START | SYS_IPC_CALL
+        | SYS_SERVICE_START | SYS_IPC_CALL | SYS_INPUT_POLL | SYS_INPUT_STATUS
             if from_user =>
         {
             extended_user_call(number, frame, a, b, c, d)
@@ -293,7 +295,7 @@ pub extern "C" fn nova_syscall_handler(frame: *mut u64) -> u64 {
         | SYS_MEMORY_INFO | SYS_PROCESS_INFO | SYS_UPTIME_INFO | SYS_HANDLE_CLOSE
         | SYS_HANDLE_INFO | SYS_ENDPOINT_CREATE | SYS_IPC_SEND | SYS_IPC_RECEIVE
         | SYS_IPC_REPLY | SYS_IPC_CANCEL | SYS_BLOCK_INFO | SYS_BLOCK_READ | SYS_SERVICE_START
-        | SYS_IPC_CALL => ERROR_STATE,
+        | SYS_IPC_CALL | SYS_INPUT_POLL | SYS_INPUT_STATUS => ERROR_STATE,
         _ => dispatch(number, a, b, c),
     };
 
@@ -433,6 +435,22 @@ fn extended_user_call(
             resp_ptr,
             resp_len,
             |request, response| crate::service::syscall_service_start(pid, request, response),
+        ),
+        SYS_INPUT_POLL => with_record::<InputPollRequest, InputPollResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::service::syscall_input_poll(pid, request, response),
+        ),
+        SYS_INPUT_STATUS => with_record::<InputStatusRequest, InputStatusResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::service::syscall_input_status(pid, request, response),
         ),
         _ => ERROR_INVALID,
     }

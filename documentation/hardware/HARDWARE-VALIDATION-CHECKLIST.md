@@ -19,7 +19,7 @@ hardware support. The current software classification and evidence are in
 | Implemented and QEMU-tested | **PASS (2026-12-17 migration baseline)** — the clean candidate ISO built from `606de54701898a11af4f5f0883afc753a04b5429` (`source_dirty: false`; 10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`) passed all seven sequential tests (`normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver`, `dma`). Normal proved the single `NOVA OS` entry, real no-device storage state, no probe/legacy ATA/storage markers, startup overlay handoff and Terminal checks; isolated `storage_probe` passed volumes=3 dirs=3 reads=10 negative=21. Historical six-entry pass for `2080ca0` remains a record of that commit. |
 | CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. Historical baseline `226c515` passed earlier run `49840335323`. CI results for the pushed stabilization commit are checked in GitHub Actions after push. |
 | Physically hardware-tested | **NOT RUN** — every checklist item below is open. |
-| Deliberately deferred | Networking, audio, pointer/USB input, GPU acceleration/desktop, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, disk-backed ELF, signals and threads. |
+| Deliberately deferred / not implemented at runtime | Networking driver/service, HDA audio driver/service, USB HID/xHCI, GPU acceleration, compositor/windowing and desktop shell, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, signed disk-backed ELF loading, installer/setup/updates/recovery, signals and threads. |
 
 ## Test record header
 
@@ -157,12 +157,22 @@ a result against an unrecorded binary.
 
 ### P7. PS/2 pointer and other input boundaries
 
-- Confirm and record that PS/2 mouse/pointer input is not supported by this
-  kernel version and that no pointer events are claimed. If an i8042 auxiliary
-  port exists, verify auxiliary bytes are discarded without corrupting keyboard
-  events.
-- Record USB keyboard/mouse availability as an unsupported platform fact unless
-  a future USB/HID driver is explicitly under test.
+- Test with a real PS/2 mouse or a PS/2-to-USB adapter that presents an i8042
+  auxiliary device. Record whether firmware exposes the mouse through i8042 or
+  only through USB HID. USB HID is not implemented; a USB-only mouse is a
+  documented unsupported-platform limitation, not a pass.
+- Verify i8042 auxiliary detection, reset/self-test, IntelliMouse wheel
+  negotiation when available, IRQ12 through I/O APIC GSI12 to vector `0x62`,
+  movement, left/right/middle buttons, wheel, invalid-packet handling and cursor
+  motion on the framebuffer. QEMU/OVMF already covers movement, left/right
+  buttons and wheel; physical hardware remains **NOT RUN**.
+- Verify a missing mouse logs `[INPUT] PS/2 mouse absent:` and the neutral
+  session still starts keyboard-only. Verify keyboard events still work while
+  mouse bytes arrive. Record whether hotplug or disconnect is detected: the
+  current driver has no hotplug/re-probe recovery after initialization.
+- Expected evidence: `[INPUT]` and `[SESSION]` serial lines, QEMU/OVMF or
+  physical capture, and explicit notes for any unsupported PS/2 or USB HID
+  device.
 
 ### P8. ATA PIO read-only storage on physical controllers
 

@@ -1,7 +1,16 @@
 # NOVA OS Pre-Desktop Milestone Plan and Decision Register
 
 **Status:** Approved by owner on 2026-12-17. Implementation proceeds in the
-approved dependency sequence.
+approved dependency sequence. **Progress note (2026-12-18):** the PS/2 mouse
+path, pointer syscalls, neutral pre-desktop session, software cursor,
+explicit Ctrl+Alt+T Terminal launch and Ctrl+Alt+Q Terminal close/return are
+implemented and locally QEMU/OVMF-tested. Most approved pre-desktop systems
+remain unimplemented at runtime (USB HID, networking service, audio service,
+writable storage, signed disk-backed `.nexe` loading, service manager,
+settings/accounts, installer, first-run setup, updates, recovery,
+compositor/windowing, graphical test app, pre-desktop applications, full
+accessibility/localization). The desktop shell has not been started and the
+desktop interview has not begun because this milestone is not complete.
 **Date:** 2026-12-17.
 **Baseline:** `c05cc8f3e9ab71d34cd3aeb95b2ec3af5b92b907` on `origin/main`
 (the automatic badge refresh after `80f7844`, the capability/IPC/read-only

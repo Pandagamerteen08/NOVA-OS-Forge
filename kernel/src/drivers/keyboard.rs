@@ -23,6 +23,7 @@
 
 use core::arch::asm;
 use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use nova_input::{DecodeOutcome, KeyCode, KeyEvent, KeyQueue, Modifiers, ScancodeDecoder};
 use nova_syscall::key as abi_key;
@@ -366,6 +367,7 @@ fn keyboard_handler() {
             consumed += 1;
 
             if status & STATUS_AUX_DATA != 0 {
+                crate::drivers::mouse::handle_aux_byte(byte);
                 continue;
             }
 
@@ -880,6 +882,7 @@ fn keyboard_service_handler() {
             consumed += 1;
 
             if status & STATUS_AUX_DATA != 0 {
+                crate::drivers::mouse::handle_aux_byte(byte);
                 continue;
             }
 
@@ -895,29 +898,43 @@ fn keyboard_service_handler() {
 
                     let modifiers = state.decoder.modifiers();
                     let is_t = event.code == KeyCode::T;
+                    let is_q = event.code == KeyCode::Q;
                     let chord = modifiers.ctrl() && modifiers.alt();
 
-                    if is_t && event.pressed && chord {
+                    if (is_t || is_q) && event.pressed && chord {
                         if !state.shortcut_latched {
                             state.shortcut_latched = true;
                             state.shortcut_count += 1;
-                            pushed |= state.push(ServiceEvent {
-                                code: abi_key::SHORTCUT_FOCUS_TERMINAL,
-                                pressed: true,
-                                modifiers: encode_modifiers(modifiers),
-                            });
-
-                            unsafe {
-                                crate::serial::write_string(
-                                    "[INPUT] Shortcut Ctrl+Alt+T: Terminal focus requested (single instance).",
-                                );
-                                crate::serial::write_line("");
+                            if is_t {
+                                pushed |= state.push(ServiceEvent {
+                                    code: abi_key::SHORTCUT_FOCUS_TERMINAL,
+                                    pressed: true,
+                                    modifiers: encode_modifiers(modifiers),
+                                });
+                                unsafe {
+                                    crate::serial::write_string(
+                                        "[INPUT] Shortcut Ctrl+Alt+T: Terminal focus requested (single instance).",
+                                    );
+                                    crate::serial::write_line("");
+                                }
+                            } else {
+                                pushed |= state.push(ServiceEvent {
+                                    code: abi_key::SHORTCUT_CLOSE_TERMINAL,
+                                    pressed: true,
+                                    modifiers: encode_modifiers(modifiers),
+                                });
+                                unsafe {
+                                    crate::serial::write_string(
+                                        "[INPUT] Shortcut Ctrl+Alt+Q: Terminal close requested.",
+                                    );
+                                    crate::serial::write_line("");
+                                }
                             }
                         }
                         continue;
                     }
 
-                    if is_t && state.shortcut_latched {
+                    if (is_t || is_q) && state.shortcut_latched {
                         if !event.pressed {
                             state.shortcut_latched = false;
                         }
@@ -957,6 +974,7 @@ pub fn start_service() -> Result<(), &'static str> {
     }
 
     with_service(|state| *state = ServiceState::new());
+    KEYBOARD_READY.store(true, Ordering::SeqCst);
 
     unsafe {
         crate::serial::write_line("[INPUT] Persistent keyboard service started.");
@@ -964,6 +982,13 @@ pub fn start_service() -> Result<(), &'static str> {
 
     Ok(())
 }
+
+/// True after the persistent keyboard service claimed its IRQ1 route.
+pub fn ready() -> bool {
+    KEYBOARD_READY.load(Ordering::SeqCst)
+}
+
+static KEYBOARD_READY: AtomicBool = AtomicBool::new(false);
 
 /// Grants the single keyboard event queue to one kernel-selected process.
 ///

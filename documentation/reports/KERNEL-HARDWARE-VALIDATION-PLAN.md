@@ -240,13 +240,15 @@ evidence as physical hardware evidence.
 
 ### P7. Pointer and other input boundaries
 
-1. Record whether an i8042 auxiliary port or USB HID pointer exists.
-2. Confirm that the current kernel claims no pointer, mouse, USB/HID or layout
-   translation support. If auxiliary bytes are present, verify they do not
-   corrupt keyboard events or produce unsupported keyboard bytes.
-3. Mark USB keyboard/mouse support as untested/deferred for this kernel
-   version. Do not count the absence of a pointer driver as a P7 pass for
-   pointer functionality.
+1. Record whether an i8042 auxiliary port or USB HID pointer exists. USB HID is
+   not implemented; a USB-only pointer is a documented platform limitation.
+2. The kernel now supports a PS/2 mouse on i8042 IRQ12 with movement, buttons
+   and IntelliMouse wheel (QEMU/OVMF-tested, physical **NOT RUN**). Verify
+   physical movement, buttons, wheel, missing-mouse keyboard-only boot and
+   keyboard coexistence. Verify that auxiliary bytes do not corrupt keyboard
+   events. Do not count the QEMU pass as physical validation.
+3. Record the lack of hotplug/disconnect re-probe and USB HID as limitations;
+   do not mark them as passed.
 
 ### P8. Physical ATA PIO read-only storage
 

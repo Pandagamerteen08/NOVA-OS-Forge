@@ -213,6 +213,14 @@ pub struct SurfacePresent {
 /// Byte length of [`KeyEventRecord`].
 pub const KEY_EVENT_BYTES: u64 = 8;
 
+/// Byte length of [`PointerEventRecord`].
+pub const POINTER_EVENT_BYTES: u64 = 8;
+
+/// Poll flag: a keyboard event is present in [`InputPollResponse`].
+pub const INPUT_POLL_KEYBOARD: u32 = 1 << 0;
+/// Poll flag: a pointer event is present in [`InputPollResponse`].
+pub const INPUT_POLL_POINTER: u32 = 1 << 1;
+
 /// Modifier bit: Shift is held.
 pub const MODIFIER_SHIFT: u8 = 1;
 /// Modifier bit: Control is held.
@@ -235,6 +243,29 @@ pub struct KeyEventRecord {
     /// Reserved, zero.
     pub reserved: u32,
 }
+
+/// One pointer movement, button or wheel event.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PointerEventRecord {
+    /// Horizontal screen-space movement; positive is right.
+    pub dx: i16,
+    /// Vertical screen-space movement; positive is down.
+    pub dy: i16,
+    /// Current button state (`POINTER_BUTTON_*`).
+    pub buttons: u8,
+    /// Signed vertical wheel delta.
+    pub wheel: i8,
+    /// Reserved, zero.
+    pub reserved: u16,
+}
+
+/// Left mouse button bit in [`PointerEventRecord::buttons`].
+pub const POINTER_BUTTON_LEFT: u8 = 1 << 0;
+/// Right mouse button bit in [`PointerEventRecord::buttons`].
+pub const POINTER_BUTTON_RIGHT: u8 = 1 << 1;
+/// Middle mouse button bit in [`PointerEventRecord::buttons`].
+pub const POINTER_BUTTON_MIDDLE: u8 = 1 << 2;
 
 /// Byte length of [`SystemInfo`].
 pub const SYSTEM_INFO_BYTES: u64 = 160;
@@ -432,6 +463,8 @@ pub mod key {
     pub const OTHER_EXTENDED: u16 = 0x00f1;
     /// Kernel-generated focus notification for Ctrl+Alt+T.
     pub const SHORTCUT_FOCUS_TERMINAL: u16 = 0x0100;
+    /// Kernel-generated close notification for Ctrl+Alt+Q.
+    pub const SHORTCUT_CLOSE_TERMINAL: u16 = 0x0101;
 }
 
 // ============================================================
@@ -470,6 +503,10 @@ pub const SYS_BLOCK_READ: u64 = 25;
 pub const SYS_SERVICE_START: u64 = 26;
 /// Send one synchronous call request and block for its one-shot reply.
 pub const SYS_IPC_CALL: u64 = 27;
+/// Poll queued keyboard and pointer events without blocking.
+pub const SYS_INPUT_POLL: u64 = 28;
+/// Query read-only keyboard and pointer hardware readiness.
+pub const SYS_INPUT_STATUS: u64 = 29;
 
 /// Version stored in the header of every new request and response record.
 pub const ABI_RECORD_VERSION: u32 = 1;
@@ -533,6 +570,7 @@ pub const SERVICE_ID_STORAGE: u32 = 1;
 pub const SERVICE_ID_TERMINAL: u32 = 2;
 pub const SERVICE_ID_STORAGE_PROBE: u32 = 3;
 pub const SERVICE_ID_STARTUP: u32 = 4;
+pub const SERVICE_ID_SESSION: u32 = 5;
 
 /// Kernel-granted block-device object identifier.
 pub const BLOCK_DEVICE_ATA: u32 = 1;
@@ -824,6 +862,62 @@ pub struct ServiceStartResponse {
     pub endpoint_handle: u64,
 }
 
+/// Non-blocking input poll request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InputPollRequest {
+    pub header: RecordHeader,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+/// Byte length of [`InputPollRequest`].
+pub const INPUT_POLL_REQUEST_BYTES: u64 = 16;
+
+/// Non-blocking input poll response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InputPollResponse {
+    pub header: ResponseHeader,
+    /// Bit mask of `INPUT_POLL_*` flags for available events.
+    pub flags: u32,
+    /// One when the keyboard device is ready.
+    pub keyboard_ready: u8,
+    /// One when the pointer device is ready.
+    pub mouse_ready: u8,
+    pub reserved0: u16,
+    pub reserved1: u32,
+    pub keyboard: KeyEventRecord,
+    pub pointer: PointerEventRecord,
+}
+
+/// Byte length of [`InputPollResponse`].
+pub const INPUT_POLL_RESPONSE_BYTES: u64 = 36;
+
+/// Input status request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InputStatusRequest {
+    pub header: RecordHeader,
+}
+
+/// Byte length of [`InputStatusRequest`].
+pub const INPUT_STATUS_REQUEST_BYTES: u64 = 8;
+
+/// Input hardware readiness response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InputStatusResponse {
+    pub header: ResponseHeader,
+    pub keyboard_ready: u8,
+    pub mouse_ready: u8,
+    pub reserved0: u16,
+    pub reserved1: u32,
+}
+
+/// Byte length of [`InputStatusResponse`].
+pub const INPUT_STATUS_RESPONSE_BYTES: u64 = 16;
+
 /// Handles one syscall and returns its result.
 ///
 /// Process-specific calls are handled by the kernel because they need the live
@@ -843,7 +937,7 @@ pub fn dispatch(number: u64, a: u64, b: u64, _c: u64) -> u64 {
         | SYS_MEMORY_INFO | SYS_PROCESS_INFO | SYS_UPTIME_INFO | SYS_HANDLE_CLOSE
         | SYS_HANDLE_INFO | SYS_ENDPOINT_CREATE | SYS_IPC_SEND | SYS_IPC_RECEIVE
         | SYS_IPC_REPLY | SYS_IPC_CANCEL | SYS_BLOCK_INFO | SYS_BLOCK_READ | SYS_SERVICE_START
-        | SYS_IPC_CALL => ERROR_STATE,
+        | SYS_IPC_CALL | SYS_INPUT_POLL | SYS_INPUT_STATUS => ERROR_STATE,
         _ => ERROR_INVALID,
     }
 }
@@ -972,6 +1066,34 @@ mod tests {
     }
 
     #[test]
+    fn input_record_layouts_match_the_abi() {
+        assert_eq!(
+            core::mem::size_of::<KeyEventRecord>() as u64,
+            KEY_EVENT_BYTES
+        );
+        assert_eq!(
+            core::mem::size_of::<PointerEventRecord>() as u64,
+            POINTER_EVENT_BYTES
+        );
+        assert_eq!(
+            core::mem::size_of::<InputPollRequest>() as u64,
+            INPUT_POLL_REQUEST_BYTES
+        );
+        assert_eq!(
+            core::mem::size_of::<InputPollResponse>() as u64,
+            INPUT_POLL_RESPONSE_BYTES
+        );
+        assert_eq!(
+            core::mem::size_of::<InputStatusRequest>() as u64,
+            INPUT_STATUS_REQUEST_BYTES
+        );
+        assert_eq!(
+            core::mem::size_of::<InputStatusResponse>() as u64,
+            INPUT_STATUS_RESPONSE_BYTES
+        );
+    }
+
+    #[test]
     fn process_calls_need_the_kernel_dispatch() {
         assert_eq!(dispatch(SYS_GETPID, 0, 0, 0), ERROR_STATE);
         assert_eq!(dispatch(SYS_WRITE, 0, 0, 0), ERROR_STATE);
@@ -1068,7 +1190,7 @@ mod tests {
 
     #[test]
     fn unknown_numbers_include_out_of_range_and_error_values() {
-        for number in [28, 99, ERROR_PERMISSION, ERROR_INVALID, u64::MAX] {
+        for number in [30, 99, ERROR_PERMISSION, ERROR_INVALID, u64::MAX] {
             assert_eq!(dispatch(number, 0, 0, 0), ERROR_INVALID);
         }
     }
@@ -1106,6 +1228,9 @@ mod extension_tests {
         assert_eq!(SYS_BLOCK_READ, 25);
         assert_eq!(SYS_SERVICE_START, 26);
         assert_eq!(SYS_IPC_CALL, 27);
+        assert_eq!(SYS_INPUT_POLL, 28);
+        assert_eq!(SYS_INPUT_STATUS, 29);
+        assert_eq!(SERVICE_ID_SESSION, 5);
     }
 
     #[test]
@@ -1139,6 +1264,8 @@ mod extension_tests {
             SYS_BLOCK_READ,
             SYS_SERVICE_START,
             SYS_IPC_CALL,
+            SYS_INPUT_POLL,
+            SYS_INPUT_STATUS,
         ];
 
         for (index, first) in numbers.iter().enumerate() {
@@ -1168,11 +1295,13 @@ mod extension_tests {
             SYS_BLOCK_READ,
             SYS_SERVICE_START,
             SYS_IPC_CALL,
+            SYS_INPUT_POLL,
+            SYS_INPUT_STATUS,
         ] {
             assert_eq!(dispatch(number, 0, 0, 0), ERROR_STATE);
         }
 
-        for number in [28, 99, ERROR_PERMISSION, u64::MAX] {
+        for number in [30, 99, ERROR_PERMISSION, u64::MAX] {
             assert_eq!(dispatch(number, 0, 0, 0), ERROR_INVALID);
         }
     }

@@ -2,9 +2,15 @@
 
 **Status:** K4.9 entry, K4.10 ring-3 caller and K4.13 ABI and pointer checks are
 complete and QEMU-verified. ABI `0x0410` now also contains the additive
-capability, synchronous IPC, read-only block and trusted-service calls 17-27
-implemented and QEMU-tested on 2026-12-17; calls 0-16 and their layouts are
-unchanged.
+capability, synchronous IPC, read-only block, trusted-service and input calls
+17-29 implemented and QEMU-tested through 2026-12-18; calls 0-16 and their
+layouts are unchanged.
+**Updated 2026-12-18:** Calls 28-29 add `SYS_INPUT_POLL` and
+`SYS_INPUT_STATUS` for the single-owner keyboard/pointer input services and
+the neutral session cursor. They use the same four-argument versioned-record
+convention as calls 17-27 and keep ABI `0x0410`. See
+[Input calls 28-29](#input-calls-28-29) and
+[PS2-MOUSE](../input/PS2-MOUSE.md).
 **Updated 2026-12-17:** Additive calls 17-27 use four arguments and versioned
 request/response records. They preserve the legacy top-five `ERROR_*` values,
 allow detailed `STATUS_*` values inside the response record, and close the
@@ -122,6 +128,8 @@ valid; each top-five error value is rejected) and every new call number.
 | 25 | `SYS_BLOCK_READ` | Record pointers/lengths (4 args) | `0`; bounded blocks copied into caller buffer |
 | 26 | `SYS_SERVICE_START` | Record pointers/lengths (4 args) | `0`; trusted service PID and endpoint handle returned |
 | 27 | `SYS_IPC_CALL` | Record pointers/lengths (4 args) | `0`; call sent and caller blocks until reply/timeout/cancel/peer death |
+| 28 | `SYS_INPUT_POLL` | Record pointers/lengths (4 args) | `0`; response carries bounded keyboard or pointer events for the live input owner |
+| 29 | `SYS_INPUT_STATUS` | Record pointers/lengths (4 args) | `0`; response carries real keyboard/pointer readiness flags |
 | other | None | None | `ERROR_INVALID` |
 
 ![Conceptual Terminal syscall boundary diagram](../../media/diagrams/architecture/terminal-syscall-boundary.svg)
@@ -135,7 +143,10 @@ keyboard events through `SYS_KEY_READ`; there is still no general terminal
 device or file syscall.
 
 The surface and keyboard syscalls enforce capability ownership after argument
-and user-range validation. The kernel grants single-owner surface and input
+and user-range validation. Calls 28-29 add pointer polling and real input
+status; the neutral session and Terminal each receive display, keyboard and
+pointer ownership from the controlled launch path and release it on exit or
+fault. The kernel grants single-owner surface and input
 capability to the terminal process record only in the controlled launch path;
 no syscall can claim, transfer or impersonate it. Valid calls from a different
 process return `ERROR_PERMISSION`; malformed arguments return
@@ -421,12 +432,38 @@ NOVA-ELF-A
   spawn/wait/orphan markers, saved-slot rejection markers and the four new
   Terminal information command outputs.
 
+## Input calls 28-29
+
+`SYS_INPUT_POLL` (28) and `SYS_INPUT_STATUS` (29) use the four-argument
+versioned-record convention (`rdi = req_ptr`, `rsi = req_len`, `rdx = resp_ptr`,
+`rcx = resp_len`). Requests contain only the versioned record header (and a
+zeroed flags/reserved word for poll); the exact record sizes are checked
+(16-byte poll request, 36-byte poll response, 8-byte status request, 16-byte
+status response).
+
+- `SYS_INPUT_POLL` pops at most one queued keyboard event and one queued pointer
+event per call and reports `INPUT_POLL_KEYBOARD` / `INPUT_POLL_POINTER` flags,
+readiness flags and the optional `KeyEventRecord` and `PointerEventRecord`
+(`dx`, `dy`, buttons, wheel). It is non-blocking and requires the live keyboard
+input owner PID; a valid unauthorized caller gets `STATUS_PERMISSION`, and a
+pointer event is popped only when the caller also owns the pointer queue.
+- `SYS_INPUT_STATUS` is a read-only readiness query for any active ring-3
+caller. It returns `keyboard_ready` and `mouse_ready` flags for the real
+devices; it returns no queue or overflow counters.
+
+Exit/fault cleanup releases ownership deterministically. The neutral session
+uses non-blocking polling and status queries; Terminal continues to receive
+keyboard events through blocking `SYS_KEY_READ` and also receives pointer
+ownership. No shared memory, kernel-side cursor or multi-client routing is
+implemented.
+
 ## Limits
 
-- Twenty-eight calls (0-27). Calls 0-16 are the original ABI `0x0410`
+- Thirty calls (0-29). Calls 0-16 are the original ABI `0x0410`
   interface with fixed layouts and the four-entry process snapshot. Calls
   17-27 add handles, Option A synchronous copy-through IPC, read-only block
-  access and trusted-service start. There is no general shared memory,
+  access and trusted-service start; calls 28-29 add single-owner input polling
+  and status. There is no general shared memory,
   asynchronous message queue, kernel file syscall or writable storage; file
   access is the read-only storage-service protocol carried over IPC.
 - The handle tables (32 slots per process), endpoint table (8), reply table

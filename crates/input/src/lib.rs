@@ -1,16 +1,20 @@
 #![no_std]
 
-//! Host-testable keyboard input core.
+//! Host-testable keyboard and mouse input core.
 //!
-//! This crate contains the hardware-independent part of keyboard input:
+//! This crate contains the hardware-independent part of PS/2 input:
 //!
 //! - a PS/2 scan-code set 1 decoder with modifier tracking;
-//! - a fixed-capacity event queue.
+//! - a PS/2 mouse packet decoder with buttons, movement and wheel support;
+//! - fixed-capacity keyboard and pointer event queues.
 //!
 //! It executes no port I/O and owns no interrupt handler. A kernel driver reads
 //! bytes from the controller and passes each byte to
-//! [`ScancodeDecoder::decode`]. The decoded events are stored in a
-//! [`KeyQueue`].
+//! [`ScancodeDecoder::decode`] or [`MouseDecoder::decode`]. The decoded events
+//! are stored in a [`KeyQueue`] or [`PointerQueue`].
+//!
+//! The mouse types are re-exported from this crate so kernel and service code
+//! can import them from the crate root.
 //!
 //! The crate is `no_std`, allocation-free and contains no `unsafe` code.
 //!
@@ -33,6 +37,13 @@
 //! detection. Modifiers track the left and right keys separately, so releasing
 //! one Shift key keeps Shift active while the other is held. Caps Lock toggles
 //! on each make code.
+
+pub mod mouse;
+
+pub use mouse::{
+    BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, MouseDecodeOutcome, MouseDecoder, PointerEvent,
+    PointerQueue,
+};
 
 /// Default capacity of a keyboard event queue.
 pub const DEFAULT_QUEUE_CAPACITY: usize = 32;

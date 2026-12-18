@@ -863,6 +863,11 @@ pub extern "C" fn _start() -> ! {
             continue;
         }
 
+        if event.code == key_code::SHORTCUT_CLOSE_TERMINAL {
+            log_text("[TERMINAL] Close shortcut received; exiting cleanly.\n");
+            exit_process(0);
+        }
+
         let Some(edit_key) = event_to_edit_key(event) else {
             continue;
         };

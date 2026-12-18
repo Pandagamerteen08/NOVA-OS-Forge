@@ -382,6 +382,14 @@ core::arch::global_asm!(
         push 0x61
         jmp nova_interrupt_common
 
+    // Dedicated PS/2 mouse vector (ISA IRQ12). The gate is installed only
+    // while the mouse driver owns the route.
+    .global nova_irq_mouse
+    nova_irq_mouse:
+        push 0
+        push 0x62
+        jmp nova_interrupt_common
+
     // Interrupt gates have no CPU error code. Normalise the frame with a
     // zero error code, then share the register-save path.
     nova_interrupt_common:
@@ -526,6 +534,7 @@ unsafe extern "C" {
     fn nova_irq_spurious();
     fn nova_irq_driver();
     fn nova_irq_keyboard();
+    fn nova_irq_mouse();
 
     #[cfg(feature = "exception-test")]
     fn nova_ist_probe_1();
@@ -558,6 +567,11 @@ pub fn driver_stub_address() -> u64 {
 /// Returns the dedicated keyboard stub address (vector 0x61).
 pub fn keyboard_stub_address() -> u64 {
     nova_irq_keyboard as *const () as u64
+}
+
+/// Returns the dedicated PS/2 mouse stub address (vector 0x62).
+pub fn mouse_stub_address() -> u64 {
+    nova_irq_mouse as *const () as u64
 }
 
 /// Clears one device interrupt gate.

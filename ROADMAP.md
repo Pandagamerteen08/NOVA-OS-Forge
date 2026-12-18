@@ -1,10 +1,37 @@
 # NOVA OS Roadmap
 
 **Status:** Active development roadmap
-**Last reviewed:** 2026-12-17
-**Historical implementation baseline:** `2080ca0e45302996b35405928d58b90e018296da` (scheduler blocking/sleeping milestone and MSI destination APIC fix; earlier implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260` passed all six GitHub Actions jobs in run `49893573628`). Earlier baselines `226c515` (run `49840335323`) and `7be787a` (run `49870248564`) remain historical records. The historical clean candidate ISO built from `2080ca0` (23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) passed the then-defined six-entry QEMU suite on 2026-12-16 and remains unpromoted; the known-good ISOs are unchanged. The stabilization change is committed at `606de54701898a11af4f5f0883afc753a04b5429`; its clean candidate ISO (10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`, `source_dirty: false`) uses a single production `NOVA OS` entry and passed the seven-test sequential suite; see the stabilization section below and [PROJECT-STATUS.md](PROJECT-STATUS.md). Earlier closeout and milestone CI runs below are historical records for their own commits. The native Terminal is implemented as a full-screen ring-3 process with ten built-in commands, ABI `0x0410`, a kernel-owned bounded surface/present boundary, persistent keyboard service and Ctrl+Alt+T single-instance focus; it is host-tested and QEMU/OVMF-verified (see [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md)). Scrollback paging, tabs, desktop integration, `date`, `reboot`, `shutdown` and external command loading are not implemented. See [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md), [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) and [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
+**Last reviewed:** 2026-12-18
+**Historical implementation baseline:** `2080ca0e45302996b35405928d58b90e018296da` (scheduler blocking/sleeping milestone and MSI destination APIC fix; earlier implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260` passed all six GitHub Actions jobs in run `49893573628`). Earlier baselines `226c515` (run `49840335323`) and `7be787a` (run `49870248564`) remain historical records. The historical clean candidate ISO built from `2080ca0` (23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) passed the then-defined six-entry QEMU suite on 2026-12-16 and remains unpromoted; the known-good ISOs are unchanged. The stabilization change is committed at `606de54701898a11af4f5f0883afc753a04b5429`; its clean candidate ISO (10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`, `source_dirty: false`) uses a single production `NOVA OS` entry and passed the seven-test sequential suite; see the stabilization section below and [PROJECT-STATUS.md](PROJECT-STATUS.md). Earlier closeout and milestone CI runs below are historical records for their own commits. The native Terminal is implemented as a full-screen ring-3 process with ten built-in commands, ABI `0x0410`, a kernel-owned bounded surface/present boundary and persistent keyboard service; since 2026-12-18 it is **not** automatic: normal boot shows the neutral session, Ctrl+Alt+T requests Terminal, Ctrl+Alt+Q closes it and returns to the session, and PS/2 mouse input plus a software cursor are QEMU/OVMF-verified (see [PS2-MOUSE](documentation/input/PS2-MOUSE.md) and [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md)). Scrollback paging, tabs, desktop integration, `date`, `reboot`, `shutdown` and external command loading are not implemented. See [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md), [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) and [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
+
+## Pre-desktop input and neutral session baseline (2026-12-18)
+
+PS/2 mouse support, the neutral pre-desktop session and the explicit Terminal
+lifecycle are now integrated on the normal boot path. Normal boot is:
+UEFI → Limine → kernel self-tests → ring-3 supervisor → startup overlay →
+storage service → neutral session. **Terminal does not launch automatically.**
+Ctrl+Alt+T exits the neutral session with status `42` to request Terminal;
+Ctrl+Alt+Q closes Terminal cleanly; the supervisor restarts the neutral session.
+The session renders a software cursor from real PS/2 pointer events, real uptime
+and real keyboard/pointer readiness, and contains no desktop shell controls.
+The PS/2 mouse decoder/queue (`crates/input`), i8042 auxiliary driver
+(`kernel/src/drivers/mouse.rs`), IRQ12 vector `0x62`, pointer ownership,
+`SYS_INPUT_POLL` (28) and `SYS_INPUT_STATUS` (29) are implemented and locally
+QEMU/OVMF-tested. The normal QEMU test verifies ordered movement, left/right
+buttons, reverse movement, wheel, the cursor, no automatic Terminal, explicit
+Terminal launch, Terminal close and a returned neutral session. Genuine
+capture: `media/screenshots/session/neutral-session.png`.
+
+**This is not the complete pre-desktop milestone.** The approved work in
+[PRE-DESKTOP-MILESTONE-PLAN](documentation/development/PRE-DESKTOP-MILESTONE-PLAN.md)
+for USB HID/xHCI, device management, wired networking, HDA audio, writable
+storage, signed disk-backed `.nexe` loading, service manager, settings,
+accounts, installer, first-run setup, updates, recovery, compositor/windowing,
+the graphical test application, pre-desktop applications, accessibility and
+localization is still missing at runtime. The desktop shell has not been
+started and the desktop architecture interview has not begun.
 
 ## Stabilization: single production boot entry, isolated diagnostics and startup optimization (2026-12-17)
 
@@ -102,9 +129,9 @@ desktop milestone, and only after ACPI plus a permission boundary `date`,
 | 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues                           |
 | 3     | ACPI, PCI, device resources and drivers                       | Complete through D3.6; QEMU-verified; no physical hardware           |
 | 4     | Storage, filesystems and core services                        | Read-only storage and FAT mount complete; VFS/writes pending         |
-| 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer only                                            |
-| 6     | Desktop environment                                           | Planned                                                              |
-| 7     | Applications, SDK and user-space runtimes                     | Planned                                                              |
+| 5     | Display abstraction, compositor and GPU architecture          | Partial: firmware framebuffer and single full-screen session surface; no compositor |
+| 6     | Desktop environment                                           | Planned; desktop interview not started                               |
+| 7     | Applications, SDK and user-space runtimes                     | Partial: startup overlay, neutral session, Terminal, read-only storage service; other apps planned |
 | 8     | Installer, updates and recovery                               | Planned                                                              |
 | 9     | Additional CPU architectures                                  | Deferred                                                             |
 | 10    | Foreign application compatibility                             | Deferred                                                             |
@@ -1506,7 +1533,7 @@ Never use the host's primary Windows disk for early storage experiments.
 
 ## 9. Input, audio and networking
 
-**Status:** Input partial (PS/2 keyboard only); audio and networking scaffolds.
+**Status:** Input partial (PS/2 keyboard and PS/2 mouse; no USB HID); audio and networking scaffolds only.
 
 `nova-input` implements a host-tested PS/2 scan-code set 1 decoder with
 modifier tracking and fixed-capacity event queue. Kernel v1 adds
@@ -1515,9 +1542,19 @@ ISA IRQ1 through I/O APIC GSI1 to vector `0x61`, decodes bytes in the interrupt
 handler and queues bounded events. QEMU monitor injection of `a`, `b` and
 `shift-x` produced eight decoded events in order with no unsupported bytes,
 overflows or stuck modifiers (QEMU-tested and CI-verified at `2d5f922`).
-Keyboard layout translation, typematic repeat, pointer input, USB/HID, audio and
-networking do not exist; `crates/audio` and `crates/networking` are
-scaffold-only crates.
+PS/2 mouse support (`crates/input/src/mouse.rs`, `kernel/src/drivers/mouse.rs`,
+i8042 IRQ12 vector `0x62`, IntelliMouse wheel, `SYS_INPUT_POLL`/
+`SYS_INPUT_STATUS`, single-owner pointer queue and neutral-session software
+cursor) is implemented and local QEMU/OVMF-tested; see
+[PS2-MOUSE](documentation/input/PS2-MOUSE.md). Keyboard layout translation,
+typematic repeat and USB HID/xHCI do not exist. Audio and networking have
+host-tested policy/protocol cores (`crates/audio`, `crates/networking`), but no
+kernel driver, ring-3 service, hardware path or end-to-end runtime test. There
+is no general device manager, compositor, window manager or multi-client input
+routing. Normal boot runs the startup overlay, storage service and neutral
+session; Terminal is not automatic and launches only on Ctrl+Alt+T, closes on
+Ctrl+Alt+Q and returns to the neutral session. The wider pre-desktop plan is
+incomplete, so the desktop architecture interview has not begun.
 
 ## 10. Desktop, applications and SDK
 
@@ -1533,9 +1570,10 @@ Prerequisites:
   boundary and trusted ring-3 storage-service IPC protocol exist; a general
   kernel VFS, kernel file syscalls, disk-backed ELF loading and a writable
   interface are missing.
-- Input and display abstractions. Only a PS/2 keyboard driver and firmware
-  framebuffer exist; pointer input, display abstraction beyond the framebuffer
-  and GPU acceleration are missing.
+- Input and display abstractions. PS/2 keyboard and PS/2 mouse drivers plus
+  a single-owner full-screen surface and software cursor exist; USB HID, a
+  general device manager, multi-client input routing, a compositor, display
+  abstraction beyond the framebuffer and GPU acceleration are missing.
 - Native executable format and ABI decisions. The static ELF64 loader and
   syscall ABI exist; a stable application ABI and dynamic linking do not.
 

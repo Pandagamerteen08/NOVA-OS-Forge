@@ -31,3 +31,6 @@ pub static SUPERVISOR_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/sup
 
 /// Ring-3 startup overlay that displays real supervisor progress.
 pub static STARTUP_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/startup.elf"));
+
+/// Neutral post-startup session screen. Terminal is never started automatically.
+pub static SESSION_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/session.elf"));

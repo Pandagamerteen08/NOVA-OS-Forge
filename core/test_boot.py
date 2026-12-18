@@ -23,6 +23,7 @@ import project as p
 MARKER_MANIFEST = p.ROOT / "core" / "boot_markers.json"
 MARKER_SECTIONS = (
     "normal",
+    "session",
     "terminal",
     "service",
     "storage_absent",
@@ -86,6 +87,7 @@ def load_markers():
 
 MARKERS = load_markers()
 REQUIRED_MARKERS = MARKERS["normal"]
+SESSION_MARKERS = MARKERS["session"]
 TERMINAL_MARKERS = MARKERS["terminal"]
 SERVICE_MARKERS = MARKERS["service"]
 STORAGE_ABSENT_MARKERS = MARKERS["storage_absent"]
@@ -832,6 +834,181 @@ def _send_terminal_sequence(monitor, serial_path, process, deadline):
         _type_terminal_line(monitor, serial_path, line, process, deadline)
 
 
+POINTER_EVENT = re.compile(
+    r"\[SESSION\] Pointer event dx=(-?\d+) dy=(-?\d+) buttons=(\d+) "
+    r"wheel=(-?\d+) cursor=(\d+),(\d+)\."
+)
+SESSION_LAUNCH = re.compile(
+    r"\[SESSION\] Launching native neutral session, PID (\d+)\."
+)
+SESSION_READY = re.compile(
+    r"\[SESSION\] Neutral session ready, PID (\d+), ABI (0x[0-9a-f]+)\."
+)
+
+
+def _pointer_event_count(serial_path):
+    if not serial_path.is_file():
+        return 0
+    text = serial_path.read_text(encoding="utf-8", errors="replace")
+    return len(POINTER_EVENT.findall(text))
+
+
+def _wait_pointer_event(serial_path, previous, process, deadline):
+    while time.monotonic() < deadline:
+        if _pointer_event_count(serial_path) > previous:
+            return
+        if process.poll() is not None:
+            raise TerminalInputError("QEMU exited before a pointer event")
+        time.sleep(0.1)
+    raise TerminalInputError("Timed out waiting for a pointer event")
+
+
+def _exercise_session_mouse(monitor, serial_path, process, deadline):
+    """Inject real PS/2 mouse movement, buttons and wheel through QEMU."""
+    steps = (
+        ("mouse_move 40 25", "right/down movement"),
+        ("mouse_button 1", "left button press"),
+        ("mouse_button 0", "left button release"),
+        ("mouse_button 2", "right button press"),
+        ("mouse_button 0", "right button release"),
+        ("mouse_move -25 -15", "left/up movement"),
+        ("mouse_move 0 0 1", "wheel movement"),
+    )
+
+    for command, label in steps:
+        previous = _pointer_event_count(serial_path)
+        _send_monitor_quick(monitor, command, 0.1)
+        _wait_pointer_event(serial_path, previous, process, deadline)
+        time.sleep(0.2)
+
+
+def _check_session(text, missing, expect_return):
+    """Validate the neutral session, pointer input and explicit Terminal handoff."""
+    launches = SESSION_LAUNCH.findall(text)
+    ready = SESSION_READY.findall(text)
+    expected_sessions = 2 if expect_return else 1
+
+    if len(launches) != expected_sessions or len(ready) != expected_sessions:
+        p.failed(
+            "The neutral session lifecycle count was wrong: expected "
+            + str(expected_sessions)
+            + ", got launches="
+            + str(len(launches))
+            + ", ready="
+            + str(len(ready))
+            + "."
+        )
+        missing.append("neutral session lifecycle")
+    elif any(
+        launch_pid != ready_pid or int(abi, 16) != 0x0410
+        for launch_pid, (ready_pid, abi) in zip(launches, ready)
+    ):
+        p.failed("A neutral session PID or syscall ABI version is inconsistent.")
+        missing.append("neutral session PID and ABI consistency")
+    else:
+        p.ok(
+            "Neutral session verified: "
+            + str(len(launches))
+            + " clean launch(es), ABI 0x0410, screen presented"
+        )
+
+    events = [
+        tuple(int(value) for value in match)
+        for match in POINTER_EVENT.findall(text)
+    ]
+    moved_right = any(event[0] > 0 for event in events)
+    moved_down = any(event[1] > 0 for event in events)
+    moved_left = any(event[0] < 0 for event in events)
+    moved_up = any(event[1] < 0 for event in events)
+    left_press = any(event[2] & 1 for event in events)
+    right_press = any(event[2] & 2 for event in events)
+    released = any(event[2] == 0 for event in events)
+    wheel_seen = any(event[3] != 0 for event in events)
+    positions = {(event[4], event[5]) for event in events}
+
+    missing_pointer = []
+    if len(events) < 7:
+        missing_pointer.append("at least 7 pointer events")
+    if not (moved_right and moved_down):
+        missing_pointer.append("right/down pointer movement")
+    if not (moved_left and moved_up):
+        missing_pointer.append("left/up pointer movement")
+    if not left_press or not right_press or not released:
+        missing_pointer.append("left/right button press and release")
+    if not wheel_seen:
+        missing_pointer.append("wheel event")
+    if len(positions) < 2:
+        missing_pointer.append("cursor position changes")
+
+    if missing_pointer:
+        p.failed("The QEMU PS/2 mouse check failed: " + ", ".join(missing_pointer))
+        missing.append("QEMU PS/2 mouse pointer events")
+    else:
+        p.ok(
+            "QEMU PS/2 mouse verified: movement, buttons, wheel and cursor repaint ("
+            + str(len(events))
+            + " events)"
+        )
+
+    forbidden = (
+        "[SESSION] PANIC",
+        "[SESSION] Input poll failed",
+        "[SESSION] Surface present failed",
+        "[SESSION] SYS_GETPID failed",
+        "[SESSION] Surface ownership was not granted",
+    )
+    bad = [item for item in forbidden if item in text]
+    if bad:
+        p.failed("The neutral session reported a failure: " + "; ".join(bad))
+        missing.append("clean neutral session execution")
+    else:
+        p.ok("No neutral session failure markers.")
+
+    first_session = text.find("[SESSION] Neutral session ready")
+    terminal_launches = [
+        match.start()
+        for match in re.finditer(r"\[TERMINAL\] Launching native user-space Terminal", text)
+    ]
+
+    if not expect_return:
+        if terminal_launches:
+            p.failed("Terminal launched automatically on a boot that should end at the neutral session.")
+            missing.append("no automatic Terminal launch")
+        else:
+            p.ok("Terminal was not launched automatically; the neutral session remained active")
+        return
+
+    shortcut = text.find("[SESSION] Terminal launch requested via Ctrl+Alt+T.")
+    supervisor_request = text.find("[SVC] Neutral session requested explicit Terminal launch.")
+    closed = text.find("[SVC] Terminal closed cleanly; returning to neutral session.")
+
+    if (
+        first_session < 0
+        or shortcut < 0
+        or supervisor_request < 0
+        or closed < 0
+        or len(terminal_launches) != 1
+        or not (first_session < shortcut < supervisor_request < terminal_launches[0] < closed)
+    ):
+        p.failed(
+            "Terminal was not gated behind the explicit neutral-session shortcut and clean close."
+        )
+        missing.append("explicit Terminal launch and return")
+    else:
+        second_ready = text.find("[SESSION] Neutral session ready", closed)
+        later_terminal = text.find("[TERMINAL] Launching", closed)
+        if second_ready < 0 or later_terminal >= 0:
+            p.failed(
+                "The neutral session did not resume cleanly after Terminal closed, or Terminal relaunched."
+            )
+            missing.append("neutral session resume after Terminal close")
+        else:
+            p.ok(
+                "Terminal was absent on normal boot, launched only after Ctrl+Alt+T, "
+                "closed cleanly, and the neutral session resumed"
+            )
+
+
 STARTUP_LAUNCH = re.compile(
     r"\[STARTUP\] Launching native startup, PID (\d+)\."
 )
@@ -929,11 +1106,25 @@ def _check_terminal(text, missing):
         "[TERMINAL] Ctrl+Alt+T received; Terminal already focused, single instance retained."
     )
 
-    if shortcut_input != 1 or shortcut_app != 1:
-        p.failed("Ctrl+Alt+T was not recognized exactly once by input and Terminal.")
+    if shortcut_input != 2 or shortcut_app != 1:
+        p.failed(
+            "Ctrl+Alt+T was not recognized once to launch Terminal and once while focused in Terminal."
+        )
         missing.append("Ctrl+Alt+T shortcut recognition")
     else:
-        p.ok("Ctrl+Alt+T recognized once; existing Terminal focused with no duplicate")
+        p.ok(
+            "Ctrl+Alt+T launched Terminal from the neutral session and focused the existing Terminal without a duplicate"
+        )
+
+    close_input = text.count(
+        "[INPUT] Shortcut Ctrl+Alt+Q: Terminal close requested."
+    )
+    close_app = text.count("[TERMINAL] Close shortcut received; exiting cleanly.")
+    if close_input != 1 or close_app != 1:
+        p.failed("Ctrl+Alt+Q did not close Terminal exactly once.")
+        missing.append("Ctrl+Alt+Q Terminal close shortcut")
+    else:
+        p.ok("Ctrl+Alt+Q closed Terminal cleanly once")
 
     expected_lines = [
         "[TERMINAL] Help registry: about clear echo help history memory processes system uptime version",
@@ -3273,6 +3464,8 @@ def _run_one_impl(argv, run_temp):
         ]
     if mode_key in ("normal", "storage_probe"):
         markers.extend(SERVICE_MARKERS)
+        markers.extend(SESSION_MARKERS)
+    if mode_key == "normal":
         markers.extend(TERMINAL_MARKERS)
     if mode_key == "normal":
         markers.extend(STORAGE_ABSENT_MARKERS)
@@ -3372,6 +3565,13 @@ def _run_one_impl(argv, run_temp):
             scheduler_error = None
             terminal_sent = False
             terminal_error = None
+            mouse_sent = False
+            mouse_error = None
+            session_shortcut_sent = False
+            session_shortcut_error = None
+            terminal_close_sent = False
+            terminal_close_error = None
+            deadline_after_session = deadline
 
             while time.monotonic() < deadline:
                 time.sleep(0.5)
@@ -3409,12 +3609,43 @@ def _run_one_impl(argv, run_temp):
                             scheduler_error = str(error)
 
                     if (
-                        mode_key in ("normal", "storage_probe")
+                        mode_key == "normal"
+                        and not mouse_sent
+                        and "[SESSION] Neutral session ready" in current
+                    ):
+                        mouse_sent = True
+                        deadline_after_session = time.monotonic() + 90.0
+                        try:
+                            _exercise_session_mouse(
+                                monitor_pipe,
+                                serial_path,
+                                process,
+                                deadline_after_session,
+                            )
+                        except (p.ToolError, TerminalInputError) as error:
+                            mouse_error = str(error)
+
+                    if (
+                        mode_key == "normal"
+                        and mouse_sent
+                        and mouse_error is None
+                        and not session_shortcut_sent
+                        and _pointer_event_count(serial_path) >= 7
+                    ):
+                        session_shortcut_sent = True
+                        try:
+                            _send_monitor(monitor_pipe, "sendkey ctrl-alt-t 50")
+                        except p.ToolError as error:
+                            session_shortcut_error = str(error)
+
+                    if (
+                        mode_key == "normal"
+                        and session_shortcut_sent
+                        and session_shortcut_error is None
                         and not terminal_sent
                         and _TERMINAL_PROMPT in current
                     ):
                         terminal_sent = True
-
                         try:
                             _send_terminal_sequence(
                                 monitor_pipe,
@@ -3422,10 +3653,24 @@ def _run_one_impl(argv, run_temp):
                                 process,
                                 time.monotonic() + 90.0,
                             )
+                            terminal_close_sent = True
+                            _send_monitor(monitor_pipe, "sendkey ctrl-alt-q 50")
                         except (p.ToolError, TerminalInputError) as error:
                             terminal_error = str(error)
 
-                    if all(text in current for text, _label in markers):
+                    ready_for_break = all(
+                        text in current for text, _label in markers
+                    )
+                    if mode_key == "normal":
+                        ready_for_break = (
+                            ready_for_break
+                            and terminal_close_sent
+                            and current.count("[SESSION] Neutral session ready") >= 2
+                            and "[SVC] Terminal closed cleanly; returning to neutral session."
+                            in current
+                        )
+
+                    if ready_for_break:
                         break
 
                 if process.poll() is not None:
@@ -3520,11 +3765,24 @@ def _run_one_impl(argv, run_temp):
 
     if mode_key in ("normal", "storage_probe"):
         _check_startup(serial, missing)
-        if terminal_error is not None:
-            p.failed("The Terminal keyboard injection failed: " + terminal_error)
-            missing.append("Terminal keyboard injection")
-        else:
-            _check_terminal(serial, missing)
+        for label, error in (
+            ("QEMU PS/2 mouse injection", mouse_error),
+            ("neutral session Terminal shortcut injection", session_shortcut_error),
+        ):
+            if error is not None:
+                p.failed("The " + label + " failed: " + error)
+                missing.append(label)
+        _check_session(
+            serial,
+            missing,
+            expect_return=(mode_key == "normal"),
+        )
+        if mode_key == "normal":
+            if terminal_error is not None:
+                p.failed("The Terminal keyboard injection failed: " + terminal_error)
+                missing.append("Terminal keyboard injection")
+            else:
+                _check_terminal(serial, missing)
 
     if scheduler_blocking:
         if scheduler_error is not None:

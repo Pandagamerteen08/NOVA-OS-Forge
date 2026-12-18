@@ -37,8 +37,9 @@ page tables, a locked kernel heap, APIC/IOAPIC/timer/IRQ routing, kernel and
 preemptive concurrent ring-3 scheduling, eager x87/SSE (`FXSAVE`/`FXRSTOR`)
 owning per user task, validated syscalls, bounded `SYS_SPAWN`/`SYS_WAIT`/
 `SYS_YIELD` process lifecycle, static ELF64 loading, read-only
-ATA/GPT/partition/FAT mount, PS/2 keyboard input, bounded boot logging, and
-PCI/ACPI plus a QEMU `edu` DMA test.
+ATA/GPT/partition/FAT mount, PS/2 keyboard and mouse input, bounded boot
+logging, a neutral pre-desktop session with explicit Terminal launch/close,
+and PCI/ACPI plus a QEMU `edu` DMA test.
 
 - QEMU evidence is not physical-hardware validation. Physical hardware has not
   been tested.
@@ -51,11 +52,12 @@ PCI/ACPI plus a QEMU `edu` DMA test.
   records the recommended uniprocessor reference profile and deferred work.
   Do not claim more than that report and the recorded CI result for the
   reviewed commit support.
-- Deliberately deferred beyond Kernel v1: networking, audio, pointer/USB input,
-  GPU acceleration and desktop, SMP, IOMMU, KPTI, demand paging, copy-on-write,
-  writable filesystems, general VFS and file syscalls, disk-backed ELF loading,
-  signals and threads. A design document or folder does not make a subsystem
-  exist.
+- Not implemented at runtime: networking, audio, USB HID/xHCI, GPU
+  acceleration, compositor/windowing and the desktop shell, SMP, IOMMU, KPTI,
+  demand paging, copy-on-write, writable filesystems, general VFS and file
+  syscalls, signed disk-backed executable loading, installer/setup/updates/
+  recovery, signals and threads. A design document or folder does not make a
+  subsystem exist.
 
 ## Engineering expectations
 

@@ -259,7 +259,11 @@ questions and are authoritative for implementation.
    desktop icon yet.
 2. **Launch:** Terminal starts full-screen immediately after the existing boot
    self-tests complete, as the first persistent ring-3 process. There is no
-   command interpreter in the kernel.
+   command interpreter in the kernel. **(Superseded on 2026-12-17/18:** the
+   approved pre-desktop plan (P-01, D-08) requires a neutral session and a
+   non-automatic Terminal. Normal boot now shows the neutral session; Ctrl+Alt+T
+   requests explicit Terminal launch, and Ctrl+Alt+Q closes Terminal and returns
+   to the session. See [PS2-MOUSE](../input/PS2-MOUSE.md).**)
 3. **Shortcut:** **Ctrl+Alt+T** is the primary NOVA-level shortcut. It focuses
    the existing single Terminal instance, creates no duplicate, and does not
    depend on the host OS. F10 is not primary.

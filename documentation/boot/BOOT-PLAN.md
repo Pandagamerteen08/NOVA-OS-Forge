@@ -40,13 +40,16 @@ The numbered list above describes the early K4 baseline boot path. The current
 normal production entry continues after the boot screen with ACPI/PCI and
 ECAM discovery, PAT/APIC and calibrated-timer setup, NOVA-owned page tables,
 kernel heap, scheduler/process/security self-tests, PCI resource discovery,
-keyboard service startup and the ring-3 supervisor. The supervisor starts the
-native ring-3 startup overlay, starts the trusted storage service, queries its
-real volume state over IPC (including no device) without failing startup,
-sends progress and READY to the startup overlay, waits for the overlay to exit
-cleanly, and then starts the persistent Terminal. A normal QEMU boot attaches
-no disk, so the storage service reports no device and the startup overlay
-shows `No storage device detected`.
+keyboard and mouse service startup and the ring-3 supervisor. The supervisor
+starts the native ring-3 startup overlay, starts the trusted storage service,
+queries its real volume state over IPC (including no device) without failing
+startup, sends progress and READY to the startup overlay, waits for the overlay
+to exit cleanly, and then starts the neutral pre-desktop session. Terminal is
+**not** launched automatically: Ctrl+Alt+T makes the neutral session exit with
+status `42` to request explicit Terminal launch, and Ctrl+Alt+Q closes Terminal
+and returns to the neutral session. A normal QEMU boot attaches no disk, so the
+storage service reports no device and the startup overlay shows
+`No storage device detected`.
 
 The production ISO contains exactly one Limine entry `NOVA OS` and the normal
 kernel only; `core/project.py` separates production metadata from diagnostic
@@ -223,7 +226,7 @@ NMI is not blocked by `CLI`. The GDT transition and NMI path must be considered 
 | B9 | Add ACPI, interrupt-controller and timer foundations | Implemented and QEMU-verified: ACPI tables, local/IO APIC routing, calibrated 100 Hz timer, scheduler and interrupt tests |
 | B10 | Add paging foundations (K3.1) | Complete; read-only capability and active-state report verified in QEMU |
 | B11 | Add read-only page-table walking and translation (K3.2) | Complete; live walk QEMU-verified for the kernel, HHDM root and framebuffer |
-| B12 | Single production entry, automatic boot and startup overlay | Implemented and QEMU-verified: one `NOVA OS` entry, Limine `timeout: 0`, one normal kernel, allowlisted audio/font runtime assets, native startup overlay and no-device storage reporting |
+| B12 | Single production entry, automatic boot, startup overlay and neutral session | Implemented and QEMU-verified: one `NOVA OS` entry, Limine `timeout: 0`, one normal kernel, allowlisted audio/font runtime assets, native startup overlay, no-device storage reporting, neutral session, PS/2 mouse cursor and explicit Terminal launch via Ctrl+Alt+T (no automatic Terminal) |
 | B13 | Isolated storage-probe and diagnostic tests | Implemented and QEMU-tested in the seven-test suite: production normal/driver/DMA boots; temporary `storage_probe`, `exception`, `page_fault` and `block` images outside the repository with disposable disks for storage probe and block tests |
 
 ## 5. Display handoff
@@ -233,8 +236,9 @@ The kernel requests the Limine framebuffer and draws through `nova-graphics`. Th
 The normal boot launches the native ring-3 startup overlay through the
 supervisor. The overlay owns the display surface, presents real startup stages,
 shows the completed state for about 1.0 s and exits cleanly; the supervisor
-waits for that exit and then starts the Terminal with the display ownership
-released. The original NOVA startup WAV is packaged at
+waits for that exit and then starts the neutral session with the display
+ownership released. Ctrl+Alt+T requests Terminal; Terminal closes on
+Ctrl+Alt+Q and returns to the neutral session. The original NOVA startup WAV is packaged at
 `/assets/audio/startup/startup-chime.wav` and the Spleen BDF with licence and
 attribution files is packaged under `/assets/fonts/spleen/`. Startup sound is
 disabled by default and settings policy is preserved. There is no production

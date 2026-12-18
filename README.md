@@ -7,17 +7,19 @@
 NOVA OS is an experimental x86-64 operating system written in Rust. It boots
 through UEFI and Limine, runs preemptive concurrent ring-3 processes, has
 per-process capability handles and synchronous copy-through IPC, exposes a
-read-only FAT stack through a trusted ring-3 storage service, and launches a
-native full-screen ring-3 Terminal with its own NOVA command language, ten
-native commands and a Ctrl+Alt+T focus shortcut. It is not yet a general-purpose OS.
+read-only FAT stack through a trusted ring-3 storage service, starts a native
+ring-3 startup overlay and neutral session, and includes a native full-screen
+ring-3 Terminal with its own NOVA command language, ten native commands, a
+PS/2 mouse cursor and a Ctrl+Alt+T launch shortcut. Terminal is never launched
+automatically. It is not yet a general-purpose OS.
 
-UEFI + Limine · capability handles and IPC · read-only storage service · pre-1.0
+UEFI + Limine · capability handles and IPC · read-only storage service · PS/2 input · pre-1.0
 
 The current mark is temporary; a logo designer will create the final mark.
 
-![NOVA Terminal startup screen under QEMU/OVMF](media/screenshots/terminal/terminal-qemu-ovmf.png)
+![Neutral NOVA pre-desktop session with pointer cursor under QEMU/OVMF](media/screenshots/session/neutral-session.png)
 
-*Genuine QEMU/OVMF framebuffer capture of the native NOVA Terminal startup screen (ABI `0x0410`, 1024x768). It shows the real `nova>` prompt and vertical caret; it is QEMU evidence, not physical-hardware validation.*
+*Genuine QEMU/OVMF framebuffer capture of the neutral pre-desktop session (ABI `0x0410`, 1024x768). It shows the NOVA mark, real uptime, keyboard and pointer status, shortcut help and the software cursor; Terminal is not running. There is no desktop shell. It is QEMU evidence, not physical-hardware validation.*
 
 ## Badge collection
 
@@ -187,8 +189,10 @@ No other architecture is supported. RISC-V is not a current project plan. See
 1. UEFI firmware starts the Limine bootloader.
 2. Limine auto-boots the single production entry `NOVA OS` (`timeout: 0`,
    `default_entry: 1`) without a menu wait and loads `/boot/limine/nova-kernel`.
-3. The kernel initializes the platform, starts the ring-3 supervisor, storage
-   service, startup overlay and Terminal.
+3. The kernel initializes the platform, starts the ring-3 supervisor, startup
+   overlay and storage service, then shows the neutral pre-desktop session.
+   Terminal is not launched automatically; Ctrl+Alt+T requests explicit
+   launch, and Ctrl+Alt+Q closes Terminal and returns to the neutral session.
 
 Limine is a separate bootloader. It is not part of the NOVA kernel. The
 production ISO contains only that normal entry and kernel. The storage-probe,
@@ -211,15 +215,18 @@ read-only storage path runs from ATA through GPT, a bounded partition view,
 FAT12/FAT16/FAT32 validation, tables, directories, files, absolute paths and a
 validated mount boundary with bounded file handles. On ordinary boot the kernel
 grants a read-only block capability only to a trusted ring-3 storage service.
-A minimal ring-3 supervisor starts the startup overlay, the storage service
-and the Terminal; it queries the storage service over IPC and reports the real
-state (including no device) without blocking startup. The storage probe runs
-only in an isolated diagnostic test with a disposable disk. Ordinary
-applications reach files only through bounded IPC requests. NOVA OS also has a
-PS/2 keyboard driver and a bounded kernel logging sink. It is not usable yet:
-there is no kernel VFS, kernel file syscall interface, disk-backed ELF loader,
-writable storage, network stack, audio playback path, GPU acceleration,
-pointer input or desktop.
+A minimal ring-3 supervisor starts the startup overlay, the storage service,
+the neutral session and, only on request, the Terminal; it queries the storage
+service over IPC and reports the real state (including no device) without
+blocking startup. The storage probe runs only in an isolated diagnostic test
+with a disposable disk. Ordinary applications reach files only through bounded
+IPC requests. NOVA OS also has PS/2 keyboard and PS/2 mouse drivers, a software
+pointer cursor in the neutral session, a host-tested audio/network policy core,
+and a bounded kernel logging sink. It is not usable yet: there is no kernel
+VFS, kernel file syscall interface, disk-backed ELF loader, writable storage,
+network service, audio playback path, GPU acceleration, compositor, window
+manager, installer, recovery environment, application suite or desktop shell.
+USB HID, wired networking and HDA audio remain unimplemented at runtime.
 
 The detailed capability table, evidence and limits are in
 [PROJECT-STATUS.md](PROJECT-STATUS.md).
@@ -259,9 +266,22 @@ The detailed capability table, evidence and limits are in
   (Option A), one-shot reply handles, timeout/cancellation/peer-death handling,
   read-only block access and trusted-service start. Calls 0-16 and the
   four-entry process snapshot are unchanged. A minimal ring-3 supervisor starts
-  the native startup overlay, the trusted storage service and the Terminal
-  with explicit kernel-granted capabilities. The production supervisor never
-  launches the storage probe; that probe is an isolated diagnostic test.
+  the   native startup overlay, the trusted storage service and the neutral
+  session with explicit kernel-granted capabilities. The production supervisor
+  never launches the storage probe; that probe is an isolated diagnostic test.
+- The supervisor never launches Terminal automatically. Ctrl+Alt+T makes the
+  neutral session exit with status `42`; the supervisor then launches the
+  single Terminal. Ctrl+Alt+Q closes Terminal cleanly and the supervisor starts
+  a fresh neutral session. Terminal failure also returns to the session and
+  does not stop the supervisor or kernel.
+- PS/2 input: the i8042 keyboard service keeps IRQ1 active for ordered events,
+  and the PS/2 mouse service uses IRQ12 plus IntelliMouse wheel reporting.
+  `SYS_INPUT_POLL` (28) and `SYS_INPUT_STATUS` (29) extend ABI `0x0410` with
+  versioned pointer/keyboard records and real input readiness. The neutral
+  session draws a software cursor from real pointer events; QEMU injection
+  verifies movement, left/right buttons and wheel. There is no USB HID, device
+  manager, hotplug, multi-client input routing or compositor yet. See
+  [documentation/input/PS2-MOUSE.md](documentation/input/PS2-MOUSE.md).
 - The QEMU suite defines seven sequential tests: `normal`, `storage_probe`,
   `exception`, `page_fault`, `block`, `driver` and `dma`. The production ISO
   has one auto-booting `NOVA OS` entry and the normal kernel only; diagnostic
@@ -354,18 +374,22 @@ and availability flags. It is not a runtime capture.*
   The classification for that scope is **Kernel foundation complete for the
   approved uniprocessor reference scope, physical hardware validation
   outstanding** (see [the completion report](documentation/reports/KERNEL-COMPLETION-REPORT.md)).
-- Input is limited to a PS/2 keyboard over i8042 scan-code set 1 with no layout
-  translation. The keyboard runs as a persistent kernel service with a bounded
-  event queue, an ownership check and Ctrl+Alt+T focus notification. An empty
-  keyboard queue blocks the Terminal task with a fixed wait descriptor; the
-  keyboard IRQ queues the event and wakes only the exact owner, and resume
-  context revalidates ownership, address space and the user range before
-  copying and popping the event. Other ready tasks and the dedicated idle loop
-  run while the Terminal waits. There is no pointer input, USB/HID, network
-  stack, audio playback service or HDA driver path, GPU driver, compositor or
-  desktop. The audio crate is host-tested format, mixer, policy and synthetic
-  HDA logic only; the startup overlay and packaged startup WAV exist, but
-  audible playback is not implemented or validated.
+- Input is limited to PS/2 devices over i8042: a keyboard using scan-code set 1
+  with no layout translation and a mouse using IRQ12 with three buttons and
+  IntelliMouse wheel decoding when reported. Both run as persistent kernel
+  services with bounded queues and single-owner checks. An empty keyboard queue
+  blocks the Terminal task with a fixed wait descriptor; the keyboard IRQ
+  queues the event and wakes only the exact owner, and resume context
+  revalidates ownership, address space and the user range before copying and
+  popping the event. Other ready tasks and the dedicated idle loop run while
+  the Terminal waits. The neutral session polls keyboard and pointer input,
+  draws a software cursor and requests Terminal explicitly; it is not a desktop
+  shell. There is no USB/HID or xHCI, general device manager, pointer routing to
+  applications, compositor, window manager, network driver/service, audio HDA
+  driver/service or GPU driver. The networking and audio crates are host-tested
+  policy/protocol cores only; the startup overlay and packaged startup WAV
+  exist, but network connectivity and audible playback are not implemented or
+  validated.
 - The kernel logging core is wired to a COM1 sink at boot; existing boot
   diagnostics still call the serial helpers directly. No installer, release or
   stable ABI exists. The project is pre-1.0 and experimental.

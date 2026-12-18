@@ -152,19 +152,28 @@ processes. They are not a certification and do not cover general applications.
   handle. It starts the startup overlay and trusted storage service, queries
   real storage volume state over IPC (no-device and unavailable states never
   block startup), sends progress and READY to the overlay, waits for its clean
-  exit and then starts the Terminal. The storage-probe launch path and service
-  ID are compile-time gated behind the `storage-probe-test` feature and exist
-  only in the isolated `storage_probe` diagnostic image. The Terminal receives
-  kernel-granted display and keyboard ownership and an endpoint capability; it
-  has no block handle. Orphan cleanup, capability release and frame reclamation
+  exit and then starts the neutral session. Terminal is **not** launched
+  automatically: Ctrl+Alt+T makes the session exit with status `42`, the
+  supervisor launches Terminal with kernel-granted display, keyboard and
+  pointer ownership, and Ctrl+Alt+Q closes Terminal and returns to a new
+  neutral session. The session and Terminal receive no block handle. The
+  storage-probe launch path and service ID are compile-time gated behind the
+  `storage-probe-test` feature and exist only in the isolated `storage_probe`
+  diagnostic image. Orphan cleanup, capability release and frame reclamation
   are deterministic on exit/fault.
 - The PS/2 keyboard handler drains at most 16 controller bytes per interrupt,
-  ignores auxiliary-port bytes, drains them during controller reads, uses a
-  bounded fixed queue with overflow counting, and bounds-checks the I/O APIC
-  index on release. On the normal entry the route and IDT gate are retained
-  after the boot self-test as the persistent single-owner keyboard service;
-  exception, page-fault and block entries release the bounded test route. See
-  [PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md).
+  forwards auxiliary-port bytes to the PS/2 mouse handler, drains pending
+  bytes during controller reads, uses a bounded fixed keyboard queue with
+  overflow counting, and bounds-checks the I/O APIC index on release. The PS/2
+  mouse handler uses IRQ12 through vector `0x62`, a bounded pointer queue with
+  queue-overflow and invalid-packet counters, and a separate single-owner PID
+  check. `SYS_INPUT_POLL` requires the live keyboard owner and pops a pointer
+  event only when the caller also owns the pointer queue; `SYS_INPUT_STATUS` is
+  read-only. On the normal entry the routes and IDT gates are retained after the
+  boot self-test as persistent single-owner services; exception, page-fault
+  and block entries release the bounded test routes. See
+  [PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md) and
+  [PS2-MOUSE.md](../input/PS2-MOUSE.md).
 
 Limits: one processor and a fixed bounded task/process table, per-task
 x87/SSE state with eager `FXSAVE`/`FXRSTOR` (`CR4.OSXSAVE` is cleared; AVX and
@@ -172,7 +181,8 @@ wider state are not enabled), one shared TSS RSP0 stack while a task runs in
 ring 0 (gates clear IF and a blocked task abandons the stack; the only
 interrupt-enabled kernel sequence is the contiguous `sti; hlt; cli` on the
 dedicated idle stack), kernel mapped in every user space (no KPTI), bounded
-`SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD` process calls and blocking `SYS_KEY_READ`
+`SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD` process calls, single-owner input services
+and blocking `SYS_KEY_READ`
 with no user sleep/timeout or general synchronization ABI, no signals/threads,
 no filesystem-backed executable loader (the read-only storage service exposes
 the file-read IPC boundary only), no writable filesystem, no shared memory, no

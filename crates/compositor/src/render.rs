@@ -171,12 +171,18 @@ pub(crate) fn blit_content(
     if frame_pixels.len() != frame_pixels_count {
         return;
     }
-    let max_width = frame_width.min(area.width);
-    let max_height = frame_height.min(area.height);
+    // The clip is intersected with the content rectangle, so the source copy
+    // must start at the clipped subregion's offset inside the frame. Reading
+    // from frame origin here corrupts every partial damage update.
+    let source_x = (area.x - content_rect.x) as u32;
+    let source_y = (area.y - content_rect.y) as u32;
+    let max_width = area.width.min(frame_width.saturating_sub(source_x));
+    let max_height = area.height.min(frame_height.saturating_sub(source_y));
     let x0 = area.x as usize;
     let y0 = area.y as usize;
+    let frame_stride = frame_width as usize;
     for row in 0..max_height as usize {
-        let src_row = row * frame_width as usize;
+        let src_row = (source_y as usize + row) * frame_stride + source_x as usize;
         let dst_row = (y0 + row) * display_width as usize;
         for column in 0..max_width as usize {
             let src = src_row + column;

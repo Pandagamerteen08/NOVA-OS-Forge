@@ -42,6 +42,7 @@ pub enum PointerEventKind {
     Down,
     Move,
     Up,
+    Scroll,
 }
 
 /// Pointer event delivered only to the owning window.
@@ -51,6 +52,8 @@ pub struct AppPointerEvent {
     pub kind: PointerEventKind,
     pub button: Option<PointerButton>,
     pub point: ContentPoint,
+    /// Vertical wheel delta for [`PointerEventKind::Scroll`], zero otherwise.
+    pub scroll_delta: i32,
 }
 
 /// Unified result of pointer down, move and up routing.

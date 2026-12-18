@@ -62,3 +62,48 @@ impl Default for EventQueue {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::WindowEvent;
+
+    #[test]
+    fn queue_is_fifo_and_drops_oldest_when_full() {
+        let mut queue = EventQueue::new();
+        assert!(queue.is_empty());
+        assert_eq!(queue.pop(), None);
+        for sequence in 1..=MAX_EVENT_QUEUE {
+            queue.push(WindowEvent::FrameCommitted {
+                sequence: sequence as u32,
+            });
+        }
+        assert_eq!(queue.len(), MAX_EVENT_QUEUE);
+        queue.push(WindowEvent::FrameCommitted { sequence: 100 });
+        assert_eq!(queue.len(), MAX_EVENT_QUEUE);
+        for expected in 2..=MAX_EVENT_QUEUE as u32 {
+            assert_eq!(
+                queue.pop(),
+                Some(WindowEvent::FrameCommitted { sequence: expected })
+            );
+        }
+        assert_eq!(
+            queue.pop(),
+            Some(WindowEvent::FrameCommitted { sequence: 100 })
+        );
+        assert!(queue.is_empty());
+        assert_eq!(queue.pop(), None);
+    }
+
+    #[test]
+    fn queue_clear_and_default_leave_no_events() {
+        let mut queue = EventQueue::default();
+        queue.push(WindowEvent::CloseRequested);
+        queue.push(WindowEvent::CloseRequested);
+        assert_eq!(queue.len(), 2);
+        queue.clear();
+        assert!(queue.is_empty());
+        assert_eq!(queue.len(), 0);
+        assert_eq!(queue.pop(), None);
+    }
+}

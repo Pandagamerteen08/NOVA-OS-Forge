@@ -3,12 +3,15 @@
 //! The kernel grants one `ServiceControl` handle (raw `0x10001` in the fresh
 //! handle table). This supervisor starts the ring-3 startup overlay, reports
 //! real service progress to it over one endpoint, starts the trusted storage
-//! service and queries its actual state over bounded IPC, then starts Terminal
-//! after the startup overlay exits cleanly. Absent storage is reported and
-//! never blocks ordinary startup. Only the isolated `storage-probe-test`
-//! diagnostic build compiles and runs the storage test probe against a
-//! disposable disk. The supervisor holds no block-device handle and grants
-//! nothing to itself beyond the kernel-granted control capability.
+//! service and queries its actual state over bounded IPC, then enters the
+//! neutral session after the startup overlay exits cleanly. Terminal is never
+//! started automatically: the session exits with status 42 to request it, the
+//! supervisor starts Terminal for that request only, and then returns to the
+//! neutral session after Terminal closes or fails. Absent storage or pointer
+//! hardware is reported and never blocks ordinary startup. Only the isolated
+//! `storage-probe-test` diagnostic build compiles and runs the storage test
+//! probe against a disposable disk. The supervisor holds no block-device handle
+//! and grants nothing to itself beyond the kernel-granted control capability.
 
 #![no_std]
 #![no_main]
@@ -24,10 +27,12 @@ use nova_syscall::storage::{
     STORAGE_OP_VOLUMES, StorageReplyHeader, StorageRequestHeader, VolumesReply, VolumesRequest,
 };
 use nova_syscall::{
-    ABI_RECORD_VERSION, ERROR_STATE, HandleTransfer, IpcSendRequest, IpcSendResponse,
-    MAX_IPC_PAYLOAD_BYTES, MAX_TRANSFER_HANDLES, RecordHeader, SERVICE_ID_STARTUP,
-    SERVICE_ID_STORAGE, SERVICE_ID_TERMINAL, STATUS_OK, SYS_EXIT, SYS_IPC_SEND, SYS_SERVICE_START,
-    SYS_WAIT, SYS_WRITE, ServiceStartRequest, ServiceStartResponse, is_error,
+    ABI_RECORD_VERSION, ERROR_STATE, HandleTransfer, INPUT_STATUS_REQUEST_BYTES,
+    INPUT_STATUS_RESPONSE_BYTES, InputStatusRequest, InputStatusResponse, IpcSendRequest,
+    IpcSendResponse, MAX_IPC_PAYLOAD_BYTES, MAX_TRANSFER_HANDLES, RecordHeader,
+    SERVICE_ID_SESSION, SERVICE_ID_STARTUP, SERVICE_ID_STORAGE, SERVICE_ID_TERMINAL, STATUS_OK,
+    SYS_EXIT, SYS_INPUT_STATUS, SYS_IPC_SEND, SYS_SERVICE_START, SYS_WAIT, SYS_WRITE,
+    ServiceStartRequest, ServiceStartResponse, is_error,
 };
 #[cfg(not(storage_probe_test))]
 use nova_syscall::{
@@ -244,6 +249,56 @@ fn abort_with_startup_error(startup_pid: u64, startup_endpoint: u64, message: &[
     fail("storage probe status was not zero", 4)
 }
 
+/// Queries read-only keyboard and pointer readiness from the kernel.
+fn query_input_status() -> (bool, bool) {
+    let request = InputStatusRequest {
+        header: RecordHeader::new(INPUT_STATUS_REQUEST_BYTES as u32),
+    };
+    let mut response = InputStatusResponse {
+        header: nova_syscall::ResponseHeader::new(STATUS_OK),
+        keyboard_ready: 0,
+        mouse_ready: 0,
+        reserved0: 0,
+        reserved1: 0,
+    };
+    let result = unsafe {
+        syscall4(
+            SYS_INPUT_STATUS,
+            (&raw const request) as u64,
+            INPUT_STATUS_REQUEST_BYTES,
+            (&raw mut response) as u64,
+            INPUT_STATUS_RESPONSE_BYTES,
+        )
+    };
+
+    if is_error(result)
+        || response.header.version != ABI_RECORD_VERSION
+        || response.header.status != STATUS_OK
+    {
+        return (false, false);
+    }
+
+    (response.keyboard_ready != 0, response.mouse_ready != 0)
+}
+
+/// Sends honest input hardware state to the startup overlay.
+fn send_input_state(endpoint: u64, keyboard_ready: bool, mouse_ready: bool) -> Result<(), &'static str> {
+    match (keyboard_ready, mouse_ready) {
+        (true, true) => send_startup(endpoint, b"PROGRESS:input|ready|PS/2 keyboard and pointer ready"),
+        (true, false) => send_startup(endpoint, b"PROGRESS:input|ready|PS/2 keyboard ready; pointer absent"),
+        (false, true) => send_startup(endpoint, b"PROGRESS:input|failed|Pointer ready; keyboard unavailable"),
+        (false, false) => send_startup(endpoint, b"PROGRESS:input|failed|Input devices unavailable"),
+    }
+}
+
+fn log_input_state(keyboard_ready: bool, mouse_ready: bool) {
+    log_text("[SVC] Input state: keyboard=");
+    log_text(if keyboard_ready { "ready" } else { "unavailable" });
+    log_text(", pointer=");
+    log_text(if mouse_ready { "ready" } else { "absent" });
+    log_text(".\n");
+}
+
 /// Actual storage-service state reported over the existing volume IPC.
 #[cfg(not(storage_probe_test))]
 #[derive(Clone, Copy)]
@@ -435,6 +490,9 @@ pub extern "C" fn _start() -> ! {
         ".\n",
     );
 
+    let (keyboard_ready, mouse_ready) = query_input_status();
+    log_input_state(keyboard_ready, mouse_ready);
+
     if send_startup(startup_endpoint, b"MODE:Normal").is_err()
         || send_startup(
             startup_endpoint,
@@ -451,8 +509,16 @@ pub extern "C" fn _start() -> ! {
             b"PROGRESS:input|pending|Waiting for services",
         )
         .is_err()
-        || send_startup(startup_endpoint, b"PROGRESS:network|pending|Not configured").is_err()
-        || send_startup(startup_endpoint, b"PROGRESS:audio|pending|Not configured").is_err()
+        || send_startup(
+            startup_endpoint,
+            b"PROGRESS:network|pending|No network service bound",
+        )
+        .is_err()
+        || send_startup(
+            startup_endpoint,
+            b"PROGRESS:audio|pending|No audio service bound",
+        )
+        .is_err()
     {
         fail("startup progress delivery failed", 7);
     }
@@ -481,11 +547,7 @@ pub extern "C" fn _start() -> ! {
                 b"PROGRESS:display|ready|Startup surface granted",
             )
             .is_err()
-            || send_startup(
-                startup_endpoint,
-                b"PROGRESS:input|ready|PS/2 keyboard service",
-            )
-            .is_err()
+            || send_input_state(startup_endpoint, keyboard_ready, mouse_ready).is_err()
         {
             fail("startup progress delivery failed", 7);
         }
@@ -505,11 +567,7 @@ pub extern "C" fn _start() -> ! {
                 b"PROGRESS:display|ready|Startup surface granted",
             )
             .is_err()
-            || send_startup(
-                startup_endpoint,
-                b"PROGRESS:input|ready|PS/2 keyboard service",
-            )
-            .is_err()
+            || send_input_state(startup_endpoint, keyboard_ready, mouse_ready).is_err()
         {
             fail("startup progress delivery failed", 7);
         }
@@ -562,28 +620,56 @@ pub extern "C" fn _start() -> ! {
 
     log_text("[SVC] Supervisor observed startup exit 0.\n");
 
-    let (terminal_pid, _) = match start_service(SERVICE_ID_TERMINAL, storage_endpoint) {
-        Ok(pair) => pair,
-        Err(message) => fail(message, 5),
-    };
+    // Neutral session is the normal landing experience. Terminal is only
+    // launched after the session explicitly requests it and exits.
+    loop {
+        let (session_pid, _) = match start_service(SERVICE_ID_SESSION, 0) {
+            Ok(pair) => pair,
+            Err(message) => fail(message, 5),
+        };
 
-    log_line_number(
-        "[SVC] Supervisor started Terminal PID ",
-        terminal_pid,
-        ".\n",
-    );
+        log_line_number("[SVC] Supervisor started neutral session PID ", session_pid, ".\n");
 
-    let terminal_status = wait_child(terminal_pid);
-    log_line_number(
-        "[SVC] Supervisor observed Terminal exit status ",
-        terminal_status,
-        ".\n",
-    );
+        let session_status = wait_child(session_pid);
+        log_line_number(
+            "[SVC] Supervisor observed neutral session exit status ",
+            session_status,
+            ".\n",
+        );
 
-    if terminal_status == 0 {
-        log_text("[SVC] Supervisor completed.\n");
-        exit_process(0);
+        if session_status != 42 {
+            if session_status == 0 {
+                log_text("[SVC] Neutral session completed.\n");
+                exit_process(0);
+            }
+            log_text("[SVC] Neutral session failed; no automatic Terminal launch.\n");
+            exit_process(6);
+        }
+
+        log_text("[SVC] Neutral session requested explicit Terminal launch.\n");
+
+        let (terminal_pid, _) = match start_service(SERVICE_ID_TERMINAL, storage_endpoint) {
+            Ok(pair) => pair,
+            Err(message) => fail(message, 5),
+        };
+
+        log_line_number(
+            "[SVC] Supervisor started Terminal PID ",
+            terminal_pid,
+            ".\n",
+        );
+
+        let terminal_status = wait_child(terminal_pid);
+        log_line_number(
+            "[SVC] Supervisor observed Terminal exit status ",
+            terminal_status,
+            ".\n",
+        );
+
+        if terminal_status == 0 {
+            log_text("[SVC] Terminal closed cleanly; returning to neutral session.\n");
+        } else {
+            log_text("[SVC] Terminal ended abnormally; returning to neutral session.\n");
+        }
     }
-
-    exit_process(6)
 }

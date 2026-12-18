@@ -12,10 +12,12 @@ use nova_security::{ObjectType, Rights};
 use nova_syscall::SERVICE_ID_STORAGE_PROBE;
 use nova_syscall::{
     BLOCK_DEVICE_ATA, BlockInfoRequest, BlockInfoResponse, BlockReadRequest, BlockReadResponse,
-    MAX_BLOCK_READ_BYTES, SERVICE_ID_STARTUP, SERVICE_ID_STORAGE, SERVICE_ID_TERMINAL, STATUS_BUSY,
-    STATUS_FAULT, STATUS_INVALID_ARGUMENT, STATUS_IO, STATUS_NO_DEVICE, STATUS_NOT_SUPPORTED,
-    STATUS_OK, STATUS_PERMISSION, STATUS_STATE, STATUS_WRONG_TYPE, ServiceStartRequest,
-    ServiceStartResponse,
+    INPUT_POLL_KEYBOARD, INPUT_POLL_POINTER, InputPollRequest, InputPollResponse,
+    InputStatusRequest, InputStatusResponse, KeyEventRecord, MAX_BLOCK_READ_BYTES,
+    PointerEventRecord, SERVICE_ID_SESSION, SERVICE_ID_STARTUP, SERVICE_ID_STORAGE,
+    SERVICE_ID_TERMINAL, STATUS_BUSY, STATUS_FAULT, STATUS_INVALID_ARGUMENT, STATUS_IO,
+    STATUS_NO_DEVICE, STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_PERMISSION, STATUS_STATE,
+    STATUS_WRONG_TYPE, ServiceStartRequest, ServiceStartResponse,
 };
 
 use crate::capability;
@@ -167,6 +169,77 @@ pub fn syscall_block_read(pid: u64, req: &BlockReadRequest, resp_ptr: u64) -> u6
     };
 
     response.header = nova_syscall::ResponseHeader::new(status);
+    write_response(pid, resp_ptr, &response)
+}
+
+/// Handles `SYS_INPUT_POLL` for the single input owner.
+pub fn syscall_input_poll(pid: u64, req: &InputPollRequest, resp_ptr: u64) -> u64 {
+    let mut response = InputPollResponse {
+        header: nova_syscall::ResponseHeader::new(STATUS_INVALID_ARGUMENT),
+        flags: 0,
+        keyboard_ready: u8::from(crate::drivers::keyboard::ready()),
+        mouse_ready: u8::from(crate::drivers::mouse::ready()),
+        reserved0: 0,
+        reserved1: 0,
+        keyboard: KeyEventRecord {
+            code: 0,
+            pressed: 0,
+            modifiers: 0,
+            reserved: 0,
+        },
+        pointer: PointerEventRecord {
+            dx: 0,
+            dy: 0,
+            buttons: 0,
+            wheel: 0,
+            reserved: 0,
+        },
+    };
+
+    if req.header.version != nova_syscall::ABI_RECORD_VERSION || req.flags != 0 || req.reserved != 0
+    {
+        return write_response(pid, resp_ptr, &response);
+    }
+
+    if crate::drivers::keyboard::input_owner() != pid {
+        response.header = nova_syscall::ResponseHeader::new(STATUS_PERMISSION);
+        return write_response(pid, resp_ptr, &response);
+    }
+
+    if let Some(event) = crate::drivers::keyboard::pop_service_event_for(pid) {
+        response.flags |= INPUT_POLL_KEYBOARD;
+        response.keyboard.code = event.code;
+        response.keyboard.pressed = u8::from(event.pressed);
+        response.keyboard.modifiers = event.modifiers;
+    }
+
+    if let Some(event) = crate::drivers::mouse::pop_event_for(pid) {
+        response.flags |= INPUT_POLL_POINTER;
+        response.pointer.dx = event.dx;
+        response.pointer.dy = event.dy;
+        response.pointer.buttons = event.buttons;
+        response.pointer.wheel = event.wheel;
+    }
+
+    response.header = nova_syscall::ResponseHeader::new(STATUS_OK);
+    write_response(pid, resp_ptr, &response)
+}
+
+/// Handles `SYS_INPUT_STATUS` for any active ring-3 caller.
+pub fn syscall_input_status(pid: u64, req: &InputStatusRequest, resp_ptr: u64) -> u64 {
+    let mut response = InputStatusResponse {
+        header: nova_syscall::ResponseHeader::new(STATUS_INVALID_ARGUMENT),
+        keyboard_ready: u8::from(crate::drivers::keyboard::ready()),
+        mouse_ready: u8::from(crate::drivers::mouse::ready()),
+        reserved0: 0,
+        reserved1: 0,
+    };
+
+    if req.header.version != nova_syscall::ABI_RECORD_VERSION {
+        return write_response(pid, resp_ptr, &response);
+    }
+
+    response.header = nova_syscall::ResponseHeader::new(STATUS_OK);
     write_response(pid, resp_ptr, &response)
 }
 
@@ -323,6 +396,36 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                 response.endpoint_handle = endpoint_handle.raw();
                 Ok(())
             }
+            SERVICE_ID_SESSION => {
+                if req.arg_handle != 0 {
+                    return Err(STATUS_INVALID_ARGUMENT);
+                }
+
+                let child_pid =
+                    crate::user_sched::spawn_service(crate::service_images::SESSION_ELF, pid)
+                        .map_err(spawn_error_status)?;
+
+                if crate::display_service::grant_owner(child_pid).is_err()
+                    || crate::drivers::keyboard::set_input_owner(child_pid).is_err()
+                    || crate::drivers::mouse::set_input_owner(child_pid).is_err()
+                {
+                    let _ = crate::display_service::release_owner(child_pid);
+                    let _ = crate::drivers::keyboard::release_input_owner(child_pid);
+                    let _ = crate::drivers::mouse::release_input_owner(child_pid);
+                    let _ = crate::user_sched::terminate_unstarted_service(child_pid);
+                    return Err(STATUS_STATE);
+                }
+
+                unsafe {
+                    crate::serial::write_string("[SESSION] Launching native neutral session, PID ");
+                    crate::write_number(child_pid);
+                    crate::serial::write_line(".");
+                }
+
+                response.pid = child_pid;
+                response.endpoint_handle = 0;
+                Ok(())
+            }
             SERVICE_ID_TERMINAL => {
                 let transferred = capability::duplicate_subset(
                     pid,
@@ -353,9 +456,11 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
 
                 if crate::display_service::grant_owner(child_pid).is_err()
                     || crate::drivers::keyboard::set_input_owner(child_pid).is_err()
+                    || crate::drivers::mouse::set_input_owner(child_pid).is_err()
                 {
                     let _ = crate::display_service::release_owner(child_pid);
                     let _ = crate::drivers::keyboard::release_input_owner(child_pid);
+                    let _ = crate::drivers::mouse::release_input_owner(child_pid);
                     let _ = crate::user_sched::terminate_unstarted_service(child_pid);
                     return Err(STATUS_STATE);
                 }

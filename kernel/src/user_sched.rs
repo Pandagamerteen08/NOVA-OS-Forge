@@ -1437,6 +1437,7 @@ fn release_process_capabilities(pid: u64) {
 
     let _ = crate::display_service::release_owner(pid);
     let _ = crate::drivers::keyboard::release_input_owner(pid);
+    let _ = crate::drivers::mouse::release_input_owner(pid);
 
     // Safety: the slot array is static and interrupts are disabled on every
     // cleanup path.
@@ -1894,6 +1895,7 @@ fn spawn_inner(
 
     if let Err(reason) = register_task(task_id, handle.pid, &loaded) {
         let _ = crate::drivers::keyboard::release_input_owner(handle.pid);
+        let _ = crate::drivers::mouse::release_input_owner(handle.pid);
         let cleanup = crate::process::destroy_for_cleanup(handle.pid);
 
         unsafe {

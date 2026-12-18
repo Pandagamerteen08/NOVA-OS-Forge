@@ -1,10 +1,13 @@
 # NOVA OS Desktop and Applications
 
-**Status:** Proposal for desktop/application layers. No desktop, window,
-compositor, session, pointer router or shell exists. One native user-space
-application, Terminal, exists as a full-screen ring-3 process; see
-[TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md).
-**Last reviewed:** 2026-12-16
+**Status:** Proposal for desktop/application layers. No desktop shell, window
+manager, compositor or pointer router exists. A neutral pre-desktop session
+screen and one native user-space application, Terminal, exist as full-screen
+ring-3 processes. Terminal is not launched automatically; Ctrl+Alt+T requests
+it from the neutral session and Ctrl+Alt+Q closes it. See
+[TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md) and
+[PS2-MOUSE](../input/PS2-MOUSE.md).
+**Last reviewed:** 2026-12-18
 
 This page merges the former desktop architecture, desktop components and
 application architecture documents. It describes the intended user
@@ -24,28 +27,41 @@ final branding, themes or application names.
   memory, process records and uptime (calls 13-16).
 - A persistent PS/2 keyboard service that keeps i8042/IRQ1 active after the
   boot self-test and delivers ordered modifier-aware events through a bounded
-  queue to the Terminal. When the queue is empty, `SYS_KEY_READ` parks the
-  Terminal task in a `Blocked` `KeyboardInput` wait; the scheduler runs other
-  ready tasks or the dedicated idle loop, and the keyboard IRQ wakes only the
-  exact blocked owner. Ctrl+Alt+T focuses the single Terminal instance.
+  queue. The neutral session polls keyboard and pointer input with
+  `SYS_INPUT_POLL` and requests Terminal on Ctrl+Alt+T; Terminal handles
+  Ctrl+Alt+Q to exit cleanly. When the keyboard queue is empty, `SYS_KEY_READ`
+  parks the Terminal task in a `Blocked` `KeyboardInput` wait; the scheduler
+  runs other ready tasks or the dedicated idle loop, and the keyboard IRQ wakes
+  only the exact blocked owner.
+- A PS/2 mouse service on i8042 IRQ12 with IntelliMouse wheel decoding, a
+  bounded pointer queue, single-owner enforcement and a software pointer cursor
+  in the neutral session. QEMU tests movement, both buttons and wheel. There
+  is no USB HID/xHCI, device manager, desktop input router, compositor or
+  window manager.
+- A neutral pre-desktop session screen with the NOVA mark, live uptime, real
+  input status and shortcut help; it contains no taskbar, dock, launcher, panel,
+  window or workspace UI and is not a desktop shell.
 - One native full-screen ring-3 Terminal process with its own NOVA command
   language and ten built-in commands (`about`, `clear`, `echo`, `help`,
-  `history`, `memory`, `processes`, `system`, `uptime`, `version`). There is
-  still no desktop input router, pointer driver, compositor or window manager.
-- A read-only FAT mount/file-handle layer verified in the block-test build;
-  there is no VFS or application file syscall.
+  `history`, `memory`, `processes`, `system`, `uptime`, `version`).
+- A read-only FAT mount/file-handle layer verified in the block-test build and
+  exposed by the trusted ring-3 storage service; there is no writable storage,
+  VFS or application file syscall.
 
-There is no window manager, compositor, session, display abstraction, shell or
-application runtime. Everything below is planned except the single full-screen
-Terminal and its kernel mechanisms.
+There is no window manager, compositor, display abstraction, shell or
+application runtime. Everything below is planned except the neutral session,
+the single full-screen Terminal and their kernel mechanisms. The desktop
+architecture interview has not begun; the desktop shell is explicitly out of
+scope until the approved pre-desktop work is complete and the owner approves
+its architecture.
 
 ![Conceptual Terminal architecture diagram](../../media/diagrams/architecture/terminal-architecture.svg)
 
 *Conceptual diagram of the current Terminal application and kernel mechanisms. It is not a screenshot.*
 
-![NOVA Terminal startup screenshot under QEMU/OVMF](../../media/screenshots/terminal/terminal-qemu-ovmf.png)
+![Neutral pre-desktop session screenshot under QEMU/OVMF](../../media/screenshots/session/neutral-session.png)
 
-*Genuine QEMU/OVMF framebuffer capture of the current full-screen Terminal startup screen (ABI `0x0410`). The screen is a single full-screen application, not a desktop or compositor.*
+*Genuine QEMU/OVMF framebuffer capture of the neutral pre-desktop session with the software cursor and shortcut help. It is not a desktop shell or compositor. Terminal is shown only after an explicit Ctrl+Alt+T request.*
 
 ## 2. Layering
 

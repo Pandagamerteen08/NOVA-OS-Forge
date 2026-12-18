@@ -49,6 +49,8 @@ fn main() {
         root.join("startup/linker.ld"),
         root.join("startup/src/main.rs"),
         root.join("startup/src/protocol.rs"),
+        root.join("services/session/linker.ld"),
+        root.join("services/session/src/main.rs"),
         root.join("services/storage/src/main.rs"),
         root.join("tests/probes/storage-probe/src/main.rs"),
         root.join("services/supervisor/src/main.rs"),
@@ -194,6 +196,21 @@ fn main() {
         "startup.elf",
         "nova_startup_app",
         root.join("startup/src/main.rs"),
+        &[],
+        &remap,
+    );
+    let session_linker = root.join("services/session/linker.ld");
+    build_service_elf(
+        &rustc,
+        FREESTANDING_TARGET,
+        &root,
+        &out,
+        &session_linker,
+        &syscall_rlib,
+        &[("nova_terminal", terminal_rlib.as_path())],
+        "session.elf",
+        "nova_session_service",
+        root.join("services/session/src/main.rs"),
         &[],
         &remap,
     );

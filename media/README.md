@@ -15,6 +15,7 @@ media/
 ├── README.md
 ├── screenshots/
 │   ├── boot/               genuine boot-screen captures
+│   ├── session/            genuine neutral pre-desktop session captures
 │   └── terminal/           genuine Terminal captures
 └── diagrams/
     ├── architecture/       Terminal architecture and syscall boundary
@@ -57,7 +58,10 @@ notes are in
 The three Terminal screenshots were captured from the historical clean
 candidate ISO built from commit
 `1af5432f6aa6b4a5372efe6d13533295a985ce08` (23,191,552 bytes, SHA-256
-`48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). The
+`48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`).
+The neutral-session screenshot was captured on 2026-12-18 from the pre-desktop
+provisional candidate with the PS/2 mouse, neutral session, software cursor and
+explicit Terminal handoff. It is QEMU/OVMF evidence only. The
 replaced `boot-normal.png` was captured during the 2026-12-17 stabilization
 work from a provisional production candidate ISO built from a modified tree
 (`source_dirty: true`, 10,100,736 bytes, SHA-256
@@ -78,6 +82,7 @@ has not been promoted or classified as a released production ISO.
 | Path | Kind | Provenance |
 | --- | --- | --- |
 | `screenshots/boot/boot-normal.png` | Genuine QEMU framebuffer capture, 8,028 bytes, SHA-256 `7f1ee39a86b94ce1372fcda98c43a450649bdd1724e35b89c7b5211c9b3107b0` | Single `NOVA OS` production entry after `[STARTUP] Startup READY received; completed state displayed.`; shows completed startup overlay, real no-device storage state, Display/Input Ready and Network/Audio Pending; `core/capture_evidence.py` and QEMU `screendump`; provisional stabilization candidate ISO SHA-256 `3015f823c05278ae2465bae20892f7f3a833b92223064a709159f62c69e60d12` (clean validation candidate: 10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`, commit `606de54`). |
+| `screenshots/session/neutral-session.png` | Genuine QEMU framebuffer capture, 7,583 bytes, SHA-256 `59a13b3a76c230ea490a2f3adbfd109cb8e49f48a7adc5e2a10cb21cfd3c3acb` | Normal production entry after `[SESSION] Neutral session ready`; shows the NOVA mark, live uptime, `Keyboard ready`, `Pointer ready`, shortcut help, `Terminal starts only on request.` and the software cursor on the neutral pre-desktop session with no Terminal or desktop shell. Captured with `python core/capture_evidence.py --marker "[SESSION] Neutral session ready" --output media/screenshots/session/neutral-session.png` from the 2026-12-18 pre-desktop provisional candidate (10,215,424 bytes, SHA-256 `b6f46ad647177b2295fb919dee26acd97eb91bf5fbd67bd09d01972e26052480`, `source_dirty: true`); the clean final candidate manifest and validation record under `build/testing/` are authoritative. QEMU/OVMF evidence only. |
 | `screenshots/terminal/terminal-qemu-ovmf.png` | Genuine QEMU framebuffer capture, 5,157 bytes, SHA-256 `2e67052afe3ad2541acd705fdeaa43b365d59ee038b956c724c5d38575a1c09e` | Normal entry after `[TERMINAL] Prompt ready.`; shows the `nova>` prompt, vertical caret and ABI `0x0410`; the `1af5432` clean candidate ISO. |
 | `screenshots/terminal/terminal-help-qemu-ovmf.png` | Genuine QEMU framebuffer capture, 12,345 bytes, SHA-256 `4e4b78bb4be57ad4f657ca2973029d410db4daba8aaf294c91bcb50ac94aef6e` | Normal entry after typing `help` through the QEMU monitor; shows all ten registered commands; the `1af5432` clean candidate ISO. |
 | `screenshots/terminal/terminal-commands-qemu-ovmf.png` | Genuine QEMU framebuffer capture, 10,951 bytes, SHA-256 `c99d02f9cac0f020ab47b7dec6fda27859f569a9288ccec36b2963866f55c312` | Normal entry after typing `system`, `memory`, `processes` and `uptime`; shows real read-only output from ABI `0x0410`; the `1af5432` clean candidate ISO. |

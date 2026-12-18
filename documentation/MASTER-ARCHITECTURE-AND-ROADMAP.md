@@ -20,7 +20,7 @@ NOVA does not claim universal hardware compatibility. Support is reported per de
 
 ## 2. Current implementation boundary
 
-The repository baseline contains a Rust `no_std` kernel that boots through Limine, emits serial diagnostics, validates memory discovery responses, initializes the framebuffer, runs the supported self-tests and starts the persistent ring-3 Terminal on the normal entry. Normal operation waits for keyboard input and ends on Terminal exit or fault; controlled test entries finish and halt. The graphics, boot-protocol and memory crates contain working code. Other workspace members must be assessed individually and may be scaffolds.
+The repository baseline contains a Rust `no_std` kernel that boots through Limine, emits serial diagnostics, validates memory discovery responses, initializes the framebuffer, runs the supported self-tests, starts a ring-3 supervisor, startup overlay, read-only storage service and neutral session. Terminal is not launched automatically; Ctrl+Alt+T requests explicit Terminal launch and Ctrl+Alt+Q closes it and returns to the neutral session. The neutral session draws a software cursor from real PS/2 mouse events. Controlled test entries finish and halt. The graphics, boot-protocol and memory crates contain working code. Other workspace members must be assessed individually and may be scaffolds.
 
 K1 memory discovery is not memory management. NOVA now owns a 4 KiB physical frame allocator, which is implemented, unit-tested and QEMU-verified.
 
@@ -127,7 +127,7 @@ The current boot path is:
 5. The kernel initializes the physical frame allocator from the memory map.
 6. The kernel enumerates PCI devices.
 7. The kernel renders through the firmware framebuffer.
-8. The kernel runs the enabled boot self-tests; the normal entry then starts the persistent Terminal and waits for input, while controlled test entries complete and halt.
+8. The kernel runs the enabled boot self-tests; the normal entry starts the supervisor, startup overlay, storage service and neutral session (with explicit Ctrl+Alt+T Terminal launch and Ctrl+Alt+Q close), while controlled test entries complete and halt.
 
 The CPU ownership sequence is being developed:
 
@@ -206,13 +206,16 @@ bounded synchronous copy-through IPC (Option A), one-shot reply handles,
 timeout/cancellation/peer-death handling and deterministic teardown cleanup are
 implemented and QEMU-tested. A minimal ring-3 supervisor starts the startup
 overlay and trusted storage service, queries real storage state (including
-no device), waits for the overlay to exit cleanly and then starts the Terminal
-with explicit kernel-granted capabilities; the storage probe is an isolated
-diagnostic test, not a production-boot process. Application runtimes,
+no device), waits for the overlay to exit cleanly and then starts the neutral session with
+explicit kernel-granted capabilities. Terminal is started only when the session
+requests it with Ctrl+Alt+T and exits status `42`; Ctrl+Alt+Q returns to the
+neutral session. PS/2 mouse input, a bounded pointer queue, `SYS_INPUT_POLL`/
+`SYS_INPUT_STATUS` and a software cursor are implemented and QEMU-tested. The
+storage probe is an isolated diagnostic test, not a production-boot process. Application runtimes,
 libraries and a broad application-language ecosystem remain product-layer
 work. Kernel-side gaps include a general driver model, kernel VFS/application
 file syscalls, writable storage, disk-backed executable loading, networking,
-audio playback/HDA service, a desktop input router and SMP. The bounded Phase
+audio playback/HDA service, USB HID/xHCI, a general device manager, a desktop input router, compositor/windowing and SMP. The bounded Phase
 3 device-resource work is complete.
 
 Storage capacity must use decimal SI labels for decimal quantities and IEC
@@ -232,8 +235,9 @@ service and Ctrl+Alt+T focus shortcut. It is implemented, host-tested and
 QEMU/OVMF-verified; `date`, `reboot` and `shutdown` remain future work. On the
 normal entry the minimal ring-3 supervisor starts the startup overlay and
 storage service, reports real storage state (including no device), waits for
-the overlay to exit cleanly, then starts the Terminal; the storage probe runs
-only in an isolated diagnostic test. See
+the overlay to exit cleanly, then starts the neutral session. Terminal is never
+automatic: Ctrl+Alt+T requests it, Ctrl+Alt+Q closes it and returns to the
+session. The storage probe runs only in an isolated diagnostic test. See
 [terminal/TERMINAL-IMPLEMENTATION.md](terminal/TERMINAL-IMPLEMENTATION.md)
 and [terminal/TERMINAL-DESIGN.md](terminal/TERMINAL-DESIGN.md). Kernel code
 provides mechanisms only, never ordinary terminal command logic.

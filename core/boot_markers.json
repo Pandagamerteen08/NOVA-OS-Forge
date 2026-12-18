@@ -608,6 +608,60 @@
       "description": "kernel liveness"
     }
   ],
+  "session": [
+    {
+      "text": "[INPUT] Persistent keyboard service started.",
+      "description": "persistent keyboard service started"
+    },
+    {
+      "text": "[INPUT] Persistent pointer service started.",
+      "description": "persistent pointer service started"
+    },
+    {
+      "text": "[INPUT] PS/2 mouse ready: 3 buttons, wheel=",
+      "description": "PS/2 mouse detected and reporting"
+    },
+    {
+      "text": "[SVC] Supervisor started neutral session PID ",
+      "description": "supervisor started the neutral session"
+    },
+    {
+      "text": "[SESSION] Launching native neutral session, PID ",
+      "description": "kernel launched the neutral session"
+    },
+    {
+      "text": "[SESSION] User-space session entry.",
+      "description": "neutral session entered ring 3"
+    },
+    {
+      "text": "[SESSION] Neutral session screen presented: 1024x768.",
+      "description": "neutral session presented its first frame"
+    },
+    {
+      "text": "[SESSION] Neutral session ready, PID ",
+      "description": "neutral session ready for input"
+    },
+    {
+      "text": "[SESSION] Terminal launch requested via Ctrl+Alt+T.",
+      "description": "neutral session requested explicit Terminal launch"
+    },
+    {
+      "text": "[SVC] Neutral session requested explicit Terminal launch.",
+      "description": "supervisor accepted the explicit Terminal request"
+    },
+    {
+      "text": "[INPUT] Shortcut Ctrl+Alt+Q: Terminal close requested.",
+      "description": "Ctrl+Alt+Q detected by the keyboard service"
+    },
+    {
+      "text": "[TERMINAL] Close shortcut received; exiting cleanly.",
+      "description": "Terminal closed on the explicit shortcut"
+    },
+    {
+      "text": "[SVC] Terminal closed cleanly; returning to neutral session.",
+      "description": "supervisor returned to neutral session after Terminal closed"
+    }
+  ],
   "terminal": [
     {
       "text": "[INPUT] Persistent keyboard service started.",

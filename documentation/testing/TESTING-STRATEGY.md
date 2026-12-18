@@ -7,7 +7,7 @@ passing result means. A successful build is not proof of runtime correctness.
 A host test is not a QEMU boot, and a QEMU boot is not physical-hardware proof.
 State every check as **PASS**, **FAIL** or **NOT RUN**.
 
-## Current evidence status (2026-12-17)
+## Current evidence status (2026-12-18)
 
 | Category | Status |
 | --- | --- |
@@ -15,7 +15,8 @@ State every check as **PASS**, **FAIL** or **NOT RUN**.
 | QEMU-tested | **PASS (2026-12-17 migration baseline)** — the clean candidate ISO built from `606de54701898a11af4f5f0883afc753a04b5429` (`source_dirty: false`; 10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`) passed all seven sequential tests: `normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver` and `dma`. Normal proved single-entry auto-boot, real no-device storage state, zero storage-probe or legacy ATA/storage markers, startup overlay handoff and Terminal checks; isolated `storage_probe` passed volumes=3 dirs=3 reads=10 negative=21 on its disposable disk. Historical 2026-12-16 six-entry results for `2080ca0` remain records of that commit. |
 | CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. The 2026-12-18 pipeline validation run `50201312949` on `4f60b4c` passed all six jobs, including the blocking FreeBSD tooling check; badge workflow run `50202126001` succeeded and recorded the snapshot in `assets/badges/data.json`. Earlier baseline `226c515` run `49840335323` is historical. CI for later commits is tracked in GitHub Actions for the exact commit SHA. From 2026-12-18 the FreeBSD VM tooling check is a blocking required job, so a clean run requires all six jobs to pass and contains no advisory exception. |
 | Physically hardware-tested | **NOT RUN** — all hardware checklist items remain open. |
-| Deliberately deferred | SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write, writable filesystems, general VFS/file syscalls, disk-backed ELF loading, networking, audio playback/HDA service, GPU acceleration and desktop. |
+| Pre-desktop input/session update (2026-12-18) | **PASS (local QEMU/OVMF, dirty-tree candidate)** — normal boot verifies startup overlay, real input status, neutral session, no automatic Terminal, seven ordered PS/2 pointer events (movement, left/right buttons, reverse movement, wheel), Ctrl+Alt+T explicit Terminal launch, all Terminal checks, Ctrl+Alt+Q close and return to a second neutral session. `PS2-MOUSE.md` and the testing notes below describe the checks. This does not cover the rest of the pre-desktop plan. |
+| Deliberately deferred / still missing at runtime | USB HID/xHCI, general device management, wired networking driver/service, HDA audio driver/service, writable filesystems and storage service, general VFS/file syscalls, signed disk-backed `.nexe` loading, service manager, settings, accounts, installer, first-run setup, updates, recovery, compositor/windowing, graphical test application, pre-desktop applications, accessibility/localization, GPU acceleration, SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write and the desktop shell. |
 
 Markdown lint runs after documentation changes are staged.
 
@@ -74,7 +75,7 @@ The full suite has seven sequential tests:
 
 | Test | Image / inputs | Purpose |
 | --- | --- | --- |
-| `normal` | Production ISO; no disk | Full production boot through startup overlay and Terminal; supervisor queries the storage service and reports its real state (no device) without launching the probe |
+| `normal` | Production ISO; no disk | Full production boot through startup overlay and neutral session; supervisor queries the storage service and reports its real state (no device) without launching the probe. Verifies PS/2 mouse events/cursor, no automatic Terminal, explicit Ctrl+Alt+T Terminal launch, Terminal checks, Ctrl+Alt+Q close and neutral-session return |
 | `storage_probe` | Temporary diagnostic ISO (`storage-probe-test`); disposable three-volume FAT disk | Exercises the ring-3 storage probe's volume, directory, read and negative IPC/FAT checks |
 | `exception` | Temporary diagnostic ISO (`exception-test`) | Controlled invalid-opcode and IST stack probes |
 | `page_fault` | Temporary diagnostic ISO (`page-fault-test`) | Controlled page-fault, CR2 and error-code checks |
@@ -113,9 +114,10 @@ The normal production entry checks:
 - PS/2 keyboard initialization, IRQ routing, QEMU-injected key sequence and
   counter checks;
 - bounded boot logging records;
-- framebuffer rendering markers and the startup overlay lifecycle: overlay starts through ServiceControl, owns the surface, presents its first frame, receives real supervisor progress and READY, displays the completed state, exits cleanly and is reaped before Terminal starts;
+- framebuffer rendering markers and the startup overlay lifecycle: overlay starts through ServiceControl, owns the surface, presents its first frame, receives real supervisor progress and READY, displays the completed state, exits cleanly and is reaped before the neutral session starts;
 - trusted storage-service startup, real volume-state reporting over IPC (`[SVC] Supervisor storage state: no device.` on a diskless normal boot), clean `no device`/zero-volume markers, no storage-probe launch and no probe markers, and no legacy ATA, storage, GPT, partition or FAT test markers;
-- native Terminal launch, single instance, Ctrl+Alt+T and ten registered
+- neutral session startup (NOVA mark, live uptime, real keyboard/pointer readiness, shortcut help, software cursor), **no automatic Terminal**, and PS/2 mouse events from QEMU monitor injection (movement, left/right buttons, reverse movement, wheel) verified against ordered session pointer events and cursor positions;
+- explicit Ctrl+Alt+T request from the neutral session (exit status `42`), single Terminal instance, the focused Terminal's Ctrl+Alt+T acknowledgement, Ctrl+Alt+Q clean close and return to a second neutral session; and ten registered Terminal
   commands (`help`, `clear`, `version`, `about`, `echo`, `history`, `system`,
   `memory`, `processes`, `uptime`), including quoting, editing, history,
   completion, clear and unavailable-vs-zero output behavior;

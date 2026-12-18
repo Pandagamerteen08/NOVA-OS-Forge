@@ -493,6 +493,7 @@ impl<'a> Compositor<'a> {
             window.state = WindowState::Unmapped;
             window.pending = None;
             window.displayed = None;
+            window.close_requested_at = None;
             window.surface_generation = window.surface_generation.wrapping_add(1).max(1);
             window.events.push(WindowEvent::Unmapped);
             window.events.push(WindowEvent::SurfaceRevoked);
@@ -987,6 +988,7 @@ impl<'a> Compositor<'a> {
                     kind: PointerEventKind::Down,
                     button: Some(button),
                     point: ContentPoint::new(local.x, local.y),
+                    scroll_delta: 0,
                 });
                 (capture, event)
             }
@@ -1093,6 +1095,7 @@ impl<'a> Compositor<'a> {
                         kind: PointerEventKind::Move,
                         button: Some(button),
                         point: ContentPoint::new(local.x, local.y),
+                        scroll_delta: 0,
                     });
                 }
             }
@@ -1133,6 +1136,7 @@ impl<'a> Compositor<'a> {
                         kind: PointerEventKind::Up,
                         button: Some(captured),
                         point: ContentPoint::new(local.x, local.y),
+                        scroll_delta: 0,
                     });
                 }
                 let _ = button;
@@ -1154,6 +1158,62 @@ impl<'a> Compositor<'a> {
             CaptureKind::Resize => {
                 report.region = Some(WindowRegion::ResizeCorner);
             }
+        }
+        report
+    }
+
+    /// Routes a vertical wheel event to the captured content window or to
+    /// the content window under the pointer. Wheel input never changes focus
+    /// or stacking order.
+    pub fn pointer_scroll(&mut self, point: Point, delta_y: i32) -> PointerReport {
+        if delta_y == 0 {
+            return PointerReport::empty();
+        }
+        if let Some(capture) = self.capture {
+            let id = capture.window;
+            if self.window(id).is_none() {
+                self.capture = None;
+                let mut report = PointerReport::empty();
+                report.captured_released = true;
+                return report;
+            }
+            let mut report = PointerReport::empty();
+            report.window = Some(id);
+            match capture.kind {
+                CaptureKind::ContentPointer { .. } => {
+                    report.region = Some(WindowRegion::Content);
+                    if let Some(local) = self.local_content_point(id, point) {
+                        report.app_event = Some(AppPointerEvent {
+                            window: id,
+                            kind: PointerEventKind::Scroll,
+                            button: None,
+                            point: ContentPoint::new(local.x, local.y),
+                            scroll_delta: delta_y,
+                        });
+                    }
+                }
+                CaptureKind::Move | CaptureKind::Resize | CaptureKind::CloseButton => {
+                    report.region = self.window(id).and_then(|w| w.region_at(point));
+                }
+            }
+            return report;
+        }
+        let Some((id, region)) = self.topmost_at(point) else {
+            return PointerReport::empty();
+        };
+        let mut report = PointerReport::empty();
+        report.window = Some(id);
+        report.region = Some(region);
+        if region == WindowRegion::Content
+            && let Some(local) = self.local_content_point(id, point)
+        {
+            report.app_event = Some(AppPointerEvent {
+                window: id,
+                kind: PointerEventKind::Scroll,
+                button: None,
+                point: ContentPoint::new(local.x, local.y),
+                scroll_delta: delta_y,
+            });
         }
         report
     }
@@ -1380,13 +1440,17 @@ impl<'a> Compositor<'a> {
         if damage.is_empty() || damage.len() > MAX_DAMAGE_RECTS {
             return Err(CompositorError::InvalidDamage);
         }
-        let screen = Rect::new(0, 0, self.display_width, self.display_height);
-        let mut windows_visible = 0usize;
-        let mut regions = 0usize;
+        // Validate every rectangle before touching output so one malformed
+        // later rectangle cannot leave a partially redrawn frame behind.
         for rect in damage {
             if rect.is_empty() || rect.x < 0 || rect.y < 0 {
                 return Err(CompositorError::InvalidDamage);
             }
+        }
+        let screen = Rect::new(0, 0, self.display_width, self.display_height);
+        let mut windows_visible = 0usize;
+        let mut regions = 0usize;
+        for rect in damage {
             let clipped = rect.clip(screen);
             if clipped.is_empty() {
                 continue;
@@ -1420,4 +1484,1075 @@ pub fn render_fallback_frame(
     );
     render::fill_rect(output, width, height, mark, screen, render::ACCENT_FOCUS);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{AccessibilityAction, AccessibilityDispatch, PointerEventKind};
+    use crate::protocol::{MAX_DAMAGE_RECTS, WindowEvent, WindowRole};
+    use nova_ui::{Key, Modifiers, Point, PointerButton, Rect, ShortcutAction, ShortcutTable};
+    use std::vec::Vec;
+
+    fn compositor(width: u32, height: u32) -> Compositor<'static> {
+        Compositor::new(width, height, ShortcutTable::defaults()).unwrap()
+    }
+
+    fn request(title: &str, width: u32, height: u32, x: i32, y: i32) -> CreateWindowRequest {
+        CreateWindowRequest::new(WindowRole::Application, title, width, height, x, y).unwrap()
+    }
+
+    fn create(
+        compositor: &mut Compositor<'_>,
+        title: &str,
+        width: u32,
+        height: u32,
+        x: i32,
+        y: i32,
+    ) -> WindowHandle {
+        compositor
+            .create_window(request(title, width, height, x, y))
+            .unwrap()
+    }
+
+    fn create_mapped(
+        compositor: &mut Compositor<'_>,
+        title: &str,
+        width: u32,
+        height: u32,
+        x: i32,
+        y: i32,
+    ) -> WindowHandle {
+        let handle = create(compositor, title, width, height, x, y);
+        assert_eq!(
+            compositor.map_window(handle.window).unwrap(),
+            handle.surface
+        );
+        handle
+    }
+
+    fn drain_events(compositor: &mut Compositor<'_>, id: WindowId) -> Vec<WindowEvent> {
+        let mut events = Vec::new();
+        while let Some(event) = compositor.take_event(id).unwrap() {
+            events.push(event);
+        }
+        events
+    }
+
+    fn stack_ids(compositor: &Compositor<'_>) -> Vec<WindowId> {
+        let (stack, len) = compositor.stacking_order();
+        stack[..len].iter().flatten().copied().collect()
+    }
+
+    fn live_handle(compositor: &Compositor<'_>, handle: WindowHandle) -> WindowHandle {
+        WindowHandle {
+            window: handle.window,
+            surface: handle.surface,
+            outer: compositor.outer_rect(handle.window).unwrap(),
+            content: compositor.content_rect(handle.window).unwrap(),
+        }
+    }
+
+    fn content_point(handle: WindowHandle, x: i32, y: i32) -> Point {
+        Point::new(handle.content.x + x, handle.content.y + y)
+    }
+
+    fn title_point(handle: WindowHandle) -> Point {
+        Point::new(handle.outer.x + 12, handle.outer.y + 10)
+    }
+
+    fn close_point(handle: WindowHandle) -> Point {
+        Point::new(
+            handle.outer.x + handle.outer.width as i32 - OUTER_BORDER as i32 - 2,
+            handle.outer.y + OUTER_BORDER as i32 + 2,
+        )
+    }
+
+    fn resize_point(handle: WindowHandle) -> Point {
+        Point::new(
+            handle.outer.x + handle.outer.width as i32 - 2,
+            handle.outer.y + handle.outer.height as i32 - 2,
+        )
+    }
+
+    #[test]
+    fn mapping_and_clicking_manage_stacking_order_and_focus() {
+        let mut compositor = compositor(640, 480);
+        let first = create_mapped(&mut compositor, "First", 200, 120, 20, 20);
+        let first_events = drain_events(&mut compositor, first.window);
+        assert_eq!(
+            first_events,
+            [
+                WindowEvent::Mapped {
+                    content_size: Size::new(200, 120)
+                },
+                WindowEvent::Focused { focused: true },
+            ]
+        );
+        assert_eq!(compositor.focused_window(), Some(first.window));
+        assert_eq!(stack_ids(&compositor), [first.window]);
+
+        let second = create_mapped(&mut compositor, "Second", 200, 120, 80, 60);
+        assert_eq!(
+            drain_events(&mut compositor, second.window),
+            [WindowEvent::Mapped {
+                content_size: Size::new(200, 120)
+            }]
+        );
+        assert_eq!(compositor.focused_window(), Some(first.window));
+        assert_eq!(stack_ids(&compositor), [first.window, second.window]);
+        assert_eq!(compositor.window_count(), 2);
+        assert_eq!(compositor.mapped_count(), 2);
+
+        let empty_click = compositor.pointer_down(Point::new(600, 400), PointerButton::Primary);
+        assert_eq!(empty_click.window, None);
+        assert_eq!(empty_click.region, None);
+        assert!(empty_click.focus_changed);
+        assert_eq!(compositor.focused_window(), None);
+        assert_eq!(
+            drain_events(&mut compositor, first.window),
+            [WindowEvent::Focused { focused: false }]
+        );
+        assert_eq!(
+            compositor.route_key(Key::Letter(0), Modifiers::none()),
+            KeyRoute::Unrouted
+        );
+
+        // The overlapping point is inside both windows; the topmost window wins.
+        let click = compositor.pointer_down(content_point(second, 8, 10), PointerButton::Primary);
+        assert_eq!(click.window, Some(second.window));
+        assert_eq!(click.region, Some(WindowRegion::Content));
+        assert!(click.focus_changed);
+        assert_eq!(
+            click.app_event,
+            Some(AppPointerEvent {
+                window: second.window,
+                kind: PointerEventKind::Down,
+                button: Some(PointerButton::Primary),
+                point: ContentPoint::new(8, 10),
+                scroll_delta: 0,
+            })
+        );
+        assert_eq!(compositor.focused_window(), Some(second.window));
+        assert!(drain_events(&mut compositor, first.window).is_empty());
+        assert_eq!(
+            drain_events(&mut compositor, second.window),
+            [WindowEvent::Focused { focused: true }]
+        );
+        assert_eq!(
+            compositor.route_key(Key::Letter(7), Modifiers::none()),
+            KeyRoute::Application {
+                window: second.window,
+                key: Key::Letter(7),
+                modifiers: Modifiers::none(),
+            }
+        );
+
+        let up = compositor.pointer_up(content_point(second, 8, 10), PointerButton::Primary, 10);
+        assert!(up.captured_released);
+        assert_eq!(compositor.pointer_captured_by(), None);
+
+        // Click an exposed part of the first window: focus and z-order change.
+        let click_first =
+            compositor.pointer_down(content_point(first, 4, 20), PointerButton::Primary);
+        assert_eq!(click_first.window, Some(first.window));
+        assert!(click_first.focus_changed);
+        assert_eq!(compositor.focused_window(), Some(first.window));
+        assert_eq!(stack_ids(&compositor), [second.window, first.window]);
+        assert_eq!(
+            drain_events(&mut compositor, second.window),
+            [WindowEvent::Focused { focused: false }]
+        );
+        assert_eq!(
+            drain_events(&mut compositor, first.window),
+            [WindowEvent::Focused { focused: true }]
+        );
+
+        // Clicking the already-focused window does not repeat focus events.
+        let again = compositor.pointer_down(content_point(first, 5, 20), PointerButton::Primary);
+        assert!(!again.focus_changed);
+        assert!(drain_events(&mut compositor, first.window).is_empty());
+
+        assert!(compositor.focus_window(second.window).unwrap());
+        assert_eq!(stack_ids(&compositor), [first.window, second.window]);
+        assert!(!compositor.focus_window(second.window).unwrap());
+        assert_eq!(compositor.focused_window(), Some(second.window));
+    }
+
+    #[test]
+    fn focus_cycling_walks_stacking_order_and_cancels_capture() {
+        let mut compositor = compositor(640, 480);
+        assert_eq!(compositor.focus_next(), None);
+        let first = create_mapped(&mut compositor, "One", 120, 80, 10, 10);
+        let second = create_mapped(&mut compositor, "Two", 120, 80, 40, 40);
+        let third = create_mapped(&mut compositor, "Three", 120, 80, 70, 70);
+        assert_eq!(compositor.focused_window(), Some(first.window));
+        assert_eq!(
+            stack_ids(&compositor),
+            [first.window, second.window, third.window]
+        );
+
+        // Stack order top-to-bottom is Three, Two, One; focus starts at One.
+        assert_eq!(compositor.focus_next(), Some(third.window));
+        assert_eq!(compositor.focused_window(), Some(third.window));
+        assert_eq!(compositor.focus_next(), Some(second.window));
+        assert_eq!(compositor.focus_previous(), Some(third.window));
+        assert_eq!(compositor.focus_previous(), Some(first.window));
+        assert_eq!(compositor.focus_next(), Some(third.window));
+
+        let click = compositor.pointer_down(content_point(first, 3, 3), PointerButton::Primary);
+        assert_eq!(click.window, Some(first.window));
+        compositor.pointer_up(content_point(first, 3, 3), PointerButton::Primary, 20);
+        let _ = drain_events(&mut compositor, first.window);
+        assert!(compositor.pointer_captured_by().is_none());
+        compositor.pointer_down(content_point(first, 4, 4), PointerButton::Primary);
+        assert_eq!(compositor.pointer_captured_by(), Some(first.window));
+        assert_eq!(compositor.focus_next(), Some(third.window));
+        assert_eq!(compositor.pointer_captured_by(), None);
+        assert_eq!(compositor.focus_next(), Some(second.window));
+    }
+
+    #[test]
+    fn window_creation_validates_requests_and_clamps_position() {
+        assert_eq!(
+            Compositor::new(0, 10, ShortcutTable::defaults()).err(),
+            Some(CompositorError::InvalidSize)
+        );
+        assert_eq!(
+            Compositor::new(MAX_DISPLAY_WIDTH + 1, 10, ShortcutTable::defaults()).err(),
+            Some(CompositorError::InvalidSize)
+        );
+        assert_eq!(
+            CreateWindowRequest::new(WindowRole::Application, "", 64, 48, 0, 0),
+            Err(CompositorError::InvalidTitle)
+        );
+        let mut compositor = compositor(320, 240);
+        assert_eq!(
+            compositor.create_window(request(
+                "Small",
+                MIN_CONTENT_WIDTH - 1,
+                MIN_CONTENT_HEIGHT,
+                0,
+                0
+            )),
+            Err(CompositorError::InvalidSize)
+        );
+        let mut bad = request("Bad", 64, 48, 0, 0);
+        bad.version = PROTOCOL_VERSION + 1;
+        assert_eq!(
+            compositor.create_window(bad),
+            Err(CompositorError::InvalidVersion)
+        );
+        let mut bad = request("Bad", 64, 48, 0, 0);
+        bad.flags = 1;
+        assert_eq!(
+            compositor.create_window(bad),
+            Err(CompositorError::InvalidArgument)
+        );
+        let mut bad = request("Bad", 64, 48, 0, 0);
+        bad.reserved = 1;
+        assert_eq!(
+            compositor.create_window(bad),
+            Err(CompositorError::InvalidArgument)
+        );
+        let mut bad = request("Bad", 64, 48, 0, 0);
+        bad.title[1] = 0;
+        assert_eq!(
+            compositor.create_window(bad),
+            Err(CompositorError::InvalidTitle)
+        );
+        assert_eq!(
+            compositor.create_window(request("Too Big", MAX_CONTENT_WIDTH + 1, 48, 0, 0)),
+            Err(CompositorError::InvalidSize)
+        );
+
+        let clamped = create(&mut compositor, "Clamped", 100, 80, -500, -500);
+        assert_eq!(clamped.window.index, 0);
+        assert_eq!(clamped.window.generation, 1);
+        assert_eq!(clamped.surface.generation, 1);
+        assert_eq!(clamped.outer, Rect::new(0, 0, 104, 112));
+        assert_eq!(clamped.content, Rect::new(2, 30, 100, 80));
+        assert_eq!(compositor.window_title(clamped.window), Some("Clamped"));
+
+        let far = create(&mut compositor, "Far", 100, 80, 1000, 1000);
+        assert_eq!(far.outer, Rect::new(216, 128, 104, 112));
+        let huge = create(&mut compositor, "Huge", 500, 300, 50, 50);
+        assert_eq!(huge.outer, Rect::new(0, 0, 504, 332));
+        let _fourth = create(&mut compositor, "Fourth", 64, 48, 0, 0);
+        assert_eq!(
+            compositor.create_window(request("Fifth", 64, 48, 0, 0)),
+            Err(CompositorError::WindowLimit)
+        );
+        assert_eq!(compositor.window_count(), MAX_WINDOWS);
+    }
+
+    #[test]
+    fn window_lifecycle_configures_acknowledges_and_revokes_surfaces() {
+        let mut compositor = compositor(640, 480);
+        let handle = create(&mut compositor, "Lifecycle", 200, 120, 30, 40);
+        assert_eq!(compositor.mapped_count(), 0);
+        assert_eq!(
+            compositor.unmap_window(handle.window),
+            Err(CompositorError::InvalidState)
+        );
+        let surface = compositor.map_window(handle.window).unwrap();
+        assert_eq!(surface, handle.surface);
+        assert_eq!(
+            compositor.map_window(handle.window),
+            Err(CompositorError::InvalidState)
+        );
+        let _ = drain_events(&mut compositor, handle.window);
+
+        let configure = compositor
+            .configure_window(handle.window, 300, 200)
+            .unwrap();
+        assert_eq!(
+            configure,
+            ConfigureRequest {
+                serial: 1,
+                content_width: 300,
+                content_height: 200,
+            }
+        );
+        assert_eq!(
+            compositor.outer_rect(handle.window),
+            Some(Rect::new(30, 40, 304, 232))
+        );
+        assert_eq!(
+            compositor.content_rect(handle.window),
+            Some(Rect::new(32, 70, 300, 200))
+        );
+        compositor
+            .ack_configure(handle.window, 1, 300, 200)
+            .unwrap();
+        let second = compositor
+            .configure_window(handle.window, 200, 120)
+            .unwrap();
+        assert_eq!(second.serial, 2);
+        assert_eq!(
+            compositor.ack_configure(handle.window, 1, 200, 120),
+            Err(CompositorError::StaleFrame)
+        );
+        assert_eq!(
+            compositor.ack_configure(handle.window, 2, 201, 120),
+            Err(CompositorError::InvalidSize)
+        );
+        assert_eq!(
+            compositor.configure_window(handle.window, MIN_CONTENT_WIDTH - 1, 120),
+            Err(CompositorError::InvalidSize)
+        );
+        compositor.set_scale(handle.window, 150).unwrap();
+        assert_eq!(
+            compositor.set_scale(handle.window, 49),
+            Err(CompositorError::InvalidArgument)
+        );
+        assert_eq!(
+            compositor.set_scale(handle.window, 401),
+            Err(CompositorError::InvalidArgument)
+        );
+        let events = drain_events(&mut compositor, handle.window);
+        assert!(events.contains(&WindowEvent::Configure(configure)));
+        assert!(events.contains(&WindowEvent::Configure(second)));
+        assert!(events.contains(&WindowEvent::ResizeAck {
+            serial: 1,
+            accepted: Size::new(300, 200),
+        }));
+        assert!(events.contains(&WindowEvent::ScaleChanged { percent: 150 }));
+
+        // A close request timer does not survive unmap and remap.
+        compositor.request_close(handle.window, 1_000).unwrap();
+        let _ = drain_events(&mut compositor, handle.window);
+        assert_eq!(compositor.unmap_window(handle.window).unwrap(), None);
+        assert_eq!(compositor.mapped_count(), 0);
+        assert_eq!(compositor.focused_window(), None);
+        let remapped_surface = compositor.map_window(handle.window).unwrap();
+        assert_ne!(remapped_surface.generation, surface.generation);
+        assert_eq!(
+            compositor.submit_frame(
+                handle.window,
+                surface,
+                1,
+                &[DamageRect::new(0, 0, 1, 1)],
+                &[0u32; 200 * 120]
+            ),
+            Err(CompositorError::StaleSurface)
+        );
+        assert_eq!(compositor.tick(5_000, 1_000).unwrap(), 0);
+        compositor.request_close(handle.window, 5_000).unwrap();
+        assert_eq!(compositor.tick(5_999, 1_000).unwrap(), 0);
+        assert_eq!(compositor.tick(6_000, 1_000).unwrap(), 1);
+        assert_eq!(compositor.window_count(), 0);
+        assert_eq!(compositor.mapped_count(), 0);
+        assert_eq!(compositor.focused_window(), None);
+        assert_eq!(compositor.outer_rect(handle.window), None);
+        assert_eq!(
+            compositor.take_event(handle.window),
+            Err(CompositorError::StaleWindow)
+        );
+
+        let replacement = create(&mut compositor, "Replacement", 100, 80, 10, 10);
+        assert_eq!(replacement.window.index, handle.window.index);
+        assert_ne!(replacement.window.generation, handle.window.generation);
+        assert_eq!(
+            compositor.map_window(handle.window),
+            Err(CompositorError::StaleWindow)
+        );
+        assert_eq!(
+            compositor.ack_configure(handle.window, 1, 100, 80),
+            Err(CompositorError::StaleWindow)
+        );
+    }
+
+    #[test]
+    fn pointer_hit_regions_cover_title_content_border_close_and_resize() {
+        let mut compositor = compositor(400, 300);
+        let window = create_mapped(&mut compositor, "Regions", 120, 90, 10, 20);
+        let _ = drain_events(&mut compositor, window.window);
+
+        let border = compositor.pointer_down(
+            Point::new(window.outer.x, window.outer.y + 60),
+            PointerButton::Primary,
+        );
+        assert_eq!(border.region, Some(WindowRegion::Border));
+        assert_eq!(border.window, Some(window.window));
+        compositor.cancel_pointer_capture();
+
+        let title = compositor.pointer_down(title_point(window), PointerButton::Primary);
+        assert_eq!(title.region, Some(WindowRegion::TitleBar));
+        compositor.pointer_up(title_point(window), PointerButton::Primary, 1);
+        assert!(compositor.pointer_captured_by().is_none());
+
+        let content = compositor.pointer_down(content_point(window, 1, 1), PointerButton::Primary);
+        assert_eq!(content.region, Some(WindowRegion::Content));
+        assert!(content.app_event.is_some());
+        compositor.pointer_up(content_point(window, 1, 1), PointerButton::Primary, 2);
+
+        let resize = compositor.pointer_down(resize_point(window), PointerButton::Primary);
+        assert_eq!(resize.region, Some(WindowRegion::ResizeCorner));
+        compositor.cancel_pointer_capture();
+
+        let close = compositor.pointer_down(close_point(window), PointerButton::Primary);
+        assert_eq!(close.region, Some(WindowRegion::CloseButton));
+        let close_up = compositor.pointer_up(close_point(window), PointerButton::Primary, 3);
+        assert!(close_up.close_requested);
+        assert_eq!(close_up.region, Some(WindowRegion::CloseButton));
+        let events = drain_events(&mut compositor, window.window);
+        assert!(events.contains(&WindowEvent::CloseRequested));
+
+        // Clicking outside the window clears focus and returns an empty report.
+        let outside = compositor.pointer_down(Point::new(390, 290), PointerButton::Primary);
+        assert_eq!(outside.window, None);
+        assert_eq!(outside.region, None);
+        assert!(outside.focus_changed);
+        assert_eq!(compositor.focused_window(), None);
+        assert!(compositor.pointer_captured_by().is_none());
+    }
+
+    #[test]
+    fn pointer_capture_supports_move_resize_buttons_and_cancellation() {
+        let mut compositor = compositor(400, 300);
+        let window = create_mapped(&mut compositor, "Capture", 120, 90, 50, 50);
+        let _ = drain_events(&mut compositor, window.window);
+
+        // Drag the title bar 30x30 and verify clamping and capture release.
+        let start = title_point(window);
+        let down = compositor.pointer_down(start, PointerButton::Primary);
+        assert_eq!(down.region, Some(WindowRegion::TitleBar));
+        assert_eq!(compositor.pointer_captured_by(), Some(window.window));
+        let moved = compositor.pointer_move(Point::new(start.x + 30, start.y + 30));
+        assert_eq!(moved.window, Some(window.window));
+        assert_eq!(
+            compositor.outer_rect(window.window),
+            Some(Rect::new(80, 80, 124, 122))
+        );
+        let moved_far = compositor.pointer_move(Point::new(100_000, 100_000));
+        assert_eq!(moved_far.window, Some(window.window));
+        assert_eq!(
+            compositor.outer_rect(window.window),
+            Some(Rect::new(400 - 124, 300 - 122, 124, 122))
+        );
+        let up = compositor.pointer_up(Point::new(100_000, 100_000), PointerButton::Primary, 10);
+        assert!(up.captured_released);
+        assert_eq!(compositor.pointer_captured_by(), None);
+        assert_eq!(compositor.pointer_move(start).window, None);
+
+        // Reset the size, then resize with both growth and clamping.
+        compositor.configure_window(window.window, 120, 90).unwrap();
+        let _ = drain_events(&mut compositor, window.window);
+        let handle = live_handle(&compositor, window);
+        let corner = resize_point(handle);
+        let down = compositor.pointer_down(corner, PointerButton::Primary);
+        assert_eq!(down.region, Some(WindowRegion::ResizeCorner));
+        let resized = compositor.pointer_move(Point::new(corner.x + 40, corner.y + 30));
+        assert_eq!(resized.region, Some(WindowRegion::ResizeCorner));
+        assert_eq!(
+            compositor.content_rect(window.window),
+            Some(Rect::new(
+                400 - (160 + OUTER_BORDER * 2) as i32 + OUTER_BORDER as i32,
+                300 - (120 + OUTER_BORDER * 2 + TITLE_BAR_HEIGHT) as i32
+                    + OUTER_BORDER as i32
+                    + TITLE_BAR_HEIGHT as i32,
+                160,
+                120
+            ))
+        );
+        let events = drain_events(&mut compositor, window.window);
+        assert!(events.contains(&WindowEvent::Configure(ConfigureRequest {
+            serial: 2,
+            content_width: 160,
+            content_height: 120,
+        })));
+        let shrunk = compositor.pointer_move(Point::new(corner.x - 1_000, corner.y - 1_000));
+        assert_eq!(shrunk.region, Some(WindowRegion::ResizeCorner));
+        assert_eq!(
+            compositor
+                .content_rect(window.window)
+                .map(|r| (r.width, r.height)),
+            Some((MIN_CONTENT_WIDTH, MIN_CONTENT_HEIGHT))
+        );
+        let events = drain_events(&mut compositor, window.window);
+        assert_eq!(
+            events,
+            [WindowEvent::Configure(ConfigureRequest {
+                serial: 3,
+                content_width: MIN_CONTENT_WIDTH,
+                content_height: MIN_CONTENT_HEIGHT,
+            })]
+        );
+        assert!(
+            compositor
+                .pointer_move(Point::new(corner.x - 1_000, corner.y - 1_000))
+                .region
+                .is_some()
+        );
+        assert!(drain_events(&mut compositor, window.window).is_empty());
+        compositor.pointer_up(
+            Point::new(corner.x - 1_000, corner.y - 1_000),
+            PointerButton::Primary,
+            20,
+        );
+        assert_eq!(compositor.pointer_captured_by(), None);
+
+        // Every button propagates down/move/up to the captured content window.
+        let handle = live_handle(&compositor, window);
+        for button in [
+            PointerButton::Primary,
+            PointerButton::Secondary,
+            PointerButton::Middle,
+        ] {
+            let point = content_point(handle, 10, 12);
+            let down = compositor.pointer_down(point, button);
+            assert_eq!(down.region, Some(WindowRegion::Content));
+            let event = down.app_event.unwrap();
+            assert_eq!(event.kind, PointerEventKind::Down);
+            assert_eq!(event.button, Some(button));
+            assert_eq!(event.point, ContentPoint::new(10, 12));
+            assert_eq!(event.scroll_delta, 0);
+            let moved = compositor.pointer_move(Point::new(handle.outer.x + 1, handle.outer.y + 1));
+            let event = moved.app_event.unwrap();
+            assert_eq!(event.kind, PointerEventKind::Move);
+            assert_eq!(event.button, Some(button));
+            assert!(event.point.x < 0 && event.point.y < 0);
+            let up = compositor.pointer_up(content_point(handle, 11, 13), button, 30);
+            assert!(up.captured_released);
+            let event = up.app_event.unwrap();
+            assert_eq!(event.kind, PointerEventKind::Up);
+            assert_eq!(event.button, Some(button));
+            assert_eq!(event.point, ContentPoint::new(11, 13));
+        }
+
+        // Focus changes, credential mode and explicit cancellation abort capture.
+        let point = content_point(handle, 2, 2);
+        compositor.pointer_down(point, PointerButton::Primary);
+        compositor.begin_trusted_credential_input();
+        assert!(compositor.trusted_credential_active());
+        assert!(compositor.pointer_captured_by().is_none());
+        compositor.end_trusted_credential_input();
+        compositor.pointer_down(point, PointerButton::Primary);
+        assert!(compositor.cancel_pointer_capture());
+        assert!(!compositor.cancel_pointer_capture());
+        assert!(
+            compositor
+                .pointer_up(point, PointerButton::Primary, 40)
+                .window
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn pointer_scroll_routes_to_content_or_capture_without_changing_focus() {
+        let mut compositor = compositor(400, 300);
+        let first = create_mapped(&mut compositor, "First", 160, 100, 20, 20);
+        let second = create_mapped(&mut compositor, "Second", 160, 100, 70, 70);
+        let _ = drain_events(&mut compositor, first.window);
+        let _ = drain_events(&mut compositor, second.window);
+        assert_eq!(compositor.focused_window(), Some(first.window));
+        let order_before = stack_ids(&compositor);
+
+        let point = content_point(second, 15, 16);
+        let scroll = compositor.pointer_scroll(point, -120);
+        assert_eq!(scroll.window, Some(second.window));
+        assert_eq!(scroll.region, Some(WindowRegion::Content));
+        let event = scroll.app_event.unwrap();
+        assert_eq!(event.kind, PointerEventKind::Scroll);
+        assert_eq!(event.button, None);
+        assert_eq!(event.scroll_delta, -120);
+        assert_eq!(event.point, ContentPoint::new(15, 16));
+        assert_eq!(compositor.focused_window(), Some(first.window));
+        assert_eq!(stack_ids(&compositor), order_before);
+
+        let title_scroll = compositor.pointer_scroll(title_point(second), 120);
+        assert_eq!(title_scroll.window, Some(second.window));
+        assert_eq!(title_scroll.region, Some(WindowRegion::TitleBar));
+        assert!(title_scroll.app_event.is_none());
+        assert_eq!(
+            compositor.pointer_scroll(Point::new(390, 290), 120),
+            PointerReport::empty()
+        );
+        assert_eq!(compositor.pointer_scroll(point, 0), PointerReport::empty());
+
+        // Captured content receives wheel events even outside its rectangle.
+        let first_point = content_point(first, 10, 10);
+        compositor.pointer_down(first_point, PointerButton::Primary);
+        let captured = compositor.pointer_scroll(Point::new(350, 250), 240);
+        assert_eq!(captured.window, Some(first.window));
+        assert_eq!(captured.region, Some(WindowRegion::Content));
+        let event = captured.app_event.unwrap();
+        assert_eq!(event.kind, PointerEventKind::Scroll);
+        assert_eq!(event.scroll_delta, 240);
+        assert!(event.point.x > first.content.width as i32);
+        assert_eq!(compositor.pointer_captured_by(), Some(first.window));
+        assert_eq!(compositor.focused_window(), Some(first.window));
+        compositor.pointer_up(first_point, PointerButton::Primary, 50);
+    }
+
+    #[test]
+    fn keyboard_routing_prefers_credentials_then_shortcuts_then_focused_window() {
+        let mut compositor = compositor(400, 300);
+        let first = create_mapped(&mut compositor, "First", 100, 80, 10, 10);
+        let _ = drain_events(&mut compositor, first.window);
+        let shortcut = compositor.route_key(Key::Letter(19), Modifiers::ctrl_alt());
+        assert_eq!(
+            shortcut,
+            KeyRoute::SystemShortcut(ShortcutAction::OpenTerminal)
+        );
+        let ordinary = compositor.route_key(Key::Letter(19), Modifiers::ctrl());
+        assert_eq!(
+            ordinary,
+            KeyRoute::Application {
+                window: first.window,
+                key: Key::Letter(19),
+                modifiers: Modifiers::ctrl(),
+            }
+        );
+        compositor.begin_trusted_credential_input();
+        assert_eq!(
+            compositor.route_key(Key::Letter(19), Modifiers::ctrl_alt()),
+            KeyRoute::TrustedCredential
+        );
+        assert_eq!(
+            compositor.route_key(Key::Enter, Modifiers::none()),
+            KeyRoute::TrustedCredential
+        );
+        compositor.end_trusted_credential_input();
+        assert_eq!(
+            compositor.route_key(Key::Letter(19), Modifiers::ctrl_alt()),
+            KeyRoute::SystemShortcut(ShortcutAction::OpenTerminal)
+        );
+
+        // Removing focus leaves shortcuts active but ordinary keys unrouted.
+        compositor.pointer_down(Point::new(390, 290), PointerButton::Primary);
+        assert_eq!(
+            compositor.route_key(Key::Letter(0), Modifiers::none()),
+            KeyRoute::Unrouted
+        );
+        assert_eq!(
+            compositor.route_key(Key::Letter(11), Modifiers::ctrl_alt()),
+            KeyRoute::SystemShortcut(ShortcutAction::LockSession)
+        );
+
+        // A custom empty table lets the focused application receive every key.
+        let mut custom = Compositor::new(400, 300, ShortcutTable::empty()).unwrap();
+        let only = create_mapped(&mut custom, "Only", 100, 80, 10, 10);
+        assert_eq!(
+            custom.route_key(Key::Letter(19), Modifiers::ctrl_alt()),
+            KeyRoute::Application {
+                window: only.window,
+                key: Key::Letter(19),
+                modifiers: Modifiers::ctrl_alt(),
+            }
+        );
+        custom.unmap_window(only.window).unwrap();
+        assert_eq!(
+            custom.route_key(Key::Letter(0), Modifiers::none()),
+            KeyRoute::Unrouted
+        );
+    }
+
+    #[test]
+    fn damage_validation_and_partial_rendering_preserve_other_pixels() {
+        let width = 240u32;
+        let height = 180u32;
+        let mut compositor = Compositor::new(width, height, ShortcutTable::defaults()).unwrap();
+        let window = create_mapped(&mut compositor, "Paint", 100, 80, 10, 10);
+        let mut pixels = [0u32; 100 * 80];
+        for y in 0..80usize {
+            for x in 0..100usize {
+                pixels[y * 100 + x] = (y * 100 + x + 1) as u32;
+            }
+        }
+        let surface = SurfaceId {
+            window: window.window,
+            generation: 1,
+        };
+        let content = window.content;
+        assert_eq!(content, Rect::new(12, 40, 100, 80));
+
+        assert_eq!(
+            compositor.submit_frame(
+                window.window,
+                surface,
+                0,
+                &[DamageRect::new(0, 0, 1, 1)],
+                &pixels
+            ),
+            Err(CompositorError::StaleFrame)
+        );
+        assert_eq!(
+            compositor.submit_frame(window.window, surface, 1, &[], &pixels),
+            Err(CompositorError::InvalidDamage)
+        );
+        assert_eq!(
+            compositor.submit_frame(
+                window.window,
+                surface,
+                1,
+                &[DamageRect::new(0, 0, 0, 1)],
+                &pixels
+            ),
+            Err(CompositorError::InvalidDamage)
+        );
+        assert_eq!(
+            compositor.submit_frame(
+                window.window,
+                surface,
+                1,
+                &[DamageRect::new(99, 0, 2, 1)],
+                &pixels
+            ),
+            Err(CompositorError::InvalidDamage)
+        );
+        let too_many = [DamageRect::new(0, 0, 1, 1); MAX_DAMAGE_RECTS + 1];
+        assert_eq!(
+            compositor.submit_frame(window.window, surface, 1, &too_many, &pixels),
+            Err(CompositorError::InvalidDamage)
+        );
+        assert_eq!(
+            compositor.submit_frame(
+                window.window,
+                surface,
+                1,
+                &[DamageRect::new(0, 0, 1, 1)],
+                &pixels[..100]
+            ),
+            Err(CompositorError::InvalidFrame)
+        );
+
+        let full_damage = [DamageRect::new(0, 0, 100, 80)];
+        compositor
+            .submit_frame(window.window, surface, 1, &full_damage, &pixels)
+            .unwrap();
+        assert_eq!(
+            compositor.submit_frame(window.window, surface, 2, &full_damage, &pixels),
+            Err(CompositorError::PendingFrame)
+        );
+        let commit = compositor.commit_frame(window.window, surface).unwrap();
+        assert_eq!(commit.sequence, 1);
+        assert_eq!(commit.damage_count, 1);
+        assert_eq!(
+            compositor.displayed_damage(window.window),
+            Some(&full_damage[..])
+        );
+        assert_eq!(
+            compositor.commit_frame(window.window, surface),
+            Err(CompositorError::InvalidState)
+        );
+        assert_eq!(
+            compositor.submit_frame(window.window, surface, 1, &full_damage, &pixels),
+            Err(CompositorError::StaleFrame)
+        );
+        assert!(
+            drain_events(&mut compositor, window.window)
+                .contains(&WindowEvent::FrameCommitted { sequence: 1 })
+        );
+
+        // Full rendering draws the frame and window decorations.
+        let mut output = [0x00AA_00AAu32; 240 * 180];
+        let stats = compositor.render(&mut output).unwrap();
+        assert_eq!(stats.windows_visible, 1);
+        assert_eq!(stats.regions_redrawn, 1);
+        assert_eq!(
+            output[content.y as usize * width as usize + content.x as usize],
+            render::pixel(1)
+        );
+
+        // Partial damage must sample the matching frame subregion, not origin.
+        let mut partial = [0x00AA_00AAu32; 240 * 180];
+        let damage = Rect::new(content.x + 20, content.y + 10, 10, 10);
+        let stats = compositor.render_damage(&mut partial, &[damage]).unwrap();
+        assert_eq!(stats.windows_visible, 1);
+        assert_eq!(stats.regions_redrawn, 1);
+        for row in 0..10usize {
+            for column in 0..10usize {
+                let output_index =
+                    (damage.y as usize + row) * width as usize + damage.x as usize + column;
+                let source_index = (10 + row) * 100 + 20 + column;
+                assert_eq!(partial[output_index], pixels[source_index]);
+            }
+        }
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let inside = x >= damage.x as usize
+                    && x < (damage.x + damage.width as i32) as usize
+                    && y >= damage.y as usize
+                    && y < (damage.y + damage.height as i32) as usize;
+                if !inside {
+                    assert_eq!(partial[y * width as usize + x], 0x00AA_00AA);
+                }
+            }
+        }
+
+        // Damage rectangle partially outside the display clips safely.
+        let mut clipped = [0x00AA_00AAu32; 240 * 180];
+        let stats = compositor
+            .render_damage(&mut clipped, &[Rect::new(230, 170, 30, 30)])
+            .unwrap();
+        assert_eq!(stats.windows_visible, 1);
+        assert_eq!(stats.regions_redrawn, 1);
+        let mut untouched = [0x00AA_00AAu32; 240 * 180];
+        let stats = compositor
+            .render_damage(&mut untouched, &[Rect::new(250, 10, 10, 10)])
+            .unwrap();
+        assert_eq!(stats.regions_redrawn, 0);
+        assert_eq!(untouched, [0x00AA_00AAu32; 240 * 180]);
+
+        // A later invalid rectangle must not leave earlier pixels modified.
+        let mut atomic = [0x00AA_00AAu32; 240 * 180];
+        assert_eq!(
+            compositor.render_damage(
+                &mut atomic,
+                &[Rect::new(32, 50, 10, 10), Rect::new(-1, 0, 2, 2)]
+            ),
+            Err(CompositorError::InvalidDamage)
+        );
+        assert_eq!(atomic, [0x00AA_00AAu32; 240 * 180]);
+        assert_eq!(
+            compositor.render_damage(&mut atomic, &[]),
+            Err(CompositorError::InvalidDamage)
+        );
+        let too_many_rects = [Rect::new(0, 0, 1, 1); MAX_DAMAGE_RECTS + 1];
+        assert_eq!(
+            compositor.render_damage(&mut atomic, &too_many_rects),
+            Err(CompositorError::InvalidDamage)
+        );
+        assert_eq!(
+            compositor.render_damage(&mut atomic, &[Rect::new(0, 0, 0, 1)]),
+            Err(CompositorError::InvalidDamage)
+        );
+        assert_eq!(
+            compositor.render(&mut atomic[..10]),
+            Err(CompositorError::BufferTooSmall)
+        );
+        assert_eq!(
+            compositor.render_damage(&mut atomic[..10], &[Rect::new(0, 0, 1, 1)]),
+            Err(CompositorError::BufferTooSmall)
+        );
+
+        compositor.unmap_window(window.window).unwrap();
+        assert_eq!(compositor.displayed_damage(window.window), None);
+        assert_eq!(
+            compositor.commit_frame(window.window, surface),
+            Err(CompositorError::StaleSurface)
+        );
+    }
+
+    #[test]
+    fn close_controls_request_close_and_tick_destroys_ignoring_clients() {
+        let mut compositor = compositor(400, 300);
+        let window = create_mapped(&mut compositor, "Close", 120, 90, 20, 20);
+        let _ = drain_events(&mut compositor, window.window);
+        let close = close_point(window);
+
+        // Releasing outside the close control cancels the close request.
+        let down = compositor.pointer_down(close, PointerButton::Primary);
+        assert_eq!(down.region, Some(WindowRegion::CloseButton));
+        let outside = compositor.pointer_move(Point::new(5, 5));
+        assert_ne!(outside.region, Some(WindowRegion::CloseButton));
+        let up = compositor.pointer_up(Point::new(5, 5), PointerButton::Primary, 10);
+        assert!(up.captured_released);
+        assert!(!up.close_requested);
+        assert!(drain_events(&mut compositor, window.window).is_empty());
+
+        // Releasing on the close control queues CloseRequested.
+        compositor.pointer_down(close, PointerButton::Primary);
+        let up = compositor.pointer_up(close, PointerButton::Primary, 100);
+        assert!(up.close_requested);
+        assert_eq!(
+            drain_events(&mut compositor, window.window),
+            [WindowEvent::CloseRequested]
+        );
+        assert_eq!(compositor.tick(599, 500).unwrap(), 0);
+        assert_eq!(compositor.tick(600, 500).unwrap(), 1);
+        assert_eq!(compositor.window_count(), 0);
+
+        // Explicit close request follows the same bounded timeout.
+        let second = create_mapped(&mut compositor, "Second", 100, 80, 10, 10);
+        let _ = drain_events(&mut compositor, second.window);
+        compositor.request_close(second.window, 1_000).unwrap();
+        assert_eq!(
+            drain_events(&mut compositor, second.window),
+            [WindowEvent::CloseRequested]
+        );
+        let unmapped = compositor.unmap_window(second.window).unwrap();
+        assert_eq!(unmapped, None);
+        assert_eq!(
+            compositor.request_close(second.window, 2_000),
+            Err(CompositorError::InvalidState)
+        );
+    }
+
+    #[test]
+    fn accessibility_semantics_and_actions_cover_focus_activate_and_close() {
+        let mut compositor = compositor(400, 300);
+        let dialog = compositor
+            .create_window(
+                CreateWindowRequest::new(WindowRole::Dialog, "Confirm", 120, 80, 20, 20).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            compositor.dispatch_accessibility(dialog.window, AccessibilityAction::Focus),
+            Err(CompositorError::InvalidState)
+        );
+        compositor.map_window(dialog.window).unwrap();
+        let _ = drain_events(&mut compositor, dialog.window);
+        assert_eq!(WindowRole::Dialog.label(), "dialog");
+        assert!(WindowRole::Dialog.is_dialog());
+        assert!(!WindowRole::Application.is_dialog());
+
+        let semantics = compositor.focused_semantics().unwrap();
+        assert_eq!(semantics.window, dialog.window);
+        assert_eq!(semantics.title(), "Confirm");
+        assert_eq!(semantics.role, WindowRole::Dialog);
+        assert!(semantics.focused);
+        assert!(semantics.actions & nova_ui::ACTION_FOCUS != 0);
+        assert!(semantics.actions & nova_ui::ACTION_ACTIVATE != 0);
+        assert!(semantics.actions & nova_ui::semantic::ACTION_CLOSE != 0);
+        assert_eq!(
+            compositor.dispatch_accessibility(dialog.window, AccessibilityAction::Activate),
+            Ok(AccessibilityDispatch::AppActivate(dialog.window))
+        );
+        assert_eq!(
+            compositor.dispatch_accessibility(dialog.window, AccessibilityAction::Close),
+            Ok(AccessibilityDispatch::CloseRequested(dialog.window))
+        );
+        assert!(
+            drain_events(&mut compositor, dialog.window).contains(&WindowEvent::CloseRequested)
+        );
+        assert_eq!(compositor.tick(1_000, 1_000).unwrap(), 1);
+
+        let other = create_mapped(&mut compositor, "Other", 100, 80, 40, 40);
+        let _ = drain_events(&mut compositor, other.window);
+        let first = create_mapped(&mut compositor, "First", 100, 80, 80, 80);
+        let _ = drain_events(&mut compositor, first.window);
+        assert_eq!(
+            compositor.dispatch_accessibility(other.window, AccessibilityAction::Focus),
+            Ok(AccessibilityDispatch::Focused(other.window))
+        );
+        assert_eq!(compositor.focused_window(), Some(other.window));
+        assert_eq!(compositor.focused_semantics().unwrap().title(), "Other");
+        compositor.focus_window(first.window).unwrap();
+        assert_eq!(compositor.focused_semantics().unwrap().window, first.window);
+    }
+
+    #[test]
+    fn client_crash_and_display_failure_cleanup_and_recover() {
+        let mut compositor = compositor(400, 300);
+        let first = create_mapped(&mut compositor, "First", 120, 90, 10, 10);
+        let second = create_mapped(&mut compositor, "Second", 120, 90, 80, 70);
+        let _ = drain_events(&mut compositor, first.window);
+        let _ = drain_events(&mut compositor, second.window);
+        compositor.focus_window(second.window).unwrap();
+        compositor.pointer_down(content_point(second, 5, 5), PointerButton::Primary);
+        assert_eq!(compositor.pointer_captured_by(), Some(second.window));
+
+        let outcome = compositor.crash_window(second.window).unwrap();
+        assert!(outcome.captured_released);
+        assert_eq!(outcome.focus_changed, Some(first.window));
+        assert_eq!(compositor.focused_window(), Some(first.window));
+        assert_eq!(compositor.window_count(), 1);
+        assert_eq!(compositor.mapped_count(), 1);
+        assert_eq!(compositor.pointer_captured_by(), None);
+        assert_eq!(
+            compositor.crash_window(second.window),
+            Err(CompositorError::StaleWindow)
+        );
+        let _ = drain_events(&mut compositor, first.window);
+        let handle = WindowHandle {
+            window: first.window,
+            surface: SurfaceId {
+                window: first.window,
+                generation: 1,
+            },
+            outer: first.outer,
+            content: first.content,
+        };
+        let down = compositor.pointer_down(content_point(handle, 1, 1), PointerButton::Primary);
+        assert_eq!(down.window, Some(first.window));
+        compositor.pointer_up(content_point(handle, 1, 1), PointerButton::Primary, 5);
+
+        // A display-service crash revokes every live window and enters login.
+        let third = create_mapped(&mut compositor, "Third", 100, 80, 50, 50);
+        let _ = drain_events(&mut compositor, third.window);
+        compositor.begin_trusted_credential_input();
+        assert_eq!(
+            compositor.display_service_crash(),
+            DisplayRecoveryState::LoginScreen
+        );
+        assert_eq!(
+            compositor.recovery_state(),
+            DisplayRecoveryState::LoginScreen
+        );
+        assert_eq!(compositor.window_count(), 0);
+        assert_eq!(compositor.mapped_count(), 0);
+        assert_eq!(compositor.focused_window(), None);
+        assert_eq!(compositor.pointer_captured_by(), None);
+        assert!(!compositor.trusted_credential_active());
+        assert_eq!(compositor.outer_rect(first.window), None);
+        assert_eq!(compositor.tick(1_000, 100), Ok(0));
+        compositor.recover_display_service().unwrap();
+        assert_eq!(compositor.recovery_state(), DisplayRecoveryState::Normal);
+        assert_eq!(
+            compositor.recover_display_service(),
+            Err(CompositorError::InvalidState)
+        );
+        let fresh = create_mapped(&mut compositor, "Fresh", 100, 80, 10, 10);
+        assert!(fresh.window.generation > 1 || fresh.window.index != first.window.index);
+        assert_eq!(compositor.window_count(), 1);
+
+        assert_eq!(
+            compositor.fallback_to_framebuffer(),
+            DisplayRecoveryState::FramebufferFallback
+        );
+        assert_eq!(compositor.window_count(), 0);
+        compositor.recover_display_service().unwrap();
+
+        let mut frame = [0u32; 64 * 64];
+        assert_eq!(
+            render_fallback_frame(&mut frame[..10], 64, 64),
+            Err(CompositorError::BufferTooSmall)
+        );
+        render_fallback_frame(&mut frame, 64, 64).unwrap();
+        assert_eq!(frame[0], render::pixel(render::BACKGROUND));
+        assert_eq!(frame[32 * 64 + 32], render::pixel(render::ACCENT_FOCUS));
+    }
 }

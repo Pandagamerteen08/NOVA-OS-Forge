@@ -340,9 +340,10 @@ preemption counts vary per run.
 
 - Four process slots, 8 task slots, 40 table frames and 128 user data frames
   per space. Limits fail with an explicit error. The normal steady service set
-  is 3 processes (supervisor, storage service, Terminal; the probe is reaped
-  before Terminal starts) using 118 user/table frames plus the 280-frame kernel
-  baseline. See [KERNEL-VIRTUAL-LAYOUT](../memory/KERNEL-VIRTUAL-LAYOUT.md).
+  is 3 processes (supervisor, storage service and neutral session, or
+  supervisor, storage service and Terminal after Ctrl+Alt+T; the probe is
+  reaped before the neutral session starts). Check the recorded validation
+  record for measured frame use; the 280-frame kernel baseline is unchanged. See [KERNEL-VIRTUAL-LAYOUT](../memory/KERNEL-VIRTUAL-LAYOUT.md).
 - Per-process handle tables have 32 generation-tagged slots; kernel tables
   have 8 endpoints and 8 one-shot replies. Only endpoints transfer, and a
   transfer can only pass a rights subset. The storage service owns 8 open-file
