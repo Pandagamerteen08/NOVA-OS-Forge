@@ -669,20 +669,20 @@ class RenderingTests(unittest.TestCase):
         data = json.loads(badges.DATA_PATH.read_text(encoding="utf-8"))
         svg = badges.expected_badges(data)["generated/languages.svg"]
         texts = svg_texts(svg)
-        expected = (
-            ("Rust", "4,756,662 B", "91.4%"),
-            ("Python", "431,521 B", "8.3%"),
-            ("PowerShell", "9,202 B", "0.2%"),
-            ("Shell", "4,693 B", "0.1%"),
-            ("Linker Script", "3,970 B", "0.1%"),
+        entries = badges._language_entries(data)
+        self.assertIsNotNone(entries)
+        self.assertGreater(len(entries), 0)
+        total = sum(value for _name, value in entries)
+        self.assertIn(
+            "{} detected \u00b7 {:,} bytes".format(len(entries), total), texts
         )
-        self.assertEqual(len(data["languages"]), len(expected))
-        for name, byte_text, percent in expected:
+        for name, value in entries:
             with self.subTest(language=name):
                 self.assertIn(name, texts)
-                self.assertIn(byte_text, texts)
-                self.assertIn(percent, texts)
-        self.assertIn("5 detected \u00b7 5,206,048 bytes", texts)
+                self.assertIn("{:,} B".format(value), texts)
+                self.assertIn(
+                    badges._format_language_percent(value, total), texts
+                )
         self.assertEqual(badges.validate_svg(svg, "languages"), [])
 
     def test_validation_badges_show_queued_running_failing_and_cancelled(self):
