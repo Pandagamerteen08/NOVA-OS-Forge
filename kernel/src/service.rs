@@ -28,6 +28,19 @@ use nova_syscall::{
 use crate::capability;
 use crate::drivers::ata;
 
+/// Secondary block object exposed only to the trusted installer for the
+/// read-only source payload disk on the primary ATA slave.
+const BLOCK_DEVICE_ATA_SECONDARY: u32 = 2;
+
+/// Maps a block capability object identifier to a primary-channel ATA drive.
+fn block_drive(object_id: u32) -> Option<u8> {
+    match object_id {
+        BLOCK_DEVICE_ATA => Some(ata::ATA_MASTER),
+        BLOCK_DEVICE_ATA_SECONDARY => Some(ata::ATA_SLAVE),
+        _ => None,
+    }
+}
+
 /// Kernel scratch buffer for one bounded block read. A successful transport
 /// read is copied to the caller only after the whole request succeeds.
 static mut BLOCK_READ_SCRATCH: [u8; MAX_BLOCK_READ_BYTES] = [0; MAX_BLOCK_READ_BYTES];
@@ -69,19 +82,40 @@ pub fn syscall_block_info(pid: u64, req: &BlockInfoRequest, resp_ptr: u64) -> u6
     let status = match check_header(&req.header) {
         Err(status) => status,
         Ok(()) => {
-            let allowed = capability::has_object_rights_for_process(
+            let primary = capability::has_object_rights_for_process(
                 pid,
                 ObjectType::BlockDevice,
                 BLOCK_DEVICE_ATA,
                 Rights::BLOCK_INFO,
             );
-            if !allowed {
+            let secondary = capability::has_object_rights_for_process(
+                pid,
+                ObjectType::BlockDevice,
+                BLOCK_DEVICE_ATA_SECONDARY,
+                Rights::BLOCK_INFO,
+            );
+            if !primary && !secondary {
                 STATUS_PERMISSION
             } else {
-                match ata::block_info() {
+                let object_id = if primary {
+                    BLOCK_DEVICE_ATA
+                } else {
+                    BLOCK_DEVICE_ATA_SECONDARY
+                };
+                let Some(drive) = block_drive(object_id) else {
+                    return write_response(
+                        pid,
+                        resp_ptr,
+                        &BlockInfoResponse {
+                            header: nova_syscall::ResponseHeader::new(STATUS_STATE),
+                            ..response
+                        },
+                    );
+                };
+                match ata::block_info_for(drive) {
                     Ok(geometry) => {
                         response.block_size = geometry.block_size;
-                        response.read_only = 0;
+                        response.read_only = u32::from(object_id != BLOCK_DEVICE_ATA);
                         response.block_count = geometry.block_count;
                         response.max_transfer_blocks = geometry.max_transfer_blocks;
                         STATUS_OK
@@ -114,15 +148,13 @@ pub fn syscall_block_read(pid: u64, req: &BlockReadRequest, resp_ptr: u64) -> u6
         )
         .map_err(capability::error_status)?;
 
-        if capability.object_id != BLOCK_DEVICE_ATA {
-            return Err(STATUS_STATE);
-        }
+        let drive = block_drive(capability.object_id).ok_or(STATUS_STATE)?;
 
         if req.count == 0 {
             return Err(STATUS_INVALID_ARGUMENT);
         }
 
-        let geometry = ata::block_info().map_err(|_| STATUS_NO_DEVICE)?;
+        let geometry = ata::block_info_for(drive).map_err(|_| STATUS_NO_DEVICE)?;
         let block_size = geometry.block_size;
 
         if req.count > geometry.max_transfer_blocks {
@@ -164,7 +196,7 @@ pub fn syscall_block_read(pid: u64, req: &BlockReadRequest, resp_ptr: u64) -> u6
         let scratch = unsafe { &mut *core::ptr::addr_of_mut!(BLOCK_READ_SCRATCH) };
         let buffer = &mut scratch[..length];
 
-        ata::read_blocks(req.lba, req.count, buffer).map_err(|_| STATUS_IO)?;
+        ata::read_blocks_for(drive, req.lba, req.count, buffer).map_err(|_| STATUS_IO)?;
 
         space
             .copy_to_user(req.buffer_ptr, buffer)
@@ -196,13 +228,11 @@ pub fn syscall_block_write(pid: u64, req: &BlockWriteRequest, resp_ptr: u64) -> 
             Rights::BLOCK_WRITE,
         )
         .map_err(capability::error_status)?;
-        if capability.object_id != BLOCK_DEVICE_ATA {
-            return Err(STATUS_STATE);
-        }
+        let drive = block_drive(capability.object_id).ok_or(STATUS_STATE)?;
         if req.count == 0 {
             return Err(STATUS_INVALID_ARGUMENT);
         }
-        let geometry = ata::block_info().map_err(|_| STATUS_NO_DEVICE)?;
+        let geometry = ata::block_info_for(drive).map_err(|_| STATUS_NO_DEVICE)?;
         let block_size = geometry.block_size;
         if req.count > geometry.max_transfer_blocks {
             return Err(STATUS_INVALID_ARGUMENT);
@@ -237,7 +267,7 @@ pub fn syscall_block_write(pid: u64, req: &BlockWriteRequest, resp_ptr: u64) -> 
         space
             .copy_from_user(req.buffer_ptr, buffer)
             .map_err(|_| STATUS_FAULT)?;
-        ata::write_blocks(req.lba, req.count, buffer).map_err(|_| STATUS_IO)?;
+        ata::write_blocks_for(drive, req.lba, req.count, buffer).map_err(|_| STATUS_IO)?;
         Ok(())
     })() {
         Ok(()) => STATUS_OK,
@@ -263,10 +293,8 @@ pub fn syscall_block_flush(pid: u64, req: &BlockFlushRequest, resp_ptr: u64) -> 
             Rights::BLOCK_WRITE,
         )
         .map_err(capability::error_status)?;
-        if capability.object_id != BLOCK_DEVICE_ATA {
-            return Err(STATUS_STATE);
-        }
-        ata::flush_cache().map_err(|_| STATUS_IO)?;
+        let drive = block_drive(capability.object_id).ok_or(STATUS_STATE)?;
+        ata::flush_cache_for(drive).map_err(|_| STATUS_IO)?;
         Ok(())
     })() {
         Ok(()) => STATUS_OK,
@@ -838,16 +866,15 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                 response.endpoint_handle = parent_handle;
                 Ok(())
             }
-            SERVICE_ID_SETUP | SERVICE_ID_INSTALLER => {
+            SERVICE_ID_SETUP => {
                 let arg =
                     duplicate_endpoint_arg(pid, req.arg_handle, Rights::SEND.union(Rights::CALL))?;
-                let (image, stack_pages) = match req.service_id {
-                    SERVICE_ID_SETUP => (crate::service_images::SETUP_SERVICE_ELF, 32),
-                    _ => (crate::service_images::INSTALLER_SERVICE_ELF, 48),
-                };
-                let child_pid =
-                    crate::user_sched::spawn_service_with_stack(image, pid, stack_pages)
-                        .map_err(spawn_error_status)?;
+                let child_pid = crate::user_sched::spawn_service_with_stack(
+                    crate::service_images::SETUP_SERVICE_ELF,
+                    pid,
+                    32,
+                )
+                .map_err(spawn_error_status)?;
                 if capability::install(child_pid, arg.object_type, arg.object_id, arg.rights)
                     .is_err()
                 {
@@ -865,9 +892,68 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     return Err(STATUS_STATE);
                 }
                 unsafe {
-                    crate::serial::write_string(
-                        "[SVC] Launching trusted setup/installer service PID ",
-                    );
+                    crate::serial::write_string("[SVC] Launching trusted setup service PID ");
+                    crate::write_number(child_pid);
+                    crate::serial::write_line(".");
+                }
+                response.pid = child_pid;
+                response.endpoint_handle = 0;
+                Ok(())
+            }
+            SERVICE_ID_INSTALLER => {
+                if req.arg_handle != 0 {
+                    return Err(STATUS_INVALID_ARGUMENT);
+                }
+                // Installer mode requires both a writable target (primary
+                // master) and a read-only source payload disk (primary slave).
+                // Return NO_DEVICE before creating a process when either is
+                // absent so ordinary boot can continue safely.
+                if ata::block_info_for(ata::ATA_MASTER).is_err()
+                    || ata::block_info_for(ata::ATA_SLAVE).is_err()
+                {
+                    return Err(STATUS_NO_DEVICE);
+                }
+                let child_pid = crate::user_sched::spawn_service_with_stack(
+                    crate::service_images::INSTALLER_SERVICE_ELF,
+                    pid,
+                    48,
+                )
+                .map_err(spawn_error_status)?;
+                // Deterministic installer handle order:
+                // slot 0 (0x0001_0001): writable target disk
+                // slot 1 (0x0001_0002): read-only source payload disk
+                if capability::install(
+                    child_pid,
+                    ObjectType::BlockDevice,
+                    BLOCK_DEVICE_ATA,
+                    Rights::BLOCK_READ
+                        .union(Rights::BLOCK_INFO)
+                        .union(Rights::BLOCK_WRITE),
+                )
+                .is_err()
+                    || capability::install(
+                        child_pid,
+                        ObjectType::BlockDevice,
+                        BLOCK_DEVICE_ATA_SECONDARY,
+                        Rights::BLOCK_READ.union(Rights::BLOCK_INFO),
+                    )
+                    .is_err()
+                {
+                    cleanup_child_endpoint(child_pid, None);
+                    return Err(STATUS_STATE);
+                }
+                if crate::display_service::grant_owner(child_pid).is_err()
+                    || crate::drivers::keyboard::set_input_owner(child_pid).is_err()
+                    || crate::drivers::mouse::set_input_owner(child_pid).is_err()
+                {
+                    let _ = crate::display_service::release_owner(child_pid);
+                    let _ = crate::drivers::keyboard::release_input_owner(child_pid);
+                    let _ = crate::drivers::mouse::release_input_owner(child_pid);
+                    cleanup_child_endpoint(child_pid, None);
+                    return Err(STATUS_STATE);
+                }
+                unsafe {
+                    crate::serial::write_string("[SVC] Launching trusted installer service PID ");
                     crate::write_number(child_pid);
                     crate::serial::write_line(".");
                 }

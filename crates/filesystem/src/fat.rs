@@ -634,6 +634,51 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
         }
     }
 
+    pub(crate) fn read_cluster_sector(
+        &mut self,
+        cluster: Cluster,
+        sector_index: u32,
+        buffer: &mut [u8],
+    ) -> Result<(), FileError<D::Error>> {
+        let block_size = usize::from(self.volume.bytes_per_sector());
+        if buffer.len() < block_size {
+            return Err(FileError::ArithmeticOverflow);
+        }
+        let sectors_per_cluster = u64::from(self.volume.sectors_per_cluster());
+        if u64::from(sector_index) >= sectors_per_cluster {
+            return Err(FileError::ArithmeticOverflow);
+        }
+        let cluster_offset = u64::from(cluster.number() - 2)
+            .checked_mul(sectors_per_cluster)
+            .ok_or(FileError::ArithmeticOverflow)?;
+        let first_sector = self
+            .volume
+            .first_data_sector()
+            .checked_add(cluster_offset)
+            .ok_or(FileError::ArithmeticOverflow)?;
+        let end_sector = first_sector
+            .checked_add(sectors_per_cluster)
+            .ok_or(FileError::ArithmeticOverflow)?;
+        let view_blocks = self.view.geometry().block_count();
+        if end_sector > self.volume.total_sectors() || end_sector > view_blocks {
+            return Err(FileError::RegionOutsideVolume {
+                first_sector,
+                sectors: sectors_per_cluster,
+                total_sectors: self.volume.total_sectors(),
+            });
+        }
+        let sector = first_sector
+            .checked_add(u64::from(sector_index))
+            .ok_or(FileError::ArithmeticOverflow)?;
+        let mut reader = BlockReader::new(ViewDevice {
+            view: &mut *self.view,
+        });
+        reader
+            .read_blocks(sector, &mut buffer[..block_size])
+            .map_err(|error| FileError::Read { sector, error })?;
+        Ok(())
+    }
+
     fn read_entry_index(&mut self, index: u32) -> Result<FatEntry, FatEntryError<D::Error>> {
         let (offset, size) = self.entry_location(index)?;
         let bytes = self.read_entry_bytes(index, offset, size)?;

@@ -81,6 +81,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", path.display());
     }
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_STORAGE_PROBE_TEST");
+    println!("cargo:rerun-if-env-changed=NOVA_PAYLOAD_EXPORT_DIR");
 
     let target_dir = out.join("userland-target");
     build_userland_libraries(&cargo, &root, &target_dir);
@@ -478,6 +479,39 @@ fn main() {
         &[],
         &remap,
     );
+    export_signing_payloads(&out);
+}
+
+/// Copies the ring-3 ELF payloads used for signed `.nexe` ISO packaging into
+/// a caller-selected directory. Normal builds do not set the variable; the
+/// ISO builder sets it and signs these exact bytes with the external key.
+fn export_signing_payloads(out: &Path) {
+    let Some(destination) = env::var_os("NOVA_PAYLOAD_EXPORT_DIR") else {
+        return;
+    };
+    let destination = PathBuf::from(destination);
+    fs::create_dir_all(&destination).unwrap_or_else(|error| {
+        panic!(
+            "create payload export directory {}: {error}",
+            destination.display()
+        )
+    });
+    for name in [
+        "startup.elf",
+        "setup_service.elf",
+        "installer_service.elf",
+        "terminal.elf",
+        "settings.elf",
+        "system_monitor.elf",
+        "package_manager.elf",
+        "files.elf",
+        "help.elf",
+    ] {
+        let source = out.join(name);
+        let target = destination.join(name);
+        fs::copy(&source, &target)
+            .unwrap_or_else(|error| panic!("copy payload {}: {error}", source.display()));
+    }
 }
 
 fn build_userland_libraries(cargo: &str, root: &Path, target_dir: &Path) {

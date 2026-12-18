@@ -274,7 +274,26 @@ class ProductionMetadataTests(unittest.TestCase):
                 "assets/fonts/spleen/spleen-8x16.bdf",
                 "assets/fonts/spleen/LICENSE",
                 "assets/fonts/spleen/AUTHORS",
+                "startup.nexe",
+                "system/setup.nexe",
+                "system/installer.nexe",
+                "system/apps/org.nova.terminal.nexe",
+                "system/apps/org.nova.settings.nexe",
+                "system/apps/org.nova.help.nexe",
+                "system/apps/org.nova.files.nexe",
+                "system/apps/org.nova.system-monitor.nexe",
+                "system/apps/org.nova.package-manager.nexe",
+                "system/packages/org.nova.terminal.npkg",
+                "system/packages/org.nova.settings.npkg",
+                "system/packages/org.nova.help.npkg",
+                "system/packages/org.nova.files.npkg",
+                "system/packages/org.nova.system-monitor.npkg",
+                "system/packages/org.nova.package-manager.npkg",
             },
+        )
+        self.assertEqual(
+            {path for path in build._expected_iso_paths() if path.endswith(".nexe")},
+            set(build.ISO_NEXE_ARTIFACTS),
         )
         self.assertEqual(
             build.REQUIRED_BOOT_TESTS,
@@ -458,6 +477,78 @@ class ManifestTests(unittest.TestCase):
         with self.assertRaises(p.ToolError):
             build._validate_candidate_manifest(manifest, "a" * 64, 123456)
 
+    def _valid_nexe_artifacts(self):
+        artifacts = []
+        for path in sorted(build._expected_iso_paths()):
+            if path in build.ISO_NEXE_ARTIFACTS:
+                artifacts.append(
+                    {
+                        "path": path,
+                        "kind": "nexe",
+                        "id": build.ISO_NEXE_ARTIFACTS[path]["id"],
+                        "version": build.NEXE_VERSION,
+                        "payload_source": build.ISO_NEXE_ARTIFACTS[path]["payload"],
+                        "payload_sha256": "d" * 64,
+                        "sha256": "e" * 64,
+                        "size": 100,
+                        "key_id": 23821273,
+                        "signed": True,
+                    }
+                )
+            elif path in build.ISO_PACKAGE_FILES:
+                package_id = path.rsplit("/", 1)[-1].removesuffix(".npkg")
+                artifacts.append(
+                    {
+                        "path": path,
+                        "kind": "npkg",
+                        "id": package_id,
+                        "version": build.NEXE_VERSION,
+                        "app_nexe_path": "system/apps/" + package_id + ".nexe",
+                        "app_nexe_sha256": "e" * 64,
+                        "sha256": "f" * 64,
+                        "size": 100,
+                        "key_id": 23821273,
+                        "signed": True,
+                    }
+                )
+        return artifacts
+
+    def test_signed_artifact_manifest_records(self):
+        manifest = self._manifest()
+        manifest["nexe_artifacts"] = self._valid_nexe_artifacts()
+        build._validate_candidate_manifest(manifest, "a" * 64, 123456)
+
+        manifest = self._manifest()
+        manifest["nexe_artifacts"] = self._valid_nexe_artifacts()
+        manifest["nexe_artifacts"][0]["signed"] = False
+        with self.assertRaises(p.ToolError):
+            build._validate_candidate_manifest(manifest, "a" * 64, 123456)
+
+        manifest = self._manifest()
+        manifest["nexe_artifacts"] = self._valid_nexe_artifacts()
+        manifest["nexe_artifacts"][0]["key_id"] = 0
+        with self.assertRaises(p.ToolError):
+            build._validate_candidate_manifest(manifest, "a" * 64, 123456)
+
+        manifest = self._manifest()
+        manifest["nexe_artifacts"] = self._valid_nexe_artifacts()[1:]
+        with self.assertRaises(p.ToolError):
+            build._validate_candidate_manifest(manifest, "a" * 64, 123456)
+
+        manifest = self._manifest()
+        manifest["nexe_artifacts"] = self._valid_nexe_artifacts()
+        package = next(
+            item for item in manifest["nexe_artifacts"] if item["kind"] == "npkg"
+        )
+        package["app_nexe_sha256"] = "0" * 64
+        with self.assertRaises(p.ToolError):
+            build._validate_candidate_manifest(manifest, "a" * 64, 123456)
+
+    def test_signing_key_must_stay_outside_repository(self):
+        with mock.patch.object(build.os, "environ", {"NOVA_DEV_SIGNING_KEY": str(p.ROOT / "Cargo.toml")}):
+            with self.assertRaises(p.ToolError):
+                build._dev_signing_key()
+
     def test_source_revision_mismatch_is_rejected(self):
         manifest = self._manifest()
         manifest["source_revision_start"]["dirty"] = True
@@ -495,6 +586,10 @@ class IsoStagingTests(unittest.TestCase):
             with _quiet_stdout(self):
                 build._stage_static(root)
             (root / "boot" / "limine" / "nova-kernel").write_bytes(b"kernel")
+            for relative in sorted(build.ISO_NEXE_FILES | build.ISO_PACKAGE_FILES):
+                target = root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"signed-fixture")
             with _quiet_stdout(self):
                 build._validate_iso_staging(root)
 

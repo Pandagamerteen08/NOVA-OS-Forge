@@ -346,17 +346,18 @@ def relative_posix(path):
 
 
 def external_tempdir(prefix="nova-"):
-    """Create a temporary directory outside the repository.
+    """Create a temporary directory outside the repository checkout.
 
-    Windows hosts use ``D:/`` when it exists so temporary test artifacts stay
-    off the repository drive and outside the checkout. Other hosts use the
+    Windows hosts use the existing ``D:/Nova OS logs`` directory when it
+    exists so temporary artifacts stay inside the owner-approved write areas
+    and never create new top-level directories on ``D:/``. Other hosts use the
     system temporary directory. The caller owns cleanup.
     """
     base = None
     if IS_WINDOWS:
-        drive = Path("D:/")
-        if drive.is_dir():
-            base = str(drive)
+        logs = Path("D:/Nova OS logs")
+        if logs.is_dir():
+            base = str(logs)
     return Path(tempfile.mkdtemp(prefix=prefix, dir=base))
 
 

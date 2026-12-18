@@ -64,6 +64,11 @@ diagnostic checks that use it.
   truncation indicator on serial.
 - Serial output is COM1 only; no framebuffer console, network log sink or file
   log sink exists.
+- Application and service runtime logs have a separate owner-approved layout
+  and retention policy in
+  [APPLICATION-RUNTIME-LOGS](../development/APPLICATION-RUNTIME-LOGS.md). That
+  policy is not a live file sink: applications do not yet write persisted
+  runtime logs to the NOVA system volume.
 - Early logs require the COM1 UART to be initialized; no pre-serial logging.
 - Physical hardware was not tested.
 

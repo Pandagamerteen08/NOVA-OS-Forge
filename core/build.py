@@ -25,6 +25,8 @@ REQUIRED_FILES = [
     "kernel/Cargo.toml",
     "kernel/linker.ld",
     "kernel/src/main.rs",
+    "devtools/Cargo.toml",
+    "assets/trust/nova-dev-root.pub",
     "boot/limine/limine.conf",
     "tools/limine/BOOTX64.EFI",
     "tools/limine/limine-uefi-cd.bin",
@@ -48,6 +50,81 @@ REQUIRED_BOOT_TESTS = (
 # Exact runtime assets copied from the repository into the ISO root. Branding,
 # badges, documentation, font README files and unrelated artwork are absent.
 ISO_RUNTIME_ASSETS = dict(p.ISO_RUNTIME_ASSETS)
+
+# Approved signed native `.nexe` artifacts packaged into the production ISO.
+# Each entry wraps the exact ring-3 ELF payload built by kernel/build.rs. The
+# startup executable sits in the ISO root; setup and installer live under
+# /system; applications live under /system/apps with signed `.npkg` metadata.
+ISO_NEXE_ARTIFACTS = {
+    "startup.nexe": {
+        "payload": "startup.elf",
+        "id": "org.nova.startup",
+        "display_name": "NOVA Startup",
+        "package": False,
+    },
+    "system/setup.nexe": {
+        "payload": "setup_service.elf",
+        "id": "org.nova.setup",
+        "display_name": "NOVA Setup",
+        "package": False,
+    },
+    "system/installer.nexe": {
+        "payload": "installer_service.elf",
+        "id": "org.nova.installer",
+        "display_name": "NOVA Installer",
+        "package": False,
+    },
+    "system/apps/org.nova.terminal.nexe": {
+        "payload": "terminal.elf",
+        "id": "org.nova.terminal",
+        "display_name": "NOVA Terminal",
+        "package": True,
+    },
+    "system/apps/org.nova.settings.nexe": {
+        "payload": "settings.elf",
+        "id": "org.nova.settings",
+        "display_name": "Settings",
+        "package": True,
+    },
+    "system/apps/org.nova.help.nexe": {
+        "payload": "help.elf",
+        "id": "org.nova.help",
+        "display_name": "Help",
+        "package": True,
+    },
+    "system/apps/org.nova.files.nexe": {
+        "payload": "files.elf",
+        "id": "org.nova.files",
+        "display_name": "Files",
+        "package": True,
+    },
+    "system/apps/org.nova.system-monitor.nexe": {
+        "payload": "system_monitor.elf",
+        "id": "org.nova.system-monitor",
+        "display_name": "System Monitor",
+        "package": True,
+    },
+    "system/apps/org.nova.package-manager.nexe": {
+        "payload": "package_manager.elf",
+        "id": "org.nova.package-manager",
+        "display_name": "Package Manager",
+        "package": True,
+    },
+}
+ISO_NEXE_FILES = set(ISO_NEXE_ARTIFACTS)
+ISO_PACKAGE_FILES = {
+    "system/packages/" + spec["id"] + ".npkg"
+    for spec in ISO_NEXE_ARTIFACTS.values()
+    if spec["package"]
+}
+NEXE_VERSION = "1.0.0"
+DEFAULT_DEV_SIGNING_KEY = (
+    p.ROOT.parent
+    / "Nova OS logs"
+    / "nova-run-20261218-093422"
+    / "dev-keys"
+    / "nova-dev-root.key"
+)
 
 # Exact static files that may enter the production ISO staging tree. A future
 # OS asset must be added on purpose; a broad exclusion cannot hide it.
@@ -146,10 +223,11 @@ def _runtime_asset_records():
 
 
 def _candidate_manifest(
-    output, digest, source_start, source_end, kernels, cargo, rustup, xorriso
+    output, digest, source_start, source_end, kernels, cargo, rustup, xorriso,
+    nexe_artifacts=None,
 ):
     """Build the candidate manifest before the new ISO is promoted."""
-    return {
+    manifest = {
         "kind": MANIFEST_KIND,
         "iso": output.iso.name,
         "sha256": digest,
@@ -169,6 +247,9 @@ def _candidate_manifest(
         "entries": [kernels[entry["key"]] for entry in p.BOOT_ENTRIES],
         "runtime_assets": _runtime_asset_records(),
     }
+    if nexe_artifacts is not None:
+        manifest["nexe_artifacts"] = list(nexe_artifacts)
+    return manifest
 
 
 def _checksum_record(digest, iso_name):
@@ -206,6 +287,10 @@ class _Output:
         self.manifest = p.CANDIDATE_MANIFEST
         self.building_checksum = output_sibling(self.checksum, ".building")
         self.building_manifest = output_sibling(self.manifest, ".building")
+        self.nexe_staging = self.root / (
+            "nexe-staging-" + _timestamp() + "-" + str(os.getpid())
+        )
+        self.payload_export = self.nexe_staging / "payloads"
 
 
 def output_sibling(path, suffix):
@@ -269,7 +354,7 @@ def _kernel_binary():
 
 def _expected_iso_paths():
     """Return the exact files an ISO stage may contain."""
-    paths = set(ISO_STATIC_FILES)
+    paths = set(ISO_STATIC_FILES) | set(ISO_NEXE_FILES) | set(ISO_PACKAGE_FILES)
     for entry in p.BOOT_ENTRIES:
         paths.add("boot/limine/" + entry["kernel"])
     return paths
@@ -423,6 +508,376 @@ def _validate_iso_staging(iso_root, allowed_paths=None):
         )
 
     p.ok("ISO staging contains only approved boot files")
+
+
+def _dev_signing_key():
+    """Find the external development signing key. It is never in the repo."""
+    configured = os.environ.get("NOVA_DEV_SIGNING_KEY")
+    if configured:
+        path = Path(configured).expanduser()
+        if not path.is_file():
+            raise p.ToolError(
+                "NOVA_DEV_SIGNING_KEY does not point to a file: " + str(path)
+            )
+        if p.ROOT.resolve() in path.resolve().parents:
+            raise p.ToolError(
+                "The development signing key must stay outside the repository."
+            )
+        return path
+    if DEFAULT_DEV_SIGNING_KEY.is_file():
+        return DEFAULT_DEV_SIGNING_KEY
+    raise p.ToolError(
+        "Signed .nexe packaging requires the external development signing key. "
+        "Set NOVA_DEV_SIGNING_KEY to the key file outside the repository."
+    )
+
+
+def _dev_trust_metadata():
+    """Read the public development trust root fields used for verification."""
+    path = p.ROOT / "assets/trust/nova-dev-root.pub"
+    p.require_file(path, "assets/trust/nova-dev-root.pub")
+    values = {}
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not lines or lines[0].strip() != "NOVA-TRUST-V1":
+        raise p.ToolError("The development trust root has no NOVA-TRUST-V1 header.")
+    for line in lines[1:]:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            raise p.ToolError("The development trust root has a malformed field.")
+        name, value = line.split("=", 1)
+        values[name] = value
+    for field in ("key_id", "public_key"):
+        if field not in values:
+            raise p.ToolError("The development trust root is missing " + field + ".")
+    if not re.fullmatch(r"[0-9]+", values["key_id"]) or not re.fullmatch(
+        r"[0-9a-f]{64}", values["public_key"]
+    ):
+        raise p.ToolError("The development trust root fields are malformed.")
+    return values["key_id"], values["public_key"]
+
+
+def _dev_trust_spec():
+    key_id, public_key = _dev_trust_metadata()
+    return key_id + ":" + public_key + ":all"
+
+
+def _build_devtools(cargo, output):
+    """Build the host packing tool once and return its executable path."""
+    p.section("Native development tools")
+    p.require_file(p.ROOT / "devtools/Cargo.toml", "devtools/Cargo.toml")
+    p.run([cargo, "build", "--manifest-path", str(p.ROOT / "devtools/Cargo.toml")])
+    binary = p.ROOT / "devtools" / "target" / "debug" / (
+        "nova-devtools.exe" if p.IS_WINDOWS else "nova-devtools"
+    )
+    if not binary.is_file():
+        raise p.ToolError("nova-devtools build did not produce " + str(binary))
+    output.devtools = binary
+    return binary
+
+
+def _write_nexe_manifest(path, spec):
+    text = (
+        'id = "' + spec["id"] + '"\n'
+        'version = "' + NEXE_VERSION + '"\n'
+        'arch = "x86-64"\n'
+        'display_name = "' + spec["display_name"] + '"\n'
+        "permissions = []\n"
+        "dependencies = []\n"
+    )
+    p.write_text_lf(path, text)
+
+
+def _write_npkg_manifest(path, spec, app_nexe_sha256):
+    text = (
+        'id = "' + spec["id"] + '"\n'
+        'version = "' + NEXE_VERSION + '"\n'
+        'arch = "x86-64"\n'
+        "permissions = []\n"
+        "dependencies = []\n"
+        "\n"
+        "[[files]]\n"
+        'path = "apps/' + spec["id"] + '.nexe"\n'
+        'sha256 = "' + app_nexe_sha256 + '"\n'
+        "mode = 493\n"
+    )
+    p.write_text_lf(path, text)
+
+
+def _parse_tool_fields(text):
+    fields = {}
+    for line in text.splitlines():
+        if "=" in line:
+            name, value = line.split("=", 1)
+            fields[name.strip()] = value.strip()
+    return fields
+
+
+def _verify_devtools_container(
+    devtools, kind, path, trust_spec, expected_key_id, expected_payload=None
+):
+    verified = p.run(
+        [str(devtools), "verify", kind, str(path), "--trust", trust_spec],
+        capture=True,
+        check=False,
+    )
+    if verified.returncode != 0 or "status=ok" not in (verified.stdout or ""):
+        raise p.ToolError(
+            "Signed " + kind + " verification failed for " + str(path)
+        )
+    fields = _parse_tool_fields(verified.stdout or "")
+    if fields.get("key_id") != str(expected_key_id):
+        raise p.ToolError(
+            "Signed " + kind + " uses an unexpected key ID: " + str(path)
+        )
+    if fields.get("unsigned_dev") != "false":
+        raise p.ToolError(
+            "Signed " + kind + " is development-unsigned: " + str(path)
+        )
+    if expected_payload is not None:
+        inspected = p.run(
+            [str(devtools), "inspect", kind, str(path)],
+            capture=True,
+            check=True,
+        )
+        info = _parse_tool_fields(inspected.stdout or "")
+        if info.get("payload_sha256") != expected_payload:
+            raise p.ToolError(
+                "Signed " + kind + " payload does not match its source ELF: " + str(path)
+            )
+    return fields
+
+
+def _build_nexe_artifacts(devtools, signing_key, output):
+    """Sign built ELF payloads as native containers and stage them in the ISO."""
+    p.section("Signed .nexe packaging")
+    key_id, _ = _dev_trust_metadata()
+    trust_spec = _dev_trust_spec()
+    staging = output.nexe_staging
+    for directory in (
+        staging / "manifests",
+        staging / "built",
+        staging / "npkg-roots",
+    ):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    records = []
+    app_records = {}
+    for iso_path in sorted(ISO_NEXE_ARTIFACTS):
+        spec = ISO_NEXE_ARTIFACTS[iso_path]
+        payload = output.payload_export / spec["payload"]
+        if not payload.is_file():
+            raise p.ToolError(
+                "The kernel build did not export the .nexe source payload "
+                + spec["payload"]
+            )
+        payload_sha = p.sha256_file(payload)
+        manifest_path = staging / "manifests" / (spec["id"] + ".nexe.toml")
+        _write_nexe_manifest(manifest_path, spec)
+        built_path = staging / "built" / iso_path
+        built_path.parent.mkdir(parents=True, exist_ok=True)
+        packed = p.run(
+            [
+                str(devtools),
+                "pack",
+                "nexe",
+                "--manifest",
+                str(manifest_path),
+                "--payload",
+                str(payload),
+                "--out",
+                str(built_path),
+                "--key",
+                str(signing_key),
+            ],
+            capture=True,
+            check=False,
+        )
+        if packed.returncode != 0 or not built_path.is_file():
+            raise p.ToolError(
+                "Failed to sign " + iso_path + ": " + (packed.stdout or "").strip()
+            )
+        _verify_devtools_container(
+            devtools, "nexe", built_path, trust_spec, key_id, payload_sha
+        )
+        destination = output.iso_root / iso_path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(built_path, destination)
+        record = {
+            "path": iso_path,
+            "kind": "nexe",
+            "id": spec["id"],
+            "version": NEXE_VERSION,
+            "payload_source": spec["payload"],
+            "payload_sha256": payload_sha,
+            "sha256": p.sha256_file(built_path),
+            "size": built_path.stat().st_size,
+            "key_id": int(key_id),
+            "signed": True,
+        }
+        records.append(record)
+        if spec["package"]:
+            app_records[iso_path] = (spec, built_path, record)
+        p.ok("Signed and staged /" + iso_path)
+
+    for iso_path in sorted(app_records):
+        spec, built_path, record = app_records[iso_path]
+        spec_sha = record["sha256"]
+        package_root = staging / "npkg-roots" / spec["id"]
+        package_app = package_root / "apps" / (spec["id"] + ".nexe")
+        package_app.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(built_path, package_app)
+        package_manifest = staging / "manifests" / (spec["id"] + ".npkg.toml")
+        _write_npkg_manifest(package_manifest, spec, spec_sha)
+        package_iso = "system/packages/" + spec["id"] + ".npkg"
+        package_built = staging / "built" / package_iso
+        package_built.parent.mkdir(parents=True, exist_ok=True)
+        packed = p.run(
+            [
+                str(devtools),
+                "pack",
+                "npkg",
+                "--manifest",
+                str(package_manifest),
+                "--root",
+                str(package_root),
+                "--out",
+                str(package_built),
+                "--key",
+                str(signing_key),
+            ],
+            capture=True,
+            check=False,
+        )
+        if packed.returncode != 0 or not package_built.is_file():
+            raise p.ToolError(
+                "Failed to sign " + package_iso + ": " + (packed.stdout or "").strip()
+            )
+        _verify_devtools_container(
+            devtools, "npkg", package_built, trust_spec, key_id
+        )
+        destination = output.iso_root / package_iso
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(package_built, destination)
+        records.append(
+            {
+                "path": package_iso,
+                "kind": "npkg",
+                "id": spec["id"],
+                "version": NEXE_VERSION,
+                "app_nexe_path": iso_path,
+                "app_nexe_sha256": spec_sha,
+                "sha256": p.sha256_file(package_built),
+                "size": package_built.stat().st_size,
+                "key_id": int(key_id),
+                "signed": True,
+            }
+        )
+        p.ok("Signed and staged /" + package_iso)
+    return records
+
+
+def _validate_iso_nexe_artifacts(xorriso, devtools, iso, records, trust_spec):
+    """Extract and verify signed containers from the final ISO image."""
+    if not isinstance(records, list) or not records:
+        raise p.ToolError(
+            "Production ISO validation requires signed artifact records."
+        )
+    expected_paths = set(ISO_NEXE_FILES) | set(ISO_PACKAGE_FILES)
+    by_path = {}
+    for record in records:
+        if not isinstance(record, dict):
+            raise p.ToolError("A production ISO signed artifact record is invalid.")
+        relative = record.get("path")
+        if not isinstance(relative, str) or relative not in expected_paths or relative in by_path:
+            raise p.ToolError(
+                "A production ISO signed artifact record has an unexpected path."
+            )
+        by_path[relative] = record
+    if set(by_path) != expected_paths:
+        raise p.ToolError(
+            "Production ISO signed artifact records are incomplete."
+        )
+    for record in records:
+        if record.get("kind") == "nexe":
+            if not record.get("payload_sha256"):
+                raise p.ToolError(
+                    "Signed executable record is missing payload_sha256: "
+                    + record["path"]
+                )
+        elif record.get("kind") == "npkg":
+            app_path = record.get("app_nexe_path")
+            app = by_path.get(app_path)
+            if app is None or app.get("kind") != "nexe":
+                raise p.ToolError(
+                    "Signed package record does not reference a staged executable: "
+                    + record["path"]
+                )
+            if record.get("id") != app.get("id"):
+                raise p.ToolError(
+                    "Signed package id does not match its executable: "
+                    + record["path"]
+                )
+            if record.get("app_nexe_sha256") != app.get("sha256"):
+                raise p.ToolError(
+                    "Signed package executable digest does not match the staged .nexe: "
+                    + record["path"]
+                )
+        else:
+            raise p.ToolError(
+                "Production ISO signed artifact kind is invalid: "
+                + str(record.get("path"))
+            )
+    temporary = p.external_tempdir("nova-nexe-iso-")
+    try:
+        for record in records:
+            relative = record["path"]
+            target = temporary / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            extracted = p.run(
+                [
+                    str(xorriso),
+                    "-osirrox",
+                    "on",
+                    "-indev",
+                    _xorriso_path(iso, cwd=temporary),
+                    "-extract",
+                    "/" + relative,
+                    relative,
+                ],
+                cwd=str(temporary),
+                capture=True,
+                check=False,
+            )
+            if extracted.returncode != 0 or not target.is_file():
+                raise p.ToolError(
+                    "Could not extract signed artifact from ISO: /" + relative
+                )
+            if p.sha256_file(target) != record["sha256"]:
+                raise p.ToolError(
+                    "ISO artifact hash does not match the signed staging record: /"
+                    + relative
+                )
+            expected_payload = (
+                record.get("payload_sha256")
+                if record["kind"] == "nexe"
+                else None
+            )
+            _verify_devtools_container(
+                devtools,
+                record["kind"],
+                target,
+                trust_spec,
+                record["key_id"],
+                expected_payload,
+            )
+        p.ok(
+            "ISO signed .nexe and .npkg artifacts verified: "
+            + str(len(records))
+        )
+    finally:
+        shutil.rmtree(temporary, ignore_errors=True)
 
 
 def _stage_static(iso_root):
@@ -762,7 +1217,9 @@ def _validate_el_torito(xorriso, iso):
     p.ok("El Torito UEFI boot record present")
 
 
-def _validate_iso(xorriso, iso):
+def _validate_iso(
+    xorriso, iso, nexe_artifacts=None, devtools=None, trust_spec=None
+):
     """Validate the production ISO image and its single NOVA OS entry."""
     iso = Path(iso)
     entry = p.BOOT_ENTRIES[0]
@@ -805,6 +1262,17 @@ def _validate_iso(xorriso, iso):
     _validate_single_entry_config(extracted_text, entry, forbid_diagnostics=True)
 
     p.ok("ISO Limine menu has exactly one NOVA OS entry and the production kernel path")
+    if not nexe_artifacts:
+        raise p.ToolError(
+            "Signed artifact verification requires staged signed artifact records."
+        )
+    if devtools is None or trust_spec is None:
+        raise p.ToolError(
+            "Signed artifact verification requires the devtools binary and trust root."
+        )
+    _validate_iso_nexe_artifacts(
+        xorriso, devtools, iso, nexe_artifacts, trust_spec
+    )
     _validate_el_torito(xorriso, iso)
 
 
@@ -1082,10 +1550,27 @@ def main(argv=None):
 
         p.section("ISO staging")
         output.root.mkdir(parents=True, exist_ok=True)
+        for stale in output.root.glob("nexe-staging-*"):
+            if stale.is_dir():
+                shutil.rmtree(stale, ignore_errors=True)
+        devtools = _build_devtools(cargo, output)
+        signing_key = _dev_signing_key()
+        trust_spec = _dev_trust_spec()
         _stage_static(output.iso_root)
 
         p.section("Kernel compilation")
-        kernels = _build_kernels(cargo, output)
+        previous_export = os.environ.get("NOVA_PAYLOAD_EXPORT_DIR")
+        output.payload_export.mkdir(parents=True, exist_ok=True)
+        os.environ["NOVA_PAYLOAD_EXPORT_DIR"] = str(output.payload_export)
+        try:
+            kernels = _build_kernels(cargo, output)
+        finally:
+            if previous_export is None:
+                os.environ.pop("NOVA_PAYLOAD_EXPORT_DIR", None)
+            else:
+                os.environ["NOVA_PAYLOAD_EXPORT_DIR"] = previous_export
+
+        nexe_artifacts = _build_nexe_artifacts(devtools, signing_key, output)
 
         p.section("ISO staging boundary")
         _validate_iso_staging(output.iso_root)
@@ -1094,7 +1579,9 @@ def main(argv=None):
         _generate_iso(xorriso, output)
 
         p.section("ISO validation")
-        _validate_iso(xorriso, output.building)
+        _validate_iso(
+            xorriso, output.building, nexe_artifacts, devtools, trust_spec
+        )
 
         digest = p.sha256_file(output.building)
         source_end = p.source_revision()
@@ -1110,7 +1597,7 @@ def main(argv=None):
         checksum = _checksum_record(digest, output.iso.name)
         manifest = _candidate_manifest(
             output, digest, source_start, source_end, kernels,
-            cargo, rustup, xorriso,
+            cargo, rustup, xorriso, nexe_artifacts=nexe_artifacts,
         )
 
         # Prepare both metadata files before replacing the ISO so a write
@@ -1245,6 +1732,83 @@ def _validate_manifest_runtime_assets(manifest):
         )
 
 
+def _validate_manifest_nexe_artifacts(manifest):
+    """Validate signed artifact records when present in a manifest."""
+    if "nexe_artifacts" not in manifest:
+        return
+    artifacts = manifest.get("nexe_artifacts")
+    expected = set(ISO_NEXE_FILES) | set(ISO_PACKAGE_FILES)
+    if not isinstance(artifacts, list) or len(artifacts) != len(expected):
+        raise p.ToolError(
+            "The candidate manifest must list exactly "
+            + str(len(expected))
+            + " signed artifacts."
+        )
+    seen = set()
+    for artifact in artifacts:
+        if not isinstance(artifact, dict):
+            raise p.ToolError("A candidate manifest signed artifact is not an object.")
+        path = artifact.get("path")
+        if not isinstance(path, str) or path not in expected or path in seen:
+            raise p.ToolError(
+                "The candidate manifest has an unexpected signed artifact path."
+            )
+        kind = artifact.get("kind")
+        if (path.endswith(".nexe") and kind != "nexe") or (
+            path.endswith(".npkg") and kind != "npkg"
+        ):
+            raise p.ToolError(
+                "The candidate manifest signed artifact kind is invalid: " + path
+            )
+        for field in ("sha256", "payload_sha256", "app_nexe_sha256"):
+            value = artifact.get(field)
+            if value is not None and (
+                not isinstance(value, str) or not _SHA256_HEX.fullmatch(value)
+            ):
+                raise p.ToolError(
+                    "The candidate manifest signed artifact " + field
+                    + " is malformed: " + path
+                )
+        size = artifact.get("size")
+        if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+            raise p.ToolError(
+                "The candidate manifest signed artifact size is invalid: " + path
+            )
+        key_id = artifact.get("key_id")
+        if isinstance(key_id, bool) or not isinstance(key_id, int) or key_id <= 0:
+            raise p.ToolError(
+                "The candidate manifest signed artifact key ID is invalid: " + path
+            )
+        if artifact.get("signed") is not True:
+            raise p.ToolError(
+                "The candidate manifest signed artifact is not marked signed: " + path
+            )
+        seen.add(path)
+    if seen != expected:
+        raise p.ToolError(
+            "The candidate manifest is missing required signed artifacts."
+        )
+    by_path = {artifact["path"]: artifact for artifact in artifacts}
+    for artifact in artifacts:
+        if artifact["kind"] == "npkg":
+            app = by_path.get(artifact.get("app_nexe_path"))
+            if app is None or app.get("kind") != "nexe":
+                raise p.ToolError(
+                    "The candidate manifest package does not reference a listed executable: "
+                    + artifact["path"]
+                )
+            if artifact.get("id") != app.get("id"):
+                raise p.ToolError(
+                    "The candidate manifest package id does not match its executable: "
+                    + artifact["path"]
+                )
+            if artifact.get("app_nexe_sha256") != app.get("sha256"):
+                raise p.ToolError(
+                    "The candidate manifest package digest does not match its executable: "
+                    + artifact["path"]
+                )
+
+
 def _validate_candidate_manifest(
     manifest, candidate_hash, candidate_size, iso_name=None
 ):
@@ -1300,6 +1864,7 @@ def _validate_candidate_manifest(
             )
 
     _validate_manifest_runtime_assets(manifest)
+    _validate_manifest_nexe_artifacts(manifest)
 
     for field in ("build", "toolchain"):
         if field in manifest and not isinstance(manifest[field], dict):
@@ -1684,6 +2249,7 @@ def _promote_known_good():
     for field in (
         "entries",
         "runtime_assets",
+        "nexe_artifacts",
         "build",
         "toolchain",
         "source_revision_start",

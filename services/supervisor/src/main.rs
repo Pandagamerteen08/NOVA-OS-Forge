@@ -32,16 +32,17 @@ use nova_syscall::{
     INPUT_STATUS_RESPONSE_BYTES, InputStatusRequest, InputStatusResponse, IpcSendRequest,
     IpcSendResponse, MAX_IPC_PAYLOAD_BYTES, MAX_TRANSFER_HANDLES, RecordHeader,
     SERVICE_ID_DISPLAY, SERVICE_ID_FILES, SERVICE_ID_HELP, SERVICE_ID_PACKAGE_MANAGER,
-    SERVICE_ID_SERVICE_MANAGER, SERVICE_ID_SESSION, SERVICE_ID_SETTINGS_APP, SERVICE_ID_SETUP,
-    SERVICE_ID_STARTUP, SERVICE_ID_STORAGE, SERVICE_ID_SYSTEM_MONITOR, SERVICE_ID_TERMINAL,
-    SERVICE_ID_WINDOW_TEST, STATUS_NOT_FOUND, STATUS_OK, STATUS_TIMEOUT, SYS_EXIT, SYS_INPUT_STATUS,
+    SERVICE_ID_SERVICE_MANAGER, SERVICE_ID_SESSION,
+    SERVICE_ID_SETTINGS_APP, SERVICE_ID_SETUP, SERVICE_ID_STARTUP, SERVICE_ID_STORAGE,
+    SERVICE_ID_SYSTEM_MONITOR, SERVICE_ID_TERMINAL, SERVICE_ID_WINDOW_TEST, STATUS_NOT_FOUND,
+    STATUS_OK, STATUS_TIMEOUT, SYS_EXIT, SYS_INPUT_STATUS,
     SYS_IPC_SEND, SYS_SERVICE_START, SYS_WAIT, SYS_WRITE, ServiceStartRequest, ServiceStartResponse,
     is_error,
 };
 #[cfg(not(storage_probe_test))]
 use nova_syscall::{
-    IpcCallRequest, IpcCallResponse, MAX_STORAGE_VOLUMES, STATUS_INVALID_ARGUMENT,
-    STATUS_NO_DEVICE, SYS_IPC_CALL,
+    IpcCallRequest, IpcCallResponse, MAX_STORAGE_VOLUMES, SERVICE_ID_INSTALLER,
+    STATUS_INVALID_ARGUMENT, STATUS_IO, STATUS_NO_DEVICE, SYS_IPC_CALL,
 };
 
 const CONTROL_HANDLE: u64 = 0x0001_0001;
@@ -686,8 +687,11 @@ pub extern "C" fn _start() -> ! {
     // when no device, no volume or no usable reply is available.
     let mut storage_volume_count = 0u32;
     #[cfg(not(storage_probe_test))]
+    let mut last_storage_state = StorageState::NoDevice;
+    #[cfg(not(storage_probe_test))]
     {
         let storage_state = query_storage(storage_endpoint);
+        last_storage_state = storage_state;
         if let StorageState::Volumes(count) = storage_state {
             storage_volume_count = count;
         }
@@ -791,27 +795,63 @@ pub extern "C" fn _start() -> ! {
 
     #[cfg(not(storage_probe_test))]
     {
-        if storage_volume_count == 0 {
-            log_text("[SVC] No storage volumes for first-run setup; continuing to session.\n");
-        } else if setup_marker_present(storage_endpoint, storage_volume_count) {
-            log_text("[SVC] First-run setup marker present; normal boot.\n");
-        } else {
-            log_text("[SVC] First-run setup marker absent; starting setup.\n");
-            let (setup_pid, _) = match start_service(SERVICE_ID_SETUP, registry_endpoint) {
-                Ok(pair) => pair,
-                Err(message) => fail(message, 5),
-            };
-            log_line_number("[SVC] Supervisor started first-run setup PID ", setup_pid, ".\n");
-            let setup_status = wait_child(setup_pid);
-            log_line_number(
-                "[SVC] Supervisor observed first-run setup exit status ",
-                setup_status,
-                ".\n",
-            );
-            if setup_status != 0 {
-                fail("first-run setup did not complete", 6);
+        let installer_requested = match last_storage_state {
+            StorageState::Volumes(0) => true,
+            StorageState::Unavailable(status) if status == STATUS_IO => true,
+            _ => false,
+        };
+        if installer_requested {
+            log_text("[SVC] Installer conditions detected: target has no mounted volumes.\n");
+            match start_service(SERVICE_ID_INSTALLER, 0) {
+                Ok((installer_pid, _)) => {
+                    log_line_number("[SVC] Supervisor started installer PID ", installer_pid, ".\n");
+                    let installer_status = wait_child(installer_pid);
+                    log_line_number(
+                        "[SVC] Supervisor observed installer exit status ",
+                        installer_status,
+                        ".\n",
+                    );
+                    if installer_status == 0 {
+                        log_text("[SVC] Installer completed successfully; reboot required.\n");
+                        exit_process(0);
+                    }
+                    if installer_status == 2 {
+                        log_text("[SVC] Installer cancelled by user.\n");
+                        exit_process(0);
+                    }
+                    log_line_number("[SVC] Installer FAILED with status ", installer_status, ".\n");
+                    exit_process(6);
+                }
+                Err(message) => {
+                    log_text("[SVC] Installer not available (");
+                    log_text(message);
+                    log_text("); continuing normal boot.\n");
+                }
             }
-            log_text("[SVC] First-run setup complete; continuing to session.\n");
+        }
+        if !installer_requested {
+            if storage_volume_count == 0 {
+                log_text("[SVC] No storage volumes for first-run setup; continuing to session.\n");
+            } else if setup_marker_present(storage_endpoint, storage_volume_count) {
+                log_text("[SVC] First-run setup marker present; normal boot.\n");
+            } else {
+                log_text("[SVC] First-run setup marker absent; starting setup.\n");
+                let (setup_pid, _) = match start_service(SERVICE_ID_SETUP, registry_endpoint) {
+                    Ok(pair) => pair,
+                    Err(message) => fail(message, 5),
+                };
+                log_line_number("[SVC] Supervisor started first-run setup PID ", setup_pid, ".\n");
+                let setup_status = wait_child(setup_pid);
+                log_line_number(
+                    "[SVC] Supervisor observed first-run setup exit status ",
+                    setup_status,
+                    ".\n",
+                );
+                if setup_status != 0 {
+                    fail("first-run setup did not complete", 6);
+                }
+                log_text("[SVC] First-run setup complete; continuing to session.\n");
+            }
         }
     }
 

@@ -12,6 +12,39 @@ date is not used as a cumulative release history.
 NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
 usable general-purpose OS. Physical-hardware verification is outstanding.
 
+### Post-interview runtime log, signed ISO and hardware update (2026-12-18)
+
+- Established the owner-approved application runtime log layout inside the
+  repository under `runtime-logs/`, with per-component directories, shared
+  `startup/`, `system/` and `session/` areas, and policy for persistence,
+  verbosity, 128 KiB rotation and three previous runs. This is a policy and
+  directory layout only: no live ring-3 file logger, Settings verbosity
+  control or host mirroring is implemented yet. Development logs remain under
+  `D:\Nova OS logs`; no application runtime logs are written there by policy.
+- Added signed native `.nexe` and `.npkg` packaging to the production ISO,
+  including root `/startup.nexe`, `/system/setup.nexe`,
+  `/system/installer.nexe`, `/system/apps/org.nova.*.nexe` and
+  `/system/packages/org.nova.*.npkg`. The build extracts and verifies the
+  signatures with the trust policy. CI stages the existing external key from
+  the repository secret `NOVA_DEV_SIGNING_KEY`; no private key is committed.
+- Corrected HDA capability register width and enabled PCI memory decode and bus
+  mastering for HDA/e1000e. QEMU/OVMF now logs `[HW] Audio device bound (Intel
+  HDA)`, `[AUDIO] Ready 48000Hz stereo PCM16` and the off-by-default chime
+  message. Added bounded storage-busy retries to the audio service's setting
+  read; with `/system/startup-sound` set to `enabled=1` on a disposable FAT
+  disk, a QEMU/OVMF run logged `frames=480000 bytes=1920000` playback and the
+  WAV backend captured non-zero PCM. Audible physical-hardware playback remains
+  **NOT RUN**.
+- Wired installer launch in the supervisor with source/target capability
+  handoff, extended ATA to primary master and slave, and added a cached streaming
+  FAT read cursor. QEMU installer testing reaches target/source detection and
+  confirmation, but full write, completion and installed-disk boot are not yet
+  verified because ATA PIO write progress is too slow for the test window.
+- Runtime signed `.nexe` spawn acceptance/rejection, update and recovery
+  end-to-end runtime paths, USB keyboard/pointer delivery and installed-disk
+  boot remain **NOT RUN**; see [PROJECT-STATUS.md](PROJECT-STATUS.md) for the
+  evidence breakdown and remaining limits.
+
 ### Pre-desktop runtime integration update (2026-12-18)
 
 - Fixed concurrent storage startup by using a PID-unique write-probe file and

@@ -26,6 +26,7 @@ keeps them. A removed document is not current guidance.
 | Architecture direction and long-term phases | [MASTER-ARCHITECTURE-AND-ROADMAP](MASTER-ARCHITECTURE-AND-ROADMAP.md) |
 | Detailed implementation roadmap | [ROADMAP](../ROADMAP.md) |
 | Current status | [PROJECT-STATUS](../PROJECT-STATUS.md) |
+| Application runtime log layout, retention and separation from `D:\Nova OS logs` | [APPLICATION-RUNTIME-LOGS](development/APPLICATION-RUNTIME-LOGS.md) |
 | Boot path and boot milestones | [BOOT-PLAN](boot/BOOT-PLAN.md) |
 | Test levels and evidence rules | [TESTING-STRATEGY](testing/TESTING-STRATEGY.md) |
 | Evidence labels and release-readiness terms | [EVIDENCE-LABELS](development/EVIDENCE-LABELS.md) |

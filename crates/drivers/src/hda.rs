@@ -149,7 +149,7 @@ pub const WIDGET_TYPE_MIXER: u8 = 0x2;
 pub const WIDGET_TYPE_SELECTOR: u8 = 0x3;
 pub const WIDGET_TYPE_PIN: u8 = 0x4;
 
-pub const PCM_RATE_48K: u32 = 1 << 7;
+pub const PCM_RATE_48K: u32 = 1 << 6;
 pub const PCM_BITS_16: u32 = 1 << 17;
 pub const STREAM_FORMAT_PCM: u32 = 1 << 0;
 pub const PIN_CAP_OUTPUT: u32 = 1 << 4;
@@ -452,17 +452,15 @@ pub struct HdaController {
 impl HdaController {
     /// Probes HDA capabilities without changing registers.
     pub fn probe<B: HdaBus>(bus: &mut B) -> Result<Self, HdaError> {
-        let gcap = bus.read32(GCAP) & 0xffff;
-        // Version bytes are separate 8-bit registers. Some controllers return
-        // only GCAP for a 32-bit read at offset zero.
+        let gcap = u32::from(bus.read16(GCAP));
+        // Capability, version and payload fields are spec-width registers.
         let version_minor = bus.read8(VMIN);
         let version_major = bus.read8(VMAJ);
         if version_major != 1 {
             return Err(HdaError::InvalidCapability);
         }
-        let payload = bus.read32(OUTPAY);
-        let out_payload = payload as u16;
-        let in_payload = (payload >> 16) as u16;
+        let out_payload = bus.read16(OUTPAY);
+        let in_payload = bus.read16(INPAY);
         let input_streams = ((gcap >> GCAP_ISS_SHIFT) & GCAP_ISS_MASK) as u8;
         let output_streams = ((gcap >> GCAP_OSS_SHIFT) & GCAP_OSS_MASK) as u8;
         let bidirectional_streams = ((gcap >> GCAP_BSS_SHIFT) & GCAP_BSS_MASK) as u8;
@@ -545,10 +543,13 @@ impl HdaController {
             self.state = HdaState::Faulted;
             return Err(HdaError::Timeout);
         }
-        // Clear codec state-change status and pending interrupt status bits.
-        let wake_status = bus.read32(WAKEEN);
-        let codec_bits = (wake_status >> 16) & 0x7fff;
-        bus.write32(WAKEEN, (wake_status & 0xffff) | (codec_bits << 16));
+        // Clear codec state-change status (write-one-to-clear) and pending
+        // interrupt status bits.
+        let _ = bus.read16(WAKEEN);
+        let codec_bits = bus.read16(STATESTS) & 0x7fff;
+        if codec_bits != 0 {
+            bus.write16(STATESTS, codec_bits);
+        }
         let intsts = bus.read32(INTSTS);
         if intsts != 0 {
             bus.write32(INTSTS, intsts);
@@ -573,16 +574,16 @@ impl HdaController {
         }
 
         // CORB: select 256 entries, program base, reset read pointer, start DMA.
-        let corb_size = bus.read32(CORBSIZE);
-        bus.write32(CORBSIZE, (corb_size & 0xffff_ff00) | CORB_SIZE_256);
+        // CORBSIZE, CORBCTL, CORBSTS and CORBSIZE are 8-bit registers; the
+        // write pointer and read pointer are 16-bit registers at 0x48/0x4A.
+        let corb_size = bus.read8(CORBSIZE);
+        bus.write8(CORBSIZE, (corb_size & 0xf0) | CORB_SIZE_256 as u8);
         bus.write64(CORBLBASE, memory.corb);
-        // CORBWP (low 16 bits) and CORBRP (high 16 bits) share the dword at
-        // 0x48. CORBRP bit 15 is the read-pointer reset bit, dword bit 31.
-        bus.write32(CORBWP, 0);
-        bus.write32(CORBWP, CORBRP_RST << 16);
+        bus.write16(CORBWP, 0);
+        bus.write16(CORBRP, CORBRP_RST as u16);
         let mut reset_ok = false;
         for _ in 0..HDA_POLL_LIMIT {
-            if bus.read32(CORBWP) & (CORBRP_RST << 16) != 0 {
+            if bus.read16(CORBRP) & CORBRP_RST as u16 != 0 {
                 reset_ok = true;
                 break;
             }
@@ -591,10 +592,10 @@ impl HdaController {
             self.state = HdaState::Faulted;
             return Err(HdaError::Timeout);
         }
-        bus.write32(CORBWP, 0);
+        bus.write16(CORBRP, 0);
         let mut reset_cleared = false;
         for _ in 0..HDA_POLL_LIMIT {
-            if bus.read32(CORBWP) & (CORBRP_RST << 16) == 0 {
+            if bus.read16(CORBRP) & CORBRP_RST as u16 == 0 {
                 reset_cleared = true;
                 break;
             }
@@ -603,34 +604,31 @@ impl HdaController {
             self.state = HdaState::Faulted;
             return Err(HdaError::Timeout);
         }
-        let corb_ctl = bus.read32(CORBCTL);
-        bus.write32(CORBCTL, (corb_ctl & 0xffff_ff00) | CORBCTL_RUN);
+        let corb_ctl = bus.read8(CORBCTL);
+        bus.write8(CORBCTL, (corb_ctl & !0x03) | CORBCTL_RUN as u8);
 
         // RIRB: select 256 entries, program base and count, reset write pointer.
-        let rirb_size = bus.read32(RIRBSIZE);
-        bus.write32(RIRBSIZE, (rirb_size & 0xffff_ff00) | CORB_SIZE_256);
+        let rirb_size = bus.read8(RIRBSIZE);
+        bus.write8(RIRBSIZE, (rirb_size & 0xf0) | CORB_SIZE_256 as u8);
         bus.write64(RIRBLBASE, memory.rirb);
-        let rirb_ctl = bus.read32(RIRBCTL);
-        bus.write32(RIRBCTL, (rirb_ctl & 0xffff_ff00) | RBCTL_DMA_EN);
-        bus.write32(RIRBWP, RIRBWP_RST);
-        bus.write32(RIRBWP, 0);
-        bus.write32(RINTCNT, 1);
-        let rirb_int = bus.read32(RIRBCTL);
-        bus.write32(
+        let rirb_ctl = bus.read8(RIRBCTL);
+        bus.write8(RIRBCTL, (rirb_ctl & !0x07) | RBCTL_DMA_EN as u8);
+        bus.write16(RIRBWP, RIRBWP_RST as u16);
+        bus.write16(RIRBWP, 0);
+        bus.write16(RINTCNT, 1);
+        let rirb_int = bus.read8(RIRBCTL);
+        bus.write8(
             RIRBCTL,
-            (rirb_int & 0xffff_ff00) | RBCTL_IRQ_EN | RBCTL_DMA_EN,
+            (rirb_int & !0x07) | (RBCTL_IRQ_EN | RBCTL_DMA_EN) as u8,
         );
-        // Acknowledge any stale RIRB status bits.
-        let rirb_sts = bus.read32(RIRBSTS);
-        let stale = (rirb_sts >> 8) & 0xff;
-        if stale & (0x01 | 0x04) != 0 {
-            bus.write32(
-                RIRBSTS,
-                (rirb_sts & 0xffff_00ff) | (RBSTS_IRQ | RBSTS_OVERRUN) << 8,
-            );
+        // Acknowledge any stale RIRB status bits (write-one-to-clear).
+        let rirb_sts = bus.read8(RIRBSTS);
+        let stale = rirb_sts & (RBSTS_IRQ | RBSTS_OVERRUN) as u8;
+        if stale != 0 {
+            bus.write8(RIRBSTS, stale);
         }
-        // Enable controller interrupts and all stream interrupt bits.
-        bus.write32(INTCTL, INTCTL_GLOBAL_EN | INTCTL_CTRL_EN | 0x3fff_ffff);
+        // Enable controller interrupts and all eight stream interrupt bits.
+        bus.write32(INTCTL, INTCTL_GLOBAL_EN | INTCTL_CTRL_EN | 0xff);
 
         self.corb_memory = Some(memory);
         self.corb_write_pointer = 0;
@@ -675,22 +673,22 @@ impl HdaController {
         }
         let memory = self.corb_memory.ok_or(HdaError::BadState)?;
         let command = Self::encode_verb(codec_address, nid, verb, payload);
-        let wp = usize::from(self.corb_write_pointer);
+        // CORBWP points to the last written entry; hardware reads the slot
+        // after its read pointer, so start at slot 1 and wrap through slot 0.
+        let next_wp = ((usize::from(self.corb_write_pointer) + 1) % CORB_ENTRIES) as u16;
         let corb_address = memory
             .corb
-            .checked_add((wp * 4) as u64)
+            .checked_add((usize::from(next_wp) * 4) as u64)
             .ok_or(HdaError::DmaFault)?;
         if !bus.write_u32(corb_address, command) {
             return Err(HdaError::DmaFault);
         }
-        let next_wp = ((wp + 1) % CORB_ENTRIES) as u16;
-        let rp = u16::from((bus.read32(CORBRP) >> 16) as u8);
-        bus.write32(CORBWP, (rp as u32) << 16 | u32::from(next_wp));
+        bus.write16(CORBWP, next_wp);
 
         let mut received = false;
         let mut pointer = 0u16;
         for _ in 0..HDA_POLL_LIMIT {
-            pointer = (bus.read32(RIRBWP) & 0x00ff) as u16;
+            pointer = bus.read16(RIRBWP) & 0x00ff;
             if pointer != self.rirb_last_pointer {
                 received = true;
                 break;
@@ -700,7 +698,9 @@ impl HdaController {
             self.timeouts = self.timeouts.saturating_add(1);
             return Err(HdaError::NoResponse);
         }
-        let read_index = usize::from(self.rirb_read_pointer % RIRB_ENTRIES as u16);
+        // RIRBWP points to the slot that holds the newest response (slot 0 is
+        // valid only after the pointer wraps from 255 to 0).
+        let read_index = usize::from(pointer % RIRB_ENTRIES as u16);
         let rirb_address = memory
             .rirb
             .checked_add((read_index * 8) as u64)
@@ -712,6 +712,11 @@ impl HdaController {
         self.rirb_last_pointer = pointer;
         self.rirb_read_pointer = ((read_index + 1) % RIRB_ENTRIES) as u16;
         self.responses = self.responses.saturating_add(1);
+        // Acknowledge the response interrupt so controllers that gate the next
+        // CORB fetch on RINTCNT (including QEMU intel-hda) accept more verbs.
+        if bus.read8(RIRBSTS) & RBSTS_IRQ as u8 != 0 {
+            bus.write8(RIRBSTS, RBSTS_IRQ as u8);
+        }
         if response_codec != 0 && response_codec != codec_address {
             return Err(HdaError::WrongCodec);
         }
@@ -897,21 +902,19 @@ impl HdaController {
             return Err(HdaError::BadState);
         }
         let memory = self.corb_memory.ok_or(HdaError::BadState)?;
-        let wp = usize::from(self.corb_write_pointer);
+        let next_wp = ((usize::from(self.corb_write_pointer) + 1) % CORB_ENTRIES) as u16;
         let corb_address = memory
             .corb
-            .checked_add((wp * 4) as u64)
+            .checked_add((usize::from(next_wp) * 4) as u64)
             .ok_or(HdaError::DmaFault)?;
         if !bus.write_u32(corb_address, command) {
             return Err(HdaError::DmaFault);
         }
-        let next_wp = ((wp + 1) % CORB_ENTRIES) as u16;
-        let rp = u16::from((bus.read32(CORBRP) >> 16) as u8);
-        bus.write32(CORBWP, (rp as u32) << 16 | u32::from(next_wp));
+        bus.write16(CORBWP, next_wp);
         let mut received = false;
         let mut pointer = 0u16;
         for _ in 0..HDA_POLL_LIMIT {
-            pointer = (bus.read32(RIRBWP) & 0x00ff) as u16;
+            pointer = bus.read16(RIRBWP) & 0x00ff;
             if pointer != self.rirb_last_pointer {
                 received = true;
                 break;
@@ -921,7 +924,7 @@ impl HdaController {
             self.timeouts = self.timeouts.saturating_add(1);
             return Err(HdaError::NoResponse);
         }
-        let read_index = usize::from(self.rirb_read_pointer % RIRB_ENTRIES as u16);
+        let read_index = usize::from(pointer % RIRB_ENTRIES as u16);
         let rirb_address = memory
             .rirb
             .checked_add((read_index * 8) as u64)
@@ -931,6 +934,9 @@ impl HdaController {
         self.rirb_last_pointer = pointer;
         self.rirb_read_pointer = ((read_index + 1) % RIRB_ENTRIES) as u16;
         self.responses = self.responses.saturating_add(1);
+        if bus.read8(RIRBSTS) & RBSTS_IRQ as u8 != 0 {
+            bus.write8(RIRBSTS, RBSTS_IRQ as u8);
+        }
         Ok(entry as u32)
     }
 
@@ -1031,18 +1037,11 @@ impl HdaController {
             offset += chunk;
         }
 
-        // Registers are accessed with aligned 32-bit operations:
-        // SD_CBL (0x08), LVI/FIFOW dword (0x0C), FIFOSIZE/FORMAT dword (0x10).
+        // Spec register widths: SD_CBL is 32 bits at 0x08, SD_LVI is 16 bits
+        // at 0x0C, SD_FIFOS (0x10) is read-only, and SD_FMT is 16 bits at 0x12.
         bus.write32(base + SD_CBL, buffer_length as u32);
-        let lvi_dword = bus.read32(base + SD_LVI);
-        let entries_minus_one = (entries - 1) as u32;
-        bus.write32(base + SD_LVI, (lvi_dword & 0xffff_0000) | entries_minus_one);
-        let format_dword = bus.read32(base + SD_FIFOSIZE);
-        let format = FORMAT_48K_STEREO_16 as u32;
-        bus.write32(
-            base + SD_FIFOSIZE,
-            (format_dword & 0x0000_ffff) | (format << 16),
-        );
+        bus.write16(base + SD_LVI, (entries - 1) as u16);
+        bus.write16(base + SD_FORMAT, FORMAT_48K_STEREO_16);
         bus.write64(base + SD_BDLPL, bdl_address);
 
         // Program stream tag and format, leave RUN clear.
@@ -1078,12 +1077,11 @@ impl HdaController {
             self.state = HdaState::Faulted;
             return Err(HdaError::StreamError);
         }
-        // Clear any stale stream change bits.
-        let dword = bus.read32(base + SD_CTL);
-        let stale = ((dword >> 24) & 0xff) & SD_CTL_ERROR_BITS;
+        // Clear any stale stream status bits (SD_STS is a byte register at
+        // offset 0x03 and is write-one-to-clear).
+        let stale = status.raw & (SD_CTL_ERROR_BITS as u8);
         if stale != 0 {
-            bus.write32(base + SD_CTL, (dword & 0x00ff_ffff) | SD_CTL_STREAM_RESET);
-            bus.write32(base + SD_CTL, dword & 0x00ff_ffff);
+            bus.write8(base + SD_STS, stale);
         }
         Ok(())
     }
@@ -1111,7 +1109,7 @@ impl HdaController {
         output_index: u8,
     ) -> Result<StreamStatus, HdaError> {
         let base = self.stream_descriptor_offset(output_index)?;
-        let raw = ((bus.read32(base + SD_CTL) >> 24) & 0xff) as u8;
+        let raw = bus.read8(base + SD_STS);
         Ok(StreamStatus {
             raw,
             descriptor_error: raw & SD_STS_DESC_ERR as u8 != 0,
@@ -1128,11 +1126,10 @@ impl HdaController {
         output_index: u8,
     ) -> Result<StreamStatus, HdaError> {
         let base = self.stream_descriptor_offset(output_index)?;
-        let dword = bus.read32(base + SD_CTL);
-        let status = (dword >> 24) & 0xff;
-        let clear = status & SD_CTL_ERROR_BITS;
+        let status = bus.read8(base + SD_STS);
+        let clear = status & (SD_CTL_ERROR_BITS as u8);
         if clear != 0 {
-            bus.write32(base + SD_CTL, (dword & 0x00ff_ffff) | (clear << 24));
+            bus.write8(base + SD_STS, clear);
         }
         self.read_stream_status(bus, output_index)
     }
@@ -1143,23 +1140,19 @@ impl HdaController {
         if intsts != 0 {
             bus.write32(INTSTS, intsts);
         }
-        let rirb = bus.read32(RIRBSTS);
-        let rirb_bits = (rirb >> 8) & 0xff;
-        if rirb_bits & (RBSTS_IRQ | RBSTS_OVERRUN) != 0 {
-            bus.write32(
-                RIRBSTS,
-                (rirb & 0xffff_00ff) | ((RBSTS_IRQ | RBSTS_OVERRUN) << 8),
-            );
+        let rirb = bus.read8(RIRBSTS);
+        let clear = rirb & (RBSTS_IRQ | RBSTS_OVERRUN) as u8;
+        if clear != 0 {
+            bus.write8(RIRBSTS, clear);
         }
         intsts
     }
 
     /// Reads codec state-change status bits and clears them (write-one-clear).
     pub fn take_codec_state_changes<B: HdaBus>(&self, bus: &mut B) -> u32 {
-        let dword = bus.read32(WAKEEN);
-        let states = (dword >> 16) & 0x7fff;
+        let states = u32::from(bus.read16(STATESTS) & 0x7fff);
         if states != 0 {
-            bus.write32(WAKEEN, (dword & 0xffff) | (states << 16));
+            bus.write16(STATESTS, states as u16);
         }
         states
     }
@@ -1199,13 +1192,17 @@ mod tests {
     impl MockHda {
         fn new() -> Self {
             let mut mmio = TestMmio::<MMIO_SIZE>::new();
-            // Versions: VMIN=0, VMAJ=1, GCAP=0x4401 (4 in, 4 out, 64OK).
-            mmio.write32(GCAP, 0x0100_4401);
-            mmio.write32(OUTPAY, 0x003c);
-            mmio.write32(INPAY, 0x001d);
+            // Spec-width registers: GCAP=0x4401 (4 in, 4 out, 64OK),
+            // VMIN=0, VMAJ=1, OUTPAY=0x3c, INPAY=0x1d.
+            mmio.write16(GCAP, 0x4401);
+            mmio.write8(VMIN, 0);
+            mmio.write8(VMAJ, 1);
+            mmio.write16(OUTPAY, 0x003c);
+            mmio.write16(INPAY, 0x001d);
             mmio.write32(GCTL, GCTL_RESET);
-            mmio.write32(CORBSIZE, 0);
-            mmio.write32(RIRBSIZE, 0);
+            // Reset value 0x42: 256-entry capable with the size selector at 2.
+            mmio.write8(CORBSIZE, 0x42);
+            mmio.write8(RIRBSIZE, 0x42);
             Self {
                 mmio,
                 dma: vec![0; DMA_SIZE],
@@ -1267,9 +1264,8 @@ mod tests {
             if self.fail_responses || !self.codec_present {
                 return;
             }
-            let wp = (self.mmio.read32(CORBWP) & 0xff) as usize;
-            let previous = (wp + CORB_ENTRIES - 1) % CORB_ENTRIES;
-            let Some(corb_offset) = self.dma_offset(CORB_BASE + (previous * 4) as u64) else {
+            let wp = (MmioAccess::read16(&mut self.mmio, CORBWP) & 0xff) as usize;
+            let Some(corb_offset) = self.dma_offset(CORB_BASE + (wp * 4) as u64) else {
                 return;
             };
             let command = u32::from_le_bytes([
@@ -1279,14 +1275,13 @@ mod tests {
                 self.dma[corb_offset + 3],
             ]);
             let (response, codec) = self.codec_response(command);
-            let old_rirb_wp = (self.mmio.read32(RIRBWP) & 0xff) as usize;
-            let index = old_rirb_wp % RIRB_ENTRIES;
+            let old_rirb_wp = (MmioAccess::read16(&mut self.mmio, RIRBWP) & 0xff) as usize;
+            let index = (old_rirb_wp + 1) % RIRB_ENTRIES;
             if let Some(offset) = self.dma_offset(RIRB_BASE + (index * 8) as u64) {
                 self.dma[offset..offset + 4].copy_from_slice(&response.to_le_bytes());
                 self.dma[offset + 4..offset + 8].copy_from_slice(&codec.to_le_bytes());
             }
-            let next = ((index + 1) % RIRB_ENTRIES) as u32;
-            self.mmio.write32(RIRBWP, next);
+            MmioAccess::write16(&mut self.mmio, RIRBWP, index as u16);
         }
     }
 
@@ -1304,21 +1299,39 @@ mod tests {
             self.mmio.read32(offset)
         }
 
+        fn write8(&mut self, offset: usize, value: u8) {
+            let aligned = offset & !3;
+            let shift = (offset & 3) * 8;
+            let old = self.read32(aligned);
+            let mut new_byte = value;
+            if offset == RIRBSTS {
+                // RIRB status bits are write-one-to-clear.
+                let current = ((old >> shift) & 0xff) as u8;
+                let clear = value & (RBSTS_IRQ | RBSTS_OVERRUN) as u8;
+                new_byte = current & !clear;
+            }
+            let merged = (old & !(0xffu32 << shift)) | (u32::from(new_byte) << shift);
+            self.write32(aligned, merged);
+        }
+
+        fn write16(&mut self, offset: usize, value: u16) {
+            let aligned = offset & !3;
+            let shift = (offset & 3) * 8;
+            let old = self.read32(aligned);
+            let mut new_value = value;
+            if offset == STATESTS {
+                // Codec state-change bits are write-one-to-clear.
+                let current = ((old >> shift) & 0xffff) as u16;
+                new_value = current & !(value & 0x7fff);
+            }
+            let merged = (old & !(0xffffu32 << shift)) | (u32::from(new_value) << shift);
+            self.write32(aligned, merged);
+        }
+
         fn write32(&mut self, offset: usize, value: u32) {
             if offset == INTSTS {
                 // Interrupt status is write-one-to-clear.
                 self.mmio.write32(offset, 0);
-                return;
-            }
-            if offset == RIRBSTS {
-                let old = self.mmio.read32(offset);
-                let clear = (value >> 8) & (RBSTS_IRQ | RBSTS_OVERRUN);
-                self.mmio.write32(offset, old & !((clear & 0xff) << 8));
-                return;
-            }
-            if offset == WAKEEN {
-                // State-change status bits are write-one-to-clear.
-                self.mmio.write32(offset, value & 0xffff);
                 return;
             }
             if offset == SD_CTL
@@ -1396,13 +1409,13 @@ mod tests {
         assert!(caps.supports_64bit_dma);
         assert_eq!(controller.state(), HdaState::Probed);
         let mut bad = MockHda::new();
-        bad.mmio.write32(GCAP, 0x0200_4401);
+        bad.mmio.write8(VMAJ, 2);
         assert_eq!(
             HdaController::probe(&mut bad).err(),
             Some(HdaError::InvalidCapability)
         );
         let mut no_out = MockHda::new();
-        no_out.mmio.write32(GCAP, 0x0100_0401);
+        no_out.mmio.write16(GCAP, 0x0401);
         assert_eq!(
             HdaController::probe(&mut no_out).err(),
             Some(HdaError::InvalidCapability)
@@ -1417,15 +1430,18 @@ mod tests {
         assert_eq!(gctl & GCTL_RESET, GCTL_RESET);
         assert_eq!(bus.mmio.read64(CORBLBASE), CORB_BASE);
         assert_eq!(bus.mmio.read64(RIRBLBASE), RIRB_BASE);
-        assert_eq!(bus.mmio.read32(CORBSIZE) & 0xff, CORB_SIZE_256);
-        assert_eq!(bus.mmio.read32(RIRBSIZE) & 0xff, CORB_SIZE_256);
-        assert_eq!(bus.mmio.read32(CORBCTL) & 0xff, CORBCTL_RUN);
-        assert_eq!(bus.mmio.read32(RIRBCTL) & 0xff, RBCTL_IRQ_EN | RBCTL_DMA_EN);
+        assert_eq!(bus.mmio.read8(CORBSIZE) & 0x0f, CORB_SIZE_256 as u8);
+        assert_eq!(bus.mmio.read8(RIRBSIZE) & 0x0f, CORB_SIZE_256 as u8);
+        assert_eq!(bus.mmio.read8(CORBCTL), CORBCTL_RUN as u8);
+        assert_eq!(bus.mmio.read8(RIRBCTL), (RBCTL_IRQ_EN | RBCTL_DMA_EN) as u8);
         assert_eq!(
             bus.mmio.read32(INTCTL) & (INTCTL_GLOBAL_EN | INTCTL_CTRL_EN),
             INTCTL_GLOBAL_EN | INTCTL_CTRL_EN
         );
-        assert_eq!(bus.mmio.read32(CORBWP) & 0xffff, 0);
+        assert_eq!(bus.mmio.read16(CORBWP), 0);
+        assert_eq!(bus.mmio.read16(CORBRP), 0);
+        assert_eq!(bus.mmio.read16(RIRBWP), 0);
+        assert_eq!(bus.mmio.read16(RINTCNT), 1);
     }
 
     #[test]
@@ -1502,13 +1518,15 @@ mod tests {
         assert_eq!(response, 0x0001_0001);
         assert_eq!(controller.responses(), 1);
         assert_eq!(controller.corb_write_pointer, 1);
-        assert_eq!(controller.rirb_read_pointer, 1);
-        // Next command uses CORB slot 1 and RIRB slot 1.
+        // First RIRB response is written to slot 1, so the next read is slot 2.
+        assert_eq!(controller.rirb_read_pointer, 2);
+        // Next command uses CORB slot 1 and RIRB slot 2.
         let second = controller
             .get_parameter(&mut bus, 0, 1, PARAM_SUBORDINATE_COUNT)
             .expect("response");
         assert_eq!(second, 0x0002_0002);
         assert_eq!(controller.corb_write_pointer, 2);
+        assert_eq!(controller.rirb_read_pointer, 3);
     }
 
     #[test]
@@ -1605,11 +1623,8 @@ mod tests {
         assert_eq!(info.descriptor_offset, STREAM_BASE + 4 * STREAM_STRIDE);
         let base = info.descriptor_offset;
         assert_eq!(bus.mmio.read32(base + SD_CBL), buffer_length as u32);
-        assert_eq!(bus.mmio.read32(base + SD_LVI) & 0xffff, 0);
-        assert_eq!(
-            bus.mmio.read32(base + SD_FIFOSIZE) >> 16,
-            FORMAT_48K_STEREO_16 as u32
-        );
+        assert_eq!(bus.mmio.read16(base + SD_LVI), 0);
+        assert_eq!(bus.mmio.read16(base + SD_FORMAT), FORMAT_48K_STEREO_16);
         assert_eq!(bus.mmio.read64(base + SD_BDLPL), BDL_BASE);
         assert_eq!(bus.mmio.read32(base + SD_CTL) & SD_CTL_RUN, 0);
         assert_eq!(
@@ -1632,6 +1647,11 @@ mod tests {
             .program_output_stream(&mut bus, 1, 1, BUFFER_BASE, 20 * 1024, BDL_BASE)
             .expect("two entries");
         assert_eq!(info.bdl_entries, 2);
+        assert_eq!(bus.mmio.read16(info.descriptor_offset + SD_LVI), 1);
+        assert_eq!(
+            bus.mmio.read16(info.descriptor_offset + SD_FORMAT),
+            FORMAT_48K_STEREO_16
+        );
         let offset = (BDL_BASE - DMA_BASE) as usize;
         let first_offset = offset;
         let second_offset = offset + 16;
@@ -1687,11 +1707,7 @@ mod tests {
         assert_eq!(bus.mmio.read32(base + SD_CTL) & SD_CTL_RUN, SD_CTL_RUN);
         bus.mmio.write32(base + SD_LPIB, 512);
         assert_eq!(controller.position_bytes(&mut bus), Ok(512));
-        let control_value = bus.mmio.read32(base + SD_CTL);
-        bus.mmio.write32(
-            base + SD_CTL,
-            (control_value & 0x00ff_ffff) | (u32::from(SD_STS_COMPLETE as u8) << 24),
-        );
+        bus.mmio.write8(base + SD_STS, SD_STS_COMPLETE as u8);
         let status = controller.read_stream_status(&mut bus, 0).unwrap();
         assert!(status.complete);
         let acked = controller.ack_stream_status(&mut bus, 0).unwrap();
@@ -1715,13 +1731,77 @@ mod tests {
     fn interrupts_and_codec_changes_are_acknowledged() {
         let (controller, mut bus) = running_controller();
         bus.mmio.write32(INTSTS, INTSTS_GIS | 0x3);
-        bus.mmio.write32(RIRBSTS, (RBSTS_IRQ | RBSTS_OVERRUN) << 8);
+        bus.mmio.write8(RIRBSTS, (RBSTS_IRQ | RBSTS_OVERRUN) as u8);
         let old = controller.ack_interrupts(&mut bus);
         assert!(old & INTSTS_GIS != 0);
         assert_eq!(bus.mmio.read32(INTSTS), 0);
-        bus.mmio.write32(WAKEEN, (1 << 1) << 16);
+        assert_eq!(bus.mmio.read8(RIRBSTS), 0);
+        bus.mmio.write16(STATESTS, 1 << 1);
         assert_eq!(controller.take_codec_state_changes(&mut bus), 1 << 1);
         assert_eq!(controller.take_codec_state_changes(&mut bus), 0);
+        assert_eq!(bus.mmio.read16(STATESTS), 0);
+    }
+
+    #[test]
+    fn controller_uses_spec_register_widths_and_offsets() {
+        struct StrictBus(MockHda);
+        impl MmioAccess for StrictBus {
+            fn read32(&mut self, offset: usize) -> u32 {
+                assert_eq!(offset % 4, 0, "32-bit read at unaligned offset {offset:#x}");
+                self.0.read32(offset)
+            }
+            fn write32(&mut self, offset: usize, value: u32) {
+                assert_eq!(
+                    offset % 4,
+                    0,
+                    "32-bit write at unaligned offset {offset:#x}"
+                );
+                self.0.write32(offset, value);
+            }
+            fn read8(&mut self, offset: usize) -> u8 {
+                self.0.read8(offset)
+            }
+            fn write8(&mut self, offset: usize, value: u8) {
+                self.0.write8(offset, value);
+            }
+            fn read16(&mut self, offset: usize) -> u16 {
+                assert_eq!(offset % 2, 0, "16-bit read at unaligned offset {offset:#x}");
+                self.0.read16(offset)
+            }
+            fn write16(&mut self, offset: usize, value: u16) {
+                assert_eq!(
+                    offset % 2,
+                    0,
+                    "16-bit write at unaligned offset {offset:#x}"
+                );
+                self.0.write16(offset, value);
+            }
+        }
+        impl DmaMemory for StrictBus {
+            fn read_u8(&self, address: u64) -> Option<u8> {
+                self.0.read_u8(address)
+            }
+            fn write_u8(&mut self, address: u64, value: u8) -> bool {
+                self.0.write_u8(address, value)
+            }
+        }
+
+        let mut bus = StrictBus(MockHda::new());
+        let mut controller = HdaController::probe(&mut bus).expect("probe");
+        controller.reset(&mut bus).expect("reset");
+        controller
+            .setup_command_rings(&mut bus, memory())
+            .expect("rings");
+        let topology = controller.enumerate_codec(&mut bus, 0).expect("codec");
+        controller
+            .configure_output_path(&mut bus, &topology, 1, 0)
+            .expect("path");
+        controller
+            .program_output_stream(&mut bus, 0, 1, BUFFER_BASE, 4096, BDL_BASE)
+            .expect("stream");
+        controller.start_stream(&mut bus).expect("start");
+        let _ = controller.ack_interrupts(&mut bus);
+        let _ = controller.take_codec_state_changes(&mut bus);
     }
 
     #[test]

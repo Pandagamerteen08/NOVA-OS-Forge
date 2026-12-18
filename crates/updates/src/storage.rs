@@ -1118,4 +1118,143 @@ mod tests {
             "the update payload hash does not match"
         );
     }
+
+    #[test]
+    fn successful_update_persists_across_remount_and_preserves_user_data() {
+        let mut storage = MemorySlots::new();
+        init_boot_metadata(&mut storage, Slot::A).unwrap();
+        storage
+            .write_file(Slot::A, "/users/alice/notes.txt", b"keep this user data")
+            .unwrap();
+        storage
+            .write_file(Slot::A, "/system/settings.snapshot", b"theme=dark\n")
+            .unwrap();
+        let files = sample_files();
+        let update = verified_for(&files);
+        let staged = stage_update(&mut storage, Slot::A, &update, &files, |_| Ok(())).unwrap();
+        assert_eq!(staged.slot, Slot::B);
+        assert_eq!(staged.files, 2);
+        assert!(storage.flushes > 0);
+
+        activate_update(&mut storage, Slot::A, &update).unwrap();
+        assert_eq!(
+            next_boot(&mut storage).unwrap(),
+            DiskBootDecision::AttemptSlot {
+                slot: Slot::B,
+                rollback_slot: Slot::A,
+                attempt: 1
+            }
+        );
+        let healthy = mark_boot_healthy(&mut storage, update.version).unwrap();
+        assert_eq!(healthy.active_slot, Slot::B);
+        assert_eq!(healthy.previous_slot, Some(Slot::A));
+        assert!(healthy.pending.is_none());
+
+        // A fresh metadata load models a reboot with no in-memory state.
+        assert_eq!(load_boot_metadata(&mut storage).unwrap(), healthy);
+        let mut output = [0u8; 64];
+        let length =
+            read_file_all(&mut storage, Slot::A, "/users/alice/notes.txt", &mut output).unwrap();
+        assert_eq!(&output[..length], b"keep this user data");
+        let length = read_file_all(
+            &mut storage,
+            Slot::A,
+            "/system/settings.snapshot",
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(&output[..length], b"theme=dark\n");
+        let length = read_file_all(
+            &mut storage,
+            Slot::B,
+            "/system/supervisor.nexe",
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(&output[..length], b"supervisor-payload");
+        assert_eq!(
+            storage.file_len(Slot::A, "/system/supervisor.nexe"),
+            Err(SlotStorageError::NotFound),
+            "staging must not overwrite the active slot"
+        );
+
+        let rolled = rollback_previous(&mut storage, true).unwrap();
+        assert_eq!(rolled.active_slot, Slot::A);
+        assert_eq!(rolled.failed_slot, Slot::B);
+        let length =
+            read_file_all(&mut storage, Slot::A, "/users/alice/notes.txt", &mut output).unwrap();
+        assert_eq!(&output[..length], b"keep this user data");
+    }
+
+    #[test]
+    fn interrupted_stage_and_failed_candidate_roll_back_without_losing_active_data() {
+        let mut storage = MemorySlots::new();
+        init_boot_metadata(&mut storage, Slot::A).unwrap();
+        storage
+            .write_file(Slot::A, "/users/alice/notes.txt", b"persistent notes")
+            .unwrap();
+        storage
+            .write_file(Slot::A, "/system/settings.snapshot", b"scale=100\n")
+            .unwrap();
+        let files = sample_files();
+        let update = verified_for(&files);
+
+        // Power loss during the second staged file: rollback removes the
+        // first partial file and leaves active slot A and metadata untouched.
+        let baseline_writes = storage.writes;
+        storage.fail_after_writes = Some(baseline_writes + 1);
+        assert_eq!(
+            stage_update(&mut storage, Slot::A, &update, &files, |_| Ok(())),
+            Err(UpdateDiskError::Storage(SlotStorageError::Io))
+        );
+        assert!(storage.files[1].is_empty());
+        let after_interrupt = load_boot_metadata(&mut storage).unwrap();
+        assert_eq!(after_interrupt.active_slot, Slot::A);
+        assert!(after_interrupt.pending.is_none());
+        let mut output = [0u8; 64];
+        let length =
+            read_file_all(&mut storage, Slot::A, "/users/alice/notes.txt", &mut output).unwrap();
+        assert_eq!(&output[..length], b"persistent notes");
+
+        // Retry succeeds, the candidate gets one boot attempt, then the next
+        // boot rolls back automatically when the candidate never turns healthy.
+        storage.fail_after_writes = None;
+        stage_update(&mut storage, Slot::A, &update, &files, |_| Ok(())).unwrap();
+        activate_update(&mut storage, Slot::A, &update).unwrap();
+        assert_eq!(
+            next_boot(&mut storage).unwrap(),
+            DiskBootDecision::AttemptSlot {
+                slot: Slot::B,
+                rollback_slot: Slot::A,
+                attempt: 1
+            }
+        );
+        assert_eq!(
+            next_boot(&mut storage).unwrap(),
+            DiskBootDecision::RollbackToSlot {
+                slot: Slot::A,
+                failed_slot: Slot::B
+            }
+        );
+        let recovered = load_boot_metadata(&mut storage).unwrap();
+        assert_eq!(recovered.active_slot, Slot::A);
+        assert_eq!(recovered.previous_slot, Some(Slot::B));
+        assert!(recovered.pending.is_none());
+        let length =
+            read_file_all(&mut storage, Slot::A, "/users/alice/notes.txt", &mut output).unwrap();
+        assert_eq!(&output[..length], b"persistent notes");
+        let length = read_file_all(
+            &mut storage,
+            Slot::A,
+            "/system/settings.snapshot",
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(&output[..length], b"scale=100\n");
+        // No rollback loop: with no pending update the next boot fails closed.
+        assert_eq!(
+            next_boot(&mut storage),
+            Err(UpdateDiskError::NoPendingUpdate)
+        );
+    }
 }

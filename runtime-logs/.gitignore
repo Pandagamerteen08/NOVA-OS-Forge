@@ -1,0 +1,5 @@
+# Generated application runtime logs belong here only when mirrored from a live
+# NOVA system. They are local output and are never committed.
+*
+!/.gitignore
+!/README.md

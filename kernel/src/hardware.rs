@@ -108,6 +108,30 @@ impl MmioAccess for KernelMmio {
         // Safety: the offset is aligned and inside the validated BAR mapping.
         unsafe { ptr::write_volatile((self.base + offset as u64) as *mut u32, value) }
     }
+
+    fn write8(&mut self, offset: usize, value: u8) {
+        if offset >= self.size {
+            return;
+        }
+        // Safety: the offset is inside the validated BAR mapping.
+        unsafe { ptr::write_volatile((self.base + offset as u64) as *mut u8, value) }
+    }
+
+    fn read16(&mut self, offset: usize) -> u16 {
+        if !offset.is_multiple_of(2) || offset.checked_add(2).is_none_or(|end| end > self.size) {
+            return 0;
+        }
+        // Safety: the offset is aligned and inside the validated BAR mapping.
+        unsafe { ptr::read_volatile((self.base + offset as u64) as *const u16) }
+    }
+
+    fn write16(&mut self, offset: usize, value: u16) {
+        if !offset.is_multiple_of(2) || offset.checked_add(2).is_none_or(|end| end > self.size) {
+            return;
+        }
+        // Safety: the offset is aligned and inside the validated BAR mapping.
+        unsafe { ptr::write_volatile((self.base + offset as u64) as *mut u16, value) }
+    }
 }
 
 /// HDA MMIO + HHDM DMA bus adapter.
@@ -128,6 +152,18 @@ impl MmioAccess for HdaBusAdapter {
 
     fn write32(&mut self, offset: usize, value: u32) {
         self.mmio.write32(offset, value);
+    }
+
+    fn write8(&mut self, offset: usize, value: u8) {
+        self.mmio.write8(offset, value);
+    }
+
+    fn read16(&mut self, offset: usize) -> u16 {
+        self.mmio.read16(offset)
+    }
+
+    fn write16(&mut self, offset: usize, value: u16) {
+        self.mmio.write16(offset, value);
     }
 
     fn read64(&mut self, offset: usize) -> u64 {

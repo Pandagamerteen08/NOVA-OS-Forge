@@ -36,7 +36,10 @@ use nova_storage::BlockDevice;
 use nova_storage::fat::{FatError, FatVolume, validate};
 use nova_storage::partition::PartitionView;
 
-use super::{DirectoryEntry, FatTable, FatTableError, FileError, PathError, ResolvedPath};
+use super::{
+    BlockBuffer, Cluster, DirectoryEntry, FatEntryKind, FatTable, FatTableError, FileError,
+    PathError, ResolvedPath,
+};
 
 /// Maximum number of simultaneously open handles on one mount.
 pub const MAX_OPEN_FILES: usize = 8;
@@ -65,6 +68,8 @@ impl FileHandle {
 struct OpenFile {
     entry: DirectoryEntry,
     offset: u64,
+    cursor_cluster: Option<Cluster>,
+    cursor_index: u64,
 }
 
 /// One handle table slot. The generation makes closed handles stale even
@@ -337,6 +342,138 @@ impl<D: BlockDevice> ReadOnlyFatMount<D> {
         reader.read(&mut out[..wanted]).map_err(MountError::File)
     }
 
+    /// Reads bytes from one handle with a cached sequential cluster cursor.
+    ///
+    /// Unlike [`Self::read_at`], this method can fill the whole output buffer
+    /// across sector and cluster boundaries and only advances the cached chain
+    /// position forward. The handle was fully chain-validated at open time;
+    /// every FAT entry traversed here is still validated. This is the bounded
+    /// streaming path used by the installer and verification code.
+    pub fn read_stream_at(
+        &mut self,
+        handle: FileHandle,
+        offset: u64,
+        out: &mut [u8],
+    ) -> Result<usize, MountError<D::Error>> {
+        let index = self.lookup(handle)?;
+        let (entry, cached_cluster, cached_index) = {
+            let Some(file) = self.slots[index].file else {
+                return Err(MountError::StaleHandle);
+            };
+            (file.entry, file.cursor_cluster, file.cursor_index)
+        };
+        if out.is_empty() {
+            return Ok(0);
+        }
+        let size = u64::from(entry.file_size());
+        if offset >= size {
+            return Ok(0);
+        }
+        let Some(first) = entry.first_cluster() else {
+            return Ok(0);
+        };
+        let block_size = u64::from(self.volume.bytes_per_sector());
+        let sectors_per_cluster = u64::from(self.volume.sectors_per_cluster());
+        let cluster_bytes = block_size
+            .checked_mul(sectors_per_cluster)
+            .ok_or(MountError::ArithmeticOverflow)?;
+        if cluster_bytes == 0 {
+            return Err(MountError::ArithmeticOverflow);
+        }
+        let target_index = offset / cluster_bytes;
+        let in_cluster = offset % cluster_bytes;
+        let mut current = first;
+        let mut current_index = 0u64;
+        if let Some(cluster) = cached_cluster
+            && cached_index <= target_index
+        {
+            current = cluster;
+            current_index = cached_index;
+        }
+        let wanted = usize::try_from((size - offset).min(out.len() as u64))
+            .map_err(|_| MountError::ArithmeticOverflow)?;
+        let result = (|| -> Result<usize, MountError<D::Error>> {
+            let mut table = self.table()?;
+            while current_index < target_index {
+                let fat_entry = table
+                    .read_entry(current)
+                    .map_err(|error| MountError::File(FileError::Entry(error)))?;
+                let next = match fat_entry.kind() {
+                    FatEntryKind::NextCluster => fat_entry.next_cluster(),
+                    _ => None,
+                };
+                match next {
+                    Some(next) if next.last == table.last_cluster => {
+                        current = next;
+                        current_index += 1;
+                    }
+                    _ => {
+                        return Err(MountError::File(FileError::ChainChanged {
+                            cluster: current.number(),
+                        }));
+                    }
+                }
+            }
+            let mut copied = 0usize;
+            let mut position_in_cluster = in_cluster;
+            let mut sector_buffer = BlockBuffer([0u8; nova_storage::MAX_BLOCK_SIZE]);
+            while copied < wanted {
+                let sector_index = u32::try_from(position_in_cluster / block_size)
+                    .map_err(|_| MountError::ArithmeticOverflow)?;
+                let in_sector = (position_in_cluster % block_size) as usize;
+                table
+                    .read_cluster_sector(
+                        current,
+                        sector_index,
+                        &mut sector_buffer.0[..block_size as usize],
+                    )
+                    .map_err(MountError::File)?;
+                let take = (wanted - copied)
+                    .min(block_size as usize - in_sector)
+                    .min((cluster_bytes - position_in_cluster) as usize);
+                out[copied..copied + take]
+                    .copy_from_slice(&sector_buffer.0[in_sector..in_sector + take]);
+                copied += take;
+                position_in_cluster += take as u64;
+                if position_in_cluster == cluster_bytes && copied < wanted {
+                    let fat_entry = table
+                        .read_entry(current)
+                        .map_err(|error| MountError::File(FileError::Entry(error)))?;
+                    let next = match fat_entry.kind() {
+                        FatEntryKind::NextCluster => fat_entry.next_cluster(),
+                        _ => None,
+                    };
+                    match next {
+                        Some(next) if next.last == table.last_cluster => {
+                            current = next;
+                            current_index += 1;
+                            position_in_cluster = 0;
+                        }
+                        _ => {
+                            return Err(MountError::File(FileError::ChainChanged {
+                                cluster: current.number(),
+                            }));
+                        }
+                    }
+                }
+            }
+            Ok(copied)
+        })();
+        match result {
+            Ok(count) => {
+                if let Some(file) = self.slots[index].file.as_mut() {
+                    file.cursor_cluster = Some(current);
+                    file.cursor_index = current_index;
+                    file.offset = offset
+                        .checked_add(count as u64)
+                        .ok_or(MountError::ArithmeticOverflow)?;
+                }
+                Ok(count)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Resolves one absolute UTF-8 path through the mount's validated view.
     ///
     /// The result is the same parser-validated
@@ -460,7 +597,12 @@ impl<D: BlockDevice> ReadOnlyFatMount<D> {
         let next = slot.generation.wrapping_add(1);
 
         slot.generation = if next == 0 { 1 } else { next };
-        slot.file = Some(OpenFile { entry, offset: 0 });
+        slot.file = Some(OpenFile {
+            entry,
+            offset: 0,
+            cursor_cluster: entry.first_cluster(),
+            cursor_index: 0,
+        });
 
         FileHandle {
             index: index as u8,

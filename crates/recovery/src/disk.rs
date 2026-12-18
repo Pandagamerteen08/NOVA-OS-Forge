@@ -988,4 +988,152 @@ mod tests {
             Err(RecoveryDiskError::InvalidPath)
         );
     }
+
+    #[test]
+    fn end_to_end_failed_update_recovery_restore_preserves_user_data_and_settings() {
+        use nova_updates::{
+            Channel, DiskBootDecision, VerifiedUpdate, activate_update, compute_bundle_digest,
+            mark_boot_healthy, next_boot, stage_update,
+        };
+
+        let mut storage = RecoveryMemory::new();
+        init_boot_metadata(&mut storage, Slot::A).unwrap();
+        storage
+            .write_file(
+                Slot::A,
+                "/users/alice/notes.txt",
+                b"keep me across update, rollback and recovery",
+            )
+            .unwrap();
+        let settings = b"audio.startup_sound=false\nlocale=en-US\n";
+        save_settings_snapshot(&mut storage, Slot::A, settings).unwrap();
+
+        // Successful update A -> B.
+        let v2_files = [BundleFile {
+            path: "/system/supervisor.nexe",
+            data: b"supervisor-v2",
+        }];
+        let v2_digest = compute_bundle_digest(&v2_files).unwrap();
+        let v2 = VerifiedUpdate {
+            id: "org.nova.os",
+            version: Version::new(2, 0, 0),
+            channel: Channel::Stable,
+            target_slot: Slot::B,
+            rollback_slot: Slot::A,
+            required_space: 4096,
+            migrations: 0,
+            sequence: 2,
+            expires_at: 2000,
+            sha256: v2_digest,
+        };
+        stage_update(&mut storage, Slot::A, &v2, &v2_files, |_| Ok(())).unwrap();
+        activate_update(&mut storage, Slot::A, &v2).unwrap();
+        assert_eq!(
+            next_boot(&mut storage).unwrap(),
+            DiskBootDecision::AttemptSlot {
+                slot: Slot::B,
+                rollback_slot: Slot::A,
+                attempt: 1
+            }
+        );
+        let healthy = mark_boot_healthy(&mut storage, v2.version).unwrap();
+        assert_eq!(healthy.active_slot, Slot::B);
+        assert_eq!(healthy.previous_slot, Some(Slot::A));
+
+        // Failed update B -> A: staged candidate A gets one attempt and then
+        // the boot path rolls back to the previous healthy slot B.
+        let v3_files = [BundleFile {
+            path: "/system/supervisor.nexe",
+            data: b"supervisor-v3-broken",
+        }];
+        let v3_digest = compute_bundle_digest(&v3_files).unwrap();
+        let v3 = VerifiedUpdate {
+            id: "org.nova.os",
+            version: Version::new(3, 0, 0),
+            channel: Channel::Stable,
+            target_slot: Slot::A,
+            rollback_slot: Slot::B,
+            required_space: 4096,
+            migrations: 0,
+            sequence: 3,
+            expires_at: 2000,
+            sha256: v3_digest,
+        };
+        stage_update(&mut storage, Slot::B, &v3, &v3_files, |_| Ok(())).unwrap();
+        activate_update(&mut storage, Slot::B, &v3).unwrap();
+        assert_eq!(
+            next_boot(&mut storage).unwrap(),
+            DiskBootDecision::AttemptSlot {
+                slot: Slot::A,
+                rollback_slot: Slot::B,
+                attempt: 1
+            }
+        );
+        assert_eq!(
+            next_boot(&mut storage).unwrap(),
+            DiskBootDecision::RollbackToSlot {
+                slot: Slot::B,
+                failed_slot: Slot::A
+            }
+        );
+        let after_rollback = load_boot_metadata(&mut storage).unwrap();
+        assert_eq!(after_rollback.active_slot, Slot::B);
+        assert_eq!(after_rollback.previous_slot, Some(Slot::A));
+        assert!(after_rollback.pending.is_none());
+
+        // Explicit recovery restores the previous slot A (the known-good
+        // original system) after typed confirmation; user data and the
+        // settings snapshot in A stay byte-for-byte intact.
+        assert_eq!(
+            restore_previous_slot(&mut storage, true, true, "wrong phrase"),
+            Err(RecoveryDiskError::Policy(
+                RecoveryError::TypedPhraseMismatch
+            ))
+        );
+        let restored =
+            restore_previous_slot(&mut storage, true, true, SLOT_RESTORE_CONFIRMATION_PHRASE)
+                .unwrap();
+        assert_eq!(restored.active_slot, SystemSlot::A);
+        assert_eq!(restored.failed_slot, SystemSlot::B);
+        assert!(restored.user_data_preserved);
+        assert!(restored.system_rollback_only);
+        let after_restore = load_boot_metadata(&mut storage).unwrap();
+        assert_eq!(after_restore.active_slot, Slot::A);
+        assert_eq!(after_restore.previous_slot, Some(Slot::B));
+        assert!(after_restore.pending.is_none());
+        assert_eq!(
+            storage.files[0].get("/users/alice/notes.txt").unwrap(),
+            b"keep me across update, rollback and recovery"
+        );
+        let mut settings_out = [0u8; 64];
+        let read = load_settings_snapshot(&mut storage, Slot::A, &mut settings_out).unwrap();
+        assert_eq!(&settings_out[..read], settings);
+
+        // User data can be exported offline and restored into the other slot.
+        let paths = ["/users/alice/notes.txt"];
+        let mut archive = [0u8; 256];
+        let report = export_files(&mut storage, Slot::A, &paths, &mut archive).unwrap();
+        let imported = import_files(
+            &mut storage,
+            Slot::B,
+            &archive[..report.archive_bytes as usize],
+            false,
+        )
+        .unwrap();
+        assert_eq!(imported.files, 1);
+        assert_eq!(
+            storage.files[1].get("/users/alice/notes.txt").unwrap(),
+            b"keep me across update, rollback and recovery"
+        );
+
+        // Recovery can switch back to the other slot without touching data.
+        let back =
+            restore_previous_slot(&mut storage, true, true, SLOT_RESTORE_CONFIRMATION_PHRASE)
+                .unwrap();
+        assert_eq!(back.active_slot, SystemSlot::B);
+        assert_eq!(
+            load_boot_metadata(&mut storage).unwrap().active_slot,
+            Slot::B
+        );
+    }
 }

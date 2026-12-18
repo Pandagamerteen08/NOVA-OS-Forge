@@ -225,7 +225,7 @@ impl<D: BlockDevice> StreamSource for FatStreamSource<'_, D> {
         let remaining = usize::try_from(record.size - offset).map_err(|_| StreamError)?;
         let wanted = out.len().min(remaining);
         self.mount
-            .read_at(record.handle, offset, &mut out[..wanted])
+            .read_stream_at(record.handle, offset, &mut out[..wanted])
             .map_err(|_| StreamError)
     }
 }
@@ -287,7 +287,7 @@ fn read_mount_exact<D: BlockDevice>(
     let mut done = 0usize;
     while done < out.len() {
         let count = mount
-            .read_at(handle, offset + done as u64, &mut out[done..])
+            .read_stream_at(handle, offset + done as u64, &mut out[done..])
             .map_err(|_| StreamError)?;
         if count == 0 || count > out.len() - done {
             return Err(StreamError);

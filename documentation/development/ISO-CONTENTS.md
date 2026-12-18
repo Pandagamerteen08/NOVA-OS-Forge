@@ -23,7 +23,9 @@ catalog and the explicit runtime-asset allowlist. Limine uses `timeout: 0` and
 `default_entry: 1`, so the single entry starts automatically without a menu
 wait or input.
 
-The tree has eight staged files plus the generated `boot.catalog`:
+The tree has the eight static/runtime files, nine signed `.nexe` executables
+and six signed `.npkg` package records, plus the generated `boot.catalog`
+(24 files):
 
 | Field | Value |
 | --- | --- |
@@ -54,17 +56,39 @@ unvalidated candidate as a clean or promoted artifact.
 | `boot/limine-uefi-cd.bin` | Bootloader | Limine UEFI CD boot image used as the El Torito boot image | `_stage_static()` copies `tools/limine/limine-uefi-cd.bin`; `xorriso -e` uses it | Limine 12.11.3 prebuilt binary tracked in `tools/limine/` |
 | `boot/limine/limine.conf` | Configuration | Single `NOVA OS` entry, `timeout: 0`, `default_entry: 1`, `/boot/limine/nova-kernel`, 1024x768x32, serial and graphics enabled | `_stage_static()` copies `boot/limine/limine.conf` | Tracked source `boot/limine/limine.conf` |
 | `boot/limine/nova-kernel` | Kernel image | Normal production kernel; no diagnostic test feature is enabled | `_build_kernel()` builds `nova-kernel` for `x86_64-unknown-none` with no test feature | `kernel/` and `crates/`; size and SHA-256 in the candidate manifest |
-| `assets/audio/startup/startup-chime.wav` | Runtime asset | Original NOVA startup WAV; optional startup sound is disabled by default and no playback service exists yet | Explicit `ISO_RUNTIME_ASSETS` allowlist in `core/project.py` and `core/build.py` | `assets/audio/startup/startup-chime.wav`, 384,044 bytes, SHA-256 `d3abc727c9794e97381be4351ac3db801656fa3bfecf2a4be48e73007ee3da0e` |
+| `assets/audio/startup/startup-chime.wav` | Runtime asset | Original NOVA startup WAV; optional startup chime is controlled by `/system/startup-sound` and is off by default | Explicit `ISO_RUNTIME_ASSETS` allowlist in `core/project.py` and `core/build.py` | `assets/audio/startup/startup-chime.wav`, 384,044 bytes, SHA-256 `d3abc727c9794e97381be4351ac3db801656fa3bfecf2a4be48e73007ee3da0e` |
 | `assets/fonts/spleen/spleen-8x16.bdf` | Runtime asset | Spleen 8x16 bitmap font for the native Terminal and startup renderer | Explicit allowlist | `assets/fonts/spleen/spleen-8x16.bdf`, 157,232 bytes, SHA-256 `f74bbf03d508791629f3b0ba37926851a7c5cd78f4fc069e7a270447d82c48dd` |
 | `assets/fonts/spleen/LICENSE` | Runtime asset | Spleen font licence notice | Explicit allowlist | `assets/fonts/spleen/LICENSE`, 1,306 bytes, SHA-256 `0b1249652fddc84004f06eb8376e27e0178c0f552cd001fe15cb7bb5af4a8963` |
 | `assets/fonts/spleen/AUTHORS` | Runtime asset | Spleen font attribution | Explicit allowlist | `assets/fonts/spleen/AUTHORS`, 97 bytes, SHA-256 `be3bbf507efb0befa8d464289467f081238adf9e25dd4a7e7b959fdea9a006f8` |
+| `startup.nexe` | Signed native executable | Startup overlay/application at the ISO root; supervisor still launches the embedded startup image and the root file is the genuine signed artifact | `_build_nexe_artifacts()` then staged/validated by `_validate_iso_staging()` and `_validate_iso_nexe_artifacts()` | Exported startup ELF payload wrapped by `nova-nexe` and signed with the external development key; record in manifest `nexe_artifacts` |
+| `system/setup.nexe` | Signed native executable | First-run setup application | Same signed `.nexe` pipeline | Exported setup payload wrapped and signed; manifest record |
+| `system/installer.nexe` | Signed native executable | Native installer application | Same signed `.nexe` pipeline | Exported installer payload wrapped and signed; manifest record |
+| `system/apps/org.nova.terminal.nexe` | Signed native executable | Terminal application | Same signed `.nexe` pipeline | Exported Terminal payload wrapped and signed; manifest record |
+| `system/apps/org.nova.settings.nexe` | Signed native executable | Settings application | Same signed `.nexe` pipeline | Exported Settings payload wrapped and signed; manifest record |
+| `system/apps/org.nova.help.nexe` | Signed native executable | Help application | Same signed `.nexe` pipeline | Exported Help payload wrapped and signed; manifest record |
+| `system/apps/org.nova.files.nexe` | Signed native executable | Files application | Same signed `.nexe` pipeline | Exported Files payload wrapped and signed; manifest record |
+| `system/apps/org.nova.system-monitor.nexe` | Signed native executable | System Monitor application | Same signed `.nexe` pipeline | Exported System Monitor payload wrapped and signed; manifest record |
+| `system/apps/org.nova.package-manager.nexe` | Signed native executable | Package Manager application | Same signed `.nexe` pipeline | Exported Package Manager payload wrapped and signed; manifest record |
+| `system/packages/org.nova.terminal.npkg` | Signed package record | Package metadata and signed executable digest for Terminal | `_build_nexe_artifacts()` packages allowlisted apps | `nova-npkg` signed package; manifest record includes path, digest and signature |
+| `system/packages/org.nova.settings.npkg` | Signed package record | Package metadata and signed executable digest for Settings | Same package pipeline | Same; manifest record |
+| `system/packages/org.nova.help.npkg` | Signed package record | Package metadata and signed executable digest for Help | Same package pipeline | Same; manifest record |
+| `system/packages/org.nova.files.npkg` | Signed package record | Package metadata and signed executable digest for Files | Same package pipeline | Same; manifest record |
+| `system/packages/org.nova.system-monitor.npkg` | Signed package record | Package metadata and signed executable digest for System Monitor | Same package pipeline | Same; manifest record |
+| `system/packages/org.nova.package-manager.npkg` | Signed package record | Package metadata and signed executable digest for Package Manager | Same package pipeline | Same; manifest record |
 | `boot.catalog` | ISO boot metadata | El Torito boot catalog generated by `xorriso` | Allowed by `ISO_GENERATED_FILES` | Generated in the ISO, not a tracked repository file |
 
-The kernel embeds the ring-3 supervisor, startup overlay, storage service and
-Terminal; they are not separate files in the ISO. The storage probe is not
-embedded in the production kernel and is compiled only in the isolated
-`storage-probe-test` diagnostic build. The ISO also contains ISO9660, Rock Ridge,
-Joliet and El Torito metadata around these files.
+Each `.nexe` file is a genuine `NEXE` container with a signed header around the
+compiled ring-3 ELF payload; files are not renamed ELF or Windows binaries. The
+build verifies the extracted ISO artifacts with the trust policy before it
+accepts the ISO. UEFI does not execute root `startup.nexe` directly: Limine
+loads the kernel, which launches the supervisor and the embedded startup image;
+the signed root executable is verified packaging output in this milestone. The
+kernel embeds the ring-3 supervisor, startup overlay, setup, installer, storage
+service, audio service and Terminal; the ISO copies are packaged artifacts, not
+a second independent boot path. The storage probe is not embedded in the
+production kernel and is compiled only in the isolated `storage-probe-test`
+diagnostic build. The ISO also contains ISO9660, Rock Ridge, Joliet and El Torito
+metadata around these files.
 
 ## Build process that includes these files
 
@@ -79,18 +103,24 @@ Joliet and El Torito metadata around these files.
    same paths under the staging root.
 4. Builds one normal `nova-kernel` for `x86_64-unknown-none` and copies it to
    `boot/limine/nova-kernel`.
-5. Runs `_validate_iso_staging()` against the exact allowlist. Any extra file
+5. Exports the ring-3 ELF payloads and builds the nine signed `.nexe` files and
+   six signed `.npkg` package records with `nova-nexe` and `nova-npkg`, using the
+   external development signing key supplied through `NOVA_DEV_SIGNING_KEY`.
+6. Runs `_validate_iso_staging()` against the exact allowlist. Any extra file
    fails the build. The production kernel is also scanned for forbidden
    diagnostic markers.
-6. Runs `xorriso -as mkisofs -R -r -J -V NOVA_OS -e boot/limine-uefi-cd.bin
+7. Runs `xorriso -as mkisofs -R -r -J -V NOVA_OS -e boot/limine-uefi-cd.bin
    -no-emul-boot` to generate the candidate ISO.
-7. Runs `_validate_iso_files()` and `_validate_iso()` to check the exact file
-   list, the single `NOVA OS` Limine entry, the normal kernel path, the
-   allowlisted runtime assets and the UEFI El Torito record.
-8. Keeps the replaced current ISO and its checksum, manifest and validation
+8. Runs `_validate_iso_files()`, `_validate_iso()` and
+   `_validate_iso_nexe_artifacts()` against files extracted from the ISO to check
+   the exact file list, the single `NOVA OS` Limine entry, the normal kernel
+   path, runtime assets, signed `.nexe`/`.npkg` signatures and UEFI El Torito
+   record.
+9. Keeps the replaced current ISO and its checksum, manifest and validation
    record as the previous testing files in `build/testing/`, promotes the new
    validated ISO to `build/testing/nova-os-uefi-candidate.iso`, and writes the
-   checksum and `production-iso` manifest with runtime-asset records.
+   checksum and `production-iso` manifest with runtime-asset and signed-artifact
+   records.
 
 The staging tree is disposable output under the ignored `build/` directory.
 The build never writes `build/production/` or `build/known good ISO/`.
@@ -137,10 +167,14 @@ These tracked or generated items are deliberately absent:
 ## Verification notes
 
 - `xorriso -indev build/testing/nova-os-uefi-candidate.iso -find / -type f`
-  reports the eight staged files listed above and `boot.catalog`.
+  reports the 23 staged files listed above and `boot.catalog`.
 - `core/build.py` validates the exact staged file list, the single `NOVA OS`
   entry in `/boot/limine/limine.conf`, the single `/boot/limine/nova-kernel`
-  path and the required runtime assets before replacing the candidate.
+  path, the required runtime assets and the signed `.nexe`/`.npkg` artifacts
+  extracted from the ISO before replacing the candidate.
+- CI stages the existing external development signing key from the repository
+  secret `NOVA_DEV_SIGNING_KEY` into the runner temporary directory and passes
+  its path to the build; no private key is committed to the repository.
 - The production normal QEMU test attaches no disk and verifies the real
   no-device storage state; it rejects storage-probe markers and legacy ATA,
   storage, GPT, partition and FAT test markers on ordinary boot.

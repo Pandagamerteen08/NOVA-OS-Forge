@@ -195,30 +195,37 @@ struct KernelBlock {
     writable: bool,
 }
 
+const LBA28_SECTOR_BOUND: u64 = 0x1000_0000;
+
+fn query_block_info() -> Result<BlockInfoResponse, &'static str> {
+    let request = BlockInfoRequest {
+        header: RecordHeader::new(size_of::<BlockInfoRequest>() as u32),
+    };
+    let mut response = zeroed::<BlockInfoResponse>();
+    let result = unsafe {
+        syscall4(
+            SYS_BLOCK_INFO,
+            (&raw const request) as u64,
+            size_of::<BlockInfoRequest>() as u64,
+            (&raw mut response) as u64,
+            size_of::<BlockInfoResponse>() as u64,
+        )
+    };
+    if is_error(result)
+        || response.header.version != ABI_RECORD_VERSION
+        || response.header.status != STATUS_OK
+    {
+        return Err("block device is unavailable");
+    }
+    if response.block_size != 512 {
+        return Err("block device is not 512-byte sector");
+    }
+    Ok(response)
+}
+
 impl KernelBlock {
     fn open(handle: u64, require_writable: bool) -> Result<Self, &'static str> {
-        let request = BlockInfoRequest {
-            header: RecordHeader::new(size_of::<BlockInfoRequest>() as u32),
-        };
-        let mut response = zeroed::<BlockInfoResponse>();
-        let result = unsafe {
-            syscall4(
-                SYS_BLOCK_INFO,
-                (&raw const request) as u64,
-                size_of::<BlockInfoRequest>() as u64,
-                (&raw mut response) as u64,
-                size_of::<BlockInfoResponse>() as u64,
-            )
-        };
-        if is_error(result)
-            || response.header.version != ABI_RECORD_VERSION
-            || response.header.status != STATUS_OK
-        {
-            return Err("block device is unavailable");
-        }
-        if response.block_size != 512 {
-            return Err("block device is not 512-byte sector");
-        }
+        let response = query_block_info()?;
         if require_writable && response.read_only != 0 {
             return Err("target block device is read-only");
         }
@@ -234,6 +241,50 @@ impl KernelBlock {
             geometry,
             writable: require_writable,
         })
+    }
+
+    /// Opens the secondary (source) block capability.
+    ///
+    /// `SYS_BLOCK_INFO` has no handle field and reports the primary block
+    /// capability. The installer therefore measures the read-only source
+    /// transport with a bounded binary search over singly-read LBA28 sectors.
+    /// The geometry starts at the LBA28 transport bound and is narrowed before
+    /// any GPT or FAT parser uses it.
+    fn open_source(handle: u64) -> Result<Self, &'static str> {
+        let response = query_block_info()?;
+        let mut block = Self {
+            handle,
+            geometry: Geometry::new(response.block_size as usize, LBA28_SECTOR_BOUND, 1, 8)
+                .map_err(|_| "source block geometry is invalid")?,
+            writable: false,
+        };
+        let sectors = block.measure_source_capacity()?;
+        block.geometry = Geometry::new(response.block_size as usize, sectors, 1, 8)
+            .map_err(|_| "source block capacity is invalid")?;
+        Ok(block)
+    }
+
+    fn probe_readable_sector(&mut self, lba: u64) -> bool {
+        let mut sector = [0u8; 512];
+        self.read_block(lba, &mut sector).is_ok()
+    }
+
+    fn measure_source_capacity(&mut self) -> Result<u64, &'static str> {
+        if !self.probe_readable_sector(0) {
+            return Err("source block device is unreadable");
+        }
+        // Highest LBA accepted by the LBA28 transport is LBA28_SECTOR_BOUND - 1.
+        let mut readable = 0u64;
+        let mut beyond = LBA28_SECTOR_BOUND;
+        while readable + 1 < beyond {
+            let middle = readable + (beyond - readable) / 2;
+            if self.probe_readable_sector(middle) {
+                readable = middle;
+            } else {
+                beyond = middle;
+            }
+        }
+        Ok(readable + 1)
     }
 }
 
@@ -740,7 +791,7 @@ pub extern "C" fn _start() -> ! {
         Ok(block) => block,
         Err(reason) => fail(reason, 3),
     };
-    let mut source_block = match KernelBlock::open(SOURCE_HANDLE, false) {
+    let mut source_block = match KernelBlock::open_source(SOURCE_HANDLE) {
         Ok(block) => block,
         Err(reason) => fail(reason, 4),
     };

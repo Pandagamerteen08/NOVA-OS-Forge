@@ -24,6 +24,37 @@ pub trait MmioAccess {
         (self.read32(offset & !3) >> ((offset & 3) * 8)) as u8
     }
 
+    /// Writes one little-endian 8-bit register. Defaults to a read-modify-write
+    /// of the containing 32-bit register; byte-wide buses override it.
+    fn write8(&mut self, offset: usize, value: u8) {
+        let aligned = offset & !3;
+        let shift = (offset & 3) * 8;
+        let old = self.read32(aligned);
+        self.write32(
+            aligned,
+            (old & !(0xffu32 << shift)) | (u32::from(value) << shift),
+        );
+    }
+
+    /// Reads one little-endian 16-bit register at a two-byte-aligned offset.
+    /// Defaults to extraction from the containing 32-bit register.
+    fn read16(&mut self, offset: usize) -> u16 {
+        let shift = (offset & 3) * 8;
+        (self.read32(offset & !3) >> shift) as u16
+    }
+
+    /// Writes one little-endian 16-bit register at a two-byte-aligned offset.
+    /// Defaults to a read-modify-write of the containing 32-bit register.
+    fn write16(&mut self, offset: usize, value: u16) {
+        let aligned = offset & !3;
+        let shift = (offset & 3) * 8;
+        let old = self.read32(aligned);
+        self.write32(
+            aligned,
+            (old & !(0xffffu32 << shift)) | (u32::from(value) << shift),
+        );
+    }
+
     /// Reads one little-endian 64-bit register pair.
     fn read64(&mut self, offset: usize) -> u64 {
         let low = u64::from(self.read32(offset));

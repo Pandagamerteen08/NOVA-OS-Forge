@@ -28,9 +28,10 @@ use nova_syscall::{
     ABI_RECORD_VERSION, HandleTransfer, IpcCallRequest, IpcCallResponse, IpcReceiveRequest,
     IpcReceiveResponse, IpcReplyRequest, IpcReplyResponse, MAX_IPC_PAYLOAD_BYTES,
     MAX_STORAGE_VOLUMES, MAX_TRANSFER_HANDLES, RecordHeader, ResponseHeader,
-    STATUS_INVALID_ARGUMENT, STATUS_IO, STATUS_NO_DEVICE, STATUS_NOT_SUPPORTED, STATUS_OK,
-    STATUS_STATE, SYS_EXIT, SYS_IPC_CALL, SYS_IPC_RECEIVE, SYS_IPC_REPLY, SYS_UPTIME_INFO,
-    SYS_WRITE, SYS_YIELD, UPTIME_INFO_BYTES, UptimeInfo, is_error,
+    ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID, ERROR_PERMISSION, ERROR_STATE,
+    STATUS_BUSY, STATUS_INVALID_ARGUMENT, STATUS_IO, STATUS_NO_DEVICE, STATUS_NOT_SUPPORTED,
+    STATUS_OK, STATUS_STATE, SYS_EXIT, SYS_IPC_CALL, SYS_IPC_RECEIVE, SYS_IPC_REPLY,
+    SYS_UPTIME_INFO, SYS_WRITE, SYS_YIELD, UPTIME_INFO_BYTES, UptimeInfo, is_error,
 };
 
 const AUDIO_DEVICE_HANDLE: u64 = 0x0001_0001;
@@ -460,6 +461,20 @@ fn next_storage_sequence() -> u32 {
     }
 }
 
+const fn syscall_error_status(result: u64) -> i32 {
+    if result == ERROR_INVALID || result == ERROR_ARGUMENT {
+        1
+    } else if result == ERROR_FAULT {
+        2
+    } else if result == ERROR_PERMISSION {
+        3
+    } else if result == ERROR_STATE {
+        4
+    } else {
+        18
+    }
+}
+
 fn storage_call<T: Copy>(request: &T, reply: &mut [u8; 512]) -> Option<usize> {
     let call = IpcCallRequest {
         header: RecordHeader::new(size_of::<IpcCallRequest>() as u32),
@@ -479,27 +494,40 @@ fn storage_call<T: Copy>(request: &T, reply: &mut [u8; 512]) -> Option<usize> {
         reply_capacity: reply.len() as u32,
         reserved2: 0,
     };
-    let mut response: IpcCallResponse = zeroed();
-    let result = unsafe {
-        syscall4(
-            SYS_IPC_CALL,
-            (&call as *const IpcCallRequest) as u64,
-            size_of::<IpcCallRequest>() as u64,
-            (&mut response as *mut IpcCallResponse) as u64,
-            size_of::<IpcCallResponse>() as u64,
-        )
-    };
-    if is_error(result)
-        || response.header.version != ABI_RECORD_VERSION
-        || response.header.status != STATUS_OK
-    {
-        return None;
+    let mut attempts = 0u32;
+    loop {
+        let mut response: IpcCallResponse = zeroed();
+        let result = unsafe {
+            syscall4(
+                SYS_IPC_CALL,
+                (&call as *const IpcCallRequest) as u64,
+                size_of::<IpcCallRequest>() as u64,
+                (&mut response as *mut IpcCallResponse) as u64,
+                size_of::<IpcCallResponse>() as u64,
+            )
+        };
+        let status = if is_error(result) {
+            syscall_error_status(result)
+        } else {
+            response.header.status
+        };
+        if (status == STATUS_BUSY || status == STATUS_STATE) && attempts < 400 {
+            attempts += 1;
+            yield_now();
+            continue;
+        }
+        if is_error(result)
+            || response.header.version != ABI_RECORD_VERSION
+            || response.header.status != STATUS_OK
+        {
+            return None;
+        }
+        let length = response.reply_len as usize;
+        if length == 0 || length > reply.len() {
+            return None;
+        }
+        return Some(length);
     }
-    let length = response.reply_len as usize;
-    if length == 0 || length > reply.len() {
-        return None;
-    }
-    Some(length)
 }
 
 fn storage_reply_ok(bytes: &[u8], sequence: u32) -> bool {

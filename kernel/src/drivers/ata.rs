@@ -89,8 +89,17 @@ const CMD_CACHE_FLUSH: u8 = 0xe7;
 /// IDENTIFY DEVICE command.
 const CMD_IDENTIFY: u8 = 0xec;
 
-/// Primary master drive/head value.
-const DRIVE_MASTER: u8 = 0xa0;
+/// Drive selector bit in the drive/head register.
+const DRIVE_SELECT: u8 = 0x10;
+
+/// Primary master transport index.
+pub const ATA_MASTER: u8 = 0;
+
+/// Primary slave transport index.
+pub const ATA_SLAVE: u8 = 1;
+
+/// Number of primary-channel devices with cached geometry.
+const DRIVE_COUNT: usize = 2;
 
 /// Geometry of the read-only primary-master transport.
 #[allow(dead_code)]
@@ -104,12 +113,12 @@ pub struct BlockGeometry {
     pub max_transfer_blocks: u32,
 }
 
-/// Primary-master sector count tracked by the transport.
+/// Per-drive cache for the primary master and primary slave.
 ///
 /// The transport uses LBA28 commands, so the value is capped at 2^28 sectors
 /// even when the drive reports a larger capacity.
 #[allow(dead_code)]
-static mut CACHED_DISK: Option<Disk> = None;
+static mut CACHED_DISKS: [Option<Disk>; DRIVE_COUNT] = [None; DRIVE_COUNT];
 
 /// Entry index of the partition used by the bounded partition-view test.
 #[cfg(feature = "block-test")]
@@ -136,6 +145,7 @@ const TIMEOUT_CYCLES: u64 = 2_000_000_000;
 /// One probed read-only disk.
 #[derive(Clone, Copy)]
 struct Disk {
+    drive: u8,
     identify: Identify,
     sectors: u64,
     #[cfg(feature = "block-test")]
@@ -182,7 +192,7 @@ impl BlockDevice for BorrowedDisk<'_> {
     }
 }
 
-/// Returns the geometry of the read-only primary master.
+/// Returns the geometry of the primary master.
 ///
 /// The device is identified on first use and cached for later calls. This
 /// function emits no serial output, so ordinary boot does not produce the
@@ -190,7 +200,13 @@ impl BlockDevice for BorrowedDisk<'_> {
 /// error without changing the rest of boot.
 #[allow(dead_code)]
 pub fn block_info() -> Result<BlockGeometry, &'static str> {
-    let disk = cached_disk()?;
+    block_info_for(ATA_MASTER)
+}
+
+/// Returns the geometry of one primary-channel drive.
+#[allow(dead_code)]
+pub fn block_info_for(drive: u8) -> Result<BlockGeometry, &'static str> {
+    let disk = cached_disk(drive)?;
 
     Ok(BlockGeometry {
         block_size: SECTOR_BYTES as u32,
@@ -200,14 +216,25 @@ pub fn block_info() -> Result<BlockGeometry, &'static str> {
 }
 
 /// Reads a bounded run of 512-byte blocks from the primary master.
+#[allow(dead_code)]
+pub fn read_blocks(lba: u64, count: u32, out: &mut [u8]) -> Result<(), &'static str> {
+    read_blocks_for(ATA_MASTER, lba, count, out)
+}
+
+/// Reads a bounded run of 512-byte blocks from one primary-channel drive.
 ///
 /// The request is validated against the device geometry and the output slice
 /// before any hardware command is issued. Blocks are read one at a time into
 /// a 512-byte stack buffer; data is copied to `out` only after that sector's
 /// read succeeds. No write command exists in this transport.
 #[allow(dead_code)]
-pub fn read_blocks(lba: u64, count: u32, out: &mut [u8]) -> Result<(), &'static str> {
-    let disk = cached_disk()?;
+pub fn read_blocks_for(
+    drive: u8,
+    lba: u64,
+    count: u32,
+    out: &mut [u8],
+) -> Result<(), &'static str> {
+    let disk = cached_disk(drive)?;
     let count_usize = usize::try_from(count).map_err(|_| "the block count is invalid")?;
     validate_read(lba, count_usize, disk.sectors).map_err(|error| error.description())?;
 
@@ -234,13 +261,19 @@ pub fn read_blocks(lba: u64, count: u32, out: &mut [u8]) -> Result<(), &'static 
 }
 
 /// Writes a bounded run of 512-byte blocks to the primary master.
+#[allow(dead_code)]
+pub fn write_blocks(lba: u64, count: u32, data: &[u8]) -> Result<(), &'static str> {
+    write_blocks_for(ATA_MASTER, lba, count, data)
+}
+
+/// Writes a bounded run of 512-byte blocks to one primary-channel drive.
 ///
 /// The request is validated against device geometry and the input slice
 /// before any hardware command is issued. Each sector is written through PIO
 /// mode and then the device cache is flushed before success is reported.
 #[allow(dead_code)]
-pub fn write_blocks(lba: u64, count: u32, data: &[u8]) -> Result<(), &'static str> {
-    let disk = cached_disk()?;
+pub fn write_blocks_for(drive: u8, lba: u64, count: u32, data: &[u8]) -> Result<(), &'static str> {
+    let disk = cached_disk(drive)?;
     let count_usize = usize::try_from(count).map_err(|_| "the block count is invalid")?;
     validate_read(lba, count_usize, disk.sectors).map_err(|error| error.description())?;
 
@@ -262,17 +295,23 @@ pub fn write_blocks(lba: u64, count: u32, data: &[u8]) -> Result<(), &'static st
         write_sector(&disk, sector_lba, &sector)?;
     }
 
-    flush_cache()
+    flush_cache_for(drive)
 }
 
 /// Flushes the primary-master write cache to stable media.
 #[allow(dead_code)]
 pub fn flush_cache() -> Result<(), &'static str> {
-    let _disk = cached_disk()?;
+    flush_cache_for(ATA_MASTER)
+}
+
+/// Flushes one primary-channel drive's write cache to stable media.
+#[allow(dead_code)]
+pub fn flush_cache_for(drive: u8) -> Result<(), &'static str> {
+    let disk = cached_disk(drive)?;
     wait_until_ready()?;
 
     unsafe {
-        outb(IO_BASE + REG_DRIVE, DRIVE_MASTER);
+        outb(IO_BASE + REG_DRIVE, drive_head(disk.drive, 0));
     }
     io_delay();
     unsafe {
@@ -288,27 +327,36 @@ pub fn flush_cache() -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Returns the cached primary master, identifying it once on first use.
+/// Returns one cached drive, identifying it once on first use.
 #[allow(dead_code)]
-fn cached_disk() -> Result<Disk, &'static str> {
+fn cached_disk(drive: u8) -> Result<Disk, &'static str> {
+    let index = usize::from(drive);
+    if index >= DRIVE_COUNT {
+        return Err("the ATA drive index is invalid");
+    }
     // Safety: the kernel is single-core and the storage capability calls this
     // path with interrupts disabled. The cache holds plain copied metadata
     // only and no borrowed references.
     unsafe {
-        if let Some(disk) = CACHED_DISK {
+        if let Some(disk) = CACHED_DISKS[index] {
             return Ok(disk);
         }
     }
 
-    let disk = probe()?;
+    let disk = probe(drive)?;
 
     // Safety: the single-core path initializes the cache after a successful
     // IDENTIFY. A failed probe leaves the cache empty for a later retry.
     unsafe {
-        CACHED_DISK = Some(disk);
+        CACHED_DISKS[index] = Some(disk);
     }
 
     Ok(disk)
+}
+
+/// Returns the LBA28 drive/head register value for one drive and LBA bit 24..27.
+const fn drive_head(drive: u8, lba_high: u8) -> u8 {
+    0xe0 | (((drive & 1) * DRIVE_SELECT) & 0x10) | (lba_high & 0x0f)
 }
 
 /// Probes the primary master and reports bounded read-only results.
@@ -321,7 +369,7 @@ pub fn report() {
         crate::serial::write_line("[ATA] Primary master probe started.");
     }
 
-    let disk = match probe() {
+    let disk = match probe(ATA_MASTER) {
         Ok(disk) => disk,
         Err(reason) => {
             unsafe {
@@ -2344,21 +2392,32 @@ fn write_guid(guid: &Guid) {
     }
 }
 
-/// Reads the primary master IDENTIFY block.
-fn probe() -> Result<Disk, &'static str> {
+/// Reads one primary-channel drive's IDENTIFY block.
+fn probe(drive: u8) -> Result<Disk, &'static str> {
     unsafe {
-        outb(IO_BASE + REG_DRIVE, DRIVE_MASTER);
+        outb(
+            IO_BASE + REG_DRIVE,
+            0xa0 | (((drive & 1) * DRIVE_SELECT) & 0x10),
+        );
     }
     io_delay();
 
     let status = wait_until_ready()?;
 
     if status == 0 {
-        return Err("the primary master did not respond");
+        return Err(if drive == ATA_MASTER {
+            "the primary master did not respond"
+        } else {
+            "the primary slave did not respond"
+        });
     }
 
     if status & (STATUS_ERR | STATUS_DF) != 0 {
-        return Err("the primary master reported an error before IDENTIFY");
+        return Err(if drive == ATA_MASTER {
+            "the primary master reported an error before IDENTIFY"
+        } else {
+            "the primary slave reported an error before IDENTIFY"
+        });
     }
 
     unsafe {
@@ -2401,6 +2460,7 @@ fn probe() -> Result<Disk, &'static str> {
         .map_err(|error| error.description())?;
 
     Ok(Disk {
+        drive,
         identify,
         sectors: transport_sectors,
         #[cfg(feature = "block-test")]
@@ -2419,7 +2479,10 @@ fn read_sector(disk: &Disk, lba: u64, buffer: &mut [u8; SECTOR_BYTES]) -> Result
     wait_until_ready()?;
 
     unsafe {
-        outb(IO_BASE + REG_DRIVE, 0xe0 | ((lba >> 24) as u8 & 0x0f));
+        outb(
+            IO_BASE + REG_DRIVE,
+            drive_head(disk.drive, (lba >> 24) as u8),
+        );
     }
     io_delay();
 
@@ -2474,7 +2537,10 @@ fn write_sector(disk: &Disk, lba: u64, buffer: &[u8; SECTOR_BYTES]) -> Result<()
     wait_until_ready()?;
 
     unsafe {
-        outb(IO_BASE + REG_DRIVE, 0xe0 | ((lba >> 24) as u8 & 0x0f));
+        outb(
+            IO_BASE + REG_DRIVE,
+            drive_head(disk.drive, (lba >> 24) as u8),
+        );
     }
     io_delay();
     unsafe {
