@@ -10,8 +10,8 @@
     "forks": 0,
     "last_commit": {
       "date": "2026-12-18",
-      "sha": "4f60b4c332c2a773956c69c174b7bb3e14ca7e06",
-      "short": "4f60b4c"
+      "sha": "decc11018996d4d984f736114ac6137758fbd3f4",
+      "short": "decc110"
     },
     "license": "GPL-3.0",
     "open_issues": 0,
@@ -21,42 +21,42 @@
   "repository": "Pandagamerteen08/NOVA-OS-Forge",
   "schema": 1,
   "validation": {
-    "conclusion": "success",
-    "head_sha": "4f60b4c332c2a773956c69c174b7bb3e14ca7e06",
+    "conclusion": null,
+    "head_sha": "decc11018996d4d984f736114ac6137758fbd3f4",
     "jobs": {
       "freebsd_advisory": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "FreeBSD tooling check",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (ubuntu-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_macos": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (macos-latest)",
-        "status": "completed"
+        "status": "queued"
       },
       "host_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (windows-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "qemu_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Linux)",
-        "status": "completed"
+        "status": "queued"
       },
       "qemu_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Windows)",
-        "status": "completed"
+        "status": "in_progress"
       }
     },
-    "run_id": 50201312949,
-    "status": "completed",
+    "run_id": 50204583604,
+    "status": "queued",
     "workflow": "NOVA OS Validation"
   }
 }
