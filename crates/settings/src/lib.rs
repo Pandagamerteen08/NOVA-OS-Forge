@@ -17,6 +17,7 @@ extern crate std;
 
 pub mod migrate;
 pub mod model;
+pub mod persistence;
 pub mod schema;
 pub mod store;
 pub mod toml_io;
@@ -25,6 +26,11 @@ pub use migrate::{MigrationReport, MigrationRunner, MigrationStep};
 pub use model::{
     KeyName, Layer, List, ListItemKind, MAX_KEY_BYTES, MAX_LIST_ITEMS, MAX_TEXT_BYTES, Scalar,
     Section, Text, Value, ValueKind,
+};
+pub use persistence::{
+    LoadedSettings, MAX_SETTINGS_SNAPSHOT_BYTES, MigrationOutcome, SettingsPersistenceError,
+    SettingsStorage, SettingsStorageError, decode_settings_store, encode_settings_store,
+    load_settings_store, load_settings_with_migrations, save_settings_store,
 };
 pub use schema::{
     APP_CAPABILITIES, SCHEMA, SCHEMA_VERSION, SecretReference, default_value, is_secret_key,

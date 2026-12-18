@@ -63,6 +63,49 @@ impl Role {
         matches!(self, Self::Guest)
     }
 
+    /// Stable role code shared with `nova_accounts` persistence (owner=1,
+    /// admin=2, standard=3, guest=4). Zero is never a valid role code.
+    pub const fn accounts_code(self) -> u8 {
+        match self {
+            Self::Owner => 1,
+            Self::Admin => 2,
+            Self::Standard => 3,
+            Self::Guest => 4,
+        }
+    }
+
+    /// Decodes a role code produced by [`Role::accounts_code`].
+    pub const fn from_accounts_code(code: u8) -> Option<Self> {
+        match code {
+            1 => Some(Self::Owner),
+            2 => Some(Self::Admin),
+            3 => Some(Self::Standard),
+            4 => Some(Self::Guest),
+            _ => None,
+        }
+    }
+
+    /// Stable lowercase account-role name used by settings and diagnostics.
+    pub const fn accounts_name(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Admin => "admin",
+            Self::Standard => "standard",
+            Self::Guest => "guest",
+        }
+    }
+
+    /// Parses a stable lowercase account-role name.
+    pub fn from_accounts_name(text: &str) -> Option<Self> {
+        match text {
+            "owner" => Some(Self::Owner),
+            "admin" => Some(Self::Admin),
+            "standard" => Some(Self::Standard),
+            "guest" => Some(Self::Guest),
+            _ => None,
+        }
+    }
+
     /// Returns true when the role may change security policy.
     pub const fn can_change_security(self) -> bool {
         matches!(self, Self::Owner | Self::Admin)
@@ -87,6 +130,15 @@ impl Identity {
     /// Creates an identity for a non-zero account.
     pub const fn new(account: AccountId, role: Role) -> Self {
         Self { account, role }
+    }
+
+    /// Bridges persisted `nova_accounts` role codes into a security identity.
+    /// Returns `None` for account zero or an unknown role code.
+    pub fn from_accounts_role(account_raw: u32, role_code: u8) -> Option<Self> {
+        Some(Self::new(
+            AccountId::new(account_raw)?,
+            Role::from_accounts_code(role_code)?,
+        ))
     }
 
     /// Rejects administrative actions for standard users and guests.
@@ -141,6 +193,21 @@ impl Principal {
     /// Returns true for a service principal.
     pub const fn is_service(self) -> bool {
         matches!(self.kind, PrincipalKind::Service)
+    }
+
+    /// Builds an application principal for a non-zero id and owner.
+    pub const fn application(id: u32, owner: AccountId) -> Option<Self> {
+        Self::new(PrincipalKind::Application, id, owner)
+    }
+
+    /// Builds a trusted/optional service principal for a non-zero id and owner.
+    pub const fn service(id: u32, owner: AccountId) -> Option<Self> {
+        Self::new(PrincipalKind::Service, id, owner)
+    }
+
+    /// Builds a session-user principal for a non-zero id and owner.
+    pub const fn session_user(id: u32, owner: AccountId) -> Option<Self> {
+        Self::new(PrincipalKind::SessionUser, id, owner)
     }
 }
 
@@ -1550,5 +1617,234 @@ mod tests {
         assert!(Permission::ServiceControl.admin_only());
         assert!(Permission::AudioCapture.sensitive());
         assert!(Permission::NetworkInbound.forbidden_for_guest());
+    }
+
+    #[test]
+    fn accounts_role_bridge_is_stable_and_rejects_invalid_codes() {
+        let roles = [Role::Owner, Role::Admin, Role::Standard, Role::Guest];
+        let names = ["owner", "admin", "standard", "guest"];
+        for (index, role) in roles.iter().enumerate() {
+            let code = role.accounts_code();
+            assert_eq!(usize::from(code), index + 1);
+            assert_eq!(Role::from_accounts_code(code), Some(*role));
+            assert_eq!(role.accounts_name(), names[index]);
+            assert_eq!(Role::from_accounts_name(names[index]), Some(*role));
+        }
+        assert_eq!(Role::from_accounts_code(0), None);
+        assert_eq!(Role::from_accounts_code(5), None);
+        assert_eq!(Role::from_accounts_name("Owner"), None);
+        assert_eq!(Role::from_accounts_name(""), None);
+        let identity = Identity::from_accounts_role(7, 3).unwrap();
+        assert_eq!(identity, Identity::new(account(7), Role::Standard));
+        assert_eq!(Identity::from_accounts_role(0, 1), None);
+        assert_eq!(Identity::from_accounts_role(7, 0), None);
+        assert_eq!(Identity::from_accounts_role(7, 9), None);
+        let owner = account(1);
+        assert_eq!(
+            Principal::application(11, owner).unwrap().kind,
+            PrincipalKind::Application
+        );
+        assert_eq!(
+            Principal::service(12, owner).unwrap().kind,
+            PrincipalKind::Service
+        );
+        assert_eq!(
+            Principal::session_user(13, owner).unwrap().kind,
+            PrincipalKind::SessionUser
+        );
+        assert_eq!(Principal::service(0, owner), None);
+    }
+
+    #[test]
+    fn application_and_service_permissions_do_not_cross_apply() {
+        let mut engine = PolicyEngine::new();
+        let alice = account(1);
+        let standard = user(1, Role::Standard);
+        let owner = user(1, Role::Owner);
+        let app = Principal::application(10, alice).unwrap();
+        let service_principal = Principal::service(20, alice).unwrap();
+
+        // Applications can never self-grant or grant to another principal.
+        assert_eq!(
+            engine.grant(
+                GrantCaller::Application(app),
+                app,
+                Permission::NetworkInternet,
+                None,
+                1
+            ),
+            Err(PolicyError::SelfGrantDenied)
+        );
+        assert_eq!(
+            engine.grant(
+                GrantCaller::Application(app),
+                service_principal,
+                Permission::NetworkInternet,
+                None,
+                1
+            ),
+            Err(PolicyError::PermissionDenied)
+        );
+
+        // Sensitive network access requires explicit consent for a standard user.
+        assert_eq!(
+            engine.grant(
+                GrantCaller::User {
+                    identity: standard,
+                    explicit_consent: false
+                },
+                app,
+                Permission::NetworkInternet,
+                None,
+                2
+            ),
+            Err(PolicyError::ConsentRequired)
+        );
+        engine
+            .grant(
+                GrantCaller::User {
+                    identity: standard,
+                    explicit_consent: true,
+                },
+                app,
+                Permission::NetworkInternet,
+                None,
+                3,
+            )
+            .unwrap();
+        assert_eq!(engine.check(app, Permission::NetworkInternet, 4), Ok(()));
+        // The service does not inherit the application's grant.
+        assert_eq!(
+            engine.check(service_principal, Permission::NetworkInternet, 4),
+            Err(PolicyError::NotGranted)
+        );
+
+        // ServiceControl is never grantable to an application, even by the owner.
+        assert_eq!(
+            engine.grant(
+                GrantCaller::User {
+                    identity: owner,
+                    explicit_consent: true,
+                },
+                app,
+                Permission::ServiceControl,
+                None,
+                5
+            ),
+            Err(PolicyError::PermissionDenied)
+        );
+        assert_eq!(
+            engine.check(app, Permission::ServiceControl, 5),
+            Err(PolicyError::NotGranted)
+        );
+
+        // A separate service grant does not authorize the application.
+        engine
+            .grant(
+                GrantCaller::User {
+                    identity: standard,
+                    explicit_consent: true,
+                },
+                service_principal,
+                Permission::NetworkInternet,
+                Some(100),
+                6,
+            )
+            .unwrap();
+        engine
+            .revoke(standard, app, Permission::NetworkInternet, 7)
+            .unwrap();
+        assert_eq!(
+            engine.check(app, Permission::NetworkInternet, 8),
+            Err(PolicyError::NotGranted)
+        );
+        assert_eq!(
+            engine.check(service_principal, Permission::NetworkInternet, 8),
+            Ok(())
+        );
+        assert_eq!(
+            engine.check(service_principal, Permission::NetworkInternet, 100),
+            Err(PolicyError::GrantExpired)
+        );
+    }
+
+    #[test]
+    fn service_delegation_cannot_widen_expiry_or_escalate() {
+        let mut engine = PolicyEngine::new();
+        let alice = account(1);
+        let standard = user(1, Role::Standard);
+        let app = Principal::application(10, alice).unwrap();
+        let service_principal = Principal::service(20, alice).unwrap();
+        let caller = GrantCaller::User {
+            identity: standard,
+            explicit_consent: true,
+        };
+        // Grant the service a bounded network permission.
+        engine
+            .grant(
+                caller,
+                service_principal,
+                Permission::NetworkInternet,
+                Some(100),
+                1,
+            )
+            .unwrap();
+        // A service can delegate the permission with an equal or earlier expiry.
+        engine
+            .grant(
+                GrantCaller::Service(service_principal),
+                app,
+                Permission::NetworkInternet,
+                Some(50),
+                2,
+            )
+            .unwrap();
+        assert_eq!(engine.check(app, Permission::NetworkInternet, 40), Ok(()));
+        assert_eq!(
+            engine.check(app, Permission::NetworkInternet, 50),
+            Err(PolicyError::GrantExpired)
+        );
+        // A later expiry or unlimited delegation would widen the source grant.
+        assert_eq!(
+            engine.grant(
+                GrantCaller::Service(service_principal),
+                app,
+                Permission::NetworkInternet,
+                Some(101),
+                3
+            ),
+            Err(PolicyError::DelegationNotNarrowing)
+        );
+        assert_eq!(
+            engine.grant(
+                GrantCaller::Service(service_principal),
+                app,
+                Permission::NetworkInternet,
+                None,
+                3
+            ),
+            Err(PolicyError::DelegationNotNarrowing)
+        );
+        // A service cannot delegate a permission it does not hold, including
+        // administrative service control.
+        assert_eq!(
+            engine.grant(
+                GrantCaller::Service(service_principal),
+                app,
+                Permission::ServiceControl,
+                None,
+                4
+            ),
+            Err(PolicyError::NotGranted)
+        );
+        // Revoking the service's source grant does not promote the app.
+        engine
+            .revoke(standard, service_principal, Permission::NetworkInternet, 5)
+            .unwrap();
+        assert_eq!(
+            engine.check(service_principal, Permission::NetworkInternet, 6),
+            Err(PolicyError::NotGranted)
+        );
+        assert_eq!(engine.check(app, Permission::NetworkInternet, 6), Ok(()));
     }
 }

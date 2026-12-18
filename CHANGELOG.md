@@ -12,6 +12,31 @@ date is not used as a cumulative release history.
 NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
 usable general-purpose OS. Physical-hardware verification is outstanding.
 
+### Pre-desktop runtime integration update (2026-12-18)
+
+- Fixed concurrent storage startup by using a PID-unique write-probe file and
+  bounded retries on busy or state errors. Settings, Accounts and Package
+  Manager now mount the writable FAT32 volume in QEMU.
+- Fixed the first-run setup layout, focus order and key draining. QEMU/OVMF
+  verified setup through account, region, display, privacy, audio, review and
+  applying; owner accounts, the settings snapshot and
+  `/system/setup-complete` persisted across reboot.
+- Raised the Package service stack to 96 pages after a saved-package decode
+  overflow; reboot now loads the package database and reaches ready.
+- Corrected the application linker base to `0x6000000000`. Files, Settings,
+  System Monitor, Package Manager, Help and the two-window test each mapped a
+  frame and closed cleanly with exit status 0 under QEMU/OVMF.
+- Moved hardware MMIO windows into one shared PML4 slot (`0xffffe00000000000`)
+  and shared it into user address spaces. Virtio-net now completes DHCP, ARP
+  and ICMP in QEMU without a kernel fault. xHCI enumerates both a USB keyboard
+  and a USB mouse. HDA initialization still fails at command rings, so the
+  audio service reports unavailable and startup chime stays skipped.
+- The HDA capability probe now reads the byte-wide version registers, and
+  PCI memory decode/bus mastering is enabled for HDA and e1000e. Hardware
+  testing remains QEMU-only; physical hardware and audible playback are
+  **NOT RUN**. Installer runtime, signed `.nexe` spawn, update and recovery
+  end-to-end tests remain outstanding.
+
 ### FreeBSD validation repair, badge audit, ISO layout and CI reliability (2026-12-18)
 
 - Reorganized local ISO artifacts under the three sibling directories

@@ -21,7 +21,7 @@ pub type TaskId = u8;
 pub const IDLE_TASK: TaskId = 0;
 
 /// Number of task slots, including the reserved idle identifier.
-pub const MAX_TASKS: usize = 8;
+pub const MAX_TASKS: usize = 24;
 
 /// Stack alignment required by the x86-64 ABI.
 pub const STACK_ALIGNMENT: u64 = 16;

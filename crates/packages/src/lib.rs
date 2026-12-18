@@ -12,6 +12,7 @@ extern crate std;
 
 pub mod db;
 pub mod error;
+pub mod persistence;
 pub mod repo;
 pub mod resolve;
 pub mod transaction;
@@ -24,6 +25,13 @@ pub use db::{
     HistoryAction, HistoryEntry, InstalledPackage, PackageDatabase, PackageKey, PreviousVersion,
 };
 pub use error::PackageError;
+pub use persistence::{
+    MAX_PACKAGE_DATABASE_BYTES, MAX_REPOSITORY_STATE_BYTES, MemoryPackageFileSystem,
+    PackagePersistenceError, PackageStorage, PackageStorageError, decode_package_database,
+    decode_repository_state, encode_package_database, encode_repository_state,
+    load_package_database, load_repository_state, save_package_database, save_repository_state,
+    validate_install_path,
+};
 pub use repo::{
     AcceptedMetadata, PackageOrigin, RepositoryState, accept_signed_metadata, check_package_origin,
     metadata_is_fresh,

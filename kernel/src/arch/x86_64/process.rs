@@ -45,10 +45,52 @@ pub const USER_STACK_PAGES: usize = 4;
 ///
 /// The window spans 64 MiB inside one 1 GiB PDPT entry, so it needs at most
 /// 32 page tables plus the root. Extra room keeps the limit simple.
-pub const MAX_TABLE_FRAMES: usize = 40;
+pub const MAX_TABLE_FRAMES: usize = 96;
 
 /// Maximum number of user data frames that one space may own.
-pub const MAX_USER_FRAMES: usize = 128;
+///
+/// Measured budget: the trusted accounts service loads 6,741 frames (an ELF
+/// with a 26 MiB static Argon2id workspace, other static data, and a 32-page
+/// service stack). 7,168 frames (28 MiB) leaves 427 frames of headroom.
+/// The static frame list grows by 16 processes * (7,168 - 512) * 8 = 851,968
+/// bytes of kernel BSS; physical RAM is consumed only by mapped frames.
+pub const MAX_USER_FRAMES: usize = 7_168;
+
+/// Maximum number of graphics shared-surface mappings in one address space.
+///
+/// Four 1280x768 double-buffered windows need at most 8 active mappings, the
+/// display output surface adds one, and resize retirement adds two more
+/// (11). Twelve gives one spare slot with a small static cost.
+pub const MAX_SHARED_MAPPINGS: usize = 12;
+
+/// One bounded shared-surface mapping owned by this address space.
+///
+/// The frames belong to the shared-surface object, not to the space. Tearing
+/// down the space drops these table entries without releasing the frames.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SharedMapping {
+    /// Kernel shared-surface object identifier.
+    pub surface_id: u32,
+    /// First virtual address of the mapping in the user window.
+    pub base: u64,
+    /// Number of mapped pages.
+    pub pages: u32,
+    /// Logical pixel byte length of the surface.
+    pub byte_len: u32,
+    /// True when the mapping is writable by ring 3.
+    pub writable: bool,
+}
+
+impl SharedMapping {
+    /// Empty mapping placeholder.
+    pub const EMPTY: Self = Self {
+        surface_id: 0,
+        base: 0,
+        pages: 0,
+        byte_len: 0,
+        writable: false,
+    };
+}
 
 /// Present page-table entry.
 const PRESENT: u64 = 1;
@@ -188,6 +230,8 @@ pub struct AddressSpace {
     table_count: usize,
     user_frames: [u64; MAX_USER_FRAMES],
     user_count: usize,
+    shared_mappings: [SharedMapping; MAX_SHARED_MAPPINGS],
+    shared_count: usize,
     destroying: bool,
 }
 
@@ -200,6 +244,8 @@ impl AddressSpace {
         table_count: 0,
         user_frames: [0; MAX_USER_FRAMES],
         user_count: 0,
+        shared_mappings: [SharedMapping::EMPTY; MAX_SHARED_MAPPINGS],
+        shared_count: 0,
         destroying: false,
     };
 
@@ -394,8 +440,12 @@ fn validate_shared_root_entry(hhdm: u64, raw_entry: u64) -> Result<(), SpaceErro
     .map_err(shared_mapping_error)
 }
 
-/// Creates one empty address space with the shared kernel entries.
-pub fn create() -> Result<AddressSpace, SpaceError> {
+/// Initializes one empty address space with the shared kernel entries in place.
+///
+/// The owner passes a slot from the kernel's static address-space table so
+/// creation never copies the multi-kilobyte frame list through the kernel
+/// stack.
+pub fn initialize(space: &mut AddressSpace) -> Result<(), SpaceError> {
     if five_level_paging_enabled() {
         return Err(SpaceError::FiveLevelPaging);
     }
@@ -415,25 +465,33 @@ pub fn create() -> Result<AddressSpace, SpaceError> {
     let kernel_index = index_at(crate::_start as *const () as u64, 39);
     let hhdm_index = index_at(hhdm, 39);
     let apic_index = index_at(nova_apic::MMIO_VIRTUAL_BASE, 39);
+    let hardware_index = index_at(crate::hardware::HW_WINDOW_BASE, 39);
 
     // Safety: the active tree is live and the indices are below 512. Read the
     // shared entries before allocating a root so a missing mapping cannot leak
     // a frame on an error path.
-    let (kernel_entry, hhdm_entry, apic_entry) = unsafe {
+    let (kernel_entry, hhdm_entry, apic_entry, hardware_entry) = unsafe {
         (
             read_entry(hhdm, active_root, kernel_index),
             read_entry(hhdm, active_root, hhdm_index),
             read_entry(hhdm, active_root, apic_index),
+            read_entry(hhdm, active_root, hardware_index),
         )
     };
 
-    // The kernel, HHDM and APIC windows must be present, structurally valid
-    // and supervisor-only in effect before they are copied into every process
-    // address space. The APIC window is needed by interrupt handlers even
-    // while ring 3 is interrupted, but ring 3 must never reach it.
+    // The kernel, HHDM, APIC and hardware MMIO windows must be present,
+    // structurally valid and supervisor-only in effect before they are copied
+    // into every process address space. Hardware MMIO is needed by kernel
+    // syscalls and polling even while a ring-3 address space is active, but
+    // ring 3 must never reach it.
     validate_shared_root_entry(hhdm, kernel_entry)?;
     validate_shared_root_entry(hhdm, hhdm_entry)?;
     validate_shared_root_entry(hhdm, apic_entry)?;
+    // Hardware MMIO is initialized after the earliest boot self-tests create
+    // their temporary address spaces. Share the window entry when present.
+    if hardware_entry != 0 {
+        validate_shared_root_entry(hhdm, hardware_entry)?;
+    }
 
     let root = allocate_frame()?;
 
@@ -442,19 +500,35 @@ pub fn create() -> Result<AddressSpace, SpaceError> {
         write_entry(hhdm, root, kernel_index, kernel_entry);
         write_entry(hhdm, root, hhdm_index, hhdm_entry);
         write_entry(hhdm, root, apic_index, apic_entry);
+        if hardware_entry != 0 {
+            write_entry(hhdm, root, hardware_index, hardware_entry);
+        }
     }
 
-    let mut space = AddressSpace::EMPTY;
+    space.reset();
     space.root = root;
     space.hhdm = hhdm;
     space.table_frames[0] = root;
     space.table_count = 1;
     space.destroying = false;
 
-    Ok(space)
+    Ok(())
 }
 
 impl AddressSpace {
+    /// Resets this slot to the empty state without copying the frame list.
+    ///
+    /// Slots are reset only after the previous owner has released its frames
+    /// or before the first use. Count fields define the live prefix, so stale
+    /// backing-array entries are unreachable.
+    pub fn reset(&mut self) {
+        self.root = 0;
+        self.hhdm = 0;
+        self.table_count = 0;
+        self.user_count = 0;
+        self.shared_count = 0;
+        self.destroying = false;
+    }
     /// Returns true when a frame is one of this space's owned table frames.
     fn owns_table_frame(&self, frame: u64) -> bool {
         frame != 0 && self.table_frames[..self.table_count].contains(&frame)
@@ -667,6 +741,273 @@ impl AddressSpace {
         mapped
     }
 
+    /// Returns the shared mapping that covers one virtual address.
+    fn shared_mapping_at(&self, address: u64) -> Option<SharedMapping> {
+        for mapping in self.shared_mappings[..self.shared_count].iter() {
+            let span = u64::from(mapping.pages).saturating_mul(PAGE_BYTES);
+            if address >= mapping.base && address - mapping.base < span {
+                return Some(*mapping);
+            }
+        }
+        None
+    }
+
+    /// Returns true when a leaf frame belongs to the shared surface mapped at
+    /// this virtual address.
+    fn shared_frame_matches(&self, address: u64, frame: u64) -> bool {
+        let Some(mapping) = self.shared_mapping_at(address) else {
+            return false;
+        };
+        let page_index = ((address - mapping.base) / PAGE_BYTES) as usize;
+        crate::shared_surface::frame_for(mapping.surface_id, page_index) == Some(frame)
+    }
+
+    /// Returns true when one virtual page has no present leaf.
+    fn page_is_unmapped(&self, address: u64) -> Result<bool, SpaceError> {
+        if self.destroying {
+            return Err(SpaceError::Destroying);
+        }
+        if self.root == 0 {
+            return Err(SpaceError::NoKernelRoot);
+        }
+        if self.hhdm == 0 {
+            return Err(SpaceError::NoHhdm);
+        }
+        self.check_range(address, PAGE_BYTES)?;
+        let hhdm = self.hhdm;
+        let mut table = self.root;
+        // Safety: every table reached is owned by this space and indices are
+        // below 512.
+        unsafe {
+            for shift in [39, 30, 21] {
+                let entry = read_entry(hhdm, table, index_at(address, shift));
+                if entry & PRESENT == 0 {
+                    return Ok(true);
+                }
+                if entry & (1 << 7) != 0
+                    || entry & INTERMEDIATE_RESERVED_MASK != 0
+                    || entry & USER == 0
+                {
+                    return Err(SpaceError::CorruptedEntry);
+                }
+                let next = entry & ADDRESS_MASK;
+                if !self.owns_table_frame(next) {
+                    return Err(SpaceError::CorruptedEntry);
+                }
+                table = next;
+            }
+            let entry = read_entry(hhdm, table, index_at(address, 12));
+            if entry & PRESENT != 0 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Finds a contiguous free virtual range for a shared surface.
+    fn find_free_shared_range(&self, pages: usize) -> Result<u64, SpaceError> {
+        let bytes = (pages as u64)
+            .checked_mul(PAGE_BYTES)
+            .ok_or(SpaceError::LengthOverflow)?;
+        let mut candidate = USER_WINDOW_BASE;
+        while candidate
+            .checked_add(bytes)
+            .is_some_and(|end| end <= USER_WINDOW_END)
+        {
+            let mut free = true;
+            for index in 0..pages {
+                let address = candidate + (index as u64) * PAGE_BYTES;
+                if !self.page_is_unmapped(address)? {
+                    free = false;
+                    break;
+                }
+            }
+            if free {
+                return Ok(candidate);
+            }
+            candidate += PAGE_BYTES;
+        }
+        Err(SpaceError::FrameCapacity)
+    }
+
+    /// Maps one kernel-owned shared surface into this address space.
+    ///
+    /// The surface frames are borrowed, never released by this space. The
+    /// returned address is inside the user window and page aligned. A failure
+    /// removes every leaf written by this call and leaves no mapping record.
+    pub fn map_shared_range(
+        &mut self,
+        surface_id: u32,
+        frames: &[u64],
+        byte_len: u32,
+        writable: bool,
+    ) -> Result<u64, SpaceError> {
+        if self.destroying {
+            return Err(SpaceError::Destroying);
+        }
+        if self.root == 0 {
+            return Err(SpaceError::NoKernelRoot);
+        }
+        if self.hhdm == 0 {
+            return Err(SpaceError::NoHhdm);
+        }
+        if surface_id == 0 || frames.is_empty() || frames.len() > 1024 || byte_len == 0 {
+            return Err(SpaceError::LengthOverflow);
+        }
+        if self.shared_count >= MAX_SHARED_MAPPINGS {
+            return Err(SpaceError::FrameCapacity);
+        }
+        let base = self.find_free_shared_range(frames.len())?;
+        let hhdm = self.hhdm;
+        let root = self.root;
+        let mut mapped = 0usize;
+        let result = (|| -> Result<(), SpaceError> {
+            for (page_index, frame) in frames.iter().enumerate() {
+                if *frame == 0 || !frame.is_multiple_of(PAGE_BYTES) {
+                    return Err(SpaceError::MisalignedFrame);
+                }
+                let address = base + (page_index as u64) * PAGE_BYTES;
+                let mut table = root;
+                // Safety: all child tables are owned by this space, indices
+                // are below 512 and missing path tables are allocated here.
+                unsafe {
+                    for shift in [39, 30, 21] {
+                        let index = index_at(address, shift);
+                        let entry = read_entry(hhdm, table, index);
+                        if entry == 0 {
+                            let child = self.allocate_table()?;
+                            write_entry(hhdm, table, index, child | PRESENT | WRITABLE | USER);
+                            table = child;
+                        } else {
+                            if entry & PRESENT == 0 {
+                                return Err(SpaceError::NotMapped);
+                            }
+                            if entry & (1 << 7) != 0 {
+                                return Err(SpaceError::HugePageInPath);
+                            }
+                            if entry & INTERMEDIATE_RESERVED_MASK != 0 {
+                                return Err(SpaceError::CorruptedEntry);
+                            }
+                            if entry & USER == 0 {
+                                return Err(SpaceError::PermissionDenied);
+                            }
+                            let next = entry & ADDRESS_MASK;
+                            if !self.owns_table_frame(next) {
+                                return Err(SpaceError::CorruptedEntry);
+                            }
+                            table = next;
+                        }
+                    }
+                    let leaf_index = index_at(address, 12);
+                    if read_entry(hhdm, table, leaf_index) != 0 {
+                        return Err(SpaceError::AlreadyMapped);
+                    }
+                    let mut flags = PRESENT | USER | NO_EXECUTE;
+                    if writable {
+                        flags |= WRITABLE;
+                    }
+                    write_entry(hhdm, table, leaf_index, *frame | flags);
+                    core::arch::asm!(
+                        "invlpg [{}]",
+                        in(reg) address,
+                        options(nostack, preserves_flags)
+                    );
+                }
+                mapped += 1;
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            for page_index in 0..mapped {
+                let address = base + (page_index as u64) * PAGE_BYTES;
+                // Safety: best-effort rollback of leaf entries this call wrote.
+                unsafe {
+                    let mut table = root;
+                    for shift in [39, 30, 21] {
+                        let entry = read_entry(hhdm, table, index_at(address, shift));
+                        table = entry & ADDRESS_MASK;
+                    }
+                    write_entry(hhdm, table, index_at(address, 12), 0);
+                    core::arch::asm!(
+                        "invlpg [{}]",
+                        in(reg) address,
+                        options(nostack, preserves_flags)
+                    );
+                }
+            }
+            return Err(error);
+        }
+        self.shared_mappings[self.shared_count] = SharedMapping {
+            surface_id,
+            base,
+            pages: frames.len() as u32,
+            byte_len,
+            writable,
+        };
+        self.shared_count += 1;
+        Ok(base)
+    }
+
+    /// Removes one shared mapping without releasing its borrowed frames.
+    ///
+    /// Returns the shared-surface identifier after the mapping record and all
+    /// leaf entries are removed. The byte count must match the mapping.
+    pub fn unmap_shared_range(&mut self, base: u64, byte_len: u32) -> Result<u32, SpaceError> {
+        if self.destroying {
+            return Err(SpaceError::Destroying);
+        }
+        let Some(position) = self.shared_mappings[..self.shared_count]
+            .iter()
+            .position(|mapping| mapping.base == base && mapping.byte_len == byte_len)
+        else {
+            return Err(SpaceError::NotMapped);
+        };
+        let mapping = self.shared_mappings[position];
+        let hhdm = self.hhdm;
+        for page_index in 0..mapping.pages {
+            let address = base + u64::from(page_index) * PAGE_BYTES;
+            // Safety: the mapping record was created with a valid path and
+            // each leaf is present; this single-core path owns the space.
+            unsafe {
+                let mut table = self.root;
+                for shift in [39, 30, 21] {
+                    let entry = read_entry(hhdm, table, index_at(address, shift));
+                    if entry & PRESENT == 0 {
+                        return Err(SpaceError::CorruptedEntry);
+                    }
+                    table = entry & ADDRESS_MASK;
+                }
+                let leaf_index = index_at(address, 12);
+                if read_entry(hhdm, table, leaf_index) == 0 {
+                    return Err(SpaceError::CorruptedEntry);
+                }
+                write_entry(hhdm, table, leaf_index, 0);
+                core::arch::asm!(
+                    "invlpg [{}]",
+                    in(reg) address,
+                    options(nostack, preserves_flags)
+                );
+            }
+        }
+        self.shared_count -= 1;
+        self.shared_mappings[position] = self.shared_mappings[self.shared_count];
+        self.shared_mappings[self.shared_count] = SharedMapping::EMPTY;
+        Ok(mapping.surface_id)
+    }
+
+    /// Detaches every shared mapping record before address-space teardown.
+    ///
+    /// The page-table root is still destroyed by the normal path, but the
+    /// borrowed surface frames are not released here. The caller must notify
+    /// the shared-surface subsystem for each returned mapping.
+    pub fn take_shared_mappings(&mut self) -> ([SharedMapping; MAX_SHARED_MAPPINGS], usize) {
+        let count = self.shared_count;
+        let mappings = self.shared_mappings;
+        self.shared_mappings = [SharedMapping::EMPTY; MAX_SHARED_MAPPINGS];
+        self.shared_count = 0;
+        (mappings, count)
+    }
+
     /// Walks one mapped user page and validates every level of the path.
     ///
     /// The space must have an initialised root and HHDM. Every intermediate
@@ -736,7 +1077,10 @@ impl AddressSpace {
                 return Err(SpaceError::NotMapped);
             }
 
-            if entry & LEAF_RESERVED_MASK != 0 || !self.owns_user_frame(entry & ADDRESS_MASK) {
+            let frame = entry & ADDRESS_MASK;
+            if entry & LEAF_RESERVED_MASK != 0
+                || (!self.owns_user_frame(frame) && !self.shared_frame_matches(address, frame))
+            {
                 return Err(SpaceError::CorruptedEntry);
             }
 
@@ -1125,6 +1469,7 @@ impl AddressSpace {
         let kernel_index = index_at(crate::_start as *const () as u64, 39);
         let hhdm_index = index_at(hhdm, 39);
         let apic_index = index_at(nova_apic::MMIO_VIRTUAL_BASE, 39);
+        let hardware_index = index_at(crate::hardware::HW_WINDOW_BASE, 39);
 
         // Safety: both roots are table frames and the indices are below 512.
         let entries = unsafe {
@@ -1132,20 +1477,30 @@ impl AddressSpace {
                 read_entry(hhdm, self.root, kernel_index),
                 read_entry(hhdm, self.root, hhdm_index),
                 read_entry(hhdm, self.root, apic_index),
+                read_entry(hhdm, self.root, hardware_index),
                 read_entry(hhdm, active, kernel_index),
                 read_entry(hhdm, active, hhdm_index),
                 read_entry(hhdm, active, apic_index),
+                read_entry(hhdm, active, hardware_index),
             ]
         };
 
-        if entries[0] != entries[3] || entries[1] != entries[4] || entries[2] != entries[5] {
+        if entries[0] != entries[4]
+            || entries[1] != entries[5]
+            || entries[2] != entries[6]
+            || entries[3] != entries[7]
+        {
             return Err(SpaceError::VerifyFailed);
         }
 
         // Revalidate the copied subtrees themselves: a malformed or
         // user-accessible shared mapping must fail verification even when the
-        // active tree holds the same bad entry.
-        for raw_entry in [entries[0], entries[1], entries[2]] {
+        // active tree holds the same bad entry. The hardware entry may be
+        // absent only in address spaces created before hardware init.
+        for raw_entry in [entries[0], entries[1], entries[2], entries[3]] {
+            if raw_entry == 0 {
+                continue;
+            }
             validate_shared_root_entry(hhdm, raw_entry).map_err(|_| SpaceError::VerifyFailed)?;
         }
 

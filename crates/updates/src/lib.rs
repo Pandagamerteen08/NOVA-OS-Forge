@@ -14,11 +14,18 @@
 extern crate std;
 
 pub mod engine;
+pub mod storage;
 pub mod version;
 
 pub use engine::{
     BootDecision, BootFailure, BootRecord, FailureReason, MAX_BOOT_ATTEMPTS, RecoveryOutcome,
     RestartPrompt, ShutdownNotice, UpdateEngine, UpdatePhase,
+};
+pub use storage::{
+    BOOT_METADATA_BYTES, BootMetadata, BundleFile, DiskBootDecision, PendingUpdate, RollbackResult,
+    SlotStorage, SlotStorageError, StagedUpdate, UpdateDiskError, activate_update,
+    compute_bundle_digest, init_boot_metadata, mark_boot_healthy, next_boot, read_file_all,
+    rollback_previous, stage_update, store_boot_metadata,
 };
 pub use version::{
     Abi, BundleCandidate, Channel, Dependency, InstalledPackage, MAX_ID_BYTES,

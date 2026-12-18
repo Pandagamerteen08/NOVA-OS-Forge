@@ -18,7 +18,9 @@ extern crate alloc;
 extern crate std;
 
 pub mod password;
+pub mod persistence;
 pub mod recovery;
+pub mod session;
 mod store;
 
 #[cfg(test)]
@@ -29,7 +31,12 @@ pub use password::{
     PasswordPolicyError, PhcString, TEST_ONLY_LOW_COST_PARAMS, hash_secret, needs_rehash,
     validate_password, validate_pin, verify_secret,
 };
+pub use persistence::{
+    AccountStorage, MAX_ACCOUNT_SNAPSHOT_BYTES, PersistenceError, StorageFailure,
+    deserialize_account_store, load_account_store, save_account_store, serialize_account_store,
+};
 pub use recovery::{MAX_RECOVERY_KEY_LEN, RecoveryKey, RecoveryKeyError};
+pub use session::SessionController;
 pub use store::{
     AccountAuditAction, AccountAuditEvent, AccountError, AccountInfo, AccountStore, Elevation,
     ElevationScope, MAX_ACCOUNTS, MAX_AUDIT_EVENTS, MAX_ELEVATIONS, RemovalOutcome,

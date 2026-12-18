@@ -118,9 +118,9 @@ pub struct HistoryEntry {
 /// Bounded package database.
 #[derive(Clone, Debug)]
 pub struct PackageDatabase {
-    packages: [Option<InstalledPackage>; MAX_PACKAGES],
-    history: [Option<HistoryEntry>; MAX_HISTORY],
-    history_len: usize,
+    pub(crate) packages: [Option<InstalledPackage>; MAX_PACKAGES],
+    pub(crate) history: [Option<HistoryEntry>; MAX_HISTORY],
+    pub(crate) history_len: usize,
 }
 
 impl Default for PackageDatabase {

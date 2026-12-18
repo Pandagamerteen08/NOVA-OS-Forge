@@ -1,8 +1,9 @@
-//! Read-only ATA PIO access on the legacy primary channel.
+//! ATA PIO access on the legacy primary channel.
 //!
-//! This is a small demonstration for a disposable QEMU disk on an i440fx
-//! machine. It issues IDENTIFY and READ SECTOR commands only. No write command
-//! exists in this module.
+//! This is a small transport for a disposable QEMU disk on an i440fx machine.
+//! It issues IDENTIFY, READ SECTOR, WRITE SECTOR and CACHE FLUSH commands. The
+//! kernel grants write access only through the trusted storage service and
+//! only against the boot-selected disk; host disks are never touched.
 
 // The read-only transport API is consumed by the kernel storage capability in
 // ordinary builds and by the dedicated block-test report. Keeping the module
@@ -78,6 +79,12 @@ const STATUS_ERR: u8 = 0x01;
 
 /// READ SECTOR command (LBA28).
 const CMD_READ_SECTORS: u8 = 0x20;
+
+/// WRITE SECTOR command (LBA28).
+const CMD_WRITE_SECTORS: u8 = 0x30;
+
+/// CACHE FLUSH command.
+const CMD_CACHE_FLUSH: u8 = 0xe7;
 
 /// IDENTIFY DEVICE command.
 const CMD_IDENTIFY: u8 = 0xec;
@@ -221,6 +228,61 @@ pub fn read_blocks(lba: u64, count: u32, out: &mut [u8]) -> Result<(), &'static 
         read_sector(&disk, sector_lba, &mut sector)?;
         let start = offset * SECTOR_BYTES;
         out[start..start + SECTOR_BYTES].copy_from_slice(&sector);
+    }
+
+    Ok(())
+}
+
+/// Writes a bounded run of 512-byte blocks to the primary master.
+///
+/// The request is validated against device geometry and the input slice
+/// before any hardware command is issued. Each sector is written through PIO
+/// mode and then the device cache is flushed before success is reported.
+#[allow(dead_code)]
+pub fn write_blocks(lba: u64, count: u32, data: &[u8]) -> Result<(), &'static str> {
+    let disk = cached_disk()?;
+    let count_usize = usize::try_from(count).map_err(|_| "the block count is invalid")?;
+    validate_read(lba, count_usize, disk.sectors).map_err(|error| error.description())?;
+
+    let expected = count_usize
+        .checked_mul(SECTOR_BYTES)
+        .ok_or("the block buffer length overflows")?;
+
+    if data.len() != expected {
+        return Err("the block buffer length does not match the request");
+    }
+
+    for offset in 0..count_usize {
+        let sector_lba = lba
+            .checked_add(offset as u64)
+            .ok_or("the block address overflows")?;
+        let start = offset * SECTOR_BYTES;
+        let mut sector = [0u8; SECTOR_BYTES];
+        sector.copy_from_slice(&data[start..start + SECTOR_BYTES]);
+        write_sector(&disk, sector_lba, &sector)?;
+    }
+
+    flush_cache()
+}
+
+/// Flushes the primary-master write cache to stable media.
+#[allow(dead_code)]
+pub fn flush_cache() -> Result<(), &'static str> {
+    let _disk = cached_disk()?;
+    wait_until_ready()?;
+
+    unsafe {
+        outb(IO_BASE + REG_DRIVE, DRIVE_MASTER);
+    }
+    io_delay();
+    unsafe {
+        outb(IO_BASE + REG_STATUS, CMD_CACHE_FLUSH);
+    }
+    io_delay();
+
+    let status = wait_until_ready()?;
+    if status & (STATUS_ERR | STATUS_DF) != 0 {
+        return Err("the CACHE FLUSH command failed");
     }
 
     Ok(())
@@ -2402,6 +2464,80 @@ fn read_sector(disk: &Disk, lba: u64, buffer: &mut [u8; SECTOR_BYTES]) -> Result
     Ok(())
 }
 
+/// Writes one sector by LBA28 through PIO mode.
+fn write_sector(disk: &Disk, lba: u64, buffer: &[u8; SECTOR_BYTES]) -> Result<(), &'static str> {
+    if lba > 0x0fff_ffff {
+        return Err("the LBA is above the LBA28 limit");
+    }
+
+    validate_read(lba, 1, disk.sectors).map_err(|error| error.description())?;
+    wait_until_ready()?;
+
+    unsafe {
+        outb(IO_BASE + REG_DRIVE, 0xe0 | ((lba >> 24) as u8 & 0x0f));
+    }
+    io_delay();
+    unsafe {
+        outb(IO_BASE + REG_COUNT, 1);
+        outb(IO_BASE + REG_LBA_LOW, lba as u8);
+        outb(IO_BASE + REG_LBA_MID, (lba >> 8) as u8);
+        outb(IO_BASE + REG_LBA_HIGH, (lba >> 16) as u8);
+        outb(IO_BASE + REG_STATUS, CMD_WRITE_SECTORS);
+    }
+    io_delay();
+
+    let status = wait_until_drq()?;
+    if status & STATUS_ERR != 0 {
+        return Err("the WRITE SECTOR command failed");
+    }
+    if status & STATUS_DF != 0 {
+        return Err("the WRITE SECTOR command reported a device fault");
+    }
+    if status & STATUS_DRQ == 0 {
+        return Err("the WRITE SECTOR command did not request data");
+    }
+
+    for index in 0..SECTOR_WORDS {
+        let word = u16::from(buffer[index * 2]) | (u16::from(buffer[index * 2 + 1]) << 8);
+        unsafe {
+            outw(IO_BASE + REG_DATA, word);
+        }
+    }
+    io_delay();
+
+    let status = wait_until_ready()?;
+    if status & (STATUS_ERR | STATUS_DF) != 0 {
+        return Err("the WRITE SECTOR command did not complete");
+    }
+
+    Ok(())
+}
+
+/// Waits until BSY is clear and DRQ is set, returning the status byte.
+fn wait_until_drq() -> Result<u8, &'static str> {
+    let start = interrupts::read_tsc();
+
+    loop {
+        let status = unsafe { inb(IO_BASE + REG_STATUS) };
+
+        if status == 0xff {
+            return Err("the primary channel floats high");
+        }
+
+        if status & STATUS_BSY == 0
+            && (status & (STATUS_ERR | STATUS_DF) != 0 || status & STATUS_DRQ != 0)
+        {
+            return Ok(status);
+        }
+
+        if interrupts::read_tsc().wrapping_sub(start) > TIMEOUT_CYCLES {
+            return Err("the ATA command timed out");
+        }
+
+        core::hint::spin_loop();
+    }
+}
+
 /// Waits until BSY is clear and returns the last status byte.
 fn wait_until_ready() -> Result<u8, &'static str> {
     let start = interrupts::read_tsc();
@@ -2515,6 +2651,17 @@ unsafe fn inb(port: u16) -> u8 {
     }
 
     value
+}
+
+/// Writes one 16-bit word to an I/O port.
+///
+/// # Safety
+///
+/// The caller must select the ATA data register while DRQ is set.
+unsafe fn outw(port: u16, value: u16) {
+    unsafe {
+        asm!("out dx, ax", in("dx") port, in("ax") value, options(nostack));
+    }
 }
 
 /// Reads one 16-bit word from an I/O port.

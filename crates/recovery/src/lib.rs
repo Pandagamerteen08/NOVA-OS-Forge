@@ -14,6 +14,8 @@
 #[cfg(test)]
 extern crate std;
 
+pub mod disk;
+
 /// Maximum findings in one startup inspection.
 pub const MAX_FINDINGS: usize = 16;
 /// Maximum repairs in one plan.

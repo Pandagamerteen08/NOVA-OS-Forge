@@ -8,13 +8,15 @@
 use nova_process::MAX_PROCESSES;
 use nova_security::{Capability, CapabilityError, Handle, HandleTable, ObjectType, Rights};
 use nova_syscall::{
-    OBJECT_TYPE_BLOCK_DEVICE, OBJECT_TYPE_ENDPOINT, OBJECT_TYPE_REPLY, OBJECT_TYPE_SERVICE_CONTROL,
-    STATUS_INSUFFICIENT_RIGHTS, STATUS_INVALID_HANDLE, STATUS_INVALID_RIGHTS,
-    STATUS_NOT_TRANSFERABLE, STATUS_STALE_HANDLE, STATUS_TABLE_FULL, STATUS_WRONG_TYPE,
+    OBJECT_TYPE_AUDIO_DEVICE, OBJECT_TYPE_BLOCK_DEVICE, OBJECT_TYPE_ENDPOINT,
+    OBJECT_TYPE_NETWORK_DEVICE, OBJECT_TYPE_REPLY, OBJECT_TYPE_SERVICE_CONTROL,
+    OBJECT_TYPE_SHARED_SURFACE, STATUS_INSUFFICIENT_RIGHTS, STATUS_INVALID_HANDLE,
+    STATUS_INVALID_RIGHTS, STATUS_NOT_TRANSFERABLE, STATUS_STALE_HANDLE, STATUS_TABLE_FULL,
+    STATUS_WRONG_TYPE,
 };
 
 /// Maximum live handles in one process table.
-pub const HANDLE_CAPACITY: usize = 32;
+pub const HANDLE_CAPACITY: usize = 64;
 
 /// One process's handle table and owner identifier.
 struct ProcessHandles {
@@ -66,19 +68,27 @@ pub fn release_process(pid: u64) -> usize {
         return 0;
     }
 
-    // Safety: the boot path is single-core and interrupts are disabled.
-    unsafe {
-        for slot in &mut *tables() {
-            if slot.pid == pid {
-                let cleared = slot.table.len();
-                slot.pid = 0;
-                slot.table.clear();
-                return cleared;
+    let cleared = {
+        // Safety: the boot path is single-core and interrupts are disabled.
+        let mut found = 0usize;
+        unsafe {
+            for slot in &mut *tables() {
+                if slot.pid == pid {
+                    found = slot.table.len();
+                    slot.pid = 0;
+                    slot.table.clear();
+                    break;
+                }
             }
         }
+        found
+    };
+
+    if cleared != 0 {
+        crate::shared_surface::free_unreferenced();
     }
 
-    0
+    cleared
 }
 
 /// Finds the table slot for one process.
@@ -224,8 +234,16 @@ pub fn has_any_handle(object_type: ObjectType, object_id: u32) -> bool {
             Rights::TRANSFER,
         ],
         ObjectType::Reply => &[Rights::REPLY],
-        ObjectType::BlockDevice => &[Rights::BLOCK_READ, Rights::BLOCK_INFO],
+        ObjectType::BlockDevice => &[Rights::BLOCK_READ, Rights::BLOCK_INFO, Rights::BLOCK_WRITE],
         ObjectType::ServiceControl => &[Rights::SERVICE_START],
+        ObjectType::SharedSurface => &[
+            Rights::SURFACE_MAP,
+            Rights::SURFACE_READ,
+            Rights::SURFACE_WRITE,
+            Rights::TRANSFER,
+        ],
+        ObjectType::AudioDevice => &[Rights::AUDIO_CONTROL],
+        ObjectType::NetworkDevice => &[Rights::NETWORK_CONTROL],
     };
 
     // Safety: the handle tables are static and only mutated with interrupts
@@ -249,6 +267,9 @@ pub const fn object_type_code(object_type: ObjectType) -> u32 {
         ObjectType::Reply => OBJECT_TYPE_REPLY,
         ObjectType::BlockDevice => OBJECT_TYPE_BLOCK_DEVICE,
         ObjectType::ServiceControl => OBJECT_TYPE_SERVICE_CONTROL,
+        ObjectType::SharedSurface => OBJECT_TYPE_SHARED_SURFACE,
+        ObjectType::AudioDevice => OBJECT_TYPE_AUDIO_DEVICE,
+        ObjectType::NetworkDevice => OBJECT_TYPE_NETWORK_DEVICE,
     }
 }
 

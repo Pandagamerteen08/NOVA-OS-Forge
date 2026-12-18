@@ -39,10 +39,15 @@
 //! on each make code.
 
 pub mod mouse;
+pub mod usb_hid;
 
 pub use mouse::{
     BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, MouseDecodeOutcome, MouseDecoder, PointerEvent,
     PointerQueue,
+};
+pub use usb_hid::{
+    BOOT_KEYBOARD_REPORT_BYTES, BOOT_MOUSE_REPORT_BYTES, BOOT_MOUSE_WHEEL_REPORT_BYTES, HidError,
+    MAX_KEYBOARD_REPORT_EVENTS, UsbKeyboardDecoder, UsbMouseDecoder,
 };
 
 /// Default capacity of a keyboard event queue.

@@ -8,7 +8,7 @@
 #![no_std]
 
 /// Number of process slots.
-pub const MAX_PROCESSES: usize = 4;
+pub const MAX_PROCESSES: usize = 16;
 
 /// First process identifier. Zero is never a process.
 pub const FIRST_PID: u64 = 1;

@@ -25,10 +25,10 @@ use nova_sched::WaitDescriptor;
 use crate::capability;
 
 /// Maximum live endpoint objects in the kernel.
-pub const MAX_ENDPOINTS: usize = 8;
+pub const MAX_ENDPOINTS: usize = 32;
 
 /// Maximum live one-shot reply objects in the kernel.
-pub const MAX_REPLIES: usize = 8;
+pub const MAX_REPLIES: usize = 32;
 
 /// Runtime validated sender message.
 #[derive(Clone, Copy)]
@@ -1135,6 +1135,9 @@ pub fn handle_closed(pid: u64, capability: Capability) {
         }
         ObjectType::Endpoint if !object_referenced(ObjectType::Endpoint, capability.object_id) => {
             cleanup_unreferenced_endpoint(capability.object_id);
+        }
+        ObjectType::SharedSurface => {
+            crate::shared_surface::free_unreferenced();
         }
         _ => {}
     }

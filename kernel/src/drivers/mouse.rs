@@ -18,6 +18,7 @@
 
 use core::arch::asm;
 use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use nova_input::mouse::{MouseDecodeOutcome, MouseDecoder, PointerEvent, PointerQueue};
 
@@ -397,9 +398,28 @@ pub fn start_service() -> Result<(), &'static str> {
     Ok(())
 }
 
+static USB_MOUSE_READY: AtomicBool = AtomicBool::new(false);
+
 /// Returns true after the mouse listener claimed its route and enabled reporting.
 pub fn ready() -> bool {
-    without_interrupts(|| with_state(|state| state.ready))
+    USB_MOUSE_READY.load(Ordering::SeqCst) || without_interrupts(|| with_state(|state| state.ready))
+}
+
+/// Records that an xHCI USB HID boot mouse is bound.
+pub fn mark_usb_mouse_ready(ready: bool) {
+    USB_MOUSE_READY.store(ready, Ordering::SeqCst);
+}
+
+/// Queues one decoded USB HID pointer event into the owned pointer queue.
+pub fn queue_usb_pointer_event(event: PointerEvent) {
+    without_interrupts(|| {
+        with_state(|state| {
+            state.bytes = state.bytes.saturating_add(1);
+            if !state.queue.push(event) {
+                state.queue_overflows = state.queue_overflows.saturating_add(1);
+            }
+        })
+    });
 }
 
 /// Grants the pointer queue to one kernel-selected process.
@@ -464,6 +484,8 @@ pub fn release_input_owner(pid: u64) -> bool {
 
 /// Removes the oldest pointer event for the owning process.
 pub fn pop_event_for(pid: u64) -> Option<PointerEvent> {
+    // Drain any completed USB HID reports before checking the shared queue.
+    crate::hardware::poll_usb_input();
     without_interrupts(|| {
         with_state(|state| {
             if state.owner_pid == 0 || state.owner_pid != pid {

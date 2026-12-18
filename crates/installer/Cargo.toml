@@ -7,6 +7,10 @@ license = "GPL-3.0-or-later"
 [lib]
 path = "src/lib.rs"
 
+[dependencies]
+nova-storage = { path = "../storage" }
+nova-filesystem = { path = "../filesystem" }
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"

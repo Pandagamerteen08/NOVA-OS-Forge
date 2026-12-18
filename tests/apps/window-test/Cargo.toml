@@ -1,0 +1,30 @@
+[workspace]
+
+[package]
+name = "nova-window-test"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "window_test"
+path = "src/lib.rs"
+
+[[bin]]
+name = "window-test"
+path = "src/main.rs"
+required-features = ["freestanding"]
+
+[features]
+freestanding = []
+
+[dependencies]
+nova-userland-ui = { path = "../../../userland/libs/ui" }
+nova-compositor = { path = "../../../crates/compositor" }
+
+[lints.rust]
+unused_must_use = "deny"
+
+[lints.clippy]
+all = "warn"

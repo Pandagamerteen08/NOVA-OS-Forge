@@ -314,6 +314,31 @@ impl ServiceRuntime {
         }
     }
 
+    /// Marks a stopped or starting service failed without scheduling another
+    /// start. Used when a required dependency failed so the service cannot be
+    /// started, or when a service has exhausted its bounded retry budget.
+    pub fn fail_without_start(&mut self, reason: FailureReason) -> Result<(), ServiceError> {
+        if matches!(
+            self.state,
+            LifecycleState::Stopped | LifecycleState::Starting | LifecycleState::Failed
+        ) {
+            self.state = LifecycleState::Failed;
+            self.health = match reason {
+                FailureReason::TimedOut => HealthState::TimedOut,
+                _ => HealthState::Unhealthy,
+            };
+            self.ready = false;
+            self.attempt = 0;
+            self.attempt_started_ms = None;
+            self.ready_since_ms = None;
+            self.backoff_until_ms = None;
+            self.failure_reason = Some(reason);
+            Ok(())
+        } else {
+            Err(ServiceError::InvalidState)
+        }
+    }
+
     /// Completes a graceful stop.
     pub fn mark_stopped(&mut self) -> Result<(), ServiceError> {
         if self.state != LifecycleState::Stopping {

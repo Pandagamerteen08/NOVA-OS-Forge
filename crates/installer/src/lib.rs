@@ -12,10 +12,12 @@
 extern crate std;
 
 pub mod disk;
+pub mod engine;
 pub mod layout;
 pub mod plan;
 pub mod preflight;
 pub mod profiles;
+pub mod stream;
 
 /// Shared bounded error type for installer policy operations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,6 +56,9 @@ pub use disk::{
     DiskBus, DiskCatalog, DiskTarget, MAX_DISK_MODEL, MAX_DISKS, MAX_PARTITIONS_PER_DISK, OsMarker,
     PartitionEntry, PartitionKind,
 };
+pub use engine::{
+    InstallEngineError, InstallFile, InstallPartitionReport, InstallReport, install_to_disk,
+};
 pub use layout::{
     FsKind, LayoutPlan, LayoutRequest, PartitionRole, PartitionSpec, SECTOR_BYTES,
     default_layout_request, guided_layout, validate_manual_layout,
@@ -69,4 +74,8 @@ pub use profiles::{
     Component, ComponentInfo, DriverChoice, MAX_COMPONENTS, PROFILE_COUNT, Profile, Selection,
     component_info, profile_components, profile_description, validate_driver_choice,
     validate_selection,
+};
+pub use stream::{
+    FatStreamSource, STREAM_CHUNK_BYTES, SliceStreamSource, StreamInstallFile, StreamSource,
+    install_to_disk_streaming,
 };

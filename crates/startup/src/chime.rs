@@ -4,7 +4,7 @@
 /// Canonical startup chime asset path on every ISO and installed system.
 pub const STARTUP_CHIME_PATH: &str = "/assets/audio/startup/startup-chime.wav";
 pub const STARTUP_CHIME_VOLUME_PERCENT: u8 = 40;
-pub const STARTUP_CHIME_DURATION_MS: u16 = 2_000;
+pub const STARTUP_CHIME_DURATION_MS: u16 = 10_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChimePolicy {
@@ -123,7 +123,7 @@ mod tests {
             "/assets/audio/startup/startup-chime.wav"
         );
         assert_eq!(decision.volume_percent, 40);
-        assert_eq!(decision.duration_ms, 2_000);
+        assert_eq!(decision.duration_ms, 10_000);
         assert_eq!(decision.caption_key, "startup.chime_cue");
     }
 

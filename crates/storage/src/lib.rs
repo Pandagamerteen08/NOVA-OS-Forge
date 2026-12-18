@@ -27,8 +27,12 @@
 //! There is deliberately no write interface. A future write API must add
 //! power-loss and corruption tests before it is exposed.
 
+#[cfg(test)]
+extern crate std;
+
 pub mod fat;
 pub mod gpt;
+pub mod gpt_write;
 pub mod partition;
 pub mod range;
 
@@ -233,6 +237,45 @@ pub trait BlockDevice {
     /// `buffer.len()` is always the geometry block size when called by
     /// [`BlockReader`]. A direct caller must supply that exact size.
     fn read_block(&mut self, lba: u64, buffer: &mut [u8]) -> Result<(), Self::Error>;
+}
+
+/// Writable block transport contract for installer, formatter and update
+/// operations.
+///
+/// Every method receives exactly one logical block worth of bytes for the
+/// geometry's block size, matching [`BlockDevice::read_block`]. A successful
+/// `write_block` is not durable until [`WritableBlockDevice::flush`] returns
+/// success. The trait is additive so existing read-only transports and their
+/// tests stay unchanged.
+pub trait WritableBlockDevice: BlockDevice {
+    /// Writes one complete logical block. Must reject an out-of-range LBA and
+    /// must not write past `buffer.len()`.
+    fn write_block(&mut self, lba: u64, buffer: &[u8]) -> Result<(), Self::Error>;
+
+    /// Makes earlier block writes durable before returning success.
+    fn flush(&mut self) -> Result<(), Self::Error>;
+}
+
+impl<D: BlockDevice + ?Sized> BlockDevice for &mut D {
+    type Error = D::Error;
+
+    fn geometry(&self) -> Geometry {
+        (**self).geometry()
+    }
+
+    fn read_block(&mut self, lba: u64, buffer: &mut [u8]) -> Result<(), Self::Error> {
+        (**self).read_block(lba, buffer)
+    }
+}
+
+impl<D: WritableBlockDevice + ?Sized> WritableBlockDevice for &mut D {
+    fn write_block(&mut self, lba: u64, buffer: &[u8]) -> Result<(), Self::Error> {
+        (**self).write_block(lba, buffer)
+    }
+
+    fn flush(&mut self) -> Result<(), Self::Error> {
+        (**self).flush()
+    }
 }
 
 /// Validated read-only block reader.

@@ -45,11 +45,13 @@ nova-input = { path = "../crates/input" }
 nova-logging = { path = "../crates/logging" }
 nova-memory = { path = "../crates/memory" }
 nova-filesystem = { path = "../crates/filesystem", optional = true }
+nova-formats = { path = "../crates/formats" }
 nova-sched = { path = "../crates/sched" }
 nova-security = { path = "../crates/security" }
 nova-storage = { path = "../crates/storage", optional = true }
 nova-syscall = { path = "../crates/syscall" }
 nova-time = { path = "../crates/time" }
+sha2 = { version = "0.10.9", default-features = false, features = ["force-soft"] }
 
 [lints]
 workspace = true

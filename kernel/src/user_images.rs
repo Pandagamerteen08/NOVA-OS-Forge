@@ -26,7 +26,7 @@ pub const PROGRAM_C_BASE: u64 = 0x0000_0060_0200_0000;
 pub const PROGRAM_D_BASE: u64 = 0x0000_0060_0300_0000;
 
 /// Program E base, used only for the partial-load cleanup test.
-pub const PROGRAM_E_BASE: u64 = 0x0000_0060_0300_1000;
+pub const PROGRAM_E_BASE: u64 = 0x0000_0060_0100_0000;
 
 /// Program F base, used by the repeated lifecycle test.
 pub const PROGRAM_F_BASE: u64 = 0x0000_0060_0390_0000;
@@ -103,8 +103,9 @@ const SPAWN_PAYLOAD_OFFSET: u64 = 0x800;
 /// Length passed to `SYS_SPAWN` by the parent program.
 const SPAWN_PAYLOAD_BYTES: u64 = 0x2000;
 
-/// Memory size of program E. It is larger than the frame capacity.
-pub const PROGRAM_E_MEMORY_BYTES: u64 = 8 * 1024 * 1024;
+/// Memory size of program E. It exceeds the documented MAX_USER_FRAMES
+/// capacity (7,168 4 KiB frames = 28 MiB) even after the stack is added.
+pub const PROGRAM_E_MEMORY_BYTES: u64 = 32 * 1024 * 1024;
 
 /// One generated image.
 struct Image {

@@ -18,6 +18,7 @@ pub mod catalog;
 pub mod driver;
 pub mod pci;
 pub mod power;
+pub mod runtime;
 
 pub use broker::{AppId, DeviceAccess, DeviceClass, DeviceHandle, DevicePermissionBroker};
 pub use catalog::{
@@ -38,6 +39,7 @@ pub use pci::{
 pub use power::{
     DeferredPowerFeature, PowerAction, PowerCapabilities, PowerPlan, PowerState, power_plan,
 };
+pub use runtime::{AuditEvent, AuditKind, MAX_AUDIT_EVENTS, RuntimeCounts, RuntimeDeviceManager};
 
 /// Module name kept for the workspace scaffold checks.
 pub const MODULE_NAME: &str = "device_manager";

@@ -29,14 +29,18 @@ mod arch;
 mod capability;
 mod display_service;
 mod drivers;
+mod hardware;
 mod heap;
 mod ipc;
 mod logging;
+mod nexe;
+mod power;
 mod process;
 mod sched;
 mod serial;
 mod service;
 mod service_images;
+mod shared_surface;
 mod terminal_image;
 mod user_images;
 mod user_sched;
@@ -858,6 +862,7 @@ pub extern "C" fn _start() -> ! {
     // The edu driver test owns one mapped BAR and one MSI vector only for its
     // bounded run. It is skipped when QEMU did not add the device.
     if let Some((memory_map, hhdm)) = discovery {
+        hardware::initialize(memory_map, hhdm, paging);
         run_driver_test(memory_map, hhdm, paging);
     }
 
@@ -1078,6 +1083,36 @@ static mut PCI_INVENTORY: [drivers::pci::PciDevice; drivers::pci::MAX_PCI_DEVICE
 
 /// Number of valid entries in `PCI_INVENTORY`.
 static mut PCI_INVENTORY_COUNT: usize = 0;
+
+/// Returns the boot PCI inventory slice.
+pub(crate) fn pci_inventory_snapshot() -> &'static [drivers::pci::PciDevice] {
+    // Safety: the inventory was filled once during single-core boot and is
+    // only read after that point.
+    unsafe {
+        let count = (*core::ptr::addr_of!(PCI_INVENTORY_COUNT)).min(drivers::pci::MAX_PCI_DEVICES);
+        core::slice::from_raw_parts(
+            core::ptr::addr_of!(PCI_INVENTORY).cast::<drivers::pci::PciDevice>(),
+            count,
+        )
+    }
+}
+
+/// Copies the claimed PCI resources into a caller buffer.
+pub(crate) fn pci_resources_snapshot(out: &mut [Option<drivers::pci::PciResource>; 64]) -> usize {
+    // Safety: the resource table was filled once during single-core boot and
+    // is only read after that point.
+    unsafe {
+        let mut count = 0usize;
+        for resource in (&*core::ptr::addr_of!(PCI_RESOURCES)).iter() {
+            if count >= out.len() {
+                break;
+            }
+            out[count] = Some(resource);
+            count += 1;
+        }
+        count
+    }
+}
 
 /// Returns whether every page of one memory BAR is firmware-reserved.
 ///

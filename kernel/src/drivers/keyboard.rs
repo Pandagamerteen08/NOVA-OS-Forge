@@ -985,10 +985,95 @@ pub fn start_service() -> Result<(), &'static str> {
 
 /// True after the persistent keyboard service claimed its IRQ1 route.
 pub fn ready() -> bool {
-    KEYBOARD_READY.load(Ordering::SeqCst)
+    KEYBOARD_READY.load(Ordering::SeqCst) || USB_KEYBOARD_READY.load(Ordering::SeqCst)
 }
 
 static KEYBOARD_READY: AtomicBool = AtomicBool::new(false);
+static USB_KEYBOARD_READY: AtomicBool = AtomicBool::new(false);
+
+/// Records that an xHCI USB HID boot keyboard is bound.
+pub fn mark_usb_keyboard_ready(ready: bool) {
+    USB_KEYBOARD_READY.store(ready, Ordering::SeqCst);
+}
+
+/// Converts a HID boot keyboard modifier bitmap into ABI modifier bits.
+fn usb_modifier_bits(modifiers: u8) -> u8 {
+    let mut bits = 0u8;
+    if modifiers & 0x22 != 0 {
+        bits |= nova_syscall::MODIFIER_SHIFT;
+    }
+    if modifiers & 0x11 != 0 {
+        bits |= nova_syscall::MODIFIER_CTRL;
+    }
+    if modifiers & 0x44 != 0 {
+        bits |= nova_syscall::MODIFIER_ALT;
+    }
+    bits
+}
+
+/// Queues one decoded USB HID key event for the current input owner.
+///
+/// System shortcuts are handled identically to the PS/2 path. This function
+/// is called only from the bounded xHCI polling path in kernel hardware code.
+pub fn queue_usb_key_event(event: KeyEvent, modifier_bits: u8) -> bool {
+    let modifiers = usb_modifier_bits(modifier_bits);
+    let chord =
+        modifiers & nova_syscall::MODIFIER_CTRL != 0 && modifiers & nova_syscall::MODIFIER_ALT != 0;
+    let is_t = event.code == KeyCode::T;
+    let is_q = event.code == KeyCode::Q;
+    let (pushed, owner_pid) = with_service(|state| {
+        let mut pushed = false;
+        if (is_t || is_q) && event.pressed && chord {
+            if !state.shortcut_latched {
+                state.shortcut_latched = true;
+                state.shortcut_count = state.shortcut_count.saturating_add(1);
+                if is_t {
+                    pushed |= state.push(ServiceEvent {
+                        code: abi_key::SHORTCUT_FOCUS_TERMINAL,
+                        pressed: true,
+                        modifiers,
+                    });
+                    unsafe {
+                        crate::serial::write_line(
+                            "[INPUT] USB shortcut Ctrl+Alt+T: Terminal focus requested (single instance).",
+                        );
+                    }
+                } else {
+                    pushed |= state.push(ServiceEvent {
+                        code: abi_key::SHORTCUT_CLOSE_TERMINAL,
+                        pressed: true,
+                        modifiers,
+                    });
+                    unsafe {
+                        crate::serial::write_line(
+                            "[INPUT] USB shortcut Ctrl+Alt+Q: Terminal close requested.",
+                        );
+                    }
+                }
+            }
+            return (pushed, state.owner_pid);
+        }
+        if (is_t || is_q) && state.shortcut_latched {
+            if !event.pressed {
+                state.shortcut_latched = false;
+            }
+            return (false, state.owner_pid);
+        }
+        if state.ignore_hardware_events {
+            return (false, state.owner_pid);
+        }
+        pushed = state.push(ServiceEvent {
+            code: encode_key(event.code),
+            pressed: event.pressed,
+            modifiers,
+        });
+        (pushed, state.owner_pid)
+    });
+    if pushed && owner_pid != 0 {
+        crate::user_sched::notify_keyboard_event(owner_pid);
+    }
+    pushed
+}
 
 /// Grants the single keyboard event queue to one kernel-selected process.
 ///
@@ -1083,6 +1168,8 @@ pub fn release_input_owner(pid: u64) -> bool {
 
 /// Removes the oldest queued service event for the owning process.
 pub fn pop_service_event_for(pid: u64) -> Option<ServiceEvent> {
+    // Drain any completed USB HID reports before checking the shared queue.
+    crate::hardware::poll_usb_input();
     without_interrupts(|| {
         with_service(|state| {
             if state.owner_pid == 0 || state.owner_pid != pid {

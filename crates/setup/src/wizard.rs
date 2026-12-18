@@ -382,6 +382,12 @@ impl AccountDraft {
         self.pin_set
     }
 
+    /// True when valid credentials were supplied in this editable session.
+    /// The credentials themselves are never retained.
+    pub const fn credentials_ready(&self) -> bool {
+        self.credential_ready
+    }
+
     /// Validates that this is a complete first-run owner account.
     pub fn validate_owner(&self) -> Result<(), SetupError> {
         if self.role != AccountRole::Owner
@@ -1174,5 +1180,28 @@ impl SetupWizard {
             setup_complete_marker: true,
             restart_needed: plan.restart_needed,
         })
+    }
+
+    /// Applies setup and returns the completed snapshot so a persistence layer
+    /// can commit the marker atomically. If that commit fails, the caller MUST
+    /// call [`Self::mark_persistence_failed`] so the in-memory wizard returns
+    /// to an editable, incomplete state and can retry.
+    pub fn apply_with_snapshot<F>(&mut self, apply: F) -> Result<SetupSnapshot, SetupError>
+    where
+        F: FnOnce(&SetupApplyPlan) -> Result<(), SetupError>,
+    {
+        self.apply_with(apply)?;
+        Ok(self.snapshot())
+    }
+
+    /// Reverts only the in-memory completion flags after a failed persistence
+    /// commit. The wizard remains at the Apply step with all earlier choices
+    /// intact and no setup-complete marker.
+    pub fn mark_persistence_failed(&mut self) {
+        self.applied = false;
+        self.complete = false;
+        self.restart_needed = false;
+        self.last_apply_failed = true;
+        self.completed_bits &= !(1u16 << SetupStep::Apply.index());
     }
 }

@@ -19,31 +19,31 @@ pub const MAX_CHANGED_KEYS: usize = 16;
 pub const MAX_RESTART_KEYS: usize = 8;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Entry {
-    key: KeyName,
-    layer: Layer,
-    value: Value,
+pub(crate) struct Entry {
+    pub(crate) key: KeyName,
+    pub(crate) layer: Layer,
+    pub(crate) value: Value,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct LockEntry {
-    key: KeyName,
-    reason: Text,
+pub(crate) struct LockEntry {
+    pub(crate) key: KeyName,
+    pub(crate) reason: Text,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct UnknownEntry {
-    key: KeyName,
-    value: Value,
+pub(crate) struct UnknownEntry {
+    pub(crate) key: KeyName,
+    pub(crate) value: Value,
 }
 
 /// A complete settings snapshot used for reset backups and migrations.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Snapshot {
-    entries: [Option<Entry>; MAX_ENTRIES],
-    locks: [Option<LockEntry>; MAX_LOCKS],
-    unknown: [Option<UnknownEntry>; MAX_UNKNOWN],
-    schema_version: u32,
+    pub(crate) entries: [Option<Entry>; MAX_ENTRIES],
+    pub(crate) locks: [Option<LockEntry>; MAX_LOCKS],
+    pub(crate) unknown: [Option<UnknownEntry>; MAX_UNKNOWN],
+    pub(crate) schema_version: u32,
 }
 
 impl Snapshot {
@@ -155,12 +155,12 @@ impl Draft {
 /// Layered settings store with defaults, admin policy, user and app layers.
 #[derive(Clone)]
 pub struct SettingsStore {
-    entries: [Option<Entry>; MAX_ENTRIES],
-    locks: [Option<LockEntry>; MAX_LOCKS],
-    unknown: [Option<UnknownEntry>; MAX_UNKNOWN],
-    schema_version: u32,
-    revision: u64,
-    read_only: bool,
+    pub(crate) entries: [Option<Entry>; MAX_ENTRIES],
+    pub(crate) locks: [Option<LockEntry>; MAX_LOCKS],
+    pub(crate) unknown: [Option<UnknownEntry>; MAX_UNKNOWN],
+    pub(crate) schema_version: u32,
+    pub(crate) revision: u64,
+    pub(crate) read_only: bool,
 }
 
 impl Default for SettingsStore {

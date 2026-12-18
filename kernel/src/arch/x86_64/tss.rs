@@ -6,8 +6,12 @@ use core::ptr::addr_of;
 /// Number of Interrupt Stack Table entries.
 pub const IST_ENTRY_COUNT: usize = 7;
 
-/// Dedicated kernel stack size: 32 KiB per stack.
-pub const KERNEL_STACK_SIZE: usize = 32 * 1024;
+/// Dedicated kernel stack size: 64 KiB per stack.
+///
+/// The signed-container verifier parses a bounded manifest and validates an
+/// ELF64 payload on the ring-0 syscall stack; 64 KiB keeps that bounded work
+/// clear of the guard and matches the kernel's frame-budget headroom.
+pub const KERNEL_STACK_SIZE: usize = 64 * 1024;
 
 /// IST index for the Non-Maskable Interrupt handler.
 pub const NMI_IST_INDEX: u8 = 1;

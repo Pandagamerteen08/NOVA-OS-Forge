@@ -15,6 +15,7 @@ pub mod broker;
 pub mod graph;
 pub mod ids;
 pub mod manifest;
+pub mod orchestrator;
 pub mod policy;
 pub mod runtime;
 
@@ -112,6 +113,9 @@ pub use ids::{
     Version, parse_trigger, trigger,
 };
 pub use manifest::{parse_manifest, parse_manifest_with_origin};
+pub use orchestrator::{
+    ManagerState, ServiceManager, ServicePort, check_service_limits, is_critical_class,
+};
 pub use policy::{
     AdminControl, AdminRole, AutostartPolicy, ControlScope, QuotaError, ServiceLimits,
     ServiceUsage, StatusEntry, StatusSummary, UpdatePhase, UpdatePlan, UpdateState,

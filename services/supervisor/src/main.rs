@@ -24,15 +24,19 @@ use core::panic::PanicInfo;
 use nova_syscall::SERVICE_ID_STORAGE_PROBE;
 #[cfg(not(storage_probe_test))]
 use nova_syscall::storage::{
-    STORAGE_OP_VOLUMES, StorageReplyHeader, StorageRequestHeader, VolumesReply, VolumesRequest,
+    MAX_STORAGE_PATH_BYTES, STORAGE_OP_STAT, STORAGE_OP_VOLUMES, StatReply, StatRequest,
+    StorageReplyHeader, StorageRequestHeader, VolumesReply, VolumesRequest,
 };
 use nova_syscall::{
     ABI_RECORD_VERSION, ERROR_STATE, HandleTransfer, INPUT_STATUS_REQUEST_BYTES,
     INPUT_STATUS_RESPONSE_BYTES, InputStatusRequest, InputStatusResponse, IpcSendRequest,
     IpcSendResponse, MAX_IPC_PAYLOAD_BYTES, MAX_TRANSFER_HANDLES, RecordHeader,
-    SERVICE_ID_SESSION, SERVICE_ID_STARTUP, SERVICE_ID_STORAGE, SERVICE_ID_TERMINAL, STATUS_OK,
-    SYS_EXIT, SYS_INPUT_STATUS, SYS_IPC_SEND, SYS_SERVICE_START, SYS_WAIT, SYS_WRITE,
-    ServiceStartRequest, ServiceStartResponse, is_error,
+    SERVICE_ID_DISPLAY, SERVICE_ID_FILES, SERVICE_ID_HELP, SERVICE_ID_PACKAGE_MANAGER,
+    SERVICE_ID_SERVICE_MANAGER, SERVICE_ID_SESSION, SERVICE_ID_SETTINGS_APP, SERVICE_ID_SETUP,
+    SERVICE_ID_STARTUP, SERVICE_ID_STORAGE, SERVICE_ID_SYSTEM_MONITOR, SERVICE_ID_TERMINAL,
+    SERVICE_ID_WINDOW_TEST, STATUS_NOT_FOUND, STATUS_OK, STATUS_TIMEOUT, SYS_EXIT, SYS_INPUT_STATUS,
+    SYS_IPC_SEND, SYS_SERVICE_START, SYS_WAIT, SYS_WRITE, ServiceStartRequest, ServiceStartResponse,
+    is_error,
 };
 #[cfg(not(storage_probe_test))]
 use nova_syscall::{
@@ -317,6 +321,149 @@ fn read_unaligned<T: Copy>(bytes: &[u8]) -> Option<T> {
     Some(unsafe { core::ptr::read_unaligned(bytes.as_ptr().cast::<T>()) })
 }
 
+
+/// Bounded one-request/one-reply IPC helper for supervisor control traffic.
+#[cfg(not(storage_probe_test))]
+fn ipc_call_payload(
+    endpoint_handle: u64,
+    payload: &[u8],
+    reply: &mut [u8],
+    timeout_ticks: u64,
+) -> Option<usize> {
+    if endpoint_handle == 0 || payload.len() > MAX_IPC_PAYLOAD_BYTES || reply.len() > MAX_IPC_PAYLOAD_BYTES {
+        return None;
+    }
+    let call = IpcCallRequest {
+        header: RecordHeader::new(size_of::<IpcCallRequest>() as u32),
+        flags: 0,
+        handle_count: 0,
+        endpoint_handle,
+        payload_ptr: payload.as_ptr() as u64,
+        payload_len: payload.len() as u32,
+        reserved: 0,
+        timeout_ticks,
+        transfers: [HandleTransfer { handle: 0, rights: 0, reserved: 0 }; MAX_TRANSFER_HANDLES],
+        reply_ptr: reply.as_mut_ptr() as u64,
+        reply_capacity: reply.len() as u32,
+        reserved2: 0,
+    };
+    let mut response = IpcCallResponse {
+        header: nova_syscall::ResponseHeader::new(STATUS_OK),
+        reply_len: 0,
+        reserved: 0,
+    };
+    let result = unsafe {
+        syscall4(
+            SYS_IPC_CALL,
+            (&raw const call) as u64,
+            size_of::<IpcCallRequest>() as u64,
+            (&raw mut response) as u64,
+            size_of::<IpcCallResponse>() as u64,
+        )
+    };
+    if is_error(result) || response.header.version != ABI_RECORD_VERSION || response.header.status != STATUS_OK {
+        return None;
+    }
+    let length = response.reply_len as usize;
+    if length > reply.len() {
+        return None;
+    }
+    Some(length)
+}
+
+/// Checks the first-run marker on each mounted volume. Returns true only for a
+/// valid successful non-directory stat of `/system/setup-complete` with bytes.
+#[cfg(not(storage_probe_test))]
+fn setup_marker_present(endpoint_handle: u64, volume_count: u32) -> bool {
+    const MARKER: &[u8] = b"/system/setup-complete";
+    let volumes = volume_count.min(MAX_STORAGE_VOLUMES as u32);
+    let mut volume = 0u32;
+    while volume < volumes {
+        let mut request = StatRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_STAT, 64 + volume),
+            volume_index: volume,
+            path_len: MARKER.len() as u32,
+            path: [0u8; MAX_STORAGE_PATH_BYTES],
+        };
+        request.path[..MARKER.len()].copy_from_slice(MARKER);
+        let mut reply = [0u8; MAX_IPC_PAYLOAD_BYTES];
+        let bytes = unsafe {
+            core::slice::from_raw_parts(
+                (&raw const request) as *const u8,
+                size_of::<StatRequest>(),
+            )
+        };
+        if let Some(length) = ipc_call_payload(endpoint_handle, bytes, &mut reply, 400)
+            && length >= size_of::<StatReply>()
+            && let Some(stat) = read_unaligned::<StatReply>(&reply[..size_of::<StatReply>()])
+            && stat.header.version == ABI_RECORD_VERSION
+            && stat.header.sequence == 64 + volume
+            && stat.header.status == STATUS_OK
+            && stat.is_dir == 0
+            && stat.size > 0
+        {
+            return true;
+        }
+        volume += 1;
+    }
+    false
+}
+
+#[cfg(not(storage_probe_test))]
+#[repr(C)]
+struct RegistryRequest {
+    magic: u32,
+    version: u32,
+    opcode: u32,
+    sequence: u32,
+    arg: u32,
+    flags: u32,
+}
+
+#[cfg(not(storage_probe_test))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RegistryReply {
+    magic: u32,
+    version: u32,
+    opcode: u32,
+    sequence: u32,
+    status: i32,
+    value: u32,
+}
+
+/// Asks the service manager to stop an optional managed service so its display
+/// ownership is released before the neutral session is restarted.
+#[cfg(not(storage_probe_test))]
+fn registry_stop_service(registry_endpoint: u64, service_id: u32) -> i32 {
+    let request = RegistryRequest {
+        magic: 0x4156_4F4E,
+        version: 1,
+        opcode: 2,
+        sequence: 7,
+        arg: service_id,
+        flags: 0,
+    };
+    let mut reply = [0u8; 64];
+    let bytes = unsafe {
+        core::slice::from_raw_parts(
+            (&raw const request) as *const u8,
+            size_of::<RegistryRequest>(),
+        )
+    };
+    if let Some(length) = ipc_call_payload(registry_endpoint, bytes, &mut reply, 600)
+        && length >= size_of::<RegistryReply>()
+        && let Some(reply) = read_unaligned::<RegistryReply>(&reply[..size_of::<RegistryReply>()])
+        && reply.magic == 0x4156_4F4E
+        && reply.version == 1
+        && reply.opcode == 2
+        && (reply.status == STATUS_OK || reply.status == STATUS_NOT_FOUND)
+    {
+        return reply.status;
+    }
+    STATUS_TIMEOUT
+}
+
 /// Queries `STORAGE_OP_VOLUMES` once and maps every result to a safe state.
 ///
 /// The supervisor never treats absent storage, a timeout or a malformed reply
@@ -537,9 +684,13 @@ pub extern "C" fn _start() -> ! {
     // The production supervisor never launches or waits for the storage
     // probe. It queries the started storage service once and continues even
     // when no device, no volume or no usable reply is available.
+    let mut storage_volume_count = 0u32;
     #[cfg(not(storage_probe_test))]
     {
         let storage_state = query_storage(storage_endpoint);
+        if let StorageState::Volumes(count) = storage_state {
+            storage_volume_count = count;
+        }
         log_storage_state(storage_state);
         if send_storage_state(startup_endpoint, storage_state).is_err()
             || send_startup(
@@ -601,6 +752,24 @@ pub extern "C" fn _start() -> ! {
         log_text("[SVC] Supervisor observed storage probe exit 0.\n");
     }
 
+    // Start the service registry before startup completes so managed
+    // background services exist before first-run setup or the session.
+    let mut registry_endpoint = 0u64;
+    #[cfg(not(storage_probe_test))]
+    {
+        let (service_manager_pid, service_manager_endpoint) =
+            match start_service(SERVICE_ID_SERVICE_MANAGER, storage_endpoint) {
+                Ok(pair) => pair,
+                Err(message) => fail(message, 5),
+            };
+        registry_endpoint = service_manager_endpoint;
+        log_line_number(
+            "[SVC] Supervisor started service manager PID ",
+            service_manager_pid,
+            ".\n",
+        );
+    }
+
     if send_startup(startup_endpoint, b"READY").is_err() {
         fail("startup READY delivery failed", 7);
     }
@@ -620,6 +789,32 @@ pub extern "C" fn _start() -> ! {
 
     log_text("[SVC] Supervisor observed startup exit 0.\n");
 
+    #[cfg(not(storage_probe_test))]
+    {
+        if storage_volume_count == 0 {
+            log_text("[SVC] No storage volumes for first-run setup; continuing to session.\n");
+        } else if setup_marker_present(storage_endpoint, storage_volume_count) {
+            log_text("[SVC] First-run setup marker present; normal boot.\n");
+        } else {
+            log_text("[SVC] First-run setup marker absent; starting setup.\n");
+            let (setup_pid, _) = match start_service(SERVICE_ID_SETUP, registry_endpoint) {
+                Ok(pair) => pair,
+                Err(message) => fail(message, 5),
+            };
+            log_line_number("[SVC] Supervisor started first-run setup PID ", setup_pid, ".\n");
+            let setup_status = wait_child(setup_pid);
+            log_line_number(
+                "[SVC] Supervisor observed first-run setup exit status ",
+                setup_status,
+                ".\n",
+            );
+            if setup_status != 0 {
+                fail("first-run setup did not complete", 6);
+            }
+            log_text("[SVC] First-run setup complete; continuing to session.\n");
+        }
+    }
+
     // Neutral session is the normal landing experience. Terminal is only
     // launched after the session explicitly requests it and exits.
     loop {
@@ -637,13 +832,54 @@ pub extern "C" fn _start() -> ! {
             ".\n",
         );
 
-        if session_status != 42 {
+        if session_status != 42 && !(43..=48).contains(&session_status) {
             if session_status == 0 {
                 log_text("[SVC] Neutral session completed.\n");
                 exit_process(0);
             }
             log_text("[SVC] Neutral session failed; no automatic Terminal launch.\n");
             exit_process(6);
+        }
+
+        if session_status >= 43 && session_status <= 48 {
+            #[cfg(not(storage_probe_test))]
+            {
+                let (service_id, name): (u32, &'static str) = match session_status {
+                    43 => (SERVICE_ID_WINDOW_TEST, "two-window test"),
+                    44 => (SERVICE_ID_FILES, "Files"),
+                    45 => (SERVICE_ID_SETTINGS_APP, "Settings"),
+                    46 => (SERVICE_ID_SYSTEM_MONITOR, "System Monitor"),
+                    47 => (SERVICE_ID_PACKAGE_MANAGER, "Package Manager"),
+                    _ => (SERVICE_ID_HELP, "Help"),
+                };
+                log_text("[SVC] Neutral session requested application launch: ");
+                log_text(name);
+                log_text(".\n");
+                let (app_pid, _) = match start_service(service_id, registry_endpoint) {
+                    Ok(pair) => pair,
+                    Err(message) => fail(message, 5),
+                };
+                log_line_number("[SVC] Supervisor started application PID ", app_pid, ".\n");
+                let app_status = wait_child(app_pid);
+                log_line_number(
+                    "[SVC] Supervisor observed application exit status ",
+                    app_status,
+                    ".\n",
+                );
+                let stop_status = registry_stop_service(registry_endpoint, SERVICE_ID_DISPLAY);
+                log_line_number(
+                    "[SVC] Display service release status ",
+                    stop_status as u64,
+                    ".\n",
+                );
+                log_text("[SVC] Application ended; returning to neutral session.\n");
+                continue;
+            }
+            #[cfg(storage_probe_test)]
+            {
+                log_text("[SVC] Application launch is unavailable in diagnostic build.\n");
+                exit_process(6);
+            }
         }
 
         log_text("[SVC] Neutral session requested explicit Terminal launch.\n");

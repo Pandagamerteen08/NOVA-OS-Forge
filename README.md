@@ -7,13 +7,18 @@
 NOVA OS is an experimental x86-64 operating system written in Rust. It boots
 through UEFI and Limine, runs preemptive concurrent ring-3 processes, has
 per-process capability handles and synchronous copy-through IPC, exposes a
-read-only FAT stack through a trusted ring-3 storage service, starts a native
+writable FAT32 stack through a trusted ring-3 storage service, starts a native
 ring-3 startup overlay and neutral session, and includes a native full-screen
 ring-3 Terminal with its own NOVA command language, ten native commands, a
 PS/2 mouse cursor and a Ctrl+Alt+T launch shortcut. Terminal is never launched
-automatically. It is not yet a general-purpose OS.
+automatically. QEMU/OVMF runtime checks also cover first-run setup persistence,
+Files, Settings, System Monitor, Package Manager, Help, writable Settings and
+Accounts persistence, DHCP/ARP/ICMP networking and xHCI USB keyboard and mouse
+enumeration. HDA audio initialization still fails, so audio stays unavailable
+and the startup chime stays off. The installer runtime is not yet verified.
+It is not yet a general-purpose OS.
 
-UEFI + Limine · capability handles and IPC · read-only storage service · PS/2 input · pre-1.0
+UEFI + Limine · capability handles and IPC · writable FAT32 storage service · PS/2 input and USB HID enumeration · pre-1.0
 
 The current mark is temporary; a logo designer will create the final mark.
 

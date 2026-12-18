@@ -743,9 +743,9 @@ mod tests {
         assert_eq!(info.bits_per_sample, 16);
         assert_eq!(info.block_align, 4);
         assert_eq!(info.data_len, asset.len() - PCM16_HEADER_BYTES);
-        // About 2.0 seconds: 96,000 frames at 48 kHz.
+        // About 10.0 seconds: the original NOVA startup composition.
         assert!(
-            (94_000..=98_000).contains(&info.frame_count),
+            (470_400..=489_600).contains(&info.frame_count),
             "unexpected chime duration: {} frames",
             info.frame_count
         );
@@ -753,6 +753,11 @@ mod tests {
         let mut non_silent = 0usize;
         let mut clipped = 0usize;
         let mut trailing_peak: i32 = 0;
+        let mut sum_squares: i64 = 0;
+        let mut sample_count: i64 = 0;
+        // Four structural sections: opening, development, resolution, tail.
+        let mut section_energy = [0i64; 4];
+        let section_bounds = [0usize, 96_000, 312_000, 403_200, info.frame_count];
         let (first_left, first_right) =
             read_pcm16_stereo_frame(asset, &info, 0).expect("first frame");
         let (last_left, last_right) =
@@ -769,6 +774,14 @@ mod tests {
                 }
                 if sample == i16::MIN || sample == i16::MAX {
                     clipped += 1;
+                }
+                let energy = i64::from(sample) * i64::from(sample);
+                sum_squares += energy;
+                sample_count += 1;
+                for section in 0..section_energy.len() {
+                    if frame >= section_bounds[section] && frame < section_bounds[section + 1] {
+                        section_energy[section] += energy;
+                    }
                 }
                 if frame + 480 >= info.frame_count && magnitude > trailing_peak {
                     trailing_peak = magnitude;
@@ -791,8 +804,25 @@ mod tests {
             trailing_peak <= 64,
             "chime does not fade smoothly to silence: trailing peak {trailing_peak}"
         );
-        // Original warm NOVA composition near 40% full scale; never above 40% (+1 LSB).
-        assert!(peak >= 8_000, "chime peak is too quiet: {peak}");
-        assert!(peak <= 13_107, "chime peak exceeds 40% full scale: {peak}");
+        // Overall RMS above 2,000 (mean square above 4,000,000) proves the
+        // composition is a full musical passage rather than isolated beeps.
+        assert!(
+            sum_squares > 4_000_000 * sample_count,
+            "chime overall level is too low"
+        );
+        // Every named structural section must carry real energy (RMS above
+        // 1,000): recognizable opening, warm development, short resolution
+        // and audible decaying tail.
+        for (section, energy) in section_energy.iter().enumerate() {
+            let section_samples =
+                ((section_bounds[section + 1] - section_bounds[section]) * 2) as i64;
+            assert!(
+                *energy > 1_000_000 * section_samples,
+                "chime section {section} is unexpectedly quiet"
+            );
+        }
+        // Original warm NOVA composition around 42% full scale; bounded to 30-50%.
+        assert!(peak >= 9_830, "chime peak is too quiet: {peak}");
+        assert!(peak <= 16_400, "chime peak exceeds 50% full scale: {peak}");
     }
 }

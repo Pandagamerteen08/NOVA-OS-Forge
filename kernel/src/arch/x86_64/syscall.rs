@@ -13,22 +13,34 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use nova_syscall::{
-    ABI_RECORD_VERSION, BlockInfoRequest, BlockInfoResponse, BlockReadRequest, BlockReadResponse,
-    ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID, ERROR_PERMISSION, ERROR_STATE,
-    EndpointCreateRequest, EndpointCreateResponse, HandleCloseRequest, HandleCloseResponse,
-    HandleInfoRequest, HandleInfoResponse, InputPollRequest, InputPollResponse, InputStatusRequest,
+    ABI_RECORD_VERSION, AssetInfoRequest, AssetInfoResponse, AssetReadRequest, AssetReadResponse,
+    AudioInfoRequest, AudioInfoResponse, AudioWriteRequest, AudioWriteResponse, BlockFlushRequest,
+    BlockFlushResponse, BlockInfoRequest, BlockInfoResponse, BlockReadRequest, BlockReadResponse,
+    BlockWriteRequest, BlockWriteResponse, DeviceListRequest, DeviceListResponse, ERROR_ARGUMENT,
+    ERROR_FAULT, ERROR_INVALID, ERROR_PERMISSION, ERROR_STATE, EndpointCreateRequest,
+    EndpointCreateResponse, HandleCloseRequest, HandleCloseResponse, HandleInfoRequest,
+    HandleInfoResponse, InputPollRequest, InputPollResponse, InputStatusRequest,
     InputStatusResponse, IpcCallRequest, IpcCallResponse, IpcCancelRequest, IpcCancelResponse,
     IpcReceiveRequest, IpcReceiveResponse, IpcReplyRequest, IpcReplyResponse, IpcSendRequest,
     IpcSendResponse, KEY_EVENT_BYTES, MAX_SPAWN_IMAGE_BYTES, MAX_WRITE_BYTES, MEMORY_FLAG_FRAMES,
-    MEMORY_FLAG_HEAP, MEMORY_INFO_BYTES, PROCESS_INFO_BYTES, PROCESS_SNAPSHOT_BYTES,
-    ResponseHeader, STATUS_INVALID_ARGUMENT, SURFACE_INFO_BYTES, SURFACE_PRESENT_BYTES,
-    SYS_BLOCK_INFO, SYS_BLOCK_READ, SYS_ENDPOINT_CREATE, SYS_EXIT, SYS_GETPID, SYS_GETPPID,
-    SYS_HANDLE_CLOSE, SYS_HANDLE_INFO, SYS_INPUT_POLL, SYS_INPUT_STATUS, SYS_IPC_CALL,
-    SYS_IPC_CANCEL, SYS_IPC_RECEIVE, SYS_IPC_REPLY, SYS_IPC_SEND, SYS_KEY_READ, SYS_MEMORY_INFO,
-    SYS_PROCESS_INFO, SYS_SERVICE_START, SYS_SPAWN, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT,
-    SYS_SYSTEM_INFO, SYS_UPTIME_INFO, SYS_WAIT, SYS_WRITE, SYS_YIELD, SYSTEM_INFO_BYTES,
-    ServiceStartRequest, ServiceStartResponse, UPTIME_INFO_BYTES, dispatch, is_error,
-    is_valid_exit_status,
+    MEMORY_FLAG_HEAP, MEMORY_INFO_BYTES, NetInfoRequest, NetInfoResponse, NetRxRequest,
+    NetRxResponse, NetTxRequest, NetTxResponse, NexeSpawnRequest, NexeSpawnResponse,
+    PROCESS_INFO_BYTES, PROCESS_SNAPSHOT_BYTES, PowerRequest, PowerResponse, RandomRequest,
+    RandomResponse, ResponseHeader, STATUS_INVALID_ARGUMENT, SURFACE_INFO_BYTES,
+    SURFACE_PRESENT_BYTES, SYS_ASSET_INFO, SYS_ASSET_READ, SYS_AUDIO_INFO, SYS_AUDIO_WRITE,
+    SYS_BLOCK_FLUSH, SYS_BLOCK_INFO, SYS_BLOCK_READ, SYS_BLOCK_WRITE, SYS_DEVICE_LIST,
+    SYS_ENDPOINT_CREATE, SYS_EXIT, SYS_GETPID, SYS_GETPPID, SYS_HANDLE_CLOSE, SYS_HANDLE_INFO,
+    SYS_INPUT_POLL, SYS_INPUT_STATUS, SYS_IPC_CALL, SYS_IPC_CANCEL, SYS_IPC_RECEIVE, SYS_IPC_REPLY,
+    SYS_IPC_SEND, SYS_KEY_READ, SYS_MEMORY_INFO, SYS_NET_INFO, SYS_NET_RX, SYS_NET_TX,
+    SYS_NEXE_SPAWN, SYS_POWER, SYS_PROCESS_INFO, SYS_RANDOM, SYS_SERVICE_START,
+    SYS_SHARED_SURFACE_CREATE, SYS_SHARED_SURFACE_INFO, SYS_SHARED_SURFACE_MAP,
+    SYS_SHARED_SURFACE_UNMAP, SYS_SPAWN, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT, SYS_SYSTEM_INFO,
+    SYS_UPTIME_INFO, SYS_WAIT, SYS_WAIT_TRY, SYS_WRITE, SYS_YIELD, SYSTEM_INFO_BYTES,
+    ServiceStartRequest, ServiceStartResponse, SharedSurfaceCreateRequest,
+    SharedSurfaceCreateResponse, SharedSurfaceInfoRequest, SharedSurfaceInfoResponse,
+    SharedSurfaceMapRequest, SharedSurfaceMapResponse, SharedSurfaceUnmapRequest,
+    SharedSurfaceUnmapResponse, UPTIME_INFO_BYTES, WaitTryRequest, WaitTryResponse, dispatch,
+    is_error, is_valid_exit_status,
 };
 
 use super::idt;
@@ -283,19 +295,85 @@ pub extern "C" fn nova_syscall_handler(frame: *mut u64) -> u64 {
         SYS_MEMORY_INFO if from_user => memory_info_user(a, b),
         SYS_PROCESS_INFO if from_user => process_info_user(a, b),
         SYS_UPTIME_INFO if from_user => uptime_info_user(a, b),
-        SYS_HANDLE_CLOSE | SYS_HANDLE_INFO | SYS_ENDPOINT_CREATE | SYS_IPC_SEND
-        | SYS_IPC_RECEIVE | SYS_IPC_REPLY | SYS_IPC_CANCEL | SYS_BLOCK_INFO | SYS_BLOCK_READ
-        | SYS_SERVICE_START | SYS_IPC_CALL | SYS_INPUT_POLL | SYS_INPUT_STATUS
+        SYS_HANDLE_CLOSE
+        | SYS_HANDLE_INFO
+        | SYS_ENDPOINT_CREATE
+        | SYS_IPC_SEND
+        | SYS_IPC_RECEIVE
+        | SYS_IPC_REPLY
+        | SYS_IPC_CANCEL
+        | SYS_BLOCK_INFO
+        | SYS_BLOCK_READ
+        | SYS_SERVICE_START
+        | SYS_IPC_CALL
+        | SYS_INPUT_POLL
+        | SYS_INPUT_STATUS
+        | SYS_SHARED_SURFACE_CREATE
+        | SYS_SHARED_SURFACE_INFO
+        | SYS_SHARED_SURFACE_MAP
+        | SYS_SHARED_SURFACE_UNMAP
+        | SYS_BLOCK_WRITE
+        | SYS_BLOCK_FLUSH
+        | SYS_POWER
+        | SYS_NEXE_SPAWN
+        | SYS_AUDIO_INFO
+        | SYS_AUDIO_WRITE
+        | SYS_NET_INFO
+        | SYS_NET_TX
+        | SYS_NET_RX
+        | SYS_DEVICE_LIST
+        | SYS_WAIT_TRY
+        | SYS_ASSET_INFO
+        | SYS_ASSET_READ
+        | SYS_RANDOM
             if from_user =>
         {
             extended_user_call(number, frame, a, b, c, d)
         }
-        SYS_GETPID | SYS_GETPPID | SYS_WRITE | SYS_YIELD | SYS_SPAWN | SYS_WAIT
-        | SYS_SURFACE_INFO | SYS_SURFACE_PRESENT | SYS_KEY_READ | SYS_SYSTEM_INFO
-        | SYS_MEMORY_INFO | SYS_PROCESS_INFO | SYS_UPTIME_INFO | SYS_HANDLE_CLOSE
-        | SYS_HANDLE_INFO | SYS_ENDPOINT_CREATE | SYS_IPC_SEND | SYS_IPC_RECEIVE
-        | SYS_IPC_REPLY | SYS_IPC_CANCEL | SYS_BLOCK_INFO | SYS_BLOCK_READ | SYS_SERVICE_START
-        | SYS_IPC_CALL | SYS_INPUT_POLL | SYS_INPUT_STATUS => ERROR_STATE,
+        SYS_GETPID
+        | SYS_GETPPID
+        | SYS_WRITE
+        | SYS_YIELD
+        | SYS_SPAWN
+        | SYS_WAIT
+        | SYS_SURFACE_INFO
+        | SYS_SURFACE_PRESENT
+        | SYS_KEY_READ
+        | SYS_SYSTEM_INFO
+        | SYS_MEMORY_INFO
+        | SYS_PROCESS_INFO
+        | SYS_UPTIME_INFO
+        | SYS_HANDLE_CLOSE
+        | SYS_HANDLE_INFO
+        | SYS_ENDPOINT_CREATE
+        | SYS_IPC_SEND
+        | SYS_IPC_RECEIVE
+        | SYS_IPC_REPLY
+        | SYS_IPC_CANCEL
+        | SYS_BLOCK_INFO
+        | SYS_BLOCK_READ
+        | SYS_SERVICE_START
+        | SYS_IPC_CALL
+        | SYS_INPUT_POLL
+        | SYS_INPUT_STATUS
+        | SYS_SHARED_SURFACE_CREATE
+        | SYS_SHARED_SURFACE_INFO
+        | SYS_SHARED_SURFACE_MAP
+        | SYS_SHARED_SURFACE_UNMAP
+        | SYS_BLOCK_WRITE
+        | SYS_BLOCK_FLUSH
+        | SYS_POWER
+        | SYS_NEXE_SPAWN
+        | SYS_AUDIO_INFO
+        | SYS_AUDIO_WRITE
+        | SYS_NET_INFO
+        | SYS_NET_TX
+        | SYS_NET_RX
+        | SYS_DEVICE_LIST
+        | SYS_WAIT_TRY
+        | SYS_ASSET_INFO
+        | SYS_ASSET_READ
+        | SYS_RANDOM => ERROR_STATE,
         _ => dispatch(number, a, b, c),
     };
 
@@ -451,6 +529,158 @@ fn extended_user_call(
             resp_ptr,
             resp_len,
             |request, response| crate::service::syscall_input_status(pid, request, response),
+        ),
+        SYS_SHARED_SURFACE_CREATE => {
+            with_record::<SharedSurfaceCreateRequest, SharedSurfaceCreateResponse, _>(
+                space,
+                req_ptr,
+                req_len,
+                resp_ptr,
+                resp_len,
+                |request, response| crate::shared_surface::syscall_create(pid, request, response),
+            )
+        }
+        SYS_SHARED_SURFACE_INFO => {
+            with_record::<SharedSurfaceInfoRequest, SharedSurfaceInfoResponse, _>(
+                space,
+                req_ptr,
+                req_len,
+                resp_ptr,
+                resp_len,
+                |request, response| crate::shared_surface::syscall_info(pid, request, response),
+            )
+        }
+        SYS_SHARED_SURFACE_MAP => {
+            with_record::<SharedSurfaceMapRequest, SharedSurfaceMapResponse, _>(
+                space,
+                req_ptr,
+                req_len,
+                resp_ptr,
+                resp_len,
+                |request, response| crate::shared_surface::syscall_map(pid, request, response),
+            )
+        }
+        SYS_SHARED_SURFACE_UNMAP => {
+            with_record::<SharedSurfaceUnmapRequest, SharedSurfaceUnmapResponse, _>(
+                space,
+                req_ptr,
+                req_len,
+                resp_ptr,
+                resp_len,
+                |request, response| crate::shared_surface::syscall_unmap(pid, request, response),
+            )
+        }
+        SYS_BLOCK_WRITE => with_record::<BlockWriteRequest, BlockWriteResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::service::syscall_block_write(pid, request, response),
+        ),
+        SYS_BLOCK_FLUSH => with_record::<BlockFlushRequest, BlockFlushResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::service::syscall_block_flush(pid, request, response),
+        ),
+        SYS_POWER => with_record::<PowerRequest, PowerResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::power::syscall_power(pid, request, response),
+        ),
+        SYS_NEXE_SPAWN => with_record::<NexeSpawnRequest, NexeSpawnResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::nexe::syscall_nexe_spawn(pid, request, response),
+        ),
+        SYS_AUDIO_INFO => with_record::<AudioInfoRequest, AudioInfoResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::hardware::syscall_audio_info(pid, request, response),
+        ),
+        SYS_AUDIO_WRITE => with_record::<AudioWriteRequest, AudioWriteResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::hardware::syscall_audio_write(pid, request, response),
+        ),
+        SYS_NET_INFO => with_record::<NetInfoRequest, NetInfoResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::hardware::syscall_net_info(pid, request, response),
+        ),
+        SYS_NET_TX => with_record::<NetTxRequest, NetTxResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::hardware::syscall_net_tx(pid, request, response),
+        ),
+        SYS_NET_RX => with_record::<NetRxRequest, NetRxResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::hardware::syscall_net_rx(pid, request, response),
+        ),
+        SYS_DEVICE_LIST => with_record::<DeviceListRequest, DeviceListResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::hardware::syscall_device_list(pid, request, response),
+        ),
+        SYS_WAIT_TRY => with_record::<WaitTryRequest, WaitTryResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::hardware::syscall_wait_try(pid, request, response),
+        ),
+        SYS_ASSET_INFO => with_record::<AssetInfoRequest, AssetInfoResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::hardware::syscall_asset_info(pid, request, response),
+        ),
+        SYS_ASSET_READ => with_record::<AssetReadRequest, AssetReadResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::hardware::syscall_asset_read(pid, request, response),
+        ),
+        SYS_RANDOM => with_record::<RandomRequest, RandomResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::hardware::syscall_random(pid, request, response),
         ),
         _ => ERROR_INVALID,
     }

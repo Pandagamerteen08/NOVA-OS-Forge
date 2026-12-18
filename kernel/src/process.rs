@@ -215,27 +215,18 @@ pub fn create_child_with_stack(
     let slot = handle.slot;
     crate::capability::on_process_created(slot, handle.pid);
 
-    let space = match process::create() {
-        Ok(space) => space,
-        Err(error) => {
-            return match destroy_for_cleanup(handle.pid) {
-                Ok(()) => Err(CreateError::Space(error)),
-                Err(cleanup) => Err(CreateError::Cleanup(cleanup)),
-            };
-        }
-    };
-
-    // Publish the space in its lifecycle slot before loading. Failure cleanup
+    // Initialize the static slot in place before loading. Failure cleanup
     // then uses the same retryable teardown path as a normal process destroy,
     // so a frame release error keeps the ownership metadata instead of
     // dropping a local AddressSpace value.
     // Safety: the slot is unique and the boot path is single-core.
-    unsafe {
-        core::ptr::addr_of_mut!(SPACES[slot]).write(space);
-    }
-
-    // Safety: the slot was just initialized and this boot path owns it.
     let space = unsafe { &mut *core::ptr::addr_of_mut!(SPACES[slot]) };
+    if let Err(error) = process::initialize(space) {
+        return match destroy_for_cleanup(handle.pid) {
+            Ok(()) => Err(CreateError::Space(error)),
+            Err(cleanup) => Err(CreateError::Cleanup(cleanup)),
+        };
+    }
     let loaded = match loader::load_with_stack(space, image, stack_pages) {
         Ok(loaded) => loaded,
         Err(error) => {
@@ -351,6 +342,21 @@ pub fn space(pid: u64) -> Option<&'static AddressSpace> {
 /// Returns the address space of the process that is in ring 3.
 pub fn active_space() -> Option<&'static AddressSpace> {
     space(active_pid())
+}
+
+/// Returns the mutable address space of one live process.
+///
+/// Only kernel syscall handlers running with interrupts disabled on the single
+/// processor may call this. The process slot must not be concurrently modified
+/// by another kernel path.
+pub fn space_mut(pid: u64) -> Option<&'static mut AddressSpace> {
+    let slot = unsafe { (*table()).slot_of(pid) }?;
+
+    // Safety: the slot belongs to a live process and the single-core syscall
+    // path is the only mutator while interrupts are disabled.
+    let space = unsafe { &mut *core::ptr::addr_of_mut!(SPACES[slot]) };
+
+    if space.is_empty() { None } else { Some(space) }
 }
 
 /// Returns the lifecycle state of one process.
@@ -493,12 +499,21 @@ pub fn destroy(pid: u64) -> Result<(), SpaceError> {
     let tables = space.table_frames();
     let frames = space.user_frames();
 
+    // Detach shared-surface mappings before the page tables disappear. The
+    // borrowed surface frames are not released with the address space; the
+    // shared-surface object releases them when its last reference is gone.
+    let (mappings, mapping_count) = space.take_shared_mappings();
+    for mapping in mappings.iter().take(mapping_count) {
+        crate::shared_surface::release_mapping(mapping.surface_id);
+    }
+
     space.destroy()?;
 
     // Safety: the address space is fully released and the slot still belongs
-    // to this single-core teardown path.
+    // to this single-core teardown path. Reset clears the live prefixes in
+    // place without copying the frame list through the kernel stack.
     unsafe {
-        space_pointer.write(AddressSpace::EMPTY);
+        (*space_pointer).reset();
     }
 
     // The lifecycle record was checked above and the address space is gone, so
@@ -607,15 +622,18 @@ impl ProcessInfoRecord {
     };
 }
 
+/// Number of records that fit in the fixed ABI process snapshot.
+pub const MAX_SNAPSHOT_RECORDS: usize = nova_syscall::MAX_PROCESS_SNAPSHOT;
+
 /// Bounded snapshot of live process records.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProcessSnapshotData {
     /// Number of populated records.
     pub count: u32,
-    /// Fixed snapshot capacity (`MAX_PROCESSES`).
+    /// Fixed ABI snapshot capacity, independent of the process table size.
     pub capacity: u32,
     /// Records in table-slot order; unused entries are zero.
-    pub records: [ProcessInfoRecord; MAX_PROCESSES],
+    pub records: [ProcessInfoRecord; MAX_SNAPSHOT_RECORDS],
 }
 
 /// Maps a process lifecycle state to its stable ABI code.
@@ -636,7 +654,7 @@ const fn process_state_code(state: ProcessState) -> u32 {
 /// the table cannot change while this snapshot is copied out. No kernel
 /// pointers or address-space details are included.
 pub fn process_snapshot() -> ProcessSnapshotData {
-    let mut records = [ProcessInfoRecord::EMPTY; MAX_PROCESSES];
+    let mut records = [ProcessInfoRecord::EMPTY; MAX_SNAPSHOT_RECORDS];
     let mut count = 0usize;
     let table = unsafe { &*table() };
 
@@ -645,7 +663,7 @@ pub fn process_snapshot() -> ProcessSnapshotData {
             continue;
         };
 
-        if count >= MAX_PROCESSES {
+        if count >= MAX_SNAPSHOT_RECORDS {
             break;
         }
 
@@ -662,7 +680,7 @@ pub fn process_snapshot() -> ProcessSnapshotData {
 
     ProcessSnapshotData {
         count: count as u32,
-        capacity: MAX_PROCESSES as u32,
+        capacity: MAX_SNAPSHOT_RECORDS as u32,
         records,
     }
 }

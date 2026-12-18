@@ -24,6 +24,7 @@
 
 pub mod backup;
 pub mod fat;
+pub mod fat_write;
 pub mod namespace;
 pub mod novafs;
 

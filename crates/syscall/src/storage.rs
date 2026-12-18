@@ -35,6 +35,30 @@ pub const STORAGE_OP_READ: u32 = 7;
 pub const STORAGE_OP_CLOSE: u32 = 8;
 /// Request opcode: close an open directory handle.
 pub const STORAGE_OP_CLOSE_DIR: u32 = 9;
+/// Request opcode: open an existing or created file for read/write access.
+pub const STORAGE_OP_OPEN_WRITE: u32 = 10;
+/// Request opcode: write one bounded 4 KiB data chunk.
+pub const STORAGE_OP_WRITE: u32 = 11;
+/// Request opcode: read one bounded 4 KiB data chunk.
+pub const STORAGE_OP_READ_BIG: u32 = 12;
+/// Request opcode: resize an open writable file.
+pub const STORAGE_OP_TRUNCATE: u32 = 13;
+/// Request opcode: create one empty regular file.
+pub const STORAGE_OP_CREATE: u32 = 14;
+/// Request opcode: create one directory.
+pub const STORAGE_OP_MKDIR: u32 = 15;
+/// Request opcode: remove one file or directory.
+pub const STORAGE_OP_REMOVE: u32 = 16;
+/// Request opcode: rename or move one entry.
+pub const STORAGE_OP_RENAME: u32 = 17;
+/// Request opcode: flush writable mounts.
+pub const STORAGE_OP_FLUSH: u32 = 18;
+
+/// Filesystem code for a bounded native NovaFS volume.
+pub const STORAGE_FS_NOVAFS: u32 = 4;
+
+/// Largest data chunk carried by one protocol-v2 read or write record.
+pub const MAX_STORAGE_DATA_CHUNK_BYTES: usize = 4096;
 
 /// Largest UTF-8 path accepted by a storage service request.
 pub const MAX_STORAGE_PATH_BYTES: usize = MAX_SERVICE_PATH_BYTES;
@@ -392,6 +416,195 @@ pub struct CloseDirReply {
     pub reserved: u64,
 }
 
+/// Open-write request for protocol v2.
+///
+/// The fixed record is 164 bytes with no padding. `create` and `truncate`
+/// must each be zero or one. Paths use the same normalized absolute syntax as
+/// legacy requests.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OpenWriteRequest {
+    /// Common request header with [`STORAGE_OP_OPEN_WRITE`].
+    pub header: StorageRequestHeader,
+    /// Zero-based volume index.
+    pub volume_index: u32,
+    /// Number of valid bytes in [`Self::path`].
+    pub path_len: u32,
+    /// One to create the file when missing.
+    pub create: u32,
+    /// One to truncate an existing file to zero bytes.
+    pub truncate: u32,
+    /// Reserved, zero.
+    pub reserved: u32,
+    /// Absolute normalized UTF-8 path, NUL-padded after `path_len`.
+    pub path: [u8; MAX_STORAGE_PATH_BYTES],
+}
+
+/// Open-write reply.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OpenWriteReply {
+    /// Common reply header.
+    pub header: StorageReplyHeader,
+    /// Service-owned file handle.
+    pub file_handle: u64,
+    /// Current file size in bytes.
+    pub size: u64,
+}
+
+/// 4 KiB file-write request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WriteFileRequest {
+    /// Common request header with [`STORAGE_OP_WRITE`].
+    pub header: StorageRequestHeader,
+    /// Handle from [`OpenWriteReply`].
+    pub file_handle: u64,
+    /// Byte offset inside the file.
+    pub offset: u64,
+    /// Number of valid bytes in [`Self::data`].
+    pub data_len: u32,
+    /// Reserved, zero.
+    pub reserved: u32,
+    /// Bounded write payload; bytes after `data_len` are ignored.
+    pub data: [u8; MAX_STORAGE_DATA_CHUNK_BYTES],
+}
+
+/// 4 KiB file-write reply.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WriteFileReply {
+    /// Common reply header.
+    pub header: StorageReplyHeader,
+    /// Bytes written.
+    pub written: u32,
+    /// Reserved, zero.
+    pub reserved: u32,
+}
+
+/// 4 KiB file-read request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReadBigRequest {
+    /// Common request header with [`STORAGE_OP_READ_BIG`].
+    pub header: StorageRequestHeader,
+    /// File handle from legacy or write open.
+    pub file_handle: u64,
+    /// Byte offset inside the file.
+    pub offset: u64,
+    /// Maximum bytes requested; values above 4096 are clamped.
+    pub max_len: u32,
+    /// Reserved, zero.
+    pub reserved: u32,
+}
+
+/// 4 KiB file-read reply.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReadBigReply {
+    /// Common reply header.
+    pub header: StorageReplyHeader,
+    /// Number of valid bytes in [`Self::data`].
+    pub data_len: u32,
+    /// Reserved, zero.
+    pub reserved: u32,
+    /// Returned file bytes; bytes after `data_len` are zero.
+    pub data: [u8; MAX_STORAGE_DATA_CHUNK_BYTES],
+}
+
+/// Truncate request for a writable file handle.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TruncateFileRequest {
+    /// Common request header with [`STORAGE_OP_TRUNCATE`].
+    pub header: StorageRequestHeader,
+    /// Handle from [`OpenWriteReply`].
+    pub file_handle: u64,
+    /// New file size in bytes.
+    pub size: u64,
+}
+
+/// Truncate reply carrying the resulting size.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TruncateFileReply {
+    /// Common reply header.
+    pub header: StorageReplyHeader,
+    /// New file size in bytes.
+    pub size: u64,
+}
+
+/// Generic reply for path mutations and flush.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FileOpReply {
+    /// Common reply header.
+    pub header: StorageReplyHeader,
+    /// Reserved, zero.
+    pub reserved: u64,
+}
+
+/// Create/mkdir request, identical in layout to legacy open request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CreateRequest {
+    /// Common request header with [`STORAGE_OP_CREATE`] or
+    /// [`STORAGE_OP_MKDIR`].
+    pub header: StorageRequestHeader,
+    /// Zero-based volume index.
+    pub volume_index: u32,
+    /// Number of valid bytes in [`Self::path`].
+    pub path_len: u32,
+    /// Absolute normalized UTF-8 path, NUL-padded after `path_len`.
+    pub path: [u8; MAX_STORAGE_PATH_BYTES],
+}
+
+/// Remove request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RemoveRequest {
+    /// Common request header with [`STORAGE_OP_REMOVE`].
+    pub header: StorageRequestHeader,
+    /// Zero-based volume index.
+    pub volume_index: u32,
+    /// Number of valid bytes in [`Self::path`].
+    pub path_len: u32,
+    /// One to remove a non-empty directory tree.
+    pub recurse: u32,
+    /// Reserved, zero.
+    pub reserved: u32,
+    /// Absolute normalized UTF-8 path, NUL-padded after `path_len`.
+    pub path: [u8; MAX_STORAGE_PATH_BYTES],
+}
+
+/// Rename/move request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RenameRequest {
+    /// Common request header with [`STORAGE_OP_RENAME`].
+    pub header: StorageRequestHeader,
+    /// Zero-based volume index.
+    pub volume_index: u32,
+    /// Number of valid bytes in [`Self::old_path`].
+    pub old_len: u32,
+    /// Number of valid bytes in [`Self::new_path`].
+    pub new_len: u32,
+    /// Reserved, zero.
+    pub reserved: u32,
+    /// Existing absolute normalized path.
+    pub old_path: [u8; MAX_STORAGE_PATH_BYTES],
+    /// Destination absolute normalized path.
+    pub new_path: [u8; MAX_STORAGE_PATH_BYTES],
+}
+
+/// Flush request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FlushRequest {
+    /// Common request header with [`STORAGE_OP_FLUSH`].
+    pub header: StorageRequestHeader,
+}
+
 /// Returns true when `opcode` is one of the defined storage operations.
 pub const fn is_known_opcode(opcode: u32) -> bool {
     matches!(
@@ -405,6 +618,15 @@ pub const fn is_known_opcode(opcode: u32) -> bool {
             | STORAGE_OP_READ
             | STORAGE_OP_CLOSE
             | STORAGE_OP_CLOSE_DIR
+            | STORAGE_OP_OPEN_WRITE
+            | STORAGE_OP_WRITE
+            | STORAGE_OP_READ_BIG
+            | STORAGE_OP_TRUNCATE
+            | STORAGE_OP_CREATE
+            | STORAGE_OP_MKDIR
+            | STORAGE_OP_REMOVE
+            | STORAGE_OP_RENAME
+            | STORAGE_OP_FLUSH
     )
 }
 
@@ -465,6 +687,19 @@ mod tests {
             size_of::<CloseFileReply>(),
             size_of::<CloseDirRequest>(),
             size_of::<CloseDirReply>(),
+            size_of::<OpenWriteRequest>(),
+            size_of::<OpenWriteReply>(),
+            size_of::<WriteFileRequest>(),
+            size_of::<WriteFileReply>(),
+            size_of::<ReadBigRequest>(),
+            size_of::<ReadBigReply>(),
+            size_of::<TruncateFileRequest>(),
+            size_of::<TruncateFileReply>(),
+            size_of::<FileOpReply>(),
+            size_of::<CreateRequest>(),
+            size_of::<RemoveRequest>(),
+            size_of::<RenameRequest>(),
+            size_of::<FlushRequest>(),
         ];
 
         for bytes in records {
@@ -496,6 +731,20 @@ mod tests {
         assert_eq!(MAX_STORAGE_NAME_BYTES, 64);
         assert_eq!(MAX_STORAGE_READ_CHUNK_BYTES, 256);
         assert_eq!(MAX_DIR_ENTRIES_PER_REPLY, 4);
+        assert_eq!(MAX_STORAGE_DATA_CHUNK_BYTES, 4096);
+        assert_eq!(size_of::<OpenWriteRequest>(), 164);
+        assert_eq!(size_of::<OpenWriteReply>(), 32);
+        assert_eq!(size_of::<WriteFileRequest>(), 4136);
+        assert_eq!(size_of::<WriteFileReply>(), 24);
+        assert_eq!(size_of::<ReadBigRequest>(), 40);
+        assert_eq!(size_of::<ReadBigReply>(), 4120);
+        assert_eq!(size_of::<TruncateFileRequest>(), 32);
+        assert_eq!(size_of::<TruncateFileReply>(), 24);
+        assert_eq!(size_of::<FileOpReply>(), 24);
+        assert_eq!(size_of::<CreateRequest>(), 152);
+        assert_eq!(size_of::<RemoveRequest>(), 160);
+        assert_eq!(size_of::<RenameRequest>(), 288);
+        assert_eq!(size_of::<FlushRequest>(), 16);
     }
 
     #[test]
@@ -529,6 +778,15 @@ mod tests {
             STORAGE_OP_READ,
             STORAGE_OP_CLOSE,
             STORAGE_OP_CLOSE_DIR,
+            STORAGE_OP_OPEN_WRITE,
+            STORAGE_OP_WRITE,
+            STORAGE_OP_READ_BIG,
+            STORAGE_OP_TRUNCATE,
+            STORAGE_OP_CREATE,
+            STORAGE_OP_MKDIR,
+            STORAGE_OP_REMOVE,
+            STORAGE_OP_RENAME,
+            STORAGE_OP_FLUSH,
         ];
 
         for (index, first) in opcodes.iter().enumerate() {

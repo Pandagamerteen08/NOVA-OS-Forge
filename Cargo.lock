@@ -225,6 +225,10 @@ version = "0.0.1"
 [[package]]
 name = "nova-installer"
 version = "0.0.1"
+dependencies = [
+ "nova-filesystem",
+ "nova-storage",
+]
 
 [[package]]
 name = "nova-irq"
@@ -241,6 +245,7 @@ dependencies = [
  "nova-drivers",
  "nova-elf",
  "nova-filesystem",
+ "nova-formats",
  "nova-graphics",
  "nova-input",
  "nova-irq",
@@ -252,6 +257,7 @@ dependencies = [
  "nova-storage",
  "nova-syscall",
  "nova-time",
+ "sha2",
 ]
 
 [[package]]
@@ -283,6 +289,9 @@ version = "0.0.1"
 [[package]]
 name = "nova-recovery"
 version = "0.0.1"
+dependencies = [
+ "nova-updates",
+]
 
 [[package]]
 name = "nova-sched"
@@ -334,6 +343,9 @@ version = "0.0.1"
 [[package]]
 name = "nova-updates"
 version = "0.0.1"
+dependencies = [
+ "nova-formats",
+]
 
 [[package]]
 name = "password-hash"

@@ -10,6 +10,7 @@
 //! route an interrupt and does not enable maskable interrupts.
 
 use core::ptr;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use nova_acpi::AcpiError;
 use nova_acpi::dsdt::Dsdt;
@@ -63,6 +64,22 @@ static mut MADT_BYTES: [u8; MAX_MADT_BYTES] = [0; MAX_MADT_BYTES];
 
 /// Storage for the copied FADT.
 static mut FADT_TABLE_BYTES: [u8; MAX_FADT_BYTES] = [0; MAX_FADT_BYTES];
+
+/// PM1a control-block I/O port parsed from the validated FADT, or zero.
+static PM1A_CONTROL_PORT: AtomicU32 = AtomicU32::new(0);
+
+/// FADT PM1a control-block 32-bit I/O port offset (ACPI 1.0 layout).
+const FADT_PM1A_CONTROL_OFFSET: usize = 64;
+
+/// Returns the validated PM1a control-block I/O port, when available.
+pub fn pm1a_control_port() -> Option<u16> {
+    let port = PM1A_CONTROL_PORT.load(Ordering::Relaxed);
+    if (0x0400..=0xfffc).contains(&port) {
+        Some(port as u16)
+    } else {
+        None
+    }
+}
 
 /// Storage for the copied MCFG.
 static mut MCFG_TABLE_BYTES: [u8; MAX_MCFG_BYTES] = [0; MAX_MCFG_BYTES];
@@ -576,6 +593,17 @@ fn report_fadt(
 
     match Fadt::parse(&buffer[..length]) {
         Ok(fadt) => {
+            if length >= FADT_PM1A_CONTROL_OFFSET + 4 {
+                let raw = u32::from_le_bytes([
+                    buffer[FADT_PM1A_CONTROL_OFFSET],
+                    buffer[FADT_PM1A_CONTROL_OFFSET + 1],
+                    buffer[FADT_PM1A_CONTROL_OFFSET + 2],
+                    buffer[FADT_PM1A_CONTROL_OFFSET + 3],
+                ]);
+                if (0x0400..=0xfffc).contains(&raw) {
+                    PM1A_CONTROL_PORT.store(raw, Ordering::Relaxed);
+                }
+            }
             unsafe {
                 crate::serial::write_string("[ACPI] FADT found: ");
                 crate::write_number(length as u64);

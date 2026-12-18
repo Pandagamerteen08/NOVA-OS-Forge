@@ -2118,6 +2118,14 @@ pub fn terminate_unstarted_service(pid: u64) -> bool {
     crate::process::destroy_for_cleanup(pid).is_ok()
 }
 
+/// Reaps one already-finished direct child for nonblocking `SYS_WAIT_TRY`.
+///
+/// The caller must first check `process::wait_status` for this parent/child
+/// pair. Reaping uses the same teardown path as blocking `SYS_WAIT`.
+pub fn reap_finished_child(child_pid: u64) -> bool {
+    destroy_finished_child(child_pid)
+}
+
 /// Reaps one already-finished child and releases any leftover task state.
 fn reap_child(child_pid: u64) -> Result<(), WaitError> {
     if destroy_finished_child(child_pid) {
@@ -2301,12 +2309,22 @@ pub fn ipc_complete_task(pid: u64, result: u64) -> bool {
         let schedule = &mut *scheduler();
         let state = task_state(schedule, task_id);
 
-        if !matches!(state, TaskState::Blocked | TaskState::Sleeping) {
+        let slot = &mut (*slots())[index];
+        if !slot.used || slot.pid != pid {
             return false;
         }
 
-        let slot = &mut (*slots())[index];
-        if !slot.used || slot.pid != pid {
+        // A timer expiry can make the waiting task Ready before it resumes.
+        // Its wait descriptor and endpoint rendezvous slot are still live, so
+        // complete the IPC wait in place instead of hiding the delivery from
+        // a task that is about to resume through the timeout path.
+        if state == TaskState::Ready && slot.wait.is_ipc() {
+            slot.wait = WaitDescriptor::None;
+            slot.frame[FRAME_RAX] = result;
+            return true;
+        }
+
+        if !matches!(state, TaskState::Blocked | TaskState::Sleeping) {
             return false;
         }
 
@@ -2343,12 +2361,18 @@ pub fn ipc_transition_wait(pid: u64, wait: WaitDescriptor) -> bool {
         let schedule = &*scheduler();
         let state = task_state(schedule, task_id);
 
-        if !matches!(state, TaskState::Blocked | TaskState::Sleeping) {
+        let slot = &mut (*slots())[index];
+        if !slot.used || slot.pid != pid {
             return false;
         }
 
-        let slot = &mut (*slots())[index];
-        if !slot.used || slot.pid != pid {
+        // A task woken by its timer but not yet resumed still owns the
+        // endpoint rendezvous slot. Move it directly to the reply wait; the
+        // resume path will enforce the original deadline or consume the reply.
+        if state != TaskState::Ready && !matches!(state, TaskState::Blocked | TaskState::Sleeping) {
+            return false;
+        }
+        if !slot.wait.is_ipc() {
             return false;
         }
 

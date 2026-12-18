@@ -19,10 +19,16 @@ pub enum ObjectType {
     Endpoint,
     /// A one-shot reply capability for one pending request.
     Reply,
-    /// A read-only storage capability.
+    /// A storage block-device capability.
     BlockDevice,
     /// A kernel-granted service supervisor control capability.
     ServiceControl,
+    /// A bounded kernel-owned graphics shared surface.
+    SharedSurface,
+    /// A kernel audio-device capability granted to the trusted audio service.
+    AudioDevice,
+    /// A kernel network-device capability granted to the trusted network service.
+    NetworkDevice,
 }
 
 impl ObjectType {
@@ -34,19 +40,28 @@ impl ObjectType {
                 .union(Rights::CALL)
                 .union(Rights::TRANSFER),
             Self::Reply => Rights::REPLY,
-            Self::BlockDevice => Rights::BLOCK_READ.union(Rights::BLOCK_INFO),
+            Self::BlockDevice => Rights::BLOCK_READ
+                .union(Rights::BLOCK_INFO)
+                .union(Rights::BLOCK_WRITE),
             Self::ServiceControl => Rights::SERVICE_START,
+            Self::SharedSurface => Rights::SURFACE_MAP
+                .union(Rights::SURFACE_READ)
+                .union(Rights::SURFACE_WRITE)
+                .union(Rights::TRANSFER),
+            Self::AudioDevice => Rights::AUDIO_CONTROL,
+            Self::NetworkDevice => Rights::NETWORK_CONTROL,
         }
     }
 
     /// Returns true only for an object type that may be transferred between
     /// processes.
     ///
-    /// Endpoints are the only transferable object type. Reply handles are tied
-    /// to one caller, block-device access belongs only to the trusted storage
-    /// service, and supervisor control is granted only by the kernel.
+    /// Only endpoints and bounded graphics shared surfaces may be transferred
+    /// to another process. Reply handles are tied to one caller, block-device
+    /// access belongs only to the trusted storage service, and supervisor
+    /// control is granted only by the kernel.
     pub const fn is_transferable(self) -> bool {
-        matches!(self, Self::Endpoint)
+        matches!(self, Self::Endpoint | Self::SharedSurface)
     }
 }
 
@@ -75,6 +90,18 @@ impl Rights {
     pub const BLOCK_READ: Self = Self(1 << 5);
     /// Query block-device metadata through a capability.
     pub const BLOCK_INFO: Self = Self(1 << 7);
+    /// Map a bounded graphics shared surface into the caller address space.
+    pub const SURFACE_MAP: Self = Self(1 << 8);
+    /// Read pixels from a mapped graphics shared surface.
+    pub const SURFACE_READ: Self = Self(1 << 9);
+    /// Write pixels through a mapped graphics shared surface.
+    pub const SURFACE_WRITE: Self = Self(1 << 10);
+    /// Write or flush blocks through a block-device capability.
+    pub const BLOCK_WRITE: Self = Self(1 << 11);
+    /// Control the kernel audio device through the trusted audio service.
+    pub const AUDIO_CONTROL: Self = Self(1 << 12);
+    /// Control the kernel network device through the trusted network service.
+    pub const NETWORK_CONTROL: Self = Self(1 << 13);
 
     // Keep the service bit stable and separate from the storage bits above.
     /// Start and supervise a kernel-registered service.
@@ -878,6 +905,29 @@ mod tests {
     }
 
     #[test]
+    fn shared_surfaces_are_transferable_with_subset_rights() {
+        let mut table = table();
+        let rights = Rights::SURFACE_MAP
+            .union(Rights::SURFACE_READ)
+            .union(Rights::SURFACE_WRITE)
+            .union(Rights::TRANSFER);
+        let surface = table.install(ObjectType::SharedSurface, 7, rights).unwrap();
+        assert!(Rights::SURFACE_MAP.is_valid_for(ObjectType::SharedSurface));
+        assert!(Rights::SURFACE_WRITE.is_valid_for(ObjectType::SharedSurface));
+        assert!(!Rights::SEND.is_valid_for(ObjectType::SharedSurface));
+        let read_only = table
+            .duplicate_subset(surface, Rights::SURFACE_MAP.union(Rights::SURFACE_READ))
+            .unwrap();
+        assert_eq!(read_only.object_type, ObjectType::SharedSurface);
+        assert_eq!(read_only.object_id, 7);
+        assert!(!read_only.rights.contains(Rights::SURFACE_WRITE));
+        assert_eq!(
+            table.duplicate_subset(surface, Rights::SEND),
+            Err(CapabilityError::InvalidRights)
+        );
+    }
+
+    #[test]
     fn rights_mask_operations_and_type_validity() {
         let combined = Rights::SEND.union(Rights::RECEIVE);
         assert!(combined.contains(Rights::SEND));
@@ -898,6 +948,7 @@ mod tests {
         assert!(!Rights::SEND.is_valid_for(REPLY));
         assert!(Rights::BLOCK_READ.is_valid_for(BLOCK));
         assert!(Rights::BLOCK_INFO.is_valid_for(BLOCK));
+        assert!(Rights::BLOCK_WRITE.is_valid_for(BLOCK));
         assert!(!Rights::TRANSFER.is_valid_for(BLOCK));
         assert!(Rights::SERVICE_START.is_valid_for(SERVICE));
         assert_eq!(

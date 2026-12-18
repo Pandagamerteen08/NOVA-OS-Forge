@@ -19,6 +19,8 @@ pub mod input;
 pub mod protocol;
 pub mod queue;
 pub mod render;
+pub mod server;
+pub mod wire;
 
 pub use compositor::{
     CommitResult, Compositor, ContentPoint, DisplayRecoveryState, RenderStats, WindowHandle,
@@ -38,4 +40,10 @@ pub use protocol::{
 pub use queue::EventQueue;
 pub use render::{
     ACCENT_FOCUS, BACKGROUND, BORDER_UNFOCUSED, CLOSE_BUTTON, CONTENT_EMPTY, TITLE_BAR,
+};
+pub use server::{DisplayServer, MAX_SHARED_SURFACES, SYSTEM_CLIENT_ID, SurfaceBackend};
+pub use wire::{
+    WIRE_MAX_RECORD_BYTES, WIRE_VERSION, WireDamageRect, WireError, WireEvent, WireHeader,
+    WireReply, WireRequest, decode_reply, decode_request, encode_event, encode_reply,
+    encode_request,
 };

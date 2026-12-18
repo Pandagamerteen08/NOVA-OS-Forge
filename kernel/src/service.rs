@@ -7,17 +7,22 @@
 
 use core::mem::size_of;
 
-use nova_security::{ObjectType, Rights};
+use nova_security::{Capability, ObjectType, Rights};
 #[cfg(feature = "storage-probe-test")]
 use nova_syscall::SERVICE_ID_STORAGE_PROBE;
 use nova_syscall::{
-    BLOCK_DEVICE_ATA, BlockInfoRequest, BlockInfoResponse, BlockReadRequest, BlockReadResponse,
+    BLOCK_DEVICE_ATA, BlockFlushRequest, BlockFlushResponse, BlockInfoRequest, BlockInfoResponse,
+    BlockReadRequest, BlockReadResponse, BlockWriteRequest, BlockWriteResponse,
     INPUT_POLL_KEYBOARD, INPUT_POLL_POINTER, InputPollRequest, InputPollResponse,
     InputStatusRequest, InputStatusResponse, KeyEventRecord, MAX_BLOCK_READ_BYTES,
-    PointerEventRecord, SERVICE_ID_SESSION, SERVICE_ID_STARTUP, SERVICE_ID_STORAGE,
-    SERVICE_ID_TERMINAL, STATUS_BUSY, STATUS_FAULT, STATUS_INVALID_ARGUMENT, STATUS_IO,
-    STATUS_NO_DEVICE, STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_PERMISSION, STATUS_STATE,
-    STATUS_WRONG_TYPE, ServiceStartRequest, ServiceStartResponse,
+    MAX_BLOCK_WRITE_BYTES, PointerEventRecord, SERVICE_ID_ACCOUNTS, SERVICE_ID_AUDIO,
+    SERVICE_ID_DEVICE_MANAGER, SERVICE_ID_DISPLAY, SERVICE_ID_FILES, SERVICE_ID_HELP,
+    SERVICE_ID_INSTALLER, SERVICE_ID_NETWORK, SERVICE_ID_PACKAGE, SERVICE_ID_PACKAGE_MANAGER,
+    SERVICE_ID_SERVICE_MANAGER, SERVICE_ID_SESSION, SERVICE_ID_SETTINGS, SERVICE_ID_SETTINGS_APP,
+    SERVICE_ID_SETUP, SERVICE_ID_STARTUP, SERVICE_ID_STORAGE, SERVICE_ID_SYSTEM_MONITOR,
+    SERVICE_ID_TERMINAL, SERVICE_ID_WINDOW_TEST, STATUS_BUSY, STATUS_FAULT,
+    STATUS_INVALID_ARGUMENT, STATUS_IO, STATUS_NO_DEVICE, STATUS_NOT_SUPPORTED, STATUS_OK,
+    STATUS_PERMISSION, STATUS_STATE, STATUS_WRONG_TYPE, ServiceStartRequest, ServiceStartResponse,
 };
 
 use crate::capability;
@@ -26,6 +31,9 @@ use crate::drivers::ata;
 /// Kernel scratch buffer for one bounded block read. A successful transport
 /// read is copied to the caller only after the whole request succeeds.
 static mut BLOCK_READ_SCRATCH: [u8; MAX_BLOCK_READ_BYTES] = [0; MAX_BLOCK_READ_BYTES];
+
+/// Kernel scratch buffer for one bounded block write.
+static mut BLOCK_WRITE_SCRATCH: [u8; MAX_BLOCK_WRITE_BYTES] = [0; MAX_BLOCK_WRITE_BYTES];
 
 fn check_header(request: &nova_syscall::RecordHeader) -> Result<(), i32> {
     if request.version != nova_syscall::ABI_RECORD_VERSION {
@@ -52,7 +60,7 @@ pub fn syscall_block_info(pid: u64, req: &BlockInfoRequest, resp_ptr: u64) -> u6
     let mut response = BlockInfoResponse {
         header: nova_syscall::ResponseHeader::new(STATUS_OK),
         block_size: 0,
-        read_only: 1,
+        read_only: 0,
         block_count: 0,
         max_transfer_blocks: 0,
         reserved: 0,
@@ -73,7 +81,7 @@ pub fn syscall_block_info(pid: u64, req: &BlockInfoRequest, resp_ptr: u64) -> u6
                 match ata::block_info() {
                     Ok(geometry) => {
                         response.block_size = geometry.block_size;
-                        response.read_only = 1;
+                        response.read_only = 0;
                         response.block_count = geometry.block_count;
                         response.max_transfer_blocks = geometry.max_transfer_blocks;
                         STATUS_OK
@@ -172,6 +180,102 @@ pub fn syscall_block_read(pid: u64, req: &BlockReadRequest, resp_ptr: u64) -> u6
     write_response(pid, resp_ptr, &response)
 }
 
+/// Handles `SYS_BLOCK_WRITE`.
+pub fn syscall_block_write(pid: u64, req: &BlockWriteRequest, resp_ptr: u64) -> u64 {
+    let mut response = BlockWriteResponse {
+        header: nova_syscall::ResponseHeader::new(STATUS_OK),
+        reserved: 0,
+    };
+
+    let status = match (|| -> Result<(), i32> {
+        check_header(&req.header)?;
+        let capability = capability::require(
+            pid,
+            nova_security::Handle::from_raw(req.block_device_handle),
+            ObjectType::BlockDevice,
+            Rights::BLOCK_WRITE,
+        )
+        .map_err(capability::error_status)?;
+        if capability.object_id != BLOCK_DEVICE_ATA {
+            return Err(STATUS_STATE);
+        }
+        if req.count == 0 {
+            return Err(STATUS_INVALID_ARGUMENT);
+        }
+        let geometry = ata::block_info().map_err(|_| STATUS_NO_DEVICE)?;
+        let block_size = geometry.block_size;
+        if req.count > geometry.max_transfer_blocks {
+            return Err(STATUS_INVALID_ARGUMENT);
+        }
+        let byte_count = u64::from(req.count)
+            .checked_mul(u64::from(block_size))
+            .ok_or(STATUS_INVALID_ARGUMENT)?;
+        if byte_count > MAX_BLOCK_WRITE_BYTES as u64 || u64::from(req.buffer_len) != byte_count {
+            return Err(STATUS_INVALID_ARGUMENT);
+        }
+        let end = req
+            .lba
+            .checked_add(u64::from(req.count))
+            .ok_or(STATUS_INVALID_ARGUMENT)?;
+        if end > geometry.block_count {
+            return Err(STATUS_INVALID_ARGUMENT);
+        }
+        let Some(space) = crate::process::space(pid) else {
+            return Err(STATUS_STATE);
+        };
+        if space
+            .validate_user_range(req.buffer_ptr, byte_count, false)
+            .is_err()
+        {
+            return Err(STATUS_FAULT);
+        }
+        let length = byte_count as usize;
+        // Safety: single-core syscall path with interrupts disabled and a
+        // static scratch buffer with one owner.
+        let scratch = unsafe { &mut *core::ptr::addr_of_mut!(BLOCK_WRITE_SCRATCH) };
+        let buffer = &mut scratch[..length];
+        space
+            .copy_from_user(req.buffer_ptr, buffer)
+            .map_err(|_| STATUS_FAULT)?;
+        ata::write_blocks(req.lba, req.count, buffer).map_err(|_| STATUS_IO)?;
+        Ok(())
+    })() {
+        Ok(()) => STATUS_OK,
+        Err(status) => status,
+    };
+
+    response.header = nova_syscall::ResponseHeader::new(status);
+    write_response(pid, resp_ptr, &response)
+}
+
+/// Handles `SYS_BLOCK_FLUSH`.
+pub fn syscall_block_flush(pid: u64, req: &BlockFlushRequest, resp_ptr: u64) -> u64 {
+    let mut response = BlockFlushResponse {
+        header: nova_syscall::ResponseHeader::new(STATUS_OK),
+        reserved: 0,
+    };
+    let status = match (|| -> Result<(), i32> {
+        check_header(&req.header)?;
+        let capability = capability::require(
+            pid,
+            nova_security::Handle::from_raw(req.block_device_handle),
+            ObjectType::BlockDevice,
+            Rights::BLOCK_WRITE,
+        )
+        .map_err(capability::error_status)?;
+        if capability.object_id != BLOCK_DEVICE_ATA {
+            return Err(STATUS_STATE);
+        }
+        ata::flush_cache().map_err(|_| STATUS_IO)?;
+        Ok(())
+    })() {
+        Ok(()) => STATUS_OK,
+        Err(status) => status,
+    };
+    response.header = nova_syscall::ResponseHeader::new(status);
+    write_response(pid, resp_ptr, &response)
+}
+
 /// Handles `SYS_INPUT_POLL` for the single input owner.
 pub fn syscall_input_poll(pid: u64, req: &InputPollRequest, resp_ptr: u64) -> u64 {
     let mut response = InputPollResponse {
@@ -252,6 +356,152 @@ fn spawn_error_status(error: crate::user_sched::SpawnError) -> i32 {
     }
 }
 
+/// Rejects a missing or wrong-typed service argument capability.
+fn duplicate_endpoint_arg(pid: u64, arg_handle: u64, rights: Rights) -> Result<Capability, i32> {
+    if arg_handle == 0 {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    let capability =
+        capability::duplicate_subset(pid, nova_security::Handle::from_raw(arg_handle), rights)
+            .map_err(capability::error_status)?;
+    if capability.object_type != ObjectType::Endpoint {
+        return Err(STATUS_WRONG_TYPE);
+    }
+    Ok(capability)
+}
+
+fn install_receive_endpoint(child_pid: u64) -> Result<u32, i32> {
+    let Some(endpoint_id) = crate::ipc::create_endpoint_object() else {
+        return Err(STATUS_BUSY);
+    };
+    if capability::install(
+        child_pid,
+        ObjectType::Endpoint,
+        endpoint_id,
+        Rights::RECEIVE,
+    )
+    .is_err()
+    {
+        crate::ipc::free_unreferenced_endpoint(endpoint_id);
+        return Err(STATUS_STATE);
+    }
+    Ok(endpoint_id)
+}
+
+fn grant_parent_endpoint(pid: u64, endpoint_id: u32) -> Result<u64, i32> {
+    capability::install(
+        pid,
+        ObjectType::Endpoint,
+        endpoint_id,
+        Rights::SEND.union(Rights::CALL).union(Rights::TRANSFER),
+    )
+    .map(|handle| handle.raw())
+    .map_err(capability::error_status)
+}
+
+fn cleanup_child_endpoint(child_pid: u64, endpoint_id: Option<u32>) {
+    let _ = crate::user_sched::terminate_unstarted_service(child_pid);
+    if let Some(endpoint_id) = endpoint_id {
+        crate::ipc::free_unreferenced_endpoint(endpoint_id);
+    }
+}
+
+/// Starts a registry-managed service with `[optional storage arg, endpoint]`.
+fn start_optional_service(
+    pid: u64,
+    service_id: u32,
+    arg_handle: u64,
+    named: bool,
+) -> Result<(u64, u64), i32> {
+    let image = match service_id {
+        SERVICE_ID_DEVICE_MANAGER => crate::service_images::DEVICE_MANAGER_ELF,
+        SERVICE_ID_SETTINGS => crate::service_images::SETTINGS_SERVICE_ELF,
+        SERVICE_ID_ACCOUNTS => crate::service_images::ACCOUNTS_SERVICE_ELF,
+        SERVICE_ID_PACKAGE => crate::service_images::PACKAGE_SERVICE_ELF,
+        SERVICE_ID_AUDIO => crate::service_images::AUDIO_SERVICE_ELF,
+        SERVICE_ID_NETWORK => crate::service_images::NETWORK_SERVICE_ELF,
+        SERVICE_ID_DISPLAY => crate::service_images::DISPLAY_SERVICE_ELF,
+        _ => return Err(STATUS_NOT_SUPPORTED),
+    };
+    let arg = if named {
+        Some(duplicate_endpoint_arg(
+            pid,
+            arg_handle,
+            Rights::SEND.union(Rights::CALL),
+        )?)
+    } else {
+        None
+    };
+    let stack_pages = match service_id {
+        SERVICE_ID_ACCOUNTS => 32,
+        SERVICE_ID_SETTINGS => 256,
+        SERVICE_ID_PACKAGE => 96,
+        SERVICE_ID_DISPLAY => 32,
+        _ => 16,
+    };
+    let child_pid = crate::user_sched::spawn_service_with_stack(image, pid, stack_pages)
+        .map_err(spawn_error_status)?;
+    if (service_id == SERVICE_ID_AUDIO && crate::hardware::grant_audio_device(child_pid).is_err())
+        || (service_id == SERVICE_ID_NETWORK
+            && crate::hardware::grant_network_device(child_pid).is_err())
+    {
+        cleanup_child_endpoint(child_pid, None);
+        return Err(STATUS_STATE);
+    }
+    if let Some(arg) = arg
+        && capability::install(child_pid, arg.object_type, arg.object_id, arg.rights).is_err()
+    {
+        cleanup_child_endpoint(child_pid, None);
+        return Err(STATUS_STATE);
+    }
+    let endpoint_id = match install_receive_endpoint(child_pid) {
+        Ok(endpoint_id) => endpoint_id,
+        Err(status) => {
+            cleanup_child_endpoint(child_pid, None);
+            return Err(status);
+        }
+    };
+    if service_id == SERVICE_ID_DISPLAY
+        && (crate::display_service::grant_owner(child_pid).is_err()
+            || crate::drivers::keyboard::set_input_owner(child_pid).is_err()
+            || crate::drivers::mouse::set_input_owner(child_pid).is_err())
+    {
+        let _ = crate::display_service::release_owner(child_pid);
+        let _ = crate::drivers::keyboard::release_input_owner(child_pid);
+        let _ = crate::drivers::mouse::release_input_owner(child_pid);
+        cleanup_child_endpoint(child_pid, Some(endpoint_id));
+        return Err(STATUS_STATE);
+    }
+    match grant_parent_endpoint(pid, endpoint_id) {
+        Ok(handle) => Ok((child_pid, handle)),
+        Err(status) => {
+            if service_id == SERVICE_ID_DISPLAY {
+                let _ = crate::display_service::release_owner(child_pid);
+                let _ = crate::drivers::keyboard::release_input_owner(child_pid);
+                let _ = crate::drivers::mouse::release_input_owner(child_pid);
+            }
+            cleanup_child_endpoint(child_pid, Some(endpoint_id));
+            Err(status)
+        }
+    }
+}
+
+fn start_registry_client(
+    pid: u64,
+    arg_handle: u64,
+    image: &[u8],
+    stack_pages: usize,
+) -> Result<u64, i32> {
+    let arg = duplicate_endpoint_arg(pid, arg_handle, Rights::SEND.union(Rights::CALL))?;
+    let child_pid = crate::user_sched::spawn_service_with_stack(image, pid, stack_pages)
+        .map_err(spawn_error_status)?;
+    if capability::install(child_pid, arg.object_type, arg.object_id, arg.rights).is_err() {
+        cleanup_child_endpoint(child_pid, None);
+        return Err(STATUS_STATE);
+    }
+    Ok(child_pid)
+}
+
 /// Handles `SYS_SERVICE_START`.
 pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64) -> u64 {
     let mut response = ServiceStartResponse {
@@ -305,7 +555,9 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     child_pid,
                     ObjectType::BlockDevice,
                     BLOCK_DEVICE_ATA,
-                    Rights::BLOCK_READ.union(Rights::BLOCK_INFO),
+                    Rights::BLOCK_READ
+                        .union(Rights::BLOCK_INFO)
+                        .union(Rights::BLOCK_WRITE),
                 )
                 .is_err()
                     || capability::install(
@@ -397,13 +649,40 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                 Ok(())
             }
             SERVICE_ID_SESSION => {
-                if req.arg_handle != 0 {
-                    return Err(STATUS_INVALID_ARGUMENT);
-                }
+                // The session may receive one service endpoint as its first
+                // handle (for example the display service endpoint). With no
+                // argument handle, the original single screen path is kept.
+                let transferred = if req.arg_handle != 0 {
+                    let capability = capability::duplicate_subset(
+                        pid,
+                        nova_security::Handle::from_raw(req.arg_handle),
+                        Rights::SEND.union(Rights::CALL).union(Rights::TRANSFER),
+                    )
+                    .map_err(capability::error_status)?;
+                    if capability.object_type != ObjectType::Endpoint {
+                        return Err(STATUS_WRONG_TYPE);
+                    }
+                    Some(capability)
+                } else {
+                    None
+                };
 
                 let child_pid =
                     crate::user_sched::spawn_service(crate::service_images::SESSION_ELF, pid)
                         .map_err(spawn_error_status)?;
+
+                if let Some(capability) = transferred
+                    && capability::install(
+                        child_pid,
+                        capability.object_type,
+                        capability.object_id,
+                        capability.rights,
+                    )
+                    .is_err()
+                {
+                    let _ = crate::user_sched::terminate_unstarted_service(child_pid);
+                    return Err(STATUS_STATE);
+                }
 
                 if crate::display_service::grant_owner(child_pid).is_err()
                     || crate::drivers::keyboard::set_input_owner(child_pid).is_err()
@@ -479,6 +758,150 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                 response.endpoint_handle = 0;
                 Ok(())
             }
+            SERVICE_ID_SERVICE_MANAGER => {
+                let storage_arg = duplicate_endpoint_arg(
+                    pid,
+                    req.arg_handle,
+                    Rights::SEND.union(Rights::CALL).union(Rights::TRANSFER),
+                )?;
+                let child_pid = crate::user_sched::spawn_service_with_stack(
+                    crate::service_images::SERVICE_MANAGER_ELF,
+                    pid,
+                    24,
+                )
+                .map_err(spawn_error_status)?;
+                if capability::install(
+                    child_pid,
+                    ObjectType::ServiceControl,
+                    1,
+                    Rights::SERVICE_START,
+                )
+                .is_err()
+                    || capability::install(
+                        child_pid,
+                        storage_arg.object_type,
+                        storage_arg.object_id,
+                        storage_arg.rights,
+                    )
+                    .is_err()
+                {
+                    cleanup_child_endpoint(child_pid, None);
+                    return Err(STATUS_STATE);
+                }
+                let endpoint_id = match install_receive_endpoint(child_pid) {
+                    Ok(endpoint_id) => endpoint_id,
+                    Err(status) => {
+                        cleanup_child_endpoint(child_pid, None);
+                        return Err(status);
+                    }
+                };
+                let parent_handle = match grant_parent_endpoint(pid, endpoint_id) {
+                    Ok(handle) => handle,
+                    Err(status) => {
+                        cleanup_child_endpoint(child_pid, Some(endpoint_id));
+                        return Err(status);
+                    }
+                };
+                unsafe {
+                    crate::serial::write_string("[SVC-MGR] Launching native service manager, PID ");
+                    crate::write_number(child_pid);
+                    crate::serial::write_line(".");
+                }
+                response.pid = child_pid;
+                response.endpoint_handle = parent_handle;
+                Ok(())
+            }
+            SERVICE_ID_DEVICE_MANAGER
+            | SERVICE_ID_SETTINGS
+            | SERVICE_ID_ACCOUNTS
+            | SERVICE_ID_PACKAGE
+            | SERVICE_ID_AUDIO
+            | SERVICE_ID_NETWORK
+            | SERVICE_ID_DISPLAY => {
+                let named = matches!(
+                    req.service_id,
+                    SERVICE_ID_SETTINGS
+                        | SERVICE_ID_ACCOUNTS
+                        | SERVICE_ID_PACKAGE
+                        | SERVICE_ID_AUDIO
+                );
+                let (child_pid, parent_handle) =
+                    start_optional_service(pid, req.service_id, req.arg_handle, named)?;
+                unsafe {
+                    crate::serial::write_string("[SVC-MGR] Launching managed service ");
+                    crate::write_number(u64::from(req.service_id));
+                    crate::serial::write_string(", PID ");
+                    crate::write_number(child_pid);
+                    crate::serial::write_line(".");
+                }
+                response.pid = child_pid;
+                response.endpoint_handle = parent_handle;
+                Ok(())
+            }
+            SERVICE_ID_SETUP | SERVICE_ID_INSTALLER => {
+                let arg =
+                    duplicate_endpoint_arg(pid, req.arg_handle, Rights::SEND.union(Rights::CALL))?;
+                let (image, stack_pages) = match req.service_id {
+                    SERVICE_ID_SETUP => (crate::service_images::SETUP_SERVICE_ELF, 32),
+                    _ => (crate::service_images::INSTALLER_SERVICE_ELF, 48),
+                };
+                let child_pid =
+                    crate::user_sched::spawn_service_with_stack(image, pid, stack_pages)
+                        .map_err(spawn_error_status)?;
+                if capability::install(child_pid, arg.object_type, arg.object_id, arg.rights)
+                    .is_err()
+                {
+                    cleanup_child_endpoint(child_pid, None);
+                    return Err(STATUS_STATE);
+                }
+                if crate::display_service::grant_owner(child_pid).is_err()
+                    || crate::drivers::keyboard::set_input_owner(child_pid).is_err()
+                    || crate::drivers::mouse::set_input_owner(child_pid).is_err()
+                {
+                    let _ = crate::display_service::release_owner(child_pid);
+                    let _ = crate::drivers::keyboard::release_input_owner(child_pid);
+                    let _ = crate::drivers::mouse::release_input_owner(child_pid);
+                    cleanup_child_endpoint(child_pid, None);
+                    return Err(STATUS_STATE);
+                }
+                unsafe {
+                    crate::serial::write_string(
+                        "[SVC] Launching trusted setup/installer service PID ",
+                    );
+                    crate::write_number(child_pid);
+                    crate::serial::write_line(".");
+                }
+                response.pid = child_pid;
+                response.endpoint_handle = 0;
+                Ok(())
+            }
+            SERVICE_ID_WINDOW_TEST
+            | SERVICE_ID_FILES
+            | SERVICE_ID_SYSTEM_MONITOR
+            | SERVICE_ID_PACKAGE_MANAGER
+            | SERVICE_ID_HELP
+            | SERVICE_ID_SETTINGS_APP => {
+                let image = match req.service_id {
+                    SERVICE_ID_WINDOW_TEST => crate::service_images::WINDOW_TEST_ELF,
+                    SERVICE_ID_FILES => crate::service_images::FILES_APP_ELF,
+                    SERVICE_ID_SYSTEM_MONITOR => crate::service_images::SYSTEM_MONITOR_APP_ELF,
+                    SERVICE_ID_PACKAGE_MANAGER => crate::service_images::PACKAGE_MANAGER_APP_ELF,
+                    SERVICE_ID_HELP => crate::service_images::HELP_APP_ELF,
+                    _ => crate::service_images::SETTINGS_APP_ELF,
+                };
+                let stack_pages = 32;
+                let child_pid = start_registry_client(pid, req.arg_handle, image, stack_pages)?;
+                unsafe {
+                    crate::serial::write_string("[SVC] Launching client application ");
+                    crate::write_number(u64::from(req.service_id));
+                    crate::serial::write_string(", PID ");
+                    crate::write_number(child_pid);
+                    crate::serial::write_line(".");
+                }
+                response.pid = child_pid;
+                response.endpoint_handle = 0;
+                Ok(())
+            }
             // The storage probe is a development fixture. It exists only in
             // the isolated diagnostic kernel; normal kernels reject this
             // service ID and embed no probe ELF.
@@ -495,9 +918,12 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     return Err(STATUS_WRONG_TYPE);
                 }
 
-                let child_pid =
-                    crate::user_sched::spawn_service(crate::service_images::STORAGE_PROBE_ELF, pid)
-                        .map_err(spawn_error_status)?;
+                let child_pid = crate::user_sched::spawn_service_with_stack(
+                    crate::service_images::STORAGE_PROBE_ELF,
+                    pid,
+                    32,
+                )
+                .map_err(spawn_error_status)?;
 
                 if capability::install(
                     child_pid,

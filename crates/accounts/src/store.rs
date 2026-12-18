@@ -299,18 +299,18 @@ pub struct RemovalOutcome {
 }
 
 #[derive(Clone, Copy)]
-struct AccountRecord {
-    id: AccountId,
-    username: Username,
-    role: Role,
-    enabled: bool,
-    password_hash: PhcString,
-    pin_hash: Option<PhcString>,
-    recovery_hash: Option<PhcString>,
-    failed_attempts: u32,
-    locked_until: u64,
-    created_at: u64,
-    last_login: Option<u64>,
+pub(crate) struct AccountRecord {
+    pub(crate) id: AccountId,
+    pub(crate) username: Username,
+    pub(crate) role: Role,
+    pub(crate) enabled: bool,
+    pub(crate) password_hash: PhcString,
+    pub(crate) pin_hash: Option<PhcString>,
+    pub(crate) recovery_hash: Option<PhcString>,
+    pub(crate) failed_attempts: u32,
+    pub(crate) locked_until: u64,
+    pub(crate) created_at: u64,
+    pub(crate) last_login: Option<u64>,
 }
 
 impl AccountRecord {
@@ -332,15 +332,15 @@ impl AccountRecord {
 
 /// Bounded local account store.
 pub struct AccountStore {
-    accounts: [Option<AccountRecord>; MAX_ACCOUNTS],
-    next_id: u32,
-    elevations: [Option<Elevation>; MAX_ELEVATIONS],
-    next_elevation_id: u64,
-    audit: [AccountAuditEvent; MAX_AUDIT_EVENTS],
-    audit_len: usize,
-    next_audit_sequence: u32,
-    params: PasswordParams,
-    policy: SignInPolicy,
+    pub(crate) accounts: [Option<AccountRecord>; MAX_ACCOUNTS],
+    pub(crate) next_id: u32,
+    pub(crate) elevations: [Option<Elevation>; MAX_ELEVATIONS],
+    pub(crate) next_elevation_id: u64,
+    pub(crate) audit: [AccountAuditEvent; MAX_AUDIT_EVENTS],
+    pub(crate) audit_len: usize,
+    pub(crate) next_audit_sequence: u32,
+    pub(crate) params: PasswordParams,
+    pub(crate) policy: SignInPolicy,
 }
 
 impl Default for AccountStore {

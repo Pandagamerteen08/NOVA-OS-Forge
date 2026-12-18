@@ -12,6 +12,7 @@ extern crate std;
 
 pub mod preview;
 pub mod privacy;
+pub mod store;
 pub mod wizard;
 
 /// Errors returned by setup policy operations.
@@ -103,6 +104,10 @@ pub use preview::{PREVIEW_TIMEOUT_MS, Preview, PreviewEvent};
 pub use privacy::{
     AppRole, BackupChoice, DefaultAppChoice, MAX_DEFAULT_APP_CHOICES, PrivacyChoices,
     TelemetryCategory, UpdatePreference, default_app_choice, validate_default_app,
+};
+pub use store::{
+    PersistentSetupStore, SETUP_RECORD_MAGIC, SETUP_RECORD_VERSION, SETUP_SLOT_BYTES, SetupStorage,
+    SetupStoreError, StoredSetup,
 };
 pub use wizard::{
     AccessibilitySettings, AccountDraft, AccountRole, AudioSettings, DisplaySettings,

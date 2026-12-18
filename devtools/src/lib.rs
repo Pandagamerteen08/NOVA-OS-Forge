@@ -5,6 +5,8 @@
 //! outside this repository. Production private keys are never generated into,
 //! read from, or embedded in tracked repository paths by this tool.
 
+pub mod chime;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -686,6 +688,7 @@ fn usage() -> &'static str {
        nova-devtools inspect <kind> <file>\n\
        nova-devtools repo-sign --payload FILE --sequence N --issued-at N --expires-at N --channel stable|development --key FILE --out FILE\n\
        nova-devtools repo-verify FILE --trust ID:PUBLIC_HEX:PURPOSES... --now N\n\
+       nova-devtools compose-chime --out FILE\n\
      Development keys are marked NOVA-DEV-KEY-V1 and must be kept outside the repository.\n"
 }
 
@@ -823,6 +826,24 @@ pub fn run(args: &[String]) -> Result<(), String> {
             println!("sequence={sequence}");
             println!("key_id={key_id}");
             println!("output={}", out.display());
+            Ok(())
+        }
+        "compose-chime" => {
+            let parsed = parse_cli(rest, &["--out"], &[], &[])?;
+            if !parsed.positional.is_empty() {
+                return Err("usage: nova-devtools compose-chime --out FILE".to_string());
+            }
+            let out = Path::new(required(&parsed, "--out")?);
+            let wav = chime::compose_startup_chime_wav();
+            fs::write(out, &wav)
+                .map_err(|error| format!("cannot write {}: {error}", out.display()))?;
+            println!("status=ok");
+            println!("output={}", out.display());
+            println!("bytes={}", wav.len());
+            println!("frames={}", chime::CHIME_FRAMES);
+            println!("duration_ms={}", chime::CHIME_DURATION_MS);
+            println!("sample_rate={}", chime::CHIME_SAMPLE_RATE);
+            println!("channels={}", chime::CHIME_CHANNELS);
             Ok(())
         }
         "repo-verify" => {
@@ -1190,12 +1211,45 @@ mod tests {
     }
 
     #[test]
+    fn dev_root_public_metadata_matches_derived_key_id() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/trust/nova-dev-root.pub");
+        let text = fs::read_to_string(&path).unwrap();
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some("NOVA-TRUST-V1"));
+        let mut fields = BTreeMap::new();
+        for line in lines.filter(|line| !line.trim().is_empty()) {
+            let (name, value) = line.split_once('=').unwrap();
+            fields.insert(name, value);
+        }
+        assert_eq!(fields.get("key_id"), Some(&"23821273"));
+        let public_hex = fields.get("public_key").unwrap();
+        let public_bytes = hex_decode(public_hex, 32).unwrap();
+        let mut public = [0u8; 32];
+        public.copy_from_slice(&public_bytes);
+        assert_eq!(derive_key_id(&public), 23821273);
+        assert_eq!(fields.get("purposes"), Some(&"127"));
+        assert_eq!(fields.get("valid_from"), Some(&"0"));
+        assert_eq!(fields.get("valid_until"), Some(&"4294967295"));
+    }
+
+    #[test]
     fn cli_parses_and_runs_basic_commands() {
         let dir = TempDir::new("cli");
         let key_path = dir.join("cli.key");
         let args = vec!["keygen".to_string(), key_path.display().to_string()];
         run(&args).unwrap();
         assert!(key_path.exists());
+        let chime_path = dir.join("chime.wav");
+        run(&[
+            "compose-chime".to_string(),
+            "--out".to_string(),
+            chime_path.display().to_string(),
+        ])
+        .unwrap();
+        assert_eq!(
+            fs::read(&chime_path).unwrap().len(),
+            44 + chime::CHIME_FRAMES * 4
+        );
         assert!(run(&[]).is_ok());
         assert!(run(&["unknown".to_string()]).is_err());
         let key = load_dev_key(&key_path, &repo_root().unwrap()).unwrap();

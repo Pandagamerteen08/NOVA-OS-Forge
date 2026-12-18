@@ -26,8 +26,8 @@ pub struct AcceptedMetadata {
 /// Bounded repository freshness state for one configured channel.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RepositoryState {
-    expected_channel: Channel,
-    accepted: Option<AcceptedMetadata>,
+    pub(crate) expected_channel: Channel,
+    pub(crate) accepted: Option<AcceptedMetadata>,
 }
 
 impl RepositoryState {

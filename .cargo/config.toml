@@ -5,4 +5,8 @@ rustflags = [
     "-C", "code-model=kernel",
     "-C", "linker=rust-lld",
     "-C", "link-arg=-Tkernel/linker.ld",
+    # Use the portable serial Curve25519 backend for the freestanding kernel.
+    # The SIMD backend emits x86 vector operations that LLVM cannot codegen
+    # under the kernel code model (rustc crashes in the freestanding build).
+    "--cfg", "curve25519_dalek_backend=\"serial\"",
 ]

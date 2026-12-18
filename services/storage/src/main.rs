@@ -1,9 +1,12 @@
-//! Trusted ring-3 read-only storage and filesystem service.
+//! Trusted ring-3 storage and filesystem service.
 //!
-//! The service owns GPT discovery, FAT mounts, path validation and the file
-//! and directory handle namespace. It reaches the disk only through the
-//! kernel-granted read-only block-device capability and serves ordinary
-//! clients over one synchronous IPC endpoint. No generic write path exists.
+//! The service owns GPT discovery, FAT12/16/32 and bounded NovaFS mounts,
+//! path validation and the file and directory handle namespace. It reaches
+//! the disk only through the kernel-granted block-device capability and
+//! serves clients over one synchronous IPC endpoint. Protocol v1 read-only
+//! requests remain compatible; protocol v2 adds bounded 4 KiB reads/writes
+//! and path mutations on writable mounts. Read-only FAT12/16 mounts and a
+//! read-only kernel capability reject mutations with `STATUS_NOT_SUPPORTED`.
 
 #![no_std]
 #![no_main]
@@ -16,39 +19,56 @@ use nova_filesystem::fat::directory::DirectorySlot;
 use nova_filesystem::fat::{
     DirectorySummary, FileHandle, MountError, PathError, ReadOnlyFatMount, ResolvedPath,
 };
+use nova_filesystem::fat_write::{FatWriteError, WritableFat32};
+use nova_filesystem::novafs::{
+    Credentials, DirEntryInfo, EntryKind, FsError, MAX_DEVICE_BLOCKS, MAX_DIR_ENTRIES,
+    MAX_FILE_BYTES, MountState, NovaFs,
+};
 use nova_storage::fat::FatVariant;
 use nova_storage::gpt::{self, PartitionEntry, PartitionList};
 use nova_storage::partition::PartitionView;
-use nova_storage::{BlockDevice, BlockReader, Geometry};
+use nova_storage::{BlockDevice, BlockReader, Geometry, WritableBlockDevice};
 use nova_syscall::storage::{
-    CloseDirReply, CloseDirRequest, CloseFileReply, CloseFileRequest, DirEntry, ListDirReply,
-    ListDirRequest, MAX_DIR_ENTRIES_PER_REPLY, MAX_STORAGE_NAME_BYTES, MAX_STORAGE_PATH_BYTES,
+    CloseDirReply, CloseDirRequest, CloseFileReply, CloseFileRequest, CreateRequest, DirEntry,
+    FileOpReply, FlushRequest, ListDirReply, ListDirRequest, MAX_DIR_ENTRIES_PER_REPLY,
+    MAX_STORAGE_DATA_CHUNK_BYTES, MAX_STORAGE_NAME_BYTES, MAX_STORAGE_PATH_BYTES,
     MAX_STORAGE_READ_CHUNK_BYTES, MountInfoReply, MountInfoRequest, OpenDirReply, OpenDirRequest,
-    OpenFileReply, OpenFileRequest, ReadFileReply, ReadFileRequest, STORAGE_OP_CLOSE,
-    STORAGE_OP_CLOSE_DIR, STORAGE_OP_LIST_DIR, STORAGE_OP_MOUNT_INFO, STORAGE_OP_OPEN,
-    STORAGE_OP_OPEN_DIR, STORAGE_OP_READ, STORAGE_OP_STAT, STORAGE_OP_VOLUMES, StatReply,
-    StatRequest, StorageReplyHeader, StorageRequestHeader, VolumeInfo, VolumesReply,
-    VolumesRequest,
+    OpenFileReply, OpenFileRequest, OpenWriteReply, OpenWriteRequest, ReadBigReply, ReadBigRequest,
+    ReadFileReply, ReadFileRequest, RemoveRequest, RenameRequest, STORAGE_FS_NOVAFS,
+    STORAGE_OP_CLOSE, STORAGE_OP_CLOSE_DIR, STORAGE_OP_CREATE, STORAGE_OP_FLUSH,
+    STORAGE_OP_LIST_DIR, STORAGE_OP_MKDIR, STORAGE_OP_MOUNT_INFO, STORAGE_OP_OPEN,
+    STORAGE_OP_OPEN_DIR, STORAGE_OP_OPEN_WRITE, STORAGE_OP_READ, STORAGE_OP_READ_BIG,
+    STORAGE_OP_REMOVE, STORAGE_OP_RENAME, STORAGE_OP_STAT, STORAGE_OP_TRUNCATE, STORAGE_OP_VOLUMES,
+    STORAGE_OP_WRITE, StatReply, StatRequest, StorageReplyHeader, StorageRequestHeader,
+    TruncateFileReply, TruncateFileRequest, VolumeInfo, VolumesReply, VolumesRequest,
+    WriteFileReply, WriteFileRequest,
 };
 use nova_syscall::{
-    ABI_RECORD_VERSION, BlockInfoRequest, BlockInfoResponse, BlockReadRequest, BlockReadResponse,
-    HandleInfoRequest, HandleInfoResponse, IpcCancelRequest, IpcCancelResponse, IpcReceiveRequest,
-    IpcReceiveResponse, IpcReplyRequest, IpcReplyResponse, MAX_BLOCK_READ_BYTES,
-    MAX_IPC_PAYLOAD_BYTES, MAX_STORAGE_VOLUMES, OBJECT_TYPE_BLOCK_DEVICE, OBJECT_TYPE_ENDPOINT,
-    RIGHT_BLOCK_INFO, RIGHT_BLOCK_READ, RIGHT_RECEIVE, RecordHeader, STATUS_INVALID_ARGUMENT,
-    STATUS_INVALID_HANDLE, STATUS_IO, STATUS_IS_DIRECTORY, STATUS_NAME_TOO_LONG, STATUS_NO_DEVICE,
-    STATUS_NOT_DIRECTORY, STATUS_NOT_FOUND, STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_PATH_INVALID,
-    STATUS_STALE_HANDLE, STATUS_TABLE_FULL, STORAGE_FS_FAT12, STORAGE_FS_FAT16, STORAGE_FS_FAT32,
-    STORAGE_FS_UNKNOWN, SYS_BLOCK_INFO, SYS_BLOCK_READ, SYS_EXIT, SYS_HANDLE_INFO, SYS_IPC_CANCEL,
-    SYS_IPC_RECEIVE, SYS_IPC_REPLY, SYS_WRITE, is_error,
+    ABI_RECORD_VERSION, BlockFlushRequest, BlockFlushResponse, BlockInfoRequest, BlockInfoResponse,
+    BlockReadRequest, BlockReadResponse, BlockWriteRequest, BlockWriteResponse, HandleInfoRequest,
+    HandleInfoResponse, IpcCancelRequest, IpcCancelResponse, IpcReceiveRequest, IpcReceiveResponse,
+    IpcReplyRequest, IpcReplyResponse, MAX_IPC_PAYLOAD_BYTES, MAX_STORAGE_VOLUMES,
+    OBJECT_TYPE_BLOCK_DEVICE, OBJECT_TYPE_ENDPOINT, RIGHT_BLOCK_INFO, RIGHT_BLOCK_READ,
+    RIGHT_BLOCK_WRITE, RIGHT_RECEIVE, RecordHeader, STATUS_INVALID_ARGUMENT, STATUS_INVALID_HANDLE,
+    STATUS_IO, STATUS_IS_DIRECTORY, STATUS_NAME_TOO_LONG, STATUS_NO_DEVICE, STATUS_NOT_DIRECTORY,
+    STATUS_NOT_FOUND, STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_PATH_INVALID, STATUS_PERMISSION,
+    STATUS_STALE_HANDLE, STATUS_STATE, STATUS_TABLE_FULL, STORAGE_FS_FAT12, STORAGE_FS_FAT16,
+    STORAGE_FS_FAT32, STORAGE_FS_UNKNOWN, SYS_BLOCK_FLUSH, SYS_BLOCK_INFO, SYS_BLOCK_READ,
+    SYS_BLOCK_WRITE, SYS_EXIT, SYS_HANDLE_INFO, SYS_IPC_CANCEL, SYS_IPC_RECEIVE, SYS_IPC_REPLY,
+    SYS_WRITE, is_error,
 };
 
 const BLOCK_HANDLE: u64 = 0x0001_0001;
 const ENDPOINT_HANDLE: u64 = 0x0001_0002;
 
-const MAX_OPEN_FILES: usize = 8;
+const MAX_OPEN_FILES: usize = 12;
 const MAX_OPEN_DIRS: usize = 8;
 const MAX_DIRECTORY_CACHE: usize = 64;
+const MAX_RECURSIVE_ENTRIES: usize = 16;
+const MAX_RECURSIVE_DEPTH: usize = 8;
+const MAX_BLOCK_SYSCALL_BYTES: usize = 4096;
+
+const SERVICE_CREDS: Credentials = Credentials::new(0, 0);
 
 #[inline]
 unsafe fn syscall4(number: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
@@ -238,32 +258,41 @@ fn cancel_reply(reply_handle: u64) {
     };
 }
 
+// ============================================================
+// KERNEL BLOCK DEVICE ADAPTERS
+// ============================================================
+
 #[derive(Clone, Copy)]
-struct AtaDevice {
+struct KernelBlockDevice {
     geometry: Geometry,
     block_handle: u64,
+    writable: bool,
 }
 
-impl BlockDevice for AtaDevice {
-    type Error = i32;
-
-    fn geometry(&self) -> Geometry {
-        self.geometry
-    }
-
-    fn read_block(&mut self, lba: u64, buffer: &mut [u8]) -> Result<(), Self::Error> {
-        if self.block_handle == 0
-            || buffer.len() != self.geometry.block_size()
-            || buffer.len() > MAX_BLOCK_READ_BYTES
+impl KernelBlockDevice {
+    fn read_range(&self, lba: u64, buffer: &mut [u8]) -> Result<(), i32> {
+        let block_size = self.geometry.block_size();
+        if buffer.len() > MAX_BLOCK_SYSCALL_BYTES
+            || block_size == 0
+            || buffer.len() % block_size != 0
         {
             return Err(STATUS_INVALID_ARGUMENT);
         }
-
+        let count = buffer.len() / block_size;
+        if count == 0 || count > self.geometry.max_transfer_blocks() {
+            return Err(STATUS_INVALID_ARGUMENT);
+        }
+        let end = lba
+            .checked_add(count as u64)
+            .ok_or(STATUS_INVALID_ARGUMENT)?;
+        if end > self.geometry.block_count() {
+            return Err(STATUS_INVALID_ARGUMENT);
+        }
         let request = BlockReadRequest {
             header: RecordHeader::new(size_of::<BlockReadRequest>() as u32),
             block_device_handle: self.block_handle,
             lba,
-            count: 1,
+            count: count as u32,
             buffer_len: buffer.len() as u32,
             buffer_ptr: buffer.as_mut_ptr() as u64,
         };
@@ -277,24 +306,297 @@ impl BlockDevice for AtaDevice {
                 size_of::<BlockReadResponse>() as u64,
             )
         };
-
         if is_error(result) {
             return Err(STATUS_IO);
         }
-
         if response.header.status != STATUS_OK {
             return Err(response.header.status);
         }
+        Ok(())
+    }
 
+    fn write_range(&self, lba: u64, buffer: &[u8]) -> Result<(), i32> {
+        if !self.writable {
+            return Err(STATUS_NOT_SUPPORTED);
+        }
+        let block_size = self.geometry.block_size();
+        if buffer.len() > MAX_BLOCK_SYSCALL_BYTES
+            || block_size == 0
+            || buffer.len() % block_size != 0
+        {
+            return Err(STATUS_INVALID_ARGUMENT);
+        }
+        let count = buffer.len() / block_size;
+        if count == 0 || count > self.geometry.max_transfer_blocks() {
+            return Err(STATUS_INVALID_ARGUMENT);
+        }
+        let end = lba
+            .checked_add(count as u64)
+            .ok_or(STATUS_INVALID_ARGUMENT)?;
+        if end > self.geometry.block_count() {
+            return Err(STATUS_INVALID_ARGUMENT);
+        }
+        let request = BlockWriteRequest {
+            header: RecordHeader::new(size_of::<BlockWriteRequest>() as u32),
+            block_device_handle: self.block_handle,
+            lba,
+            count: count as u32,
+            buffer_len: buffer.len() as u32,
+            buffer_ptr: buffer.as_ptr() as u64,
+        };
+        let mut response: BlockWriteResponse = zeroed();
+        let result = unsafe {
+            syscall4(
+                SYS_BLOCK_WRITE,
+                (&request as *const BlockWriteRequest) as u64,
+                size_of::<BlockWriteRequest>() as u64,
+                (&mut response as *mut BlockWriteResponse) as u64,
+                size_of::<BlockWriteResponse>() as u64,
+            )
+        };
+        if is_error(result) {
+            return Err(STATUS_IO);
+        }
+        if response.header.status != STATUS_OK {
+            return Err(response.header.status);
+        }
+        Ok(())
+    }
+
+    fn flush(&self) -> Result<(), i32> {
+        if !self.writable {
+            return Ok(());
+        }
+        let request = BlockFlushRequest {
+            header: RecordHeader::new(size_of::<BlockFlushRequest>() as u32),
+            block_device_handle: self.block_handle,
+        };
+        let mut response: BlockFlushResponse = zeroed();
+        let result = unsafe {
+            syscall4(
+                SYS_BLOCK_FLUSH,
+                (&request as *const BlockFlushRequest) as u64,
+                size_of::<BlockFlushRequest>() as u64,
+                (&mut response as *mut BlockFlushResponse) as u64,
+                size_of::<BlockFlushResponse>() as u64,
+            )
+        };
+        if is_error(result) {
+            return Err(STATUS_IO);
+        }
+        if response.header.status != STATUS_OK {
+            return Err(response.header.status);
+        }
         Ok(())
     }
 }
 
-struct MountState {
-    mount: ReadOnlyFatMount<AtaDevice>,
+impl BlockDevice for KernelBlockDevice {
+    type Error = i32;
+
+    fn geometry(&self) -> Geometry {
+        self.geometry
+    }
+
+    fn read_block(&mut self, lba: u64, buffer: &mut [u8]) -> Result<(), Self::Error> {
+        if buffer.len() != self.geometry.block_size() {
+            return Err(STATUS_INVALID_ARGUMENT);
+        }
+        self.read_range(lba, buffer)
+    }
+}
+
+impl WritableBlockDevice for KernelBlockDevice {
+    fn write_block(&mut self, lba: u64, buffer: &[u8]) -> Result<(), Self::Error> {
+        if buffer.len() != self.geometry.block_size() {
+            return Err(STATUS_INVALID_ARGUMENT);
+        }
+        self.write_range(lba, buffer)
+    }
+
+    fn flush(&mut self) -> Result<(), Self::Error> {
+        KernelBlockDevice::flush(self)
+    }
+}
+
+/// Bounded writable view over one validated GPT partition.
+#[derive(Clone, Copy)]
+struct PartitionDevice {
+    block: KernelBlockDevice,
+    first_lba: u64,
+    geometry: Geometry,
+}
+
+impl PartitionDevice {
+    fn from_entry(block: KernelBlockDevice, entry: &PartitionEntry) -> Option<Self> {
+        let bounds = block.geometry.block_count();
+        if entry.first_lba() < 2 || entry.block_count() == 0 || entry.last_lba() >= bounds {
+            return None;
+        }
+        let geometry = Geometry::new(
+            block.geometry.block_size(),
+            entry.block_count(),
+            block.geometry.max_transfer_blocks(),
+            1,
+        )
+        .ok()?;
+        Some(Self {
+            block,
+            first_lba: entry.first_lba(),
+            geometry,
+        })
+    }
+
+    fn absolute(&self, lba: u64) -> Option<u64> {
+        if lba >= self.geometry.block_count() {
+            return None;
+        }
+        self.first_lba.checked_add(lba)
+    }
+}
+
+impl BlockDevice for PartitionDevice {
+    type Error = i32;
+
+    fn geometry(&self) -> Geometry {
+        self.geometry
+    }
+
+    fn read_block(&mut self, lba: u64, buffer: &mut [u8]) -> Result<(), Self::Error> {
+        if buffer.len() != self.geometry.block_size() {
+            return Err(STATUS_INVALID_ARGUMENT);
+        }
+        let absolute = self.absolute(lba).ok_or(STATUS_INVALID_ARGUMENT)?;
+        self.block.read_range(absolute, buffer)
+    }
+}
+
+impl WritableBlockDevice for PartitionDevice {
+    fn write_block(&mut self, lba: u64, buffer: &[u8]) -> Result<(), Self::Error> {
+        if buffer.len() != self.geometry.block_size() {
+            return Err(STATUS_INVALID_ARGUMENT);
+        }
+        let absolute = self.absolute(lba).ok_or(STATUS_INVALID_ARGUMENT)?;
+        self.block.write_range(absolute, buffer)
+    }
+
+    fn flush(&mut self) -> Result<(), Self::Error> {
+        self.block.flush()
+    }
+}
+
+/// 4 KiB block view over a bounded prefix of one GPT partition for NovaFS.
+#[derive(Clone, Copy)]
+struct NovaPartitionDevice {
+    block: KernelBlockDevice,
+    first_lba: u64,
+    block_count: u32,
+    sectors_per_block: usize,
+    writable: bool,
+}
+
+impl NovaPartitionDevice {
+    fn from_entry(block: KernelBlockDevice, entry: &PartitionEntry) -> Option<Self> {
+        let block_size = block.geometry.block_size();
+        if block_size == 0 || block_size > 4096 || 4096 % block_size != 0 {
+            return None;
+        }
+        let sectors_per_block = 4096 / block_size;
+        let partition_blocks = entry.block_count();
+        if entry.first_lba() < 2
+            || partition_blocks < 8 * sectors_per_block as u64
+            || entry.last_lba() >= block.geometry.block_count()
+        {
+            return None;
+        }
+        let total_4k = partition_blocks / sectors_per_block as u64;
+        let bounded = total_4k.min(u64::from(MAX_DEVICE_BLOCKS)) as u32;
+        if bounded < 8 {
+            return None;
+        }
+        Some(Self {
+            block,
+            first_lba: entry.first_lba(),
+            block_count: bounded,
+            sectors_per_block,
+            writable: block.writable,
+        })
+    }
+
+    fn locate(&self, index: u32) -> Option<u64> {
+        if index >= self.block_count {
+            return None;
+        }
+        self.first_lba
+            .checked_add(u64::from(index).checked_mul(self.sectors_per_block as u64)?)
+    }
+}
+
+impl nova_filesystem::novafs::BlockDevice for NovaPartitionDevice {
+    fn block_count(&self) -> u32 {
+        self.block_count
+    }
+
+    fn read_block(
+        &mut self,
+        index: u32,
+        out: &mut [u8; 4096],
+    ) -> Result<(), nova_filesystem::novafs::BlockError> {
+        use nova_filesystem::novafs::BlockError;
+        let lba = self.locate(index).ok_or(BlockError::OutOfRange)?;
+        self.block.read_range(lba, out).map_err(|_| BlockError::Io)
+    }
+
+    fn write_block(
+        &mut self,
+        index: u32,
+        data: &[u8; 4096],
+    ) -> Result<(), nova_filesystem::novafs::BlockError> {
+        use nova_filesystem::novafs::BlockError;
+        if !self.writable {
+            return Err(BlockError::ReadOnly);
+        }
+        let lba = self.locate(index).ok_or(BlockError::OutOfRange)?;
+        self.block
+            .write_range(lba, data)
+            .map_err(|_| BlockError::Io)
+    }
+
+    fn flush(&mut self) -> Result<(), nova_filesystem::novafs::BlockError> {
+        self.block
+            .flush()
+            .map_err(|_| nova_filesystem::novafs::BlockError::Io)
+    }
+
+    fn is_writable(&self) -> bool {
+        self.writable
+    }
+}
+
+// ============================================================
+// MOUNTS AND HANDLES
+// ============================================================
+
+enum VolumeFs {
+    FatRead(ReadOnlyFatMount<KernelBlockDevice>),
+    FatWrite(WritableFat32<PartitionDevice>),
+    Nova(NovaFs<NovaPartitionDevice>),
+}
+
+struct VolumeState {
+    fs: VolumeFs,
     volume: VolumeInfo,
     block_size: u32,
     cluster_size_bytes: u32,
+    writable: bool,
+}
+
+#[derive(Clone, Copy)]
+enum FileBackend {
+    None,
+    FatRead(FileHandle),
+    FatPath,
+    NovaPath,
 }
 
 #[derive(Clone, Copy)]
@@ -302,8 +604,11 @@ struct OpenFileSlot {
     live: bool,
     generation: u64,
     volume: u32,
-    mount_handle: Option<FileHandle>,
+    backend: FileBackend,
+    writable: bool,
     size: u64,
+    path: [u8; MAX_STORAGE_PATH_BYTES],
+    path_len: u32,
 }
 
 impl OpenFileSlot {
@@ -311,8 +616,11 @@ impl OpenFileSlot {
         live: false,
         generation: 0,
         volume: 0,
-        mount_handle: None,
+        backend: FileBackend::None,
+        writable: false,
         size: 0,
+        path: [0; MAX_STORAGE_PATH_BYTES],
+        path_len: 0,
     };
 }
 
@@ -356,27 +664,25 @@ impl DirectoryCacheEntry {
 struct AlignedBuffer([u8; MAX_IPC_PAYLOAD_BYTES]);
 
 static mut REQUEST_BUFFER: AlignedBuffer = AlignedBuffer([0; MAX_IPC_PAYLOAD_BYTES]);
-static mut MOUNTS: MaybeUninit<[Option<MountState>; MAX_STORAGE_VOLUMES]> = MaybeUninit::uninit();
-// The 128-entry GPT list is too large for the fixed 16 KiB user stack. Keep
-// its const initializer in kernel-backed static storage and never construct a
-// by-value temporary in service code.
+static mut MOUNTS: MaybeUninit<[Option<VolumeState>; MAX_STORAGE_VOLUMES]> = MaybeUninit::uninit();
 static mut PARTITIONS: PartitionList = PartitionList::new();
 static mut DISCOVERY_STATUS: i32 = STATUS_NO_DEVICE;
 static mut VOLUME_COUNT: usize = 0;
+static mut SERVICE_CAN_WRITE: bool = false;
 static mut OPEN_FILES: [OpenFileSlot; MAX_OPEN_FILES] = [OpenFileSlot::EMPTY; MAX_OPEN_FILES];
 static mut OPEN_DIRS: [OpenDirSlot; MAX_OPEN_DIRS] = [OpenDirSlot::EMPTY; MAX_OPEN_DIRS];
 static mut DIRECTORY_CACHE: [DirectoryCacheEntry; MAX_DIRECTORY_CACHE] =
     [DirectoryCacheEntry::EMPTY; MAX_DIRECTORY_CACHE];
 
-fn mounts_ptr() -> *mut [Option<MountState>; MAX_STORAGE_VOLUMES] {
-    core::ptr::addr_of_mut!(MOUNTS).cast::<[Option<MountState>; MAX_STORAGE_VOLUMES]>()
+fn mounts_ptr() -> *mut [Option<VolumeState>; MAX_STORAGE_VOLUMES] {
+    core::ptr::addr_of_mut!(MOUNTS).cast::<[Option<VolumeState>; MAX_STORAGE_VOLUMES]>()
 }
 
 #[inline(never)]
-fn mounts_init() -> &'static mut [Option<MountState>; MAX_STORAGE_VOLUMES] {
-    // Safety: called once during service start before any other mount access.
-    // Each slot is initialized in place so the fixed array never becomes a
-    // multi-kilobyte stack temporary.
+fn mounts_init() -> &'static mut [Option<VolumeState>; MAX_STORAGE_VOLUMES] {
+    // Safety: called once during service start before any mount access. Each
+    // slot is initialized in place so the fixed array is never a huge stack
+    // temporary.
     unsafe {
         let pointer = mounts_ptr();
 
@@ -388,7 +694,7 @@ fn mounts_init() -> &'static mut [Option<MountState>; MAX_STORAGE_VOLUMES] {
     }
 }
 
-fn with_mount<R>(index: usize, operation: impl FnOnce(&mut MountState) -> R) -> Option<R> {
+fn with_mount<R>(index: usize, operation: impl FnOnce(&mut VolumeState) -> R) -> Option<R> {
     if index >= unsafe { VOLUME_COUNT } || index >= MAX_STORAGE_VOLUMES {
         return None;
     }
@@ -443,6 +749,10 @@ fn validate_handle_grants() -> bool {
     {
         return false;
     }
+    // Safety: single service task sets this before discovery.
+    unsafe {
+        SERVICE_CAN_WRITE = block_info.rights & RIGHT_BLOCK_WRITE != 0;
+    }
 
     let endpoint_request = HandleInfoRequest {
         header: RecordHeader::new(size_of::<HandleInfoRequest>() as u32),
@@ -466,7 +776,7 @@ fn validate_handle_grants() -> bool {
 }
 
 #[inline(never)]
-fn block_device() -> Option<AtaDevice> {
+fn block_device() -> Option<KernelBlockDevice> {
     let request = BlockInfoRequest {
         header: RecordHeader::new(size_of::<BlockInfoRequest>() as u32),
     };
@@ -487,59 +797,108 @@ fn block_device() -> Option<AtaDevice> {
 
     let block_size = usize::try_from(response.block_size).ok()?;
     let max_transfer = usize::try_from(response.max_transfer_blocks).ok()?;
-    let geometry = Geometry::new(block_size, response.block_count, max_transfer.max(1), 1).ok()?;
+    let max_by_bytes = (MAX_BLOCK_SYSCALL_BYTES / block_size.max(1)).max(1);
+    let geometry = Geometry::new(
+        block_size,
+        response.block_count,
+        max_transfer.min(max_by_bytes).max(1),
+        1,
+    )
+    .ok()?;
 
-    Some(AtaDevice {
+    let writable = unsafe { SERVICE_CAN_WRITE } && response.read_only == 0;
+
+    Some(KernelBlockDevice {
         geometry,
         block_handle: BLOCK_HANDLE,
+        writable,
     })
 }
 
-/// Validates and mounts one GPT partition into a static volume slot.
-///
-/// Kept out of line so the GPT/FAT validation buffers and the mount value do
-/// not merge into one oversized stack frame inside the 16 KiB user stack.
-#[inline(never)]
-fn try_mount_volume(device: AtaDevice, entry: &PartitionEntry, index: usize) -> bool {
+fn mount_volume(
+    block: KernelBlockDevice,
+    entry: &PartitionEntry,
+    index: usize,
+) -> Option<VolumeState> {
     if index >= MAX_STORAGE_VOLUMES {
-        return false;
+        return None;
     }
-
-    let Ok(view) = PartitionView::new(device, entry) else {
-        return false;
-    };
-    let Ok(mount) = ReadOnlyFatMount::new(view) else {
-        return false;
-    };
-
     let mut name = [0u8; 36];
     let _ = entry.name().to_utf8(&mut name[..35]);
 
-    let volume = VolumeInfo {
-        partition_index: entry.index(),
-        fs_type: fs_type(mount.volume().variant()),
-        first_lba: entry.first_lba(),
-        block_count: entry.block_count(),
-        reserved: 0,
-        name,
-    };
-
-    let block_size = u32::from(mount.volume().bytes_per_sector());
-    let Ok(cluster_size_bytes) = u32::try_from(mount.volume().cluster_size_bytes()) else {
-        return false;
-    };
-
-    // Safety: index is below the fixed mount capacity and the single service
-    // task owns the static mount array.
-    unsafe {
-        (&mut *mounts_ptr())[index] = Some(MountState {
-            mount,
+    // Try the existing read-only FAT parser first. It validates FAT12/16/32
+    // and gives the exact BPB metadata used for the volume record.
+    let view = PartitionView::new(block, entry).ok()?;
+    if let Ok(read_mount) = ReadOnlyFatMount::new(view) {
+        let variant = read_mount.volume().variant();
+        let volume = VolumeInfo {
+            partition_index: entry.index(),
+            fs_type: fs_type(variant),
+            first_lba: entry.first_lba(),
+            block_count: entry.block_count(),
+            reserved: 0,
+            name,
+        };
+        let block_size = u32::from(read_mount.volume().bytes_per_sector());
+        let cluster_size_bytes = u32::try_from(read_mount.volume().cluster_size_bytes()).ok()?;
+        if variant == FatVariant::Fat32 && block.writable {
+            if let Some(partition) = PartitionDevice::from_entry(block, entry) {
+                if let Ok(writable_mount) = WritableFat32::mount(partition) {
+                    return Some(VolumeState {
+                        fs: VolumeFs::FatWrite(writable_mount),
+                        volume,
+                        block_size,
+                        cluster_size_bytes,
+                        writable: true,
+                    });
+                }
+            }
+        }
+        let writable = false;
+        return Some(VolumeState {
+            fs: VolumeFs::FatRead(read_mount),
             volume,
             block_size,
             cluster_size_bytes,
+            writable,
         });
     }
 
+    // Not FAT: attempt a bounded NovaFS mount on the first 16 MiB of the
+    // partition. Unformatted partitions are skipped.
+    let nova_device = NovaPartitionDevice::from_entry(block, entry)?;
+    match NovaFs::mount(nova_device) {
+        Ok(nova) => {
+            let writable = matches!(nova.state(), MountState::ReadWrite);
+            Some(VolumeState {
+                fs: VolumeFs::Nova(nova),
+                volume: VolumeInfo {
+                    partition_index: entry.index(),
+                    fs_type: STORAGE_FS_NOVAFS,
+                    first_lba: entry.first_lba(),
+                    block_count: entry.block_count(),
+                    reserved: 0,
+                    name,
+                },
+                block_size: 4096,
+                cluster_size_bytes: 4096,
+                writable,
+            })
+        }
+        Err(_) => None,
+    }
+}
+
+#[inline(never)]
+fn try_mount_volume(block: KernelBlockDevice, entry: &PartitionEntry, index: usize) -> bool {
+    let Some(state) = mount_volume(block, entry, index) else {
+        return false;
+    };
+    // Safety: index is below the fixed mount capacity and the single service
+    // task owns the static mount array.
+    unsafe {
+        (&mut *mounts_ptr())[index] = Some(state);
+    }
     true
 }
 
@@ -557,8 +916,8 @@ fn discover_volumes() {
     };
 
     // Safety: the partition list is static and used by the single service
-    // task during discovery only. Clearing resets the validated length without
-    // building a 17 KiB temporary on the user stack.
+    // task during discovery only. Clearing resets the validated length
+    // without building a 17 KiB temporary on the user stack.
     let partitions = unsafe {
         let pointer = core::ptr::addr_of_mut!(PARTITIONS);
         (*pointer).clear();
@@ -595,6 +954,10 @@ fn discover_volumes() {
         DISCOVERY_STATUS = STATUS_OK;
     }
 }
+
+// ============================================================
+// PATH AND ERROR HELPERS
+// ============================================================
 
 fn validate_path(raw: &[u8], length: u32) -> Result<([u8; MAX_STORAGE_PATH_BYTES], usize), i32> {
     let length = usize::try_from(length).map_err(|_| STATUS_INVALID_ARGUMENT)?;
@@ -665,6 +1028,13 @@ fn path_str(buffer: &[u8; MAX_STORAGE_PATH_BYTES], length: usize) -> Option<&str
     core::str::from_utf8(&buffer[..length]).ok()
 }
 
+fn copy_path_request(
+    raw_path: &[u8; MAX_STORAGE_PATH_BYTES],
+    path_len: u32,
+) -> Result<([u8; MAX_STORAGE_PATH_BYTES], usize), i32> {
+    validate_path(raw_path, path_len)
+}
+
 fn map_path_error(error: PathError<i32>) -> i32 {
     match error {
         PathError::NotFound { .. } => STATUS_NOT_FOUND,
@@ -691,6 +1061,55 @@ fn map_mount_error(error: MountError<i32>) -> i32 {
     }
 }
 
+fn map_fat_write<E>(error: FatWriteError<E>) -> i32 {
+    match error {
+        FatWriteError::Device { .. }
+        | FatWriteError::InvalidBpb
+        | FatWriteError::Corrupt
+        | FatWriteError::CorruptChain
+        | FatWriteError::NoSpace
+        | FatWriteError::TooManyEntries
+        | FatWriteError::AliasExhausted => STATUS_IO,
+        FatWriteError::UnsupportedBlockSize { .. }
+        | FatWriteError::DeviceTooSmall
+        | FatWriteError::NotFat32
+        | FatWriteError::Unsupported => STATUS_NOT_SUPPORTED,
+        FatWriteError::InvalidPath => STATUS_PATH_INVALID,
+        FatWriteError::InvalidName => STATUS_NAME_TOO_LONG,
+        FatWriteError::NameTooLong => STATUS_NAME_TOO_LONG,
+        FatWriteError::NotFound => STATUS_NOT_FOUND,
+        FatWriteError::AlreadyExists => STATUS_STATE,
+        FatWriteError::NotDirectory => STATUS_NOT_DIRECTORY,
+        FatWriteError::IsDirectory => STATUS_IS_DIRECTORY,
+        FatWriteError::DirectoryNotEmpty => STATUS_STATE,
+        FatWriteError::BufferTooSmall => STATUS_INVALID_ARGUMENT,
+    }
+}
+
+fn map_novafs_error(error: FsError) -> i32 {
+    match error {
+        FsError::Io | FsError::Corrupt | FsError::CorruptTree | FsError::CounterOverflow => {
+            STATUS_IO
+        }
+        FsError::ReadOnly => STATUS_NOT_SUPPORTED,
+        FsError::Unformatted | FsError::UnsupportedGeometry => STATUS_NO_DEVICE,
+        FsError::InvalidPath => STATUS_PATH_INVALID,
+        FsError::InvalidName | FsError::NameTooLong => STATUS_NAME_TOO_LONG,
+        FsError::TooDeep => STATUS_NAME_TOO_LONG,
+        FsError::NotFound => STATUS_NOT_FOUND,
+        FsError::AlreadyExists | FsError::DirectoryNotEmpty => STATUS_STATE,
+        FsError::NotDirectory => STATUS_NOT_DIRECTORY,
+        FsError::IsDirectory => STATUS_IS_DIRECTORY,
+        FsError::NoSpace | FsError::FileTooLarge | FsError::TooManyEntries => STATUS_IO,
+        FsError::PermissionDenied => STATUS_PERMISSION,
+        FsError::InvalidMode => STATUS_INVALID_ARGUMENT,
+    }
+}
+
+// ============================================================
+// HANDLE TABLE HELPERS
+// ============================================================
+
 fn count_open_files() -> u32 {
     // Safety: the handle table is static and only the service task reads or
     // mutates it.
@@ -707,6 +1126,61 @@ fn parse_volume_index(value: u32) -> Result<usize, i32> {
     }
     Ok(index)
 }
+
+fn decode_service_handle(handle: u64) -> Result<(usize, u64), i32> {
+    let raw_index = (handle & 0xffff) as usize;
+    let generation = handle >> 16;
+
+    if raw_index == 0 || generation == 0 {
+        return Err(STATUS_INVALID_HANDLE);
+    }
+
+    Ok((raw_index - 1, generation))
+}
+
+fn alloc_file_handle() -> Option<(usize, u64)> {
+    // Safety: the handle table is static and single-task owned.
+    unsafe {
+        for index in 0..MAX_OPEN_FILES {
+            if !OPEN_FILES[index].live {
+                let next = OPEN_FILES[index].generation.wrapping_add(1);
+                let generation = if next == 0 { 1 } else { next };
+                OPEN_FILES[index].generation = generation;
+                return Some((index, (generation << 16) | (index as u64 + 1)));
+            }
+        }
+    }
+    None
+}
+
+fn alloc_dir_handle() -> Option<(usize, u64)> {
+    // Safety: the directory table is static and single-task owned.
+    unsafe {
+        for index in 0..MAX_OPEN_DIRS {
+            if !OPEN_DIRS[index].live {
+                let next = OPEN_DIRS[index].generation.wrapping_add(1);
+                let generation = if next == 0 { 1 } else { next };
+                OPEN_DIRS[index].generation = generation;
+                return Some((index, (generation << 16) | (index as u64 + 1)));
+            }
+        }
+    }
+    None
+}
+
+fn copy_slot_path(slot: &OpenFileSlot) -> Result<([u8; MAX_STORAGE_PATH_BYTES], usize), i32> {
+    let len = usize::try_from(slot.path_len).map_err(|_| STATUS_INVALID_ARGUMENT)?;
+    if len == 0 || len > MAX_STORAGE_PATH_BYTES {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    let mut path = [0u8; MAX_STORAGE_PATH_BYTES];
+    path[..len].copy_from_slice(&slot.path[..len]);
+    Ok((path, len))
+}
+
+// ============================================================
+// LEGACY / UNIFIED READ OPERATIONS
+// ============================================================
 
 #[inline(never)]
 fn handle_volumes(sequence: u32) -> Result<VolumesReply, i32> {
@@ -746,7 +1220,6 @@ fn handle_mount_info(sequence: u32, request: &MountInfoRequest) -> Result<MountI
     }
 
     let index = parse_volume_index(request.volume_index)?;
-
     // Safety: the mount array is initialized once on the single service task.
     let state = unsafe { (&*mounts_ptr())[index].as_ref() }.ok_or(STATUS_INVALID_ARGUMENT)?;
 
@@ -763,13 +1236,6 @@ fn handle_mount_info(sequence: u32, request: &MountInfoRequest) -> Result<MountI
     })
 }
 
-fn copy_path_request(
-    raw_path: &[u8; MAX_STORAGE_PATH_BYTES],
-    path_len: u32,
-) -> Result<([u8; MAX_STORAGE_PATH_BYTES], usize), i32> {
-    validate_path(raw_path, path_len)
-}
-
 #[inline(never)]
 fn handle_stat(sequence: u32, request: &StatRequest) -> Result<StatReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
@@ -781,21 +1247,38 @@ fn handle_stat(sequence: u32, request: &StatRequest) -> Result<StatReply, i32> {
     let (path, length) = copy_path_request(&request.path, request.path_len)?;
     let path = path_str(&path, length).ok_or(STATUS_PATH_INVALID)?;
 
-    let result = with_mount(index, |state| state.mount.resolve_path(path))
-        .ok_or(STATUS_INVALID_ARGUMENT)?
-        .map_err(map_mount_error)?;
-
-    let (is_dir, size) = match result {
-        ResolvedPath::Root => (true, 0u64),
-        ResolvedPath::Entry(entry) => (
-            entry.is_directory(),
-            if entry.is_directory() {
-                0
-            } else {
-                u64::from(entry.file_size())
+    let (is_dir, size) = with_mount(index, |state| -> Result<(bool, u64), i32> {
+        match &mut state.fs {
+            VolumeFs::FatRead(mount) => match mount.resolve_path(path).map_err(map_mount_error)? {
+                ResolvedPath::Root => Ok((true, 0u64)),
+                ResolvedPath::Entry(entry) => Ok((
+                    entry.is_directory(),
+                    if entry.is_directory() {
+                        0
+                    } else {
+                        u64::from(entry.file_size())
+                    },
+                )),
             },
-        ),
-    };
+            VolumeFs::FatWrite(mount) => {
+                let meta = mount.metadata(path).map_err(map_fat_write)?;
+                Ok((
+                    meta.is_directory,
+                    if meta.is_directory {
+                        0
+                    } else {
+                        u64::from(meta.size)
+                    },
+                ))
+            }
+            VolumeFs::Nova(mount) => {
+                let stat = mount.stat(path, SERVICE_CREDS).map_err(map_novafs_error)?;
+                let is_dir = stat.kind == EntryKind::Directory;
+                Ok((is_dir, if is_dir { 0 } else { stat.size }))
+            }
+        }
+    })
+    .ok_or(STATUS_INVALID_ARGUMENT)??;
 
     Ok(StatReply {
         header: StorageReplyHeader::ok(sequence, size_of::<StatReply>() as u32),
@@ -806,30 +1289,28 @@ fn handle_stat(sequence: u32, request: &StatRequest) -> Result<StatReply, i32> {
     })
 }
 
-fn decode_service_handle(handle: u64) -> Result<(usize, u64), i32> {
-    let raw_index = (handle & 0xffff) as usize;
-    let generation = handle >> 16;
-
-    if raw_index == 0 || generation == 0 {
-        return Err(STATUS_INVALID_HANDLE);
-    }
-
-    Ok((raw_index - 1, generation))
-}
-
-fn alloc_file_handle() -> Option<(usize, u64)> {
-    // Safety: the handle table is static and single-task owned.
-    unsafe {
-        for index in 0..MAX_OPEN_FILES {
-            if !OPEN_FILES[index].live {
-                let next = OPEN_FILES[index].generation.wrapping_add(1);
-                let generation = if next == 0 { 1 } else { next };
-                OPEN_FILES[index].generation = generation;
-                return Some((index, (generation << 16) | (index as u64 + 1)));
+fn open_read_file(state: &mut VolumeState, path: &str) -> Result<(FileBackend, u64), i32> {
+    match &mut state.fs {
+        VolumeFs::FatRead(mount) => {
+            let handle = mount.open_path(path).map_err(map_mount_error)?;
+            let size = mount.file_size(handle).map_err(map_mount_error)?;
+            Ok((FileBackend::FatRead(handle), size))
+        }
+        VolumeFs::FatWrite(mount) => {
+            let meta = mount.metadata(path).map_err(map_fat_write)?;
+            if meta.is_directory {
+                return Err(STATUS_IS_DIRECTORY);
             }
+            Ok((FileBackend::FatPath, u64::from(meta.size)))
+        }
+        VolumeFs::Nova(mount) => {
+            let stat = mount.stat(path, SERVICE_CREDS).map_err(map_novafs_error)?;
+            if stat.kind != EntryKind::File {
+                return Err(STATUS_IS_DIRECTORY);
+            }
+            Ok((FileBackend::NovaPath, stat.size))
         }
     }
-    None
 }
 
 #[inline(never)]
@@ -840,32 +1321,32 @@ fn handle_open(sequence: u32, request: &OpenFileRequest) -> Result<OpenFileReply
     }
 
     let index = parse_volume_index(request.volume_index)?;
-    let (path, length) = copy_path_request(&request.path, request.path_len)?;
-    let path = path_str(&path, length).ok_or(STATUS_PATH_INVALID)?;
+    let (path_bytes, length) = copy_path_request(&request.path, request.path_len)?;
+    let path = path_str(&path_bytes, length).ok_or(STATUS_PATH_INVALID)?;
 
-    let opened = with_mount(index, |state| match state.mount.open_path(path) {
-        Ok(handle) => {
-            let size = state.mount.file_size(handle).unwrap_or(0);
-            Ok((handle, size))
-        }
-        Err(error) => Err(map_mount_error(error)),
-    })
-    .ok_or(STATUS_INVALID_ARGUMENT)??;
-
-    let (handle, size) = opened;
+    let opened =
+        with_mount(index, |state| open_read_file(state, path)).ok_or(STATUS_INVALID_ARGUMENT)??;
+    let (backend, size) = opened;
     let Some((slot_index, service_handle)) = alloc_file_handle() else {
-        let _ = with_mount(index, |state| state.mount.close(handle));
+        if let FileBackend::FatRead(handle) = backend {
+            let _ = with_mount(index, |state| {
+                if let VolumeFs::FatRead(mount) = &mut state.fs {
+                    let _ = mount.close(handle);
+                }
+            });
+        }
         return Err(STATUS_TABLE_FULL);
     };
 
     unsafe {
-        OPEN_FILES[slot_index] = OpenFileSlot {
-            live: true,
-            generation: OPEN_FILES[slot_index].generation,
-            volume: request.volume_index,
-            mount_handle: Some(handle),
-            size,
-        };
+        let slot = &mut OPEN_FILES[slot_index];
+        slot.live = true;
+        slot.volume = request.volume_index;
+        slot.backend = backend;
+        slot.writable = false;
+        slot.size = size;
+        slot.path = path_bytes;
+        slot.path_len = length as u32;
     }
 
     Ok(OpenFileReply {
@@ -875,27 +1356,59 @@ fn handle_open(sequence: u32, request: &OpenFileRequest) -> Result<OpenFileReply
     })
 }
 
+fn live_file_slot(handle: u64) -> Result<(usize, OpenFileSlot), i32> {
+    let (slot_index, generation) = decode_service_handle(handle)?;
+    if slot_index >= MAX_OPEN_FILES {
+        return Err(STATUS_INVALID_HANDLE);
+    }
+    // Safety: the handle table is static and single-task owned.
+    let slot = unsafe { OPEN_FILES[slot_index] };
+    if !slot.live || slot.generation != generation {
+        return Err(STATUS_STALE_HANDLE);
+    }
+    Ok((slot_index, slot))
+}
+
+fn read_from_slot(
+    slot: &OpenFileSlot,
+    offset: u64,
+    max_len: usize,
+    data: &mut [u8],
+) -> Result<usize, i32> {
+    let limit = max_len.min(data.len());
+    if limit == 0 {
+        return Ok(0);
+    }
+    let volume_index = usize::try_from(slot.volume).map_err(|_| STATUS_INVALID_ARGUMENT)?;
+    let (path_bytes, path_len) = copy_slot_path(slot)?;
+    let path = path_str(&path_bytes, path_len).ok_or(STATUS_PATH_INVALID)?;
+
+    let result = with_mount(volume_index, |state| match (&mut state.fs, slot.backend) {
+        (VolumeFs::FatRead(mount), FileBackend::FatRead(handle)) => mount
+            .read_at(handle, offset, &mut data[..limit])
+            .map_err(map_mount_error),
+        (VolumeFs::FatWrite(mount), FileBackend::FatPath) => mount
+            .read_file_range(path, offset, &mut data[..limit])
+            .map_err(map_fat_write),
+        (VolumeFs::Nova(mount), FileBackend::NovaPath) => mount
+            .read_file_range(path, offset, SERVICE_CREDS, &mut data[..limit])
+            .map_err(map_novafs_error),
+        _ => Err(STATUS_STALE_HANDLE),
+    })
+    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    Ok(result)
+}
+
 #[inline(never)]
 fn handle_read(sequence: u32, request: &ReadFileRequest) -> Result<ReadFileReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
     }
-
     if request.reserved != 0 {
         return Err(STATUS_INVALID_ARGUMENT);
     }
-
-    let (slot_index, generation) = decode_service_handle(request.file_handle)?;
-    if slot_index >= MAX_OPEN_FILES {
-        return Err(STATUS_INVALID_HANDLE);
-    }
-
-    // Safety: the handle table is static and single-task owned.
-    let slot = unsafe { OPEN_FILES[slot_index] };
-    if !slot.live || slot.generation != generation {
-        return Err(STATUS_STALE_HANDLE);
-    }
+    let (_slot_index, slot) = live_file_slot(request.file_handle)?;
 
     let max_len = (request.max_len as usize).min(MAX_STORAGE_READ_CHUNK_BYTES);
     let mut reply = ReadFileReply {
@@ -904,21 +1417,36 @@ fn handle_read(sequence: u32, request: &ReadFileRequest) -> Result<ReadFileReply
         reserved: 0,
         data: [0; MAX_STORAGE_READ_CHUNK_BYTES],
     };
-
-    if max_len == 0 || request.offset >= slot.size {
+    if max_len == 0 {
         return Ok(reply);
     }
+    let count = read_from_slot(&slot, request.offset, max_len, &mut reply.data)?;
+    reply.data_len = count as u32;
+    Ok(reply)
+}
 
-    let volume_index = usize::try_from(slot.volume).map_err(|_| STATUS_INVALID_ARGUMENT)?;
-    let mount_handle = slot.mount_handle.ok_or(STATUS_STALE_HANDLE)?;
-    let count = with_mount(volume_index, |state| {
-        state
-            .mount
-            .read_at(mount_handle, request.offset, &mut reply.data[..max_len])
-    })
-    .ok_or(STATUS_INVALID_ARGUMENT)?
-    .map_err(map_mount_error)?;
+#[inline(never)]
+fn handle_read_big(sequence: u32, request: &ReadBigRequest) -> Result<ReadBigReply, i32> {
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    if request.reserved != 0 {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    let (_slot_index, slot) = live_file_slot(request.file_handle)?;
 
+    let max_len = (request.max_len as usize).min(MAX_STORAGE_DATA_CHUNK_BYTES);
+    let mut reply = ReadBigReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<ReadBigReply>() as u32),
+        data_len: 0,
+        reserved: 0,
+        data: [0; MAX_STORAGE_DATA_CHUNK_BYTES],
+    };
+    if max_len == 0 {
+        return Ok(reply);
+    }
+    let count = read_from_slot(&slot, request.offset, max_len, &mut reply.data)?;
     reply.data_len = count as u32;
     Ok(reply)
 }
@@ -929,47 +1457,556 @@ fn handle_close(sequence: u32, request: &CloseFileRequest) -> Result<CloseFileRe
     if status != STATUS_OK {
         return Err(status);
     }
-
-    let (slot_index, generation) = decode_service_handle(request.file_handle)?;
-    if slot_index >= MAX_OPEN_FILES {
-        return Err(STATUS_INVALID_HANDLE);
-    }
-
-    // Safety: the handle table is static and single-task owned.
-    let slot = unsafe { OPEN_FILES[slot_index] };
-    if !slot.live || slot.generation != generation {
-        return Err(STATUS_STALE_HANDLE);
-    }
+    let (slot_index, slot) = live_file_slot(request.file_handle)?;
 
     let volume_index = usize::try_from(slot.volume).map_err(|_| STATUS_INVALID_ARGUMENT)?;
-    if let Some(mount_handle) = slot.mount_handle {
-        let _ = with_mount(volume_index, |state| state.mount.close(mount_handle));
+    if let FileBackend::FatRead(handle) = slot.backend {
+        let _ = with_mount(volume_index, |state| {
+            if let VolumeFs::FatRead(mount) = &mut state.fs {
+                let _ = mount.close(handle);
+            }
+        });
     }
-
+    // Safety: validated live slot on the single service task.
     unsafe {
         OPEN_FILES[slot_index].live = false;
     }
-
     Ok(CloseFileReply {
         header: StorageReplyHeader::ok(sequence, size_of::<CloseFileReply>() as u32),
         reserved: 0,
     })
 }
 
-fn alloc_dir_handle() -> Option<(usize, u64)> {
-    // Safety: the directory table is static and single-task owned.
-    unsafe {
-        for index in 0..MAX_OPEN_DIRS {
-            if !OPEN_DIRS[index].live {
-                let next = OPEN_DIRS[index].generation.wrapping_add(1);
-                let generation = if next == 0 { 1 } else { next };
-                OPEN_DIRS[index].generation = generation;
-                return Some((index, (generation << 16) | (index as u64 + 1)));
+// ============================================================
+// WRITABLE OPERATIONS
+// ============================================================
+
+fn slot_is_writable(state: &VolumeState, slot: &OpenFileSlot) -> bool {
+    slot.writable && state.writable
+}
+
+#[inline(never)]
+fn handle_open_write(sequence: u32, request: &OpenWriteRequest) -> Result<OpenWriteReply, i32> {
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    if request.reserved != 0 || request.create > 1 || request.truncate > 1 {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    let index = parse_volume_index(request.volume_index)?;
+    let (path_bytes, length) = copy_path_request(&request.path, request.path_len)?;
+    let path = path_str(&path_bytes, length).ok_or(STATUS_PATH_INVALID)?;
+    if path == "/" {
+        return Err(STATUS_IS_DIRECTORY);
+    }
+
+    let size = with_mount(index, |state| -> Result<u64, i32> {
+        if !state.writable {
+            return Err(STATUS_NOT_SUPPORTED);
+        }
+        match &mut state.fs {
+            VolumeFs::FatWrite(mount) => {
+                let existing = match mount.metadata(path) {
+                    Ok(meta) => Some(meta),
+                    Err(FatWriteError::NotFound) => None,
+                    Err(error) => return Err(map_fat_write(error)),
+                };
+                if let Some(meta) = existing {
+                    if meta.is_directory {
+                        return Err(STATUS_IS_DIRECTORY);
+                    }
+                    if request.truncate == 1 {
+                        mount.truncate(path, 0).map_err(map_fat_write)?;
+                        Ok(0)
+                    } else {
+                        Ok(u64::from(meta.size))
+                    }
+                } else {
+                    if request.create == 0 {
+                        return Err(STATUS_NOT_FOUND);
+                    }
+                    mount.create_file(path).map_err(map_fat_write)?;
+                    Ok(0)
+                }
             }
+            VolumeFs::Nova(mount) => {
+                let existing = match mount.stat(path, SERVICE_CREDS) {
+                    Ok(stat) => Some(stat),
+                    Err(FsError::NotFound) => None,
+                    Err(error) => return Err(map_novafs_error(error)),
+                };
+                if let Some(stat) = existing {
+                    if stat.kind != EntryKind::File {
+                        return Err(STATUS_IS_DIRECTORY);
+                    }
+                    if request.truncate == 1 {
+                        mount
+                            .truncate_file(path, 0, SERVICE_CREDS, 0)
+                            .map_err(map_novafs_error)?;
+                        Ok(0)
+                    } else {
+                        Ok(stat.size)
+                    }
+                } else {
+                    if request.create == 0 {
+                        return Err(STATUS_NOT_FOUND);
+                    }
+                    mount
+                        .create_file(path, SERVICE_CREDS, 0)
+                        .map_err(map_novafs_error)?;
+                    Ok(0)
+                }
+            }
+            VolumeFs::FatRead(_) => Err(STATUS_NOT_SUPPORTED),
+        }
+    })
+    .ok_or(STATUS_INVALID_ARGUMENT)??;
+
+    let backend = with_mount(index, |state| match state.fs {
+        VolumeFs::FatWrite(_) => FileBackend::FatPath,
+        VolumeFs::Nova(_) => FileBackend::NovaPath,
+        VolumeFs::FatRead(_) => FileBackend::None,
+    })
+    .ok_or(STATUS_INVALID_ARGUMENT)?;
+    let Some((slot_index, service_handle)) = alloc_file_handle() else {
+        return Err(STATUS_TABLE_FULL);
+    };
+    unsafe {
+        let slot = &mut OPEN_FILES[slot_index];
+        slot.live = true;
+        slot.volume = request.volume_index;
+        slot.backend = backend;
+        slot.writable = true;
+        slot.size = size;
+        slot.path = path_bytes;
+        slot.path_len = length as u32;
+    }
+    Ok(OpenWriteReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<OpenWriteReply>() as u32),
+        file_handle: service_handle,
+        size,
+    })
+}
+
+#[inline(never)]
+fn handle_write(sequence: u32, request: &WriteFileRequest) -> Result<WriteFileReply, i32> {
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    if request.reserved != 0 {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    let data_len = usize::try_from(request.data_len).map_err(|_| STATUS_INVALID_ARGUMENT)?;
+    if data_len > MAX_STORAGE_DATA_CHUNK_BYTES {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    let (slot_index, slot) = live_file_slot(request.file_handle)?;
+    let volume_index = usize::try_from(slot.volume).map_err(|_| STATUS_INVALID_ARGUMENT)?;
+    let (path_bytes, path_len) = copy_slot_path(&slot)?;
+    let path = path_str(&path_bytes, path_len).ok_or(STATUS_PATH_INVALID)?;
+    let end = request
+        .offset
+        .checked_add(data_len as u64)
+        .ok_or(STATUS_INVALID_ARGUMENT)?;
+
+    let written = with_mount(volume_index, |state| -> Result<u32, i32> {
+        if !slot_is_writable(state, &slot) {
+            return Err(if state.writable {
+                STATUS_PERMISSION
+            } else {
+                STATUS_NOT_SUPPORTED
+            });
+        }
+        match (&mut state.fs, slot.backend) {
+            (VolumeFs::FatWrite(mount), FileBackend::FatPath) => {
+                if end > u64::from(u32::MAX) {
+                    return Err(STATUS_IO);
+                }
+                let count = mount
+                    .write_file_range(path, request.offset, &request.data[..data_len])
+                    .map_err(map_fat_write)?;
+                if count != data_len {
+                    return Err(STATUS_IO);
+                }
+                if end > slot.size {
+                    unsafe {
+                        OPEN_FILES[slot_index].size = end;
+                    }
+                }
+                Ok(count as u32)
+            }
+            (VolumeFs::Nova(mount), FileBackend::NovaPath) => {
+                if end > MAX_FILE_BYTES {
+                    return Err(STATUS_IO);
+                }
+                mount
+                    .write_file(
+                        path,
+                        request.offset,
+                        &request.data[..data_len],
+                        SERVICE_CREDS,
+                        0,
+                    )
+                    .map_err(map_novafs_error)?;
+                if end > slot.size {
+                    unsafe {
+                        OPEN_FILES[slot_index].size = end;
+                    }
+                }
+                Ok(data_len as u32)
+            }
+            _ => Err(STATUS_STALE_HANDLE),
+        }
+    })
+    .ok_or(STATUS_INVALID_ARGUMENT)??;
+
+    Ok(WriteFileReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<WriteFileReply>() as u32),
+        written,
+        reserved: 0,
+    })
+}
+
+#[inline(never)]
+fn handle_truncate(sequence: u32, request: &TruncateFileRequest) -> Result<TruncateFileReply, i32> {
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    let (slot_index, slot) = live_file_slot(request.file_handle)?;
+    let volume_index = usize::try_from(slot.volume).map_err(|_| STATUS_INVALID_ARGUMENT)?;
+    let (path_bytes, path_len) = copy_slot_path(&slot)?;
+    let path = path_str(&path_bytes, path_len).ok_or(STATUS_PATH_INVALID)?;
+
+    let size = with_mount(volume_index, |state| -> Result<u64, i32> {
+        if !slot_is_writable(state, &slot) {
+            return Err(if state.writable {
+                STATUS_PERMISSION
+            } else {
+                STATUS_NOT_SUPPORTED
+            });
+        }
+        match (&mut state.fs, slot.backend) {
+            (VolumeFs::FatWrite(mount), FileBackend::FatPath) => {
+                let size = u32::try_from(request.size).map_err(|_| STATUS_IO)?;
+                mount.truncate(path, size).map_err(map_fat_write)?;
+                Ok(u64::from(size))
+            }
+            (VolumeFs::Nova(mount), FileBackend::NovaPath) => {
+                mount
+                    .truncate_file(path, request.size, SERVICE_CREDS, 0)
+                    .map_err(map_novafs_error)?;
+                Ok(request.size)
+            }
+            _ => Err(STATUS_STALE_HANDLE),
+        }
+    })
+    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    unsafe {
+        OPEN_FILES[slot_index].size = size;
+    }
+    Ok(TruncateFileReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<TruncateFileReply>() as u32),
+        size,
+    })
+}
+
+#[inline(never)]
+fn handle_create_or_mkdir(
+    sequence: u32,
+    request: &CreateRequest,
+    mkdir: bool,
+) -> Result<FileOpReply, i32> {
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    let index = parse_volume_index(request.volume_index)?;
+    let (path_bytes, length) = copy_path_request(&request.path, request.path_len)?;
+    let path = path_str(&path_bytes, length).ok_or(STATUS_PATH_INVALID)?;
+    if path == "/" {
+        return Err(if mkdir {
+            STATUS_STATE
+        } else {
+            STATUS_IS_DIRECTORY
+        });
+    }
+    with_mount(index, |state| -> Result<(), i32> {
+        if !state.writable {
+            return Err(STATUS_NOT_SUPPORTED);
+        }
+        match &mut state.fs {
+            VolumeFs::FatWrite(mount) => {
+                if mkdir {
+                    mount.mkdir(path).map_err(map_fat_write)
+                } else {
+                    mount.create_file(path).map_err(map_fat_write)
+                }
+            }
+            VolumeFs::Nova(mount) => {
+                if mkdir {
+                    mount
+                        .mkdir(path, SERVICE_CREDS, 0)
+                        .map_err(map_novafs_error)
+                } else {
+                    mount
+                        .create_file(path, SERVICE_CREDS, 0)
+                        .map_err(map_novafs_error)
+                }
+            }
+            VolumeFs::FatRead(_) => Err(STATUS_NOT_SUPPORTED),
+        }
+    })
+    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    Ok(FileOpReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<FileOpReply>() as u32),
+        reserved: 0,
+    })
+}
+
+fn join_child_path(
+    parent: &str,
+    name: &str,
+    out: &mut [u8; MAX_STORAGE_PATH_BYTES],
+) -> Result<usize, i32> {
+    let parent = parent.trim_end_matches('/');
+    let name = name.trim_start_matches('/');
+    let needed = parent.len() + 1 + name.len();
+    if name.is_empty() || name.contains('/') || needed > out.len() {
+        return Err(STATUS_NAME_TOO_LONG);
+    }
+    out[..parent.len()].copy_from_slice(parent.as_bytes());
+    out[parent.len()] = b'/';
+    out[parent.len() + 1..needed].copy_from_slice(name.as_bytes());
+    Ok(needed)
+}
+
+fn remove_fat_tree(state: &mut VolumeState, path: &str, depth: usize) -> Result<(), i32> {
+    if depth > MAX_RECURSIVE_DEPTH {
+        return Err(STATUS_IO);
+    }
+    let meta = match &mut state.fs {
+        VolumeFs::FatWrite(mount) => match mount.metadata(path) {
+            Ok(meta) => meta,
+            Err(error) => return Err(map_fat_write(error)),
+        },
+        _ => return Err(STATUS_STATE),
+    };
+    if !meta.is_directory {
+        return match &mut state.fs {
+            VolumeFs::FatWrite(mount) => mount.delete_file(path).map_err(map_fat_write),
+            _ => Err(STATUS_STATE),
+        };
+    }
+    let mut names = [([0u8; MAX_STORAGE_NAME_BYTES], 0usize); MAX_RECURSIVE_ENTRIES];
+    let mut count = 0usize;
+    let mut too_many = false;
+    if let VolumeFs::FatWrite(mount) = &mut state.fs {
+        mount
+            .list_directory(path, |name, _is_dir, _size| {
+                if count >= MAX_RECURSIVE_ENTRIES {
+                    too_many = true;
+                    return;
+                }
+                let bytes = name.as_bytes();
+                if bytes.len() > MAX_STORAGE_NAME_BYTES {
+                    too_many = true;
+                    return;
+                }
+                names[count].0[..bytes.len()].copy_from_slice(bytes);
+                names[count].1 = bytes.len();
+                count += 1;
+            })
+            .map_err(map_fat_write)?;
+    }
+    if too_many {
+        return Err(STATUS_IO);
+    }
+    for index in 0..count {
+        let name = core::str::from_utf8(&names[index].0[..names[index].1])
+            .map_err(|_| STATUS_PATH_INVALID)?;
+        let mut child = [0u8; MAX_STORAGE_PATH_BYTES];
+        let child_len = join_child_path(path, name, &mut child)?;
+        let child_str =
+            core::str::from_utf8(&child[..child_len]).map_err(|_| STATUS_PATH_INVALID)?;
+        remove_fat_tree(state, child_str, depth + 1)?;
+    }
+    match &mut state.fs {
+        VolumeFs::FatWrite(mount) => mount.remove_dir(path).map_err(map_fat_write),
+        _ => Err(STATUS_STATE),
+    }
+}
+
+fn remove_nova_tree(state: &mut VolumeState, path: &str, depth: usize) -> Result<(), i32> {
+    if depth > MAX_RECURSIVE_DEPTH {
+        return Err(STATUS_IO);
+    }
+    let stat = match &mut state.fs {
+        VolumeFs::Nova(mount) => mount.stat(path, SERVICE_CREDS).map_err(map_novafs_error)?,
+        _ => return Err(STATUS_STATE),
+    };
+    if stat.kind != EntryKind::Directory {
+        return match &mut state.fs {
+            VolumeFs::Nova(mount) => mount
+                .remove(path, SERVICE_CREDS, 0)
+                .map_err(map_novafs_error),
+            _ => Err(STATUS_STATE),
+        };
+    }
+    let mut entries = [DirEntryInfo::EMPTY; MAX_DIR_ENTRIES];
+    let count = match &mut state.fs {
+        VolumeFs::Nova(mount) => mount
+            .list_dir(path, SERVICE_CREDS, &mut entries)
+            .map_err(map_novafs_error)?,
+        _ => return Err(STATUS_STATE),
+    };
+    let bounded = count.min(MAX_DIR_ENTRIES);
+    for entry in &entries[..bounded] {
+        let name = entry.name_str();
+        let mut child = [0u8; MAX_STORAGE_PATH_BYTES];
+        let child_len = join_child_path(path, name, &mut child)?;
+        let child_str =
+            core::str::from_utf8(&child[..child_len]).map_err(|_| STATUS_PATH_INVALID)?;
+        remove_nova_tree(state, child_str, depth + 1)?;
+    }
+    match &mut state.fs {
+        VolumeFs::Nova(mount) => mount
+            .remove(path, SERVICE_CREDS, 0)
+            .map_err(map_novafs_error),
+        _ => Err(STATUS_STATE),
+    }
+}
+
+#[inline(never)]
+fn handle_remove(sequence: u32, request: &RemoveRequest) -> Result<FileOpReply, i32> {
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    if request.reserved != 0 || request.recurse > 1 {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    let index = parse_volume_index(request.volume_index)?;
+    let (path_bytes, length) = copy_path_request(&request.path, request.path_len)?;
+    let path = path_str(&path_bytes, length).ok_or(STATUS_PATH_INVALID)?;
+    if path == "/" {
+        return Err(STATUS_IS_DIRECTORY);
+    }
+    with_mount(index, |state| -> Result<(), i32> {
+        if !state.writable {
+            return Err(STATUS_NOT_SUPPORTED);
+        }
+        match &mut state.fs {
+            VolumeFs::FatWrite(mount) => {
+                let meta = match mount.metadata(path) {
+                    Ok(meta) => meta,
+                    Err(error) => return Err(map_fat_write(error)),
+                };
+                if meta.is_directory {
+                    if request.recurse == 1 {
+                        remove_fat_tree(state, path, 0)
+                    } else {
+                        mount.remove_dir(path).map_err(map_fat_write)
+                    }
+                } else {
+                    mount.delete_file(path).map_err(map_fat_write)
+                }
+            }
+            VolumeFs::Nova(mount) => {
+                let stat = match mount.stat(path, SERVICE_CREDS) {
+                    Ok(stat) => stat,
+                    Err(error) => return Err(map_novafs_error(error)),
+                };
+                if stat.kind == EntryKind::Directory && request.recurse == 1 {
+                    remove_nova_tree(state, path, 0)
+                } else {
+                    mount
+                        .remove(path, SERVICE_CREDS, 0)
+                        .map_err(map_novafs_error)
+                }
+            }
+            VolumeFs::FatRead(_) => Err(STATUS_NOT_SUPPORTED),
+        }
+    })
+    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    Ok(FileOpReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<FileOpReply>() as u32),
+        reserved: 0,
+    })
+}
+
+#[inline(never)]
+fn handle_rename(sequence: u32, request: &RenameRequest) -> Result<FileOpReply, i32> {
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    if request.reserved != 0 {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    let index = parse_volume_index(request.volume_index)?;
+    let (old_bytes, old_len) = validate_path(&request.old_path, request.old_len)?;
+    let (new_bytes, new_len) = validate_path(&request.new_path, request.new_len)?;
+    let old_path = path_str(&old_bytes, old_len).ok_or(STATUS_PATH_INVALID)?;
+    let new_path = path_str(&new_bytes, new_len).ok_or(STATUS_PATH_INVALID)?;
+    if old_path == "/" || new_path == "/" {
+        return Err(STATUS_IS_DIRECTORY);
+    }
+    with_mount(index, |state| -> Result<(), i32> {
+        if !state.writable {
+            return Err(STATUS_NOT_SUPPORTED);
+        }
+        match &mut state.fs {
+            VolumeFs::FatWrite(mount) => mount.rename(old_path, new_path).map_err(map_fat_write),
+            VolumeFs::Nova(mount) => mount
+                .rename(old_path, new_path, SERVICE_CREDS, 0)
+                .map_err(map_novafs_error),
+            VolumeFs::FatRead(_) => Err(STATUS_NOT_SUPPORTED),
+        }
+    })
+    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    Ok(FileOpReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<FileOpReply>() as u32),
+        reserved: 0,
+    })
+}
+
+#[inline(never)]
+fn handle_flush(sequence: u32) -> Result<FileOpReply, i32> {
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    let count = unsafe { VOLUME_COUNT.min(MAX_STORAGE_VOLUMES) };
+    for index in 0..count {
+        let result = with_mount(index, |state| -> Result<(), i32> {
+            match &mut state.fs {
+                VolumeFs::FatRead(_) => Ok(()),
+                VolumeFs::FatWrite(mount) => mount.flush().map_err(map_fat_write),
+                VolumeFs::Nova(mount) => {
+                    if matches!(mount.state(), MountState::ReadWrite) {
+                        mount.fsync().map_err(map_novafs_error)
+                    } else {
+                        Ok(())
+                    }
+                }
+            }
+        });
+        if let Some(Err(error)) = result {
+            return Err(error);
         }
     }
-    None
+    Ok(FileOpReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<FileOpReply>() as u32),
+        reserved: 0,
+    })
 }
+
+// ============================================================
+// DIRECTORY OPERATIONS
+// ============================================================
 
 #[inline(never)]
 fn handle_open_dir(sequence: u32, request: &OpenDirRequest) -> Result<OpenDirReply, i32> {
@@ -982,11 +2019,25 @@ fn handle_open_dir(sequence: u32, request: &OpenDirRequest) -> Result<OpenDirRep
     let (path_bytes, length) = copy_path_request(&request.path, request.path_len)?;
     let path = path_str(&path_bytes, length).ok_or(STATUS_PATH_INVALID)?;
 
-    let resolved = with_mount(index, |state| state.mount.resolve_path(path))
-        .ok_or(STATUS_INVALID_ARGUMENT)?
-        .map_err(map_mount_error)?;
+    let is_dir = with_mount(index, |state| -> Result<bool, i32> {
+        match &mut state.fs {
+            VolumeFs::FatRead(mount) => {
+                let resolved = mount.resolve_path(path).map_err(map_mount_error)?;
+                Ok(resolved.is_directory())
+            }
+            VolumeFs::FatWrite(mount) => {
+                let meta = mount.metadata(path).map_err(map_fat_write)?;
+                Ok(meta.is_directory)
+            }
+            VolumeFs::Nova(mount) => {
+                let stat = mount.stat(path, SERVICE_CREDS).map_err(map_novafs_error)?;
+                Ok(stat.kind == EntryKind::Directory)
+            }
+        }
+    })
+    .ok_or(STATUS_INVALID_ARGUMENT)??;
 
-    if !resolved.is_directory() {
+    if !is_dir {
         return Err(STATUS_NOT_DIRECTORY);
     }
 
@@ -1077,6 +2128,7 @@ fn encode_short_name(slot: &DirectorySlot<'_>, output: &mut [u8; MAX_STORAGE_NAM
             output[length] = b'.';
             length += 1;
         }
+
         let _ = append_short_component(extension, output, &mut length);
     }
     length as u32
@@ -1150,6 +2202,29 @@ fn insertion_sort_entries(entries: &mut [DirectoryCacheEntry]) {
     }
 }
 
+fn add_cache_name(
+    cache: &mut [DirectoryCacheEntry; MAX_DIRECTORY_CACHE],
+    count: &mut usize,
+    name: &str,
+    is_dir: bool,
+    size: u64,
+) {
+    if *count >= MAX_DIRECTORY_CACHE {
+        return;
+    }
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() >= MAX_STORAGE_NAME_BYTES {
+        return;
+    }
+    let mut item = DirectoryCacheEntry::EMPTY;
+    item.name[..bytes.len()].copy_from_slice(bytes);
+    item.name_len = bytes.len() as u32;
+    item.is_dir = is_dir;
+    item.size = size;
+    cache[*count] = item;
+    *count += 1;
+}
+
 #[inline(never)]
 fn handle_list_dir(sequence: u32, request: &ListDirRequest) -> Result<ListDirReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
@@ -1177,16 +2252,42 @@ fn handle_list_dir(sequence: u32, request: &ListDirRequest) -> Result<ListDirRep
 
     let cache = unsafe { &mut *core::ptr::addr_of_mut!(DIRECTORY_CACHE) };
     let mut cache_count = 0usize;
-    let summary: DirectorySummary = with_mount(volume_index, |state| {
-        state
-            .mount
-            .enumerate_directory_path(path, |directory_slot| {
-                capture_directory_slot(directory_slot, &mut cache_count);
-            })
+    with_mount(volume_index, |state| -> Result<(), i32> {
+        match &mut state.fs {
+            VolumeFs::FatRead(mount) => {
+                let summary: DirectorySummary = mount
+                    .enumerate_directory_path(path, |directory_slot| {
+                        capture_directory_slot(directory_slot, &mut cache_count);
+                    })
+                    .map_err(map_mount_error)?;
+                let _ = summary;
+                Ok(())
+            }
+            VolumeFs::FatWrite(mount) => mount
+                .list_directory(path, |name, is_dir, size| {
+                    add_cache_name(cache, &mut cache_count, name, is_dir, size);
+                })
+                .map_err(map_fat_write),
+            VolumeFs::Nova(mount) => {
+                let mut entries = [DirEntryInfo::EMPTY; MAX_DIR_ENTRIES];
+                let total = mount
+                    .list_dir(path, SERVICE_CREDS, &mut entries)
+                    .map_err(map_novafs_error)?;
+                let bounded = total.min(MAX_DIR_ENTRIES);
+                for entry in &entries[..bounded] {
+                    add_cache_name(
+                        cache,
+                        &mut cache_count,
+                        entry.name_str(),
+                        entry.kind == EntryKind::Directory,
+                        entry.size,
+                    );
+                }
+                Ok(())
+            }
+        }
     })
-    .ok_or(STATUS_INVALID_ARGUMENT)?
-    .map_err(map_mount_error)?;
-    let _ = summary;
+    .ok_or(STATUS_INVALID_ARGUMENT)??;
 
     insertion_sort_entries(&mut cache[..cache_count]);
 
@@ -1262,12 +2363,29 @@ fn handle_close_dir(sequence: u32, request: &CloseDirRequest) -> Result<CloseDir
     })
 }
 
+// ============================================================
+// DISPATCH AND SERVICE LOOP
+// ============================================================
+
 #[inline(never)]
 fn reply_struct<T>(reply_handle: u64, value: &T) -> bool {
     // Safety: every reply record is `repr(C)` plain data with fixed length.
     let bytes =
         unsafe { core::slice::from_raw_parts((value as *const T).cast::<u8>(), size_of::<T>()) };
     reply_bytes(reply_handle, bytes)
+}
+
+macro_rules! exact_request {
+    ($request:expr, $ty:ty, $opcode:expr, $header:expr) => {
+        match read_unaligned::<$ty>($request) {
+            Some(req)
+                if req.header.opcode == $opcode && req.header.sequence == $header.sequence =>
+            {
+                Ok(req)
+            }
+            _ => Err(STATUS_INVALID_ARGUMENT),
+        }
+    };
 }
 
 #[inline(never)]
@@ -1293,102 +2411,108 @@ fn dispatch_request(reply_handle: u64, request: &[u8]) {
                 })
             }
         }
-        STORAGE_OP_MOUNT_INFO => match read_unaligned::<MountInfoRequest>(request) {
-            Some(req)
-                if req.header.opcode == STORAGE_OP_MOUNT_INFO
-                    && req.header.sequence == header.sequence =>
-            {
-                handle_mount_info(header.sequence, &req).and_then(|reply| {
-                    let _ = reply_struct(reply_handle, &reply);
-                    Ok(())
-                })
-            }
-            _ => Err(STATUS_INVALID_ARGUMENT),
-        },
-        STORAGE_OP_STAT => match read_unaligned::<StatRequest>(request) {
-            Some(req)
-                if req.header.opcode == STORAGE_OP_STAT
-                    && req.header.sequence == header.sequence =>
-            {
-                handle_stat(header.sequence, &req).and_then(|reply| {
-                    let _ = reply_struct(reply_handle, &reply);
-                    Ok(())
-                })
-            }
-            _ => Err(STATUS_INVALID_ARGUMENT),
-        },
-        STORAGE_OP_OPEN => match read_unaligned::<OpenFileRequest>(request) {
-            Some(req)
-                if req.header.opcode == STORAGE_OP_OPEN
-                    && req.header.sequence == header.sequence =>
-            {
-                handle_open(header.sequence, &req).and_then(|reply| {
-                    let _ = reply_struct(reply_handle, &reply);
-                    Ok(())
-                })
-            }
-            _ => Err(STATUS_INVALID_ARGUMENT),
-        },
-        STORAGE_OP_READ => match read_unaligned::<ReadFileRequest>(request) {
-            Some(req)
-                if req.header.opcode == STORAGE_OP_READ
-                    && req.header.sequence == header.sequence =>
-            {
-                handle_read(header.sequence, &req).and_then(|reply| {
-                    let _ = reply_struct(reply_handle, &reply);
-                    Ok(())
-                })
-            }
-            _ => Err(STATUS_INVALID_ARGUMENT),
-        },
-        STORAGE_OP_CLOSE => match read_unaligned::<CloseFileRequest>(request) {
-            Some(req)
-                if req.header.opcode == STORAGE_OP_CLOSE
-                    && req.header.sequence == header.sequence =>
-            {
-                handle_close(header.sequence, &req).and_then(|reply| {
-                    let _ = reply_struct(reply_handle, &reply);
-                    Ok(())
-                })
-            }
-            _ => Err(STATUS_INVALID_ARGUMENT),
-        },
-        STORAGE_OP_OPEN_DIR => match read_unaligned::<OpenDirRequest>(request) {
-            Some(req)
-                if req.header.opcode == STORAGE_OP_OPEN_DIR
-                    && req.header.sequence == header.sequence =>
-            {
-                handle_open_dir(header.sequence, &req).and_then(|reply| {
-                    let _ = reply_struct(reply_handle, &reply);
-                    Ok(())
-                })
-            }
-            _ => Err(STATUS_INVALID_ARGUMENT),
-        },
-        STORAGE_OP_LIST_DIR => match read_unaligned::<ListDirRequest>(request) {
-            Some(req)
-                if req.header.opcode == STORAGE_OP_LIST_DIR
-                    && req.header.sequence == header.sequence =>
-            {
-                handle_list_dir(header.sequence, &req).and_then(|reply| {
-                    let _ = reply_struct(reply_handle, &reply);
-                    Ok(())
-                })
-            }
-            _ => Err(STATUS_INVALID_ARGUMENT),
-        },
-        STORAGE_OP_CLOSE_DIR => match read_unaligned::<CloseDirRequest>(request) {
-            Some(req)
-                if req.header.opcode == STORAGE_OP_CLOSE_DIR
-                    && req.header.sequence == header.sequence =>
-            {
-                handle_close_dir(header.sequence, &req).and_then(|reply| {
-                    let _ = reply_struct(reply_handle, &reply);
-                    Ok(())
-                })
-            }
-            _ => Err(STATUS_INVALID_ARGUMENT),
-        },
+        STORAGE_OP_MOUNT_INFO => exact_request!(request, MountInfoRequest, header.opcode, header)
+            .and_then(|req| handle_mount_info(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_STAT => exact_request!(request, StatRequest, header.opcode, header)
+            .and_then(|req| handle_stat(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_OPEN => exact_request!(request, OpenFileRequest, header.opcode, header)
+            .and_then(|req| handle_open(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_READ => exact_request!(request, ReadFileRequest, header.opcode, header)
+            .and_then(|req| handle_read(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_CLOSE => exact_request!(request, CloseFileRequest, header.opcode, header)
+            .and_then(|req| handle_close(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_OPEN_DIR => exact_request!(request, OpenDirRequest, header.opcode, header)
+            .and_then(|req| handle_open_dir(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_LIST_DIR => exact_request!(request, ListDirRequest, header.opcode, header)
+            .and_then(|req| handle_list_dir(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_CLOSE_DIR => exact_request!(request, CloseDirRequest, header.opcode, header)
+            .and_then(|req| handle_close_dir(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_OPEN_WRITE => exact_request!(request, OpenWriteRequest, header.opcode, header)
+            .and_then(|req| handle_open_write(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_WRITE => exact_request!(request, WriteFileRequest, header.opcode, header)
+            .and_then(|req| handle_write(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_READ_BIG => exact_request!(request, ReadBigRequest, header.opcode, header)
+            .and_then(|req| handle_read_big(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_TRUNCATE => exact_request!(request, TruncateFileRequest, header.opcode, header)
+            .and_then(|req| handle_truncate(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_CREATE => exact_request!(request, CreateRequest, header.opcode, header)
+            .and_then(|req| handle_create_or_mkdir(header.sequence, &req, false))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_MKDIR => exact_request!(request, CreateRequest, header.opcode, header)
+            .and_then(|req| handle_create_or_mkdir(header.sequence, &req, true))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_REMOVE => exact_request!(request, RemoveRequest, header.opcode, header)
+            .and_then(|req| handle_remove(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_RENAME => exact_request!(request, RenameRequest, header.opcode, header)
+            .and_then(|req| handle_rename(header.sequence, &req))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_FLUSH => exact_request!(request, FlushRequest, header.opcode, header)
+            .and_then(|_req| handle_flush(header.sequence))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
         _ => Err(STATUS_NOT_SUPPORTED),
     };
 

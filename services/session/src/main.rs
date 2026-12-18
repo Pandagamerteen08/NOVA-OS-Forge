@@ -21,7 +21,8 @@ use nova_syscall::{
     ABI_RECORD_VERSION, INPUT_POLL_KEYBOARD, INPUT_POLL_POINTER, INPUT_POLL_REQUEST_BYTES,
     INPUT_POLL_RESPONSE_BYTES, INPUT_STATUS_REQUEST_BYTES, INPUT_STATUS_RESPONSE_BYTES,
     InputPollRequest, InputPollResponse, InputStatusRequest, InputStatusResponse, KeyEventRecord,
-    PointerEventRecord, RecordHeader, STATUS_OK, SURFACE_FORMAT_XRGB8888, SURFACE_INFO_BYTES,
+    MODIFIER_ALT, MODIFIER_CTRL, PointerEventRecord, RecordHeader, STATUS_OK,
+    SURFACE_FORMAT_XRGB8888, SURFACE_INFO_BYTES,
     SURFACE_PRESENT_BYTES, SYS_EXIT, SYS_GETPID, SYS_INPUT_POLL, SYS_INPUT_STATUS,
     SYS_SURFACE_INFO, SYS_SURFACE_PRESENT, SYS_UPTIME_INFO, SYS_VERSION, SYS_WRITE, SYS_YIELD,
     SurfaceInfo, SurfacePresent, UPTIME_INFO_BYTES, UptimeInfo, VERSION_VALUE, is_error,
@@ -118,7 +119,7 @@ struct Layout {
 impl Layout {
     fn compute(width: u32, height: u32) -> Self {
         let panel_w = width.saturating_sub(48).min(680).max(1);
-        let panel_h = height.saturating_sub(64).min(430).max(1);
+        let panel_h = height.saturating_sub(64).min(520).max(1);
         let panel_x = (width.saturating_sub(panel_w) / 2) as i32;
         let panel_y = (height.saturating_sub(panel_h) / 2) as i32;
         let panel_w_i = panel_w as i32;
@@ -871,30 +872,30 @@ fn draw_frame_band(state: &State, band_y: u32, band_h: u32, band: &mut [u32]) {
         b"Ctrl+Alt+T   Open Terminal",
         40,
     );
-    draw_text(
-        band,
-        width,
-        band_y,
-        band_h,
-        layout.content_x,
-        layout.shortcut_y + (FONT_HEIGHT as i32 + 10) * 2,
-        1,
-        COLOR_TEXT,
-        b"Ctrl+Alt+Q   Close Terminal",
-        40,
-    );
-    draw_text(
-        band,
-        width,
-        band_y,
-        band_h,
-        layout.content_x,
-        layout.shortcut_y + (FONT_HEIGHT as i32 + 10) * 3,
-        1,
-        COLOR_DIM,
+    let help_lines: [&[u8]; 8] = [
+        b"Ctrl+Alt+Q   Close Terminal or window",
+        b"Ctrl+Alt+W   Open two-window test",
+        b"Ctrl+Alt+F   Open Files",
+        b"Ctrl+Alt+S   Open Settings",
+        b"Ctrl+Alt+M   Open System Monitor",
+        b"Ctrl+Alt+P   Open Package Manager",
+        b"Ctrl+Alt+H   Open Help",
         b"Terminal starts only on request.",
-        40,
-    );
+    ];
+    for (index, line) in help_lines.iter().enumerate() {
+        draw_text(
+            band,
+            width,
+            band_y,
+            band_h,
+            layout.content_x,
+            layout.shortcut_y + (FONT_HEIGHT as i32 + 10) * (index as i32 + 1),
+            1,
+            if index == 7 { COLOR_DIM } else { COLOR_TEXT },
+            line,
+            48,
+        );
+    }
 
     draw_text(
         band,
@@ -1157,9 +1158,39 @@ pub extern "C" fn _start() -> ! {
 
                 if poll.flags & INPUT_POLL_KEYBOARD != 0 {
                     let event = poll.keyboard;
+                    let chord = event.modifiers & (MODIFIER_CTRL | MODIFIER_ALT)
+                        == (MODIFIER_CTRL | MODIFIER_ALT);
                     if event.pressed != 0 && event.code == key_code::SHORTCUT_FOCUS_TERMINAL {
                         log_text("[SESSION] Terminal launch requested via Ctrl+Alt+T.\n");
                         exit_process(42);
+                    } else if event.pressed != 0 && chord {
+                        match event.code {
+                            key_code::SHORTCUT_WINDOW_TEST => {
+                                log_text("[SESSION] Window test launch requested via Ctrl+Alt+W.\n");
+                                exit_process(43);
+                            }
+                            key_code::SHORTCUT_FILES => {
+                                log_text("[SESSION] Files launch requested via Ctrl+Alt+F.\n");
+                                exit_process(44);
+                            }
+                            key_code::SHORTCUT_SETTINGS => {
+                                log_text("[SESSION] Settings launch requested via Ctrl+Alt+S.\n");
+                                exit_process(45);
+                            }
+                            key_code::SHORTCUT_SYSTEM_MONITOR => {
+                                log_text("[SESSION] System Monitor launch requested via Ctrl+Alt+M.\n");
+                                exit_process(46);
+                            }
+                            key_code::SHORTCUT_PACKAGE_MANAGER => {
+                                log_text("[SESSION] Package Manager launch requested via Ctrl+Alt+P.\n");
+                                exit_process(47);
+                            }
+                            key_code::SHORTCUT_HELP => {
+                                log_text("[SESSION] Help launch requested via Ctrl+Alt+H.\n");
+                                exit_process(48);
+                            }
+                            _ => {}
+                        }
                     }
                 }
 

@@ -1343,6 +1343,8 @@ def _command(
         "512",
         "-machine",
         machine,
+        "-cpu",
+        "qemu64,+rdrand,+rdseed",
         "-serial",
         "file:" + serial_path.as_posix(),
         "-nic",

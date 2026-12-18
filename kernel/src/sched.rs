@@ -1227,6 +1227,11 @@ fn run_loaded_process(
     true
 }
 
+/// Static address space for the loader operation test, kept out of the kernel
+/// stack because the frame-capacity list is tens of kilobytes.
+static mut OPERATIONS_SPACE: crate::arch::x86_64::process::AddressSpace =
+    crate::arch::x86_64::process::AddressSpace::EMPTY;
+
 /// Creates four independent processes, runs them, and proves frame release.
 ///
 /// The four images use different virtual bases. Two of them fault on purpose:
@@ -1238,17 +1243,15 @@ fn run_loader_tests() -> bool {
 
     // Exercise the reusable address-space operations on one temporary space.
     // This space never runs a program.
-    let mut operations = match crate::arch::x86_64::process::create() {
-        Ok(space) => space,
-        Err(error) => {
-            unsafe {
-                crate::serial::write_string("[PROCESS] Operations space failed: ");
-                crate::serial::write_line(error.description());
-            }
-
-            return false;
+    let operations = unsafe { &mut *core::ptr::addr_of_mut!(OPERATIONS_SPACE) };
+    if let Err(error) = crate::arch::x86_64::process::initialize(operations) {
+        unsafe {
+            crate::serial::write_string("[PROCESS] Operations space failed: ");
+            crate::serial::write_line(error.description());
         }
-    };
+
+        return false;
+    }
 
     let operations_address = crate::arch::x86_64::process::USER_WINDOW_BASE + 0x03f0_0000;
     let operations_frame = match operations.map_new_page(

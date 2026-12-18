@@ -21,9 +21,13 @@ position.
 | Spleen 8x16 bitmap font | 4 | 2.3.0 | BSD-2-Clause | Keep copyright, licence text and attribution with any redistribution |
 | GNU GPL version 3 text | 1 | 3, 29 June 2007 | Verbatim license text, not modifiable | Ship unmodified |
 | Creative Commons BY 4.0 text | 1 | 4.0 | Verbatim license deed | Ship unmodified |
+| Rust crates (root workspace) | 29 locked packages | Pinned in `Cargo.lock` | MIT / Apache-2.0 / BSD-3-Clause / Unicode-3.0 | Follow each crate's licence; no crate source is vendored in this repository |
+| Rust crates (host `devtools`) | 36 locked packages (10 beyond root) | Pinned in `devtools/Cargo.lock` | MIT / Apache-2.0 / BSD-3-Clause / Unicode-3.0 / LLVM-exception | Follow each crate's licence; host-only, not shipped in the ISO or kernel |
 
-No third-party Rust crate is used. The workspace has no external
-dependencies: every crate depends only on other workspace members and `core`.
+Rust crate source is not vendored in Git. Cargo downloads the exact versions
+pinned in `Cargo.lock` and `devtools/Cargo.lock` from crates.io. The current
+locked dependencies are recorded in section 6 and the review decision is in
+[`DEPENDENCY-REVIEW.md`](DEPENDENCY-REVIEW.md).
 
 ---
 
@@ -152,7 +156,42 @@ by the project's GPL-3.0-or-later terms.
 
 ---
 
-## 6. License texts kept for the project's own terms
+## 6. Rust crate dependencies
+
+Direct dependencies approved for the current pre-desktop work:
+
+| Crate | Version | License | Used by | Purpose |
+| --- | --- | --- | --- | --- |
+| `argon2` | 0.5.3 | MIT OR Apache-2.0 | `crates/accounts` (root) | Argon2id password and recovery-secret hashing with `alloc`, `password-hash` and `zeroize`; no custom password hashing |
+| `sha2` | 0.10.9 | MIT OR Apache-2.0 | `crates/formats` (root), `devtools` | SHA-256 container, payload, manifest and repository digests |
+| `ed25519-dalek` | 2.2.0 | BSD-3-Clause | `crates/formats` (root), `devtools` | Ed25519 signature verification (root, `zeroize` feature) and host test-key signing (`devtools`) |
+| `getrandom` | 0.2.17 | MIT OR Apache-2.0 | `devtools` only | Host random source for development key generation; never part of the freestanding runtime |
+
+Root `Cargo.lock` (29 external packages): `argon2`, `base64ct`, `blake2`,
+`block-buffer`, `cfg-if`, `cpufeatures`, `crypto-common`,
+`curve25519-dalek`, `curve25519-dalek-derive`, `digest`, `ed25519`, `ed25519-dalek`,
+`fiat-crypto`, `generic-array`, `libc`, `password-hash`, `proc-macro2`, `quote`,
+`rand_core`, `rustc_version`, `semver`, `sha2`, `signature`, `subtle`, `syn`
+(2.0.119), `typenum`, `unicode-ident`, `version_check`, `zeroize`.
+
+`devtools/Cargo.lock` (separate host workspace, 36 external packages) uses the
+same crypto crates with `ed25519-dalek` default features and adds ten host-only
+packages: `const-oid`, `der`, `getrandom`, `pkcs8`, `serde`, `serde_core`,
+`serde_derive`, `spki`, `syn` (3.0.10) and `wasi`. It does not use `argon2`,
+`blake2` or `password-hash`.
+
+Licences in `Cargo.lock` metadata are permissive and compatible with the
+project's GPL-3.0-or-later terms: MIT, Apache-2.0, BSD-3-Clause, BSD-1-Clause
+(option in `fiat-crypto`), Unicode-3.0 (option in `unicode-ident`) and the
+LLVM exception (option in `wasi`). No licence texts are copied into the
+repository by Cargo. A redistributor of a built binary should collect the
+required notices from the locked crate versions. See
+[`DEPENDENCY-REVIEW.md`](DEPENDENCY-REVIEW.md) for the review record and
+limitations.
+
+---
+
+## 7. License texts kept for the project's own terms
 
 These are not third-party software. They are verbatim license documents that
 the project relies on and must not modify.
@@ -164,7 +203,7 @@ the project relies on and must not modify.
 
 ---
 
-## 7. What is not third-party
+## 8. What is not third-party
 
 For clarity, these NOVA-authored paths are not in this inventory:
 
@@ -175,7 +214,7 @@ For clarity, these NOVA-authored paths are not in this inventory:
 
 ---
 
-## 8. Adding a new third-party item
+## 9. Adding a new third-party item
 
 Add a row to section 1 and a section for the component. Record:
 

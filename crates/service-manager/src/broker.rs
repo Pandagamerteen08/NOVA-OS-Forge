@@ -245,6 +245,55 @@ impl CapabilityBroker {
         self.grant_len as usize
     }
 
+    /// Returns true when an endpoint for `id` is registered.
+    pub fn has_endpoint(&self, id: &ServiceId) -> bool {
+        self.find_service(id).is_some()
+    }
+
+    /// Revokes every grant where `id` is either the consumer or the target.
+    /// Returns the number of removed grants.
+    pub fn revoke_service(&mut self, id: &ServiceId) -> usize {
+        let mut removed = 0usize;
+        let mut index = 0usize;
+        while index < self.grant_len as usize {
+            let matches = self.grants[index]
+                .is_some_and(|grant| grant.consumer == *id || grant.target == *id);
+            if matches {
+                removed += 1;
+                let mut shift = index;
+                while shift + 1 < self.grant_len as usize {
+                    self.grants[shift] = self.grants[shift + 1];
+                    shift += 1;
+                }
+                self.grants[self.grant_len as usize - 1] = None;
+                self.grant_len -= 1;
+            } else {
+                index += 1;
+            }
+        }
+        removed
+    }
+
+    /// Removes one service endpoint and all grants that reference it.
+    /// Returns true when the endpoint existed.
+    pub fn unregister_endpoint(&mut self, id: &ServiceId) -> bool {
+        let Some(index) = self.services[..self.service_len as usize]
+            .iter()
+            .position(|entry| entry.is_some_and(|endpoint| endpoint.id == *id))
+        else {
+            return false;
+        };
+        let mut shift = index;
+        while shift + 1 < self.service_len as usize {
+            self.services[shift] = self.services[shift + 1];
+            shift += 1;
+        }
+        self.services[self.service_len as usize - 1] = None;
+        self.service_len -= 1;
+        self.revoke_service(id);
+        true
+    }
+
     fn find_service(&self, id: &ServiceId) -> Option<BrokeredEndpoint> {
         self.services[..self.service_len as usize]
             .iter()

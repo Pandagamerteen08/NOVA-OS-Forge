@@ -465,6 +465,15 @@ pub mod key {
     pub const SHORTCUT_FOCUS_TERMINAL: u16 = 0x0100;
     /// Kernel-generated close notification for Ctrl+Alt+Q.
     pub const SHORTCUT_CLOSE_TERMINAL: u16 = 0x0101;
+    /// Application-launch shortcuts use ordinary key events with Ctrl+Alt
+    /// modifiers: W opens the two-window test, F Files, S Settings, M System
+    /// Monitor, P Package Manager and H Help.
+    pub const SHORTCUT_WINDOW_TEST: u16 = 23; // W
+    pub const SHORTCUT_FILES: u16 = 6; // F
+    pub const SHORTCUT_SETTINGS: u16 = 19; // S
+    pub const SHORTCUT_SYSTEM_MONITOR: u16 = 13; // M
+    pub const SHORTCUT_PACKAGE_MANAGER: u16 = 16; // P
+    pub const SHORTCUT_HELP: u16 = 8; // H
 }
 
 // ============================================================
@@ -507,6 +516,55 @@ pub const SYS_IPC_CALL: u64 = 27;
 pub const SYS_INPUT_POLL: u64 = 28;
 /// Query read-only keyboard and pointer hardware readiness.
 pub const SYS_INPUT_STATUS: u64 = 29;
+/// Create and map one bounded graphics shared surface.
+pub const SYS_SHARED_SURFACE_CREATE: u64 = 30;
+/// Query bounded graphics shared-surface geometry.
+pub const SYS_SHARED_SURFACE_INFO: u64 = 31;
+/// Map a graphics shared-surface handle into the caller address space.
+pub const SYS_SHARED_SURFACE_MAP: u64 = 32;
+/// Unmap a graphics shared surface from the caller address space.
+pub const SYS_SHARED_SURFACE_UNMAP: u64 = 33;
+/// Write bounded blocks through a writable block capability.
+pub const SYS_BLOCK_WRITE: u64 = 34;
+/// Flush the block device write cache.
+pub const SYS_BLOCK_FLUSH: u64 = 35;
+/// Query or request ACPI system power actions.
+pub const SYS_POWER: u64 = 36;
+/// Verify and load a signed `.nexe` container from user memory.
+pub const SYS_NEXE_SPAWN: u64 = 37;
+/// Query the kernel audio device capability.
+pub const SYS_AUDIO_INFO: u64 = 38;
+/// Submit bounded PCM16 playback bytes to the kernel audio device.
+pub const SYS_AUDIO_WRITE: u64 = 39;
+/// Query the kernel network device capability.
+pub const SYS_NET_INFO: u64 = 40;
+/// Transmit one bounded Ethernet frame.
+pub const SYS_NET_TX: u64 = 41;
+/// Receive one bounded Ethernet frame without blocking.
+pub const SYS_NET_RX: u64 = 42;
+/// Report bounded PCI/device inventory and driver states.
+pub const SYS_DEVICE_LIST: u64 = 43;
+/// Nonblocking direct-child exit check and reap.
+pub const SYS_WAIT_TRY: u64 = 44;
+/// Query size of an embedded system asset.
+pub const SYS_ASSET_INFO: u64 = 45;
+/// Read bounded bytes of an embedded system asset.
+pub const SYS_ASSET_READ: u64 = 46;
+/// Fill a bounded user buffer from hardware randomness (fail closed).
+pub const SYS_RANDOM: u64 = 47;
+
+/// Startup chime canonical WAV asset identifier.
+pub const ASSET_ID_STARTUP_CHIME: u32 = 1;
+/// Maximum bytes read from an embedded asset in one call.
+pub const MAX_ASSET_READ_BYTES: usize = 4096;
+/// Maximum bytes requested from `SYS_RANDOM`.
+pub const MAX_RANDOM_BYTES: usize = 256;
+/// Maximum Ethernet frame bytes accepted by the kernel transport.
+pub const MAX_NET_FRAME_BYTES: usize = 2048;
+/// Maximum audio PCM chunk bytes accepted in one write.
+pub const MAX_AUDIO_CHUNK_BYTES: usize = 4096;
+/// Maximum devices returned by `SYS_DEVICE_LIST`.
+pub const MAX_DEVICE_RECORDS: usize = 24;
 
 /// Version stored in the header of every new request and response record.
 pub const ABI_RECORD_VERSION: u32 = 1;
@@ -543,6 +601,9 @@ pub const OBJECT_TYPE_ENDPOINT: u32 = 1;
 pub const OBJECT_TYPE_REPLY: u32 = 2;
 pub const OBJECT_TYPE_BLOCK_DEVICE: u32 = 3;
 pub const OBJECT_TYPE_SERVICE_CONTROL: u32 = 4;
+pub const OBJECT_TYPE_SHARED_SURFACE: u32 = 5;
+pub const OBJECT_TYPE_AUDIO_DEVICE: u32 = 6;
+pub const OBJECT_TYPE_NETWORK_DEVICE: u32 = 7;
 
 /// Capability rights bits. These match `nova-security` exactly.
 pub const RIGHT_SEND: u32 = 1 << 0;
@@ -553,13 +614,44 @@ pub const RIGHT_TRANSFER: u32 = 1 << 4;
 pub const RIGHT_BLOCK_READ: u32 = 1 << 5;
 pub const RIGHT_SERVICE_START: u32 = 1 << 6;
 pub const RIGHT_BLOCK_INFO: u32 = 1 << 7;
+pub const RIGHT_SURFACE_MAP: u32 = 1 << 8;
+pub const RIGHT_SURFACE_READ: u32 = 1 << 9;
+pub const RIGHT_SURFACE_WRITE: u32 = 1 << 10;
+pub const RIGHT_BLOCK_WRITE: u32 = 1 << 11;
+pub const RIGHT_AUDIO_CONTROL: u32 = 1 << 12;
+pub const RIGHT_NETWORK_CONTROL: u32 = 1 << 13;
 
 /// Largest bounded IPC payload copied between two address spaces.
-pub const MAX_IPC_PAYLOAD_BYTES: usize = 512;
+///
+/// Raised from 512 to 8192 bytes for the approved 4 KiB file-transfer
+/// records and bounded service records. Ordinary IPC remains synchronous,
+/// copy-through and bounded by this constant.
+pub const MAX_IPC_PAYLOAD_BYTES: usize = 8192;
 /// Largest number of handle-transfer descriptors in one send or call.
 pub const MAX_TRANSFER_HANDLES: usize = 4;
 /// Largest block-read request accepted by one block syscall.
 pub const MAX_BLOCK_READ_BYTES: usize = 4096;
+/// Largest block write accepted by one block syscall.
+pub const MAX_BLOCK_WRITE_BYTES: usize = 4096;
+/// Largest complete `.nexe` container accepted by `SYS_NEXE_SPAWN`.
+pub const MAX_NEXE_CONTAINER_BYTES: usize = 512 * 1024;
+/// Shared-surface mapping flags.
+pub const SHARED_SURFACE_MAP_WRITABLE: u32 = 1;
+/// Maximum shared-surface dimensions accepted by the kernel.
+pub const SHARED_SURFACE_MAX_WIDTH: u32 = 1280;
+pub const SHARED_SURFACE_MAX_HEIGHT: u32 = 768;
+pub const SHARED_SURFACE_MIN_WIDTH: u32 = 64;
+pub const SHARED_SURFACE_MIN_HEIGHT: u32 = 48;
+/// Power actions accepted by `SYS_POWER`.
+pub const POWER_ACTION_QUERY: u32 = 0;
+pub const POWER_ACTION_SHUTDOWN: u32 = 1;
+pub const POWER_ACTION_RESTART: u32 = 2;
+/// Power capability flags returned in `PowerResponse`.
+pub const POWER_FLAG_SHUTDOWN_SUPPORTED: u32 = 1 << 0;
+pub const POWER_FLAG_RESTART_SUPPORTED: u32 = 1 << 1;
+/// `.nexe` purpose selectors for `SYS_NEXE_SPAWN`.
+pub const NEXE_PURPOSE_SYSTEM: u32 = 1;
+pub const NEXE_PURPOSE_APP: u32 = 2;
 /// Largest service path accepted in one fixed record.
 pub const MAX_SERVICE_PATH_BYTES: usize = 128;
 /// Maximum discovered FAT volumes in one storage reply.
@@ -571,6 +663,27 @@ pub const SERVICE_ID_TERMINAL: u32 = 2;
 pub const SERVICE_ID_STORAGE_PROBE: u32 = 3;
 pub const SERVICE_ID_STARTUP: u32 = 4;
 pub const SERVICE_ID_SESSION: u32 = 5;
+pub const SERVICE_ID_DISPLAY: u32 = 6;
+pub const SERVICE_ID_DEVICE_MANAGER: u32 = 7;
+pub const SERVICE_ID_NETWORK: u32 = 8;
+pub const SERVICE_ID_AUDIO: u32 = 9;
+pub const SERVICE_ID_SETTINGS: u32 = 10;
+pub const SERVICE_ID_ACCOUNTS: u32 = 11;
+pub const SERVICE_ID_SECURITY: u32 = 12;
+pub const SERVICE_ID_PACKAGE: u32 = 13;
+pub const SERVICE_ID_UPDATE: u32 = 14;
+pub const SERVICE_ID_RECOVERY: u32 = 15;
+pub const SERVICE_ID_ACCESSIBILITY: u32 = 16;
+pub const SERVICE_ID_INSTALLER: u32 = 17;
+pub const SERVICE_ID_SETUP: u32 = 18;
+pub const SERVICE_ID_SERVICE_MANAGER: u32 = 19;
+pub const SERVICE_ID_FILES: u32 = 20;
+pub const SERVICE_ID_SYSTEM_MONITOR: u32 = 21;
+pub const SERVICE_ID_PACKAGE_MANAGER: u32 = 22;
+pub const SERVICE_ID_HELP: u32 = 23;
+pub const SERVICE_ID_WINDOW_TEST: u32 = 24;
+/// Settings application (distinct from the settings service).
+pub const SERVICE_ID_SETTINGS_APP: u32 = 25;
 
 /// Kernel-granted block-device object identifier.
 pub const BLOCK_DEVICE_ATA: u32 = 1;
@@ -862,6 +975,211 @@ pub struct ServiceStartResponse {
     pub endpoint_handle: u64,
 }
 
+/// Shared-surface create request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SharedSurfaceCreateRequest {
+    pub header: RecordHeader,
+    pub width: u32,
+    pub height: u32,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+/// Byte length of [`SharedSurfaceCreateRequest`].
+pub const SHARED_SURFACE_CREATE_REQUEST_BYTES: u64 = 24;
+
+/// Shared-surface create response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SharedSurfaceCreateResponse {
+    pub header: ResponseHeader,
+    pub handle: u64,
+    pub base_address: u64,
+    pub byte_len: u32,
+    pub stride: u32,
+    pub surface_id: u32,
+    pub reserved: u32,
+}
+
+/// Byte length of [`SharedSurfaceCreateResponse`].
+pub const SHARED_SURFACE_CREATE_RESPONSE_BYTES: u64 = 40;
+
+/// Shared-surface info request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SharedSurfaceInfoRequest {
+    pub header: RecordHeader,
+    pub handle: u64,
+}
+
+/// Byte length of [`SharedSurfaceInfoRequest`].
+pub const SHARED_SURFACE_INFO_REQUEST_BYTES: u64 = 16;
+
+/// Shared-surface info response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SharedSurfaceInfoResponse {
+    pub header: ResponseHeader,
+    pub width: u32,
+    pub height: u32,
+    pub format: u32,
+    pub stride: u32,
+    pub byte_len: u32,
+    pub surface_id: u32,
+}
+
+/// Byte length of [`SharedSurfaceInfoResponse`].
+pub const SHARED_SURFACE_INFO_RESPONSE_BYTES: u64 = 32;
+
+/// Shared-surface map request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SharedSurfaceMapRequest {
+    pub header: RecordHeader,
+    pub handle: u64,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+/// Byte length of [`SharedSurfaceMapRequest`].
+pub const SHARED_SURFACE_MAP_REQUEST_BYTES: u64 = 24;
+
+/// Shared-surface map response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SharedSurfaceMapResponse {
+    pub header: ResponseHeader,
+    pub base_address: u64,
+    pub byte_len: u32,
+    pub reserved: u32,
+}
+
+/// Byte length of [`SharedSurfaceMapResponse`].
+pub const SHARED_SURFACE_MAP_RESPONSE_BYTES: u64 = 24;
+
+/// Shared-surface unmap request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SharedSurfaceUnmapRequest {
+    pub header: RecordHeader,
+    pub base_address: u64,
+    pub byte_len: u32,
+    pub reserved: u32,
+}
+
+/// Byte length of [`SharedSurfaceUnmapRequest`].
+pub const SHARED_SURFACE_UNMAP_REQUEST_BYTES: u64 = 24;
+
+/// Shared-surface unmap response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SharedSurfaceUnmapResponse {
+    pub header: ResponseHeader,
+}
+
+/// Byte length of [`SharedSurfaceUnmapResponse`].
+pub const SHARED_SURFACE_UNMAP_RESPONSE_BYTES: u64 = 8;
+
+/// Block write request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockWriteRequest {
+    pub header: RecordHeader,
+    pub block_device_handle: u64,
+    pub lba: u64,
+    pub count: u32,
+    pub buffer_len: u32,
+    pub buffer_ptr: u64,
+}
+
+/// Byte length of [`BlockWriteRequest`].
+pub const BLOCK_WRITE_REQUEST_BYTES: u64 = 40;
+
+/// Block write response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockWriteResponse {
+    pub header: ResponseHeader,
+    pub reserved: u32,
+}
+
+/// Byte length of [`BlockWriteResponse`].
+pub const BLOCK_WRITE_RESPONSE_BYTES: u64 = 12;
+
+/// Block flush request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockFlushRequest {
+    pub header: RecordHeader,
+    pub block_device_handle: u64,
+}
+
+/// Byte length of [`BlockFlushRequest`].
+pub const BLOCK_FLUSH_REQUEST_BYTES: u64 = 16;
+
+/// Block flush response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockFlushResponse {
+    pub header: ResponseHeader,
+    pub reserved: u32,
+}
+
+/// Byte length of [`BlockFlushResponse`].
+pub const BLOCK_FLUSH_RESPONSE_BYTES: u64 = 12;
+
+/// Power request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PowerRequest {
+    pub header: RecordHeader,
+    pub action: u32,
+    pub flags: u32,
+    pub control_handle: u64,
+}
+
+/// Byte length of [`PowerRequest`].
+pub const POWER_REQUEST_BYTES: u64 = 24;
+
+/// Power response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PowerResponse {
+    pub header: ResponseHeader,
+    pub supported_flags: u32,
+    pub action: u32,
+}
+
+/// Byte length of [`PowerResponse`].
+pub const POWER_RESPONSE_BYTES: u64 = 16;
+
+/// Signed `.nexe` spawn request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NexeSpawnRequest {
+    pub header: RecordHeader,
+    pub container_ptr: u64,
+    pub container_len: u32,
+    pub purpose: u32,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+/// Byte length of [`NexeSpawnRequest`].
+pub const NEXE_SPAWN_REQUEST_BYTES: u64 = 32;
+
+/// Signed `.nexe` spawn response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NexeSpawnResponse {
+    pub header: ResponseHeader,
+    pub pid: u64,
+}
+
+/// Byte length of [`NexeSpawnResponse`].
+pub const NEXE_SPAWN_RESPONSE_BYTES: u64 = 16;
+
 /// Non-blocking input poll request.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -932,14 +1250,268 @@ pub fn dispatch(number: u64, a: u64, b: u64, _c: u64) -> u64 {
         SYS_VERSION => VERSION_VALUE,
         // The kernel intercepts exit and the process calls before dispatch.
         SYS_EXIT => 0,
-        SYS_GETPID | SYS_WRITE | SYS_YIELD | SYS_SPAWN | SYS_WAIT | SYS_GETPPID
-        | SYS_SURFACE_INFO | SYS_SURFACE_PRESENT | SYS_KEY_READ | SYS_SYSTEM_INFO
-        | SYS_MEMORY_INFO | SYS_PROCESS_INFO | SYS_UPTIME_INFO | SYS_HANDLE_CLOSE
-        | SYS_HANDLE_INFO | SYS_ENDPOINT_CREATE | SYS_IPC_SEND | SYS_IPC_RECEIVE
-        | SYS_IPC_REPLY | SYS_IPC_CANCEL | SYS_BLOCK_INFO | SYS_BLOCK_READ | SYS_SERVICE_START
-        | SYS_IPC_CALL | SYS_INPUT_POLL | SYS_INPUT_STATUS => ERROR_STATE,
+        SYS_GETPID
+        | SYS_WRITE
+        | SYS_YIELD
+        | SYS_SPAWN
+        | SYS_WAIT
+        | SYS_GETPPID
+        | SYS_SURFACE_INFO
+        | SYS_SURFACE_PRESENT
+        | SYS_KEY_READ
+        | SYS_SYSTEM_INFO
+        | SYS_MEMORY_INFO
+        | SYS_PROCESS_INFO
+        | SYS_UPTIME_INFO
+        | SYS_HANDLE_CLOSE
+        | SYS_HANDLE_INFO
+        | SYS_ENDPOINT_CREATE
+        | SYS_IPC_SEND
+        | SYS_IPC_RECEIVE
+        | SYS_IPC_REPLY
+        | SYS_IPC_CANCEL
+        | SYS_BLOCK_INFO
+        | SYS_BLOCK_READ
+        | SYS_SERVICE_START
+        | SYS_IPC_CALL
+        | SYS_INPUT_POLL
+        | SYS_INPUT_STATUS
+        | SYS_SHARED_SURFACE_CREATE
+        | SYS_SHARED_SURFACE_INFO
+        | SYS_SHARED_SURFACE_MAP
+        | SYS_SHARED_SURFACE_UNMAP
+        | SYS_BLOCK_WRITE
+        | SYS_BLOCK_FLUSH
+        | SYS_POWER
+        | SYS_NEXE_SPAWN
+        | SYS_AUDIO_INFO
+        | SYS_AUDIO_WRITE
+        | SYS_NET_INFO
+        | SYS_NET_TX
+        | SYS_NET_RX
+        | SYS_DEVICE_LIST
+        | SYS_WAIT_TRY
+        | SYS_ASSET_INFO
+        | SYS_ASSET_READ
+        | SYS_RANDOM => ERROR_STATE,
         _ => ERROR_INVALID,
     }
+}
+
+/// Audio device request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AudioInfoRequest {
+    pub header: RecordHeader,
+    pub device_handle: u64,
+}
+
+/// Audio device status response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AudioInfoResponse {
+    pub header: ResponseHeader,
+    pub ready: u32,
+    pub status_code: u32,
+    pub sample_rate: u32,
+    pub channels: u32,
+    pub max_chunk_bytes: u32,
+    pub queued_bytes: u32,
+    pub reserved: u64,
+}
+
+/// Audio PCM write request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AudioWriteRequest {
+    pub header: RecordHeader,
+    pub device_handle: u64,
+    pub data_ptr: u64,
+    pub data_len: u32,
+    pub reserved: u32,
+}
+
+/// Audio PCM write response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AudioWriteResponse {
+    pub header: ResponseHeader,
+    pub bytes_accepted: u32,
+    pub reserved: u32,
+}
+
+/// Network device status request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NetInfoRequest {
+    pub header: RecordHeader,
+    pub device_handle: u64,
+}
+
+/// Network device status response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NetInfoResponse {
+    pub header: ResponseHeader,
+    pub ready: u32,
+    pub link_up: u32,
+    pub driver: u32,
+    pub mtu: u32,
+    pub mac: [u8; 6],
+    pub reserved: u16,
+    pub rx_frames: u64,
+    pub tx_frames: u64,
+    pub dropped_rx: u64,
+    pub dropped_tx: u64,
+}
+
+/// Network transmit request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NetTxRequest {
+    pub header: RecordHeader,
+    pub device_handle: u64,
+    pub frame_ptr: u64,
+    pub frame_len: u32,
+    pub reserved: u32,
+}
+
+/// Network transmit response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NetTxResponse {
+    pub header: ResponseHeader,
+    pub queued: u32,
+    pub reserved: u32,
+}
+
+/// Network receive request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NetRxRequest {
+    pub header: RecordHeader,
+    pub device_handle: u64,
+    pub buffer_ptr: u64,
+    pub capacity: u32,
+    pub reserved: u32,
+}
+
+/// Network receive response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NetRxResponse {
+    pub header: ResponseHeader,
+    pub frame_len: u32,
+    pub reserved: u32,
+}
+
+/// One device record in `DeviceListResponse`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DeviceRecord {
+    pub kind: u32,
+    pub bus: u32,
+    pub vendor: u32,
+    pub device: u32,
+    pub class_code: u32,
+    pub state: u32,
+    pub driver_id: u32,
+    pub reserved: u32,
+}
+
+/// Device inventory request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DeviceListRequest {
+    pub header: RecordHeader,
+}
+
+/// Device inventory response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DeviceListResponse {
+    pub header: ResponseHeader,
+    pub count: u32,
+    pub reserved: u32,
+    pub devices: [DeviceRecord; MAX_DEVICE_RECORDS],
+}
+
+/// Nonblocking child wait request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WaitTryRequest {
+    pub header: RecordHeader,
+    pub pid: u64,
+}
+
+/// Nonblocking child wait response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WaitTryResponse {
+    pub header: ResponseHeader,
+    pub state: u32,
+    pub reserved: u32,
+    pub exit_code: u64,
+}
+
+/// Embedded asset size request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AssetInfoRequest {
+    pub header: RecordHeader,
+    pub asset_id: u32,
+    pub reserved: u32,
+}
+
+/// Embedded asset size response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AssetInfoResponse {
+    pub header: ResponseHeader,
+    pub size: u32,
+    pub reserved: u32,
+}
+
+/// Embedded asset read request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AssetReadRequest {
+    pub header: RecordHeader,
+    pub asset_id: u32,
+    pub reserved: u32,
+    pub offset: u32,
+    pub length: u32,
+    pub buffer_ptr: u64,
+}
+
+/// Embedded asset read response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AssetReadResponse {
+    pub header: ResponseHeader,
+    pub bytes_read: u32,
+    pub reserved: u32,
+}
+
+/// Random bytes request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RandomRequest {
+    pub header: RecordHeader,
+    pub length: u32,
+    pub reserved: u32,
+    pub buffer_ptr: u64,
+}
+
+/// Random bytes response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RandomResponse {
+    pub header: ResponseHeader,
+    pub bytes_written: u32,
+    pub reserved: u32,
+    pub source: u32,
+    pub reserved2: u32,
 }
 
 /// Returns true when a result is an error value.
@@ -1190,7 +1762,7 @@ mod tests {
 
     #[test]
     fn unknown_numbers_include_out_of_range_and_error_values() {
-        for number in [30, 99, ERROR_PERMISSION, ERROR_INVALID, u64::MAX] {
+        for number in [48, 99, ERROR_PERMISSION, ERROR_INVALID, u64::MAX] {
             assert_eq!(dispatch(number, 0, 0, 0), ERROR_INVALID);
         }
     }
@@ -1230,7 +1802,74 @@ mod extension_tests {
         assert_eq!(SYS_IPC_CALL, 27);
         assert_eq!(SYS_INPUT_POLL, 28);
         assert_eq!(SYS_INPUT_STATUS, 29);
+        assert_eq!(SYS_SHARED_SURFACE_CREATE, 30);
+        assert_eq!(SYS_SHARED_SURFACE_INFO, 31);
+        assert_eq!(SYS_SHARED_SURFACE_MAP, 32);
+        assert_eq!(SYS_SHARED_SURFACE_UNMAP, 33);
+        assert_eq!(SYS_BLOCK_WRITE, 34);
+        assert_eq!(SYS_BLOCK_FLUSH, 35);
+        assert_eq!(SYS_POWER, 36);
+        assert_eq!(SYS_NEXE_SPAWN, 37);
+        assert_eq!(SYS_AUDIO_INFO, 38);
+        assert_eq!(core::mem::size_of::<AudioInfoRequest>(), 16);
+        assert_eq!(core::mem::size_of::<AudioInfoResponse>(), 40);
+        assert_eq!(core::mem::size_of::<AudioWriteRequest>(), 32);
+        assert_eq!(core::mem::size_of::<AudioWriteResponse>(), 16);
+        assert_eq!(core::mem::size_of::<NetInfoRequest>(), 16);
+        assert_eq!(core::mem::size_of::<NetInfoResponse>(), 64);
+        assert_eq!(core::mem::size_of::<NetTxRequest>(), 32);
+        assert_eq!(core::mem::size_of::<NetTxResponse>(), 16);
+        assert_eq!(core::mem::size_of::<NetRxRequest>(), 32);
+        assert_eq!(core::mem::size_of::<NetRxResponse>(), 16);
+        assert_eq!(core::mem::size_of::<DeviceRecord>(), 32);
+        assert_eq!(core::mem::size_of::<DeviceListRequest>(), 8);
+        assert_eq!(core::mem::size_of::<DeviceListResponse>(), 784);
+        assert_eq!(core::mem::size_of::<WaitTryRequest>(), 16);
+        assert_eq!(core::mem::size_of::<WaitTryResponse>(), 24);
+        assert_eq!(core::mem::size_of::<AssetInfoRequest>(), 16);
+        assert_eq!(core::mem::size_of::<AssetInfoResponse>(), 16);
+        assert_eq!(core::mem::size_of::<AssetReadRequest>(), 32);
+        assert_eq!(core::mem::size_of::<AssetReadResponse>(), 16);
+        assert_eq!(core::mem::size_of::<RandomRequest>(), 24);
+        assert_eq!(core::mem::size_of::<RandomResponse>(), 24);
+        assert_eq!(SYS_AUDIO_WRITE, 39);
+        assert_eq!(SYS_NET_INFO, 40);
+        assert_eq!(SYS_NET_TX, 41);
+        assert_eq!(SYS_NET_RX, 42);
+        assert_eq!(SYS_DEVICE_LIST, 43);
+        assert_eq!(SYS_WAIT_TRY, 44);
+        assert_eq!(SYS_ASSET_INFO, 45);
+        assert_eq!(SYS_ASSET_READ, 46);
+        assert_eq!(SYS_RANDOM, 47);
         assert_eq!(SERVICE_ID_SESSION, 5);
+        assert_eq!(SERVICE_ID_DISPLAY, 6);
+        assert_eq!(SERVICE_ID_WINDOW_TEST, 24);
+        assert_eq!(SERVICE_ID_SETTINGS_APP, 25);
+    }
+
+    #[test]
+    fn extension_record_layouts_match_the_abi() {
+        assert_eq!(size_of::<SharedSurfaceCreateRequest>(), 24);
+        assert_eq!(size_of::<SharedSurfaceCreateResponse>(), 40);
+        assert_eq!(size_of::<SharedSurfaceInfoRequest>(), 16);
+        assert_eq!(size_of::<SharedSurfaceInfoResponse>(), 32);
+        assert_eq!(size_of::<SharedSurfaceMapRequest>(), 24);
+        assert_eq!(size_of::<SharedSurfaceMapResponse>(), 24);
+        assert_eq!(size_of::<SharedSurfaceUnmapRequest>(), 24);
+        assert_eq!(size_of::<SharedSurfaceUnmapResponse>(), 8);
+        assert_eq!(size_of::<BlockWriteRequest>(), 40);
+        assert_eq!(size_of::<BlockWriteResponse>(), 12);
+        assert_eq!(size_of::<BlockFlushRequest>(), 16);
+        assert_eq!(size_of::<BlockFlushResponse>(), 12);
+        assert_eq!(size_of::<PowerRequest>(), 24);
+        assert_eq!(size_of::<PowerResponse>(), 16);
+        assert_eq!(size_of::<NexeSpawnRequest>(), 32);
+        assert_eq!(size_of::<NexeSpawnResponse>(), 16);
+        assert_eq!(OBJECT_TYPE_SHARED_SURFACE, 5);
+        assert_eq!(RIGHT_SURFACE_MAP, 1 << 8);
+        assert_eq!(RIGHT_SURFACE_READ, 1 << 9);
+        assert_eq!(RIGHT_SURFACE_WRITE, 1 << 10);
+        assert_eq!(RIGHT_BLOCK_WRITE, 1 << 11);
     }
 
     #[test]
@@ -1297,11 +1936,19 @@ mod extension_tests {
             SYS_IPC_CALL,
             SYS_INPUT_POLL,
             SYS_INPUT_STATUS,
+            SYS_SHARED_SURFACE_CREATE,
+            SYS_SHARED_SURFACE_INFO,
+            SYS_SHARED_SURFACE_MAP,
+            SYS_SHARED_SURFACE_UNMAP,
+            SYS_BLOCK_WRITE,
+            SYS_BLOCK_FLUSH,
+            SYS_POWER,
+            SYS_NEXE_SPAWN,
         ] {
             assert_eq!(dispatch(number, 0, 0, 0), ERROR_STATE);
         }
 
-        for number in [30, 99, ERROR_PERMISSION, u64::MAX] {
+        for number in [48, 99, ERROR_PERMISSION, u64::MAX] {
             assert_eq!(dispatch(number, 0, 0, 0), ERROR_INVALID);
         }
     }
@@ -1412,7 +2059,7 @@ mod extension_tests {
 
     #[test]
     fn limits_object_types_and_rights_match_the_contract() {
-        assert_eq!(MAX_IPC_PAYLOAD_BYTES, 512);
+        assert_eq!(MAX_IPC_PAYLOAD_BYTES, 8192);
         assert_eq!(MAX_TRANSFER_HANDLES, 4);
         assert_eq!(MAX_BLOCK_READ_BYTES, 4096);
         assert_eq!(MAX_SERVICE_PATH_BYTES, 128);

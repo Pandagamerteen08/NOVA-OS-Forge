@@ -39,11 +39,13 @@ pub const MAX_FILE_BYTES: u64 = (MAX_FILE_BLOCKS * BLOCK_SIZE) as u64;
 const SUPERBLOCK_MAGIC: [u8; 8] = *b"NOVAFS01";
 const SUPERBLOCK_VERSION: u32 = 1;
 const NODE_MAGIC: [u8; 4] = *b"NOD1";
-const NODE_VERSION: u16 = 1;
+const NODE_VERSION: u16 = 2;
+const NODE_VERSION_V1: u16 = 1;
 const NODE_CHECKSUM_OFFSET: usize = 8;
 const DIR_HEADER_LEN: usize = 56;
 const DIR_ENTRY_SIZE: usize = 80;
 const FILE_BLOCKS_OFFSET: usize = 64;
+const FILE_CHECKSUM_OFFSET: usize = 192;
 const SUPERBLOCK_CHECKSUM_OFFSET: usize = 20;
 
 /// A transport error for one block device.
@@ -465,7 +467,8 @@ pub struct DirEntryInfo {
 }
 
 impl DirEntryInfo {
-    const EMPTY: Self = Self {
+    /// Empty placeholder used to initialize fixed caller-owned listing arrays.
+    pub const EMPTY: Self = Self {
         name: [0; MAX_NAME_BYTES],
         name_len: 0,
         kind: EntryKind::File,
@@ -689,6 +692,8 @@ struct FileNode {
     size: u64,
     block_count: u16,
     blocks: [u32; MAX_FILE_BLOCKS],
+    checksummed: bool,
+    checksums: [u32; MAX_FILE_BLOCKS],
 }
 
 impl FileNode {
@@ -703,6 +708,8 @@ impl FileNode {
             size: 0,
             block_count: 0,
             blocks: [0; MAX_FILE_BLOCKS],
+            checksummed: true,
+            checksums: [0; MAX_FILE_BLOCKS],
         }
     }
 
@@ -792,6 +799,11 @@ fn serialize_node(node: &Node) -> [u8; BLOCK_SIZE] {
                 .enumerate()
             {
                 write_u32(&mut block, FILE_BLOCKS_OFFSET + index * 4, *data_block);
+                write_u32(
+                    &mut block,
+                    FILE_CHECKSUM_OFFSET + index * 4,
+                    file.checksums[index],
+                );
             }
         }
     }
@@ -801,7 +813,11 @@ fn serialize_node(node: &Node) -> [u8; BLOCK_SIZE] {
 }
 
 fn parse_node(block: &[u8; BLOCK_SIZE], total_blocks: u32) -> Result<Node, FsError> {
-    if block[..4] != NODE_MAGIC || read_u16(block, 4) != NODE_VERSION {
+    if block[..4] != NODE_MAGIC {
+        return Err(FsError::Corrupt);
+    }
+    let version = read_u16(block, 4);
+    if version != NODE_VERSION && version != NODE_VERSION_V1 {
         return Err(FsError::Corrupt);
     }
     if !checksum_ok(block, NODE_CHECKSUM_OFFSET) || block[7] != 0 {
@@ -880,6 +896,7 @@ fn parse_node(block: &[u8; BLOCK_SIZE], total_blocks: u32) -> Result<Node, FsErr
             file.modified = modified;
             file.size = size;
             file.block_count = block_count as u16;
+            file.checksummed = version >= NODE_VERSION;
             for index in 0..block_count {
                 let data_block = read_u32(block, FILE_BLOCKS_OFFSET + index * 4);
                 if data_block < 2 || data_block >= total_blocks {
@@ -889,6 +906,9 @@ fn parse_node(block: &[u8; BLOCK_SIZE], total_blocks: u32) -> Result<Node, FsErr
                     return Err(FsError::Corrupt);
                 }
                 file.blocks[index] = data_block;
+                if file.checksummed {
+                    file.checksums[index] = read_u32(block, FILE_CHECKSUM_OFFSET + index * 4);
+                }
             }
             Ok(Node::File(file))
         }
@@ -964,8 +984,22 @@ fn walk_node<D: BlockDevice>(
                 .total_bytes
                 .checked_add(file.size)
                 .ok_or(FsError::Corrupt)?;
-            for &data_block in file.blocks.iter().take(usize::from(file.block_count)) {
+            for (index, &data_block) in file
+                .blocks
+                .iter()
+                .take(usize::from(file.block_count))
+                .enumerate()
+            {
                 alloc.mark_used(data_block)?;
+                if file.checksummed {
+                    let mut data = [0u8; BLOCK_SIZE];
+                    device
+                        .read_block(data_block, &mut data)
+                        .map_err(map_block_error)?;
+                    if crc32(&data) != file.checksums[index] {
+                        return Err(FsError::Corrupt);
+                    }
+                }
                 report.referenced_blocks = report
                     .referenced_blocks
                     .checked_add(1)
@@ -1323,7 +1357,8 @@ impl<D: BlockDevice> NovaFs<D> {
         }
     }
 
-    /// Verifies every reachable metadata node and data-block reference.
+    /// Verifies every reachable metadata node, data-block reference and, for
+    /// version-2 file nodes, every data block checksum.
     pub fn verify(&mut self) -> Result<VerifyReport, FsError> {
         let superblock = self.clean_superblock()?;
         let (_alloc, report) = scan_tree(
@@ -1332,6 +1367,13 @@ impl<D: BlockDevice> NovaFs<D> {
             superblock.total_blocks,
         )?;
         Ok(report)
+    }
+
+    /// Explicit fsck-style verification alias with identical guarantees to
+    /// [`Self::verify`]. No automatic destructive repair is performed; a
+    /// corrupt mount stays read-only.
+    pub fn fsck(&mut self) -> Result<VerifyReport, FsError> {
+        self.verify()
     }
 
     /// Reads file metadata and checks read access.
@@ -1480,6 +1522,9 @@ impl<D: BlockDevice> NovaFs<D> {
             self.device
                 .read_block(file.blocks[block_index], &mut block)
                 .map_err(map_block_error)?;
+            if file.checksummed && crc32(&block) != file.checksums[block_index] {
+                return Err(FsError::Corrupt);
+            }
             buffer[copied..copied + chunk].copy_from_slice(&block[in_block..in_block + chunk]);
             copied += chunk;
         }
@@ -1677,6 +1722,7 @@ impl<D: BlockDevice> NovaFs<D> {
         }
         let old_count = usize::from(file.block_count);
         let mut blocks = [0u32; MAX_FILE_BLOCKS];
+        let mut checksums = [0u32; MAX_FILE_BLOCKS];
         for index in 0..new_count {
             let block_start = index as u64 * BLOCK_SIZE as u64;
             let block_end = block_start + BLOCK_SIZE as u64;
@@ -1686,6 +1732,7 @@ impl<D: BlockDevice> NovaFs<D> {
             let existed = index < old_count;
             if existed && !touched {
                 blocks[index] = file.blocks[index];
+                checksums[index] = file.checksums[index];
                 continue;
             }
             let mut buffer = [0u8; BLOCK_SIZE];
@@ -1693,6 +1740,9 @@ impl<D: BlockDevice> NovaFs<D> {
                 self.device
                     .read_block(file.blocks[index], &mut buffer)
                     .map_err(map_block_error)?;
+                if file.checksummed && crc32(&buffer) != file.checksums[index] {
+                    return Err(FsError::Corrupt);
+                }
             }
             if touched {
                 let source_start = (overlap_start - offset) as usize;
@@ -1706,8 +1756,11 @@ impl<D: BlockDevice> NovaFs<D> {
                 .write_block(block, &buffer)
                 .map_err(map_block_error)?;
             blocks[index] = block;
+            checksums[index] = crc32(&buffer);
         }
         file.blocks = blocks;
+        file.checksums = checksums;
+        file.checksummed = true;
         file.block_count = new_count as u16;
         file.size = new_size;
         file.modified = time;
@@ -1766,6 +1819,8 @@ impl<D: BlockDevice> NovaFs<D> {
             ((new_size - 1) / BLOCK_SIZE as u64 + 1) as usize
         };
         let mut blocks = [0u32; MAX_FILE_BLOCKS];
+        let mut checksums = [0u32; MAX_FILE_BLOCKS];
+        let zero_block = [0u8; BLOCK_SIZE];
         for index in 0..new_count {
             if index < old_count {
                 let partial_last =
@@ -1775,6 +1830,9 @@ impl<D: BlockDevice> NovaFs<D> {
                     self.device
                         .read_block(file.blocks[index], &mut buffer)
                         .map_err(map_block_error)?;
+                    if file.checksummed && crc32(&buffer) != file.checksums[index] {
+                        return Err(FsError::Corrupt);
+                    }
                     let used = (new_size % BLOCK_SIZE as u64) as usize;
                     for byte in &mut buffer[used..] {
                         *byte = 0;
@@ -1784,19 +1842,23 @@ impl<D: BlockDevice> NovaFs<D> {
                         .write_block(block, &buffer)
                         .map_err(map_block_error)?;
                     blocks[index] = block;
+                    checksums[index] = crc32(&buffer);
                 } else {
                     blocks[index] = file.blocks[index];
+                    checksums[index] = file.checksums[index];
                 }
             } else {
-                let buffer = [0u8; BLOCK_SIZE];
                 let block = alloc.allocate()?;
                 self.device
-                    .write_block(block, &buffer)
+                    .write_block(block, &zero_block)
                     .map_err(map_block_error)?;
                 blocks[index] = block;
+                checksums[index] = crc32(&zero_block);
             }
         }
         file.blocks = blocks;
+        file.checksums = checksums;
+        file.checksummed = true;
         file.block_count = new_count as u16;
         file.size = new_size;
         file.modified = time;
@@ -2532,5 +2594,94 @@ mod tests {
         assert_eq!(usage.directories, 2);
         assert_eq!(usage.bytes, 11);
         assert_eq!(fs.subtree_usage("/temp", OTHER), Ok(usage));
+    }
+
+    struct ByteDisk {
+        data: Vec<u8>,
+    }
+
+    impl ByteDisk {
+        fn new(blocks: usize) -> Self {
+            Self {
+                data: vec![0u8; blocks * BLOCK_SIZE],
+            }
+        }
+    }
+
+    impl BlockDevice for ByteDisk {
+        fn block_count(&self) -> u32 {
+            (self.data.len() / BLOCK_SIZE) as u32
+        }
+
+        fn read_block(&mut self, index: u32, out: &mut [u8; BLOCK_SIZE]) -> Result<(), BlockError> {
+            let start = index as usize * BLOCK_SIZE;
+            let Some(source) = self.data.get(start..start + BLOCK_SIZE) else {
+                return Err(BlockError::OutOfRange);
+            };
+            out.copy_from_slice(source);
+            Ok(())
+        }
+
+        fn write_block(&mut self, index: u32, data: &[u8; BLOCK_SIZE]) -> Result<(), BlockError> {
+            let start = index as usize * BLOCK_SIZE;
+            let Some(target) = self.data.get_mut(start..start + BLOCK_SIZE) else {
+                return Err(BlockError::OutOfRange);
+            };
+            target.copy_from_slice(data);
+            Ok(())
+        }
+
+        fn flush(&mut self) -> Result<(), BlockError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn byte_backed_disk_persists_files_and_detects_data_block_corruption() {
+        let mut fs = NovaFs::format(ByteDisk::new(32), OWNER.uid, OWNER.gid).unwrap();
+        fs.mkdir("/system", OWNER, 1).unwrap();
+        fs.create_file("/system/payload.bin", OWNER, 2).unwrap();
+        let pattern = b"NOVA-DATA-CHECK-UNIQUE-PATTERN";
+        let mut payload = vec![0u8; 9_000];
+        payload[100..100 + pattern.len()].copy_from_slice(pattern);
+        fs.write_file("/system/payload.bin", 0, &payload, OWNER, 3)
+            .unwrap();
+        fs.fsync().unwrap();
+        let report = fs.fsck().unwrap();
+        assert_eq!(report.files, 1);
+        assert_eq!(report.data_blocks, 3);
+        assert!(report.free_blocks > 0);
+
+        // Remount through an on-disk byte buffer, not the in-memory helper.
+        let disk = fs.into_device();
+        let mut remounted = NovaFs::mount(disk).unwrap();
+        let mut read_back = vec![0u8; payload.len()];
+        assert_eq!(
+            remounted
+                .read_file("/system/payload.bin", OWNER, &mut read_back)
+                .unwrap(),
+            payload.len()
+        );
+        assert_eq!(read_back, payload);
+
+        // Corrupt one byte in the data block and ensure both read and fsck
+        // detect it instead of returning silently damaged bytes.
+        let mut disk = remounted.into_device();
+        let position = disk
+            .data
+            .windows(pattern.len())
+            .position(|window| window == pattern)
+            .unwrap();
+        disk.data[position + 5] ^= 0x20;
+        let mut damaged = NovaFs::mount(disk).unwrap();
+        let mut output = vec![0u8; payload.len()];
+        assert_eq!(
+            damaged.read_file("/system/payload.bin", OWNER, &mut output),
+            Err(FsError::Corrupt)
+        );
+        assert_eq!(damaged.fsck(), Err(FsError::Corrupt));
+        // The superblock/root still mount; corruption is reported, never
+        // silently zeroed or auto-repaired.
+        assert_eq!(damaged.state(), MountState::ReadWrite);
     }
 }
