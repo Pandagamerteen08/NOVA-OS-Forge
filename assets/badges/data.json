@@ -10,8 +10,8 @@
     "forks": 0,
     "last_commit": {
       "date": "2026-12-18",
-      "sha": "95f2ec24e64f07bce07f252929a4a943b663d056",
-      "short": "95f2ec2"
+      "sha": "4f60b4c332c2a773956c69c174b7bb3e14ca7e06",
+      "short": "4f60b4c"
     },
     "license": "GPL-3.0",
     "open_issues": 0,
@@ -21,42 +21,42 @@
   "repository": "Pandagamerteen08/NOVA-OS-Forge",
   "schema": 1,
   "validation": {
-    "conclusion": "success",
-    "head_sha": "95f2ec24e64f07bce07f252929a4a943b663d056",
+    "conclusion": null,
+    "head_sha": "4f60b4c332c2a773956c69c174b7bb3e14ca7e06",
     "jobs": {
       "freebsd_advisory": {
-        "conclusion": "success",
-        "name": "FreeBSD tooling check (advisory)",
-        "status": "completed"
+        "conclusion": null,
+        "name": "FreeBSD tooling check",
+        "status": "in_progress"
       },
       "host_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (ubuntu-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_macos": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (macos-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (windows-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "qemu_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Linux)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "qemu_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Windows)",
-        "status": "completed"
+        "status": "in_progress"
       }
     },
-    "run_id": 50200191134,
-    "status": "completed",
+    "run_id": 50201312949,
+    "status": "in_progress",
     "workflow": "NOVA OS Validation"
   }
 }
