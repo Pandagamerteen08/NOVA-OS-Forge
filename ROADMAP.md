@@ -129,9 +129,9 @@ desktop milestone, and only after ACPI plus a permission boundary `date`,
 | 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues                           |
 | 3     | ACPI, PCI, device resources and drivers                       | Complete through D3.6; QEMU-verified; no physical hardware           |
 | 4     | Storage, filesystems and core services                        | Read-only storage and FAT mount complete; VFS/writes pending         |
-| 5     | Display abstraction, compositor and GPU architecture          | Partial: firmware framebuffer and single full-screen session surface; no compositor |
+| 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer and session surface; no compositor              |
 | 6     | Desktop environment                                           | Planned; desktop interview not started                               |
-| 7     | Applications, SDK and user-space runtimes                     | Partial: startup overlay, neutral session, Terminal, read-only storage service; other apps planned |
+| 7     | Applications, SDK and user-space runtimes                     | Partial: startup, neutral session, Terminal, storage service         |
 | 8     | Installer, updates and recovery                               | Planned                                                              |
 | 9     | Additional CPU architectures                                  | Deferred                                                             |
 | 10    | Foreign application compatibility                             | Deferred                                                             |
