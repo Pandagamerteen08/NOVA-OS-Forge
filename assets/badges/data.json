@@ -1,17 +1,17 @@
 {
   "languages": {
-    "Linker Script": 6446,
+    "Linker Script": 28144,
     "PowerShell": 9518,
-    "Python": 549136,
-    "Rust": 4959496,
+    "Python": 549186,
+    "Rust": 6822078,
     "Shell": 4693
   },
   "metrics": {
     "forks": 0,
     "last_commit": {
       "date": "2026-12-18",
-      "sha": "c220ddd6046ff1964b26ebcb5695a8316039d940",
-      "short": "c220ddd"
+      "sha": "0caaa487c5d5287271337aca3818e756d534f8a9",
+      "short": "0caaa48"
     },
     "license": "GPL-3.0",
     "open_issues": 0,
@@ -21,42 +21,42 @@
   "repository": "Pandagamerteen08/NOVA-OS-Forge",
   "schema": 1,
   "validation": {
-    "conclusion": "success",
-    "head_sha": "c220ddd6046ff1964b26ebcb5695a8316039d940",
+    "conclusion": null,
+    "head_sha": "0caaa487c5d5287271337aca3818e756d534f8a9",
     "jobs": {
       "freebsd_advisory": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "FreeBSD tooling check",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (ubuntu-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_macos": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (macos-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (windows-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "qemu_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Linux)",
-        "status": "completed"
+        "status": "queued"
       },
       "qemu_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Windows)",
-        "status": "completed"
+        "status": "in_progress"
       }
     },
-    "run_id": 50400005737,
-    "status": "completed",
+    "run_id": 50415340072,
+    "status": "queued",
     "workflow": "NOVA OS Validation"
   }
 }
