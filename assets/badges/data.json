@@ -27,7 +27,7 @@
       "freebsd_advisory": {
         "conclusion": null,
         "name": "FreeBSD tooling check",
-        "status": "queued"
+        "status": "in_progress"
       },
       "host_linux": {
         "conclusion": null,
@@ -56,7 +56,7 @@
       }
     },
     "run_id": 50511994543,
-    "status": "queued",
+    "status": "in_progress",
     "workflow": "NOVA OS Validation"
   }
 }
