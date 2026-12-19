@@ -47,7 +47,7 @@
       "qemu_linux": {
         "conclusion": null,
         "name": "Consolidated QEMU boot validation (Linux)",
-        "status": "queued"
+        "status": "in_progress"
       },
       "qemu_windows": {
         "conclusion": null,
@@ -56,7 +56,7 @@
       }
     },
     "run_id": 50415340072,
-    "status": "queued",
+    "status": "in_progress",
     "workflow": "NOVA OS Validation"
   }
 }
