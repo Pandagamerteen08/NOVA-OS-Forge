@@ -497,7 +497,6 @@ def scenario_logging(iso: Path, work: Path, report: Path | None) -> dict:
         "/users/notes.txt": b"user data preserved\n",
     }
     build_fat32_disk(disk, 34 * 1024 * 1024, files)
-    before_disk_logs = sorted(path.name for path in (p.ROOT / "runtime-logs").glob("*/*"))
     runs = []
     for run in range(4):
         qemu = QemuRun(iso, disk, work)
@@ -1517,12 +1516,23 @@ def scenario_network(iso: Path, work: Path, report: Path | None) -> dict:
     icmp = [line for line in lines if "[NET] ICMP reply from " in line][0]
     udp = [line for line in lines if "[NET] UDP " in line]
     tcp = [line for line in lines if "[NET] TCP " in line]
+    udp_received = "[NET] UDP echo received" in text
+    tcp_matched = "[NET] TCP echo matched" in text
+    partial = not (udp_received and tcp_matched)
     return {
         "scenario": "network",
         "dhcp": dhcp,
         "icmp": icmp,
+        "udp_echo": "received" if udp_received else "not verified",
+        "tcp_echo": "matched" if tcp_matched else "not verified",
         "udp_result": udp[:2],
         "tcp_result": tcp[:2],
+        "partial": partial,
+        "partial_reason": (
+            "UDP/TCP echo self-tests did not both complete under QEMU user-mode networking"
+            if partial
+            else ""
+        ),
         "qemu_args": args,
         "ok": True,
     }
@@ -1593,8 +1603,16 @@ def main(argv=None) -> int:
         if args.scenario not in scenarios:
             raise AcceptanceError("unknown scenario: " + args.scenario)
         result = scenarios[args.scenario](iso, work, report)
+        result["iso_sha256"] = hashlib.sha256(iso.read_bytes()).hexdigest()
         print(json.dumps(result, indent=2, sort_keys=True))
-        print("RUNTIME ACCEPTANCE PASSED")
+        if result.get("partial"):
+            print(
+                "RUNTIME ACCEPTANCE PASSED (partial: "
+                + str(result.get("partial_reason", "some checks were not verified"))
+                + ")"
+            )
+        else:
+            print("RUNTIME ACCEPTANCE PASSED")
         return 0
     except Exception as error:  # noqa: BLE001 - report every failure honestly
         print("RUNTIME ACCEPTANCE FAILED: " + str(error), file=sys.stderr)

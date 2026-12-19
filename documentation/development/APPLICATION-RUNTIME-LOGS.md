@@ -130,7 +130,9 @@ is selected. Filtering uses numeric thresholds: at `Error` only errors persist,
 
 - `services/runtime-log` trusted ring-3 service with fixed request/reply IPC
   (magic `NVRL`, version 1), storage-backed append/rotation, allowlisted
-  components, level file refresh and safe failure handling.
+  components and level file refresh. Write and rotation failures are handled
+  defensively so the service keeps running; that failure path is
+  source-reviewed, not fault-injected.
 - Client helper in `applications/pre-desktop-common.rs` and a lower-level
   `send_runtime_log` helper in `services/service-manager/src/common.rs`.
 - Runtime log calls in Terminal, Files, Settings app, System Monitor, Package
@@ -156,11 +158,16 @@ is selected. Filtering uses numeric thresholds: at `Error` only errors persist,
 **Remaining limits:**
 
 - Storage-unavailable and I/O-failure behavior of the logging service is
-  covered by host tests and source review, not by a dedicated live QEMU fault
-  scenario.
-- Larger-than-128-KiB live rotation of a single active file is exercised by
-  the logging scenario's repeated boots/rotation logic and host tests; the
-  earlier pre-final QEMU run verified four-boot retention (`.1`–`.3`).
+  implemented defensively in `services/runtime-log` (memory-only mode and
+  swallowed write errors) and reviewed in source only; no host unit test or
+  live QEMU fault scenario exercises it. Malformed-request rejection is also
+  source-reviewed, not unit-tested.
+- The 128 KiB active-file cap and size-triggered rotation path are implemented
+  in `services/runtime-log` but are not exercised by the QEMU logging scenario
+  or host tests. The verified QEMU rotation is the per-service-run rotation
+  that moves the previous `runtime.log` to `.1` and retains `.1`–`.3` across
+  four boots. `core/test_runtime_logs.py` tests FAT reading, extraction and
+  mirroring only.
 
 Do not treat physical-hardware log persistence as tested; it is **NOT RUN**.
 The authoritative candidate manifest and validation record are under

@@ -95,6 +95,6 @@ are not application-owned directories.
   and the settings schema/runtime-log-level default.
 - **QEMU/OVMF-tested:** `logging` and `ui` scenarios cover per-component files,
   default Info suppression of Debug, Settings change to Debug persisting across
-  reboot, rotation with `.1`–`.3` retention, and host mirroring. Storage-busy
-  I/O failure injection in a live VM, physical hardware and clean-ISO
-  re-verification remain tracked in the candidate validation record.
+  reboot, per-service-run rotation with `.1`–`.3` retention, and host mirroring.
+  Storage-unavailable/I/O-failure handling and the 128 KiB size-triggered
+  rotation path are source-reviewed only. Physical hardware is **NOT RUN**.

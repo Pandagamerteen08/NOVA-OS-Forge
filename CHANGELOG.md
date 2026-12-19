@@ -28,18 +28,24 @@ usable general-purpose OS. Physical-hardware verification is outstanding.
 - Added `services/update` (A/B slot staging from a bundle file with SHA-256
   verification, request markers, boot-attempt and rollback metadata,
   `fault=stage-write` fault injection) and `services/recovery` (metadata
-  repair, slot restore, user-data preservation and result reporting).
+  repair, slot restore, user-data preservation and result reporting). These
+  are metadata and file-staging state machines: the update bundle is checked
+  by SHA-256 only, staged files are capped at 8 files x 16 KiB, and the real
+  Limine boot entry or kernel is not switched. Recovery runs as a normal-boot
+  service consuming `/system/recovery/request`, not as a separate boot mode.
 - Kernel boot now verifies embedded signed `.nexe` containers (Ed25519,
-  purpose, metadata and payload hash) and spawns the ring-3 services and
-  applications from verified payloads; the boot self-test reports accepted and
-  rejected (tampered, missing, truncated, invalid-purpose) cases.
-- Runtime acceptance (`core/runtime_acceptance.py`) passes `usb`, `window`,
-  `ui`, `logging`, `recovery`, `audio`, `update` and `network` in QEMU/OVMF
-  against the signed testing candidate. The network service completes link,
-  DHCP, ARP and ICMP; its UDP/TCP echo self-tests time out under QEMU user-mode
-  networking. Installer media write/completion, installed-disk boot, first-run
-  setup and account creation were not re-verified on this signed runtime path.
-  Physical hardware, audible playback and a disk-backed `.nexe` loader remain
+  purpose, metadata and payload hash) and spawns startup, the six applications
+  and window-test from verified payloads; the boot self-test reports accepted
+  and rejected (tampered, missing, truncated, invalid-purpose) cases. Setup and
+  installer containers are embedded and build-validated, but their signed
+  spawn was not observed on the clean ISO.
+- Runtime acceptance (`core/runtime_acceptance.py`) runs `usb`, `window`,
+  `ui`, `logging`, `recovery`, `audio`, `update` and `network` in QEMU/OVMF.
+  The network scenario is reported as partial: link, DHCP, ARP and ICMP pass,
+  while the UDP/TCP echo self-tests time out under QEMU user-mode networking.
+  Installer media write/completion, installed-disk boot, first-run setup and
+  account creation were not re-verified on this signed runtime path. Physical
+  hardware, audible playback and a disk-backed `.nexe` loader remain
   **NOT RUN** or unimplemented; see [PROJECT-STATUS.md](PROJECT-STATUS.md).
 
 ### Post-interview runtime log, signed ISO and hardware update (2026-12-18)

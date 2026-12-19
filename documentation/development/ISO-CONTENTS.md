@@ -90,10 +90,15 @@ setup, installer, Terminal, Files, Settings, System Monitor, Package Manager,
 Help and the window-test is embedded into the kernel; at spawn the kernel
 verifies the container (Ed25519 signature against `assets/trust/nova-dev-root.pub`,
 purpose, metadata length and payload SHA-256) and loads only the verified
-payload. The ring-3 supervisor, storage, audio, network, runtime-log, update,
-recovery, display, settings, accounts, package and other trusted services
-remain embedded service images. There is no runtime disk-backed `.nexe` loader
-yet; the ISO copies are verified packaging artifacts, not a second boot path.
+payload. Clean-ISO runtime logs show verified spawns for startup, the six
+applications and window-test. The embedded `setup.nexe` and `installer.nexe`
+containers pass build signature validation, but their signed spawn path was not
+exercised on the clean ISO because the fixtures carry the setup-complete marker
+and the installer needs two attached disks. The ring-3 supervisor, storage,
+audio, network, runtime-log, update, recovery, display, settings, accounts,
+package and other trusted services remain embedded service images. There is no
+runtime disk-backed `.nexe` loader yet; the ISO copies are verified packaging
+artifacts, not a second boot path.
 The storage probe is not embedded in the production kernel and is compiled only
 in the isolated `storage-probe-test` diagnostic build. The ISO also contains ISO9660, Rock Ridge, Joliet and El Torito
 metadata around these files.

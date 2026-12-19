@@ -3,13 +3,16 @@
 **Status:** Approved by owner on 2026-12-17. Implementation proceeds in the
 approved dependency sequence. **Progress note (2026-12-19):** QEMU/OVMF
 runtime acceptance against the signed testing candidate passes `usb`, `window`,
-`ui`, `logging`, `recovery`, `audio`, `update` and `network` scenarios: USB HID
+`ui`, `logging`, `recovery`, `audio`, metadata-only `update` file staging (not
+a real boot-entry switch) and partial `network` scenarios: USB HID
 keyboard/mouse delivery and re-attach, two-window compositor input routing and
 clean close, pre-desktop application launch/exit with per-component runtime
 logs, Settings verbosity persistence, four-boot log rotation/retention,
 update/rollback/interrupted-staging recovery, Intel HDA chime playback and
-VirtIO-net DHCP/ARP/ICMP. Signed embedded `.nexe` verification and spawn tests
-pass in the boot self-test. Installer media write/completion and installed-disk
+VirtIO-net DHCP/ARP/ICMP (UDP/TCP echo not verified). Signed embedded `.nexe`
+verification and spawn tests pass in the boot self-test and clean-ISO logs show
+verified spawns for startup, the six applications and window-test (setup and
+installer spawns were not observed). Installer media write/completion and installed-disk
 boot, first-run setup/account creation on the signed runtime path, a disk-backed
 `.nexe` loader, full accessibility/localization, the desktop shell and physical
 hardware remain unfinished or **NOT VERIFIED**; the desktop interview has not
