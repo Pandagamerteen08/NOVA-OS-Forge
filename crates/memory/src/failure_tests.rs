@@ -3,7 +3,9 @@
 //! These tests focus on bounds, exhaustion, rejection and rollback behaviour
 //! that normal boot paths do not exercise.
 
-use nova_boot_protocol::{MEMMAP_RESERVED, MEMMAP_USABLE, MemoryMapEntry};
+use nova_boot_protocol::{
+    MEMMAP_ACPI_NVS, MEMMAP_BOOTLOADER_RECLAIMABLE, MEMMAP_RESERVED, MEMMAP_USABLE, MemoryMapEntry,
+};
 
 use crate::address::{
     AddressError, PhysicalAddress, PhysicalFrame, VirtualAddress, VirtualAddressWidth,
@@ -764,4 +766,45 @@ fn rejects_a_sub_page_cross_type_overlap() {
             second: 1,
         })
     );
+}
+
+#[test]
+fn rejects_overlapping_bootloader_reclaimable_entries_in_both_orders() {
+    let reclaimable_first = [
+        entry(0x1000, 0x2000, MEMMAP_BOOTLOADER_RECLAIMABLE),
+        entry(0x2000, 0x1000, MEMMAP_RESERVED),
+    ];
+    let reserved_first = [
+        entry(0x2000, 0x1000, MEMMAP_RESERVED),
+        entry(0x1000, 0x2000, MEMMAP_BOOTLOADER_RECLAIMABLE),
+    ];
+
+    for entries in [reclaimable_first, reserved_first] {
+        assert_eq!(
+            validate_entries(&entries),
+            Err(MemoryError::OverlappingEntries {
+                first: 0,
+                second: 1,
+            })
+        );
+    }
+}
+
+#[test]
+fn frame_allocator_accepts_overlapping_non_usable_entries() {
+    let entries = [
+        entry(0x1000, 0x2000, MEMMAP_USABLE),
+        entry(0x4000, 0x2000, MEMMAP_RESERVED),
+        entry(0x5000, 0x1000, MEMMAP_ACPI_NVS),
+    ];
+    let mut regions = [FrameRegion::EMPTY; 2];
+    let mut bitmap = [0u64; 1];
+
+    let mut allocator = FrameAllocator::initialize(&entries, &mut regions, &mut bitmap)
+        .expect("overlapping non-usable entries are valid");
+
+    assert_eq!(allocator.region_count(), 1);
+    assert_eq!(allocator.available_frames(), 2);
+    assert_eq!(allocator.allocate_frame(), Ok(0x1000));
+    assert_eq!(allocator.allocate_frame(), Ok(0x2000));
 }

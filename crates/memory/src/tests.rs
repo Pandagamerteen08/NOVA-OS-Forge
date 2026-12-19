@@ -212,6 +212,43 @@ fn rejects_overlapping_cross_type_entries_in_a_raw_response() {
 }
 
 #[test]
+fn accepts_overlapping_non_usable_entries() {
+    let entries = [
+        entry(0x1000, 0x1000, MEMMAP_FRAMEBUFFER),
+        entry(0x1800, 0x1000, MEMMAP_RESERVED),
+        entry(0x2000, 0x1000, MEMMAP_ACPI_RECLAIMABLE),
+    ];
+
+    let summary = validate_entries(&entries).expect("non-usable entries may overlap");
+
+    assert_eq!(summary.entry_count, 3);
+    assert_eq!(summary.usable_regions, 0);
+    assert_eq!(summary.highest_address, 0x3000);
+}
+
+#[test]
+fn accepts_overlapping_non_usable_entries_in_a_raw_response() {
+    let entries = [
+        entry(0x2000, 0x2000, MEMMAP_RESERVED),
+        entry(0x3000, 0x1000, MEMMAP_ACPI_NVS),
+    ];
+    let mut pointers = [
+        core::ptr::from_ref(&entries[0]).cast_mut(),
+        core::ptr::from_ref(&entries[1]).cast_mut(),
+    ];
+    let mut response = MemoryMapResponse {
+        revision: 0,
+        entry_count: 2,
+        entries: pointers.as_mut_ptr(),
+    };
+
+    let summary =
+        unsafe { inspect_limine_memory_map(&mut response) }.expect("the response is valid");
+
+    assert_eq!(summary.entry_count, 2);
+}
+
+#[test]
 fn rejects_a_usable_total_that_overflows() {
     let half = 1u64 << 63;
     let entries = [entry(0, half, MEMMAP_USABLE), entry(0, half, MEMMAP_USABLE)];

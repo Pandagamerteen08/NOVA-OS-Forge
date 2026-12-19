@@ -69,20 +69,46 @@ pub enum RangeSetError {
 /// A fixed-capacity set of physical ranges.
 ///
 /// Overlaps are allowed. Reservations are a safety net, so a range that is
-/// already covered is harmless.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// already covered is harmless. Unused slots are zero-length ranges, which
+/// keeps the per-slot footprint at 16 bytes instead of an `Option` tag.
 pub struct PhysicalRangeSet<const N: usize> {
-    ranges: [Option<PhysicalRange>; N],
+    ranges: [PhysicalRange; N],
     len: usize,
 }
+
+impl<const N: usize> PartialEq for PhysicalRangeSet<N> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len == other.len && self.ranges[..self.len] == other.ranges[..other.len]
+    }
+}
+
+impl<const N: usize> Eq for PhysicalRangeSet<N> {}
+
+impl<const N: usize> core::fmt::Debug for PhysicalRangeSet<N> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_list()
+            .entries(self.ranges[..self.len].iter())
+            .finish()
+    }
+}
+
+/// Empty slot marker. A zero-length range is never valid and contains no
+/// address.
+const EMPTY_RANGE: PhysicalRange = PhysicalRange { start: 0, end: 0 };
 
 impl<const N: usize> PhysicalRangeSet<N> {
     /// Creates an empty set.
     pub const fn empty() -> Self {
         Self {
-            ranges: [None; N],
+            ranges: [EMPTY_RANGE; N],
             len: 0,
         }
+    }
+
+    /// Removes every stored range.
+    pub fn clear(&mut self) {
+        self.len = 0;
     }
 
     /// Number of stored ranges.
@@ -101,7 +127,7 @@ impl<const N: usize> PhysicalRangeSet<N> {
             return Err(RangeSetError::Full);
         }
 
-        self.ranges[self.len] = Some(range);
+        self.ranges[self.len] = range;
         self.len += 1;
 
         Ok(())
@@ -111,13 +137,12 @@ impl<const N: usize> PhysicalRangeSet<N> {
     pub fn contains(&self, address: u64) -> bool {
         self.ranges[..self.len]
             .iter()
-            .flatten()
             .any(|range| range.contains(address))
     }
 
     /// Iterates over the stored ranges in insertion order.
     pub fn iter(&self) -> impl Iterator<Item = PhysicalRange> + '_ {
-        self.ranges[..self.len].iter().flatten().copied()
+        self.ranges[..self.len].iter().copied()
     }
 }
 
@@ -197,5 +222,32 @@ mod tests {
 
         assert_eq!(set.insert(range), Err(RangeSetError::Full));
         assert_eq!(set.len(), 1);
+    }
+
+    #[test]
+    fn set_clear_releases_capacity_and_hides_old_ranges() {
+        let mut set: PhysicalRangeSet<1> = PhysicalRangeSet::empty();
+        let range = PhysicalRange::new(0x1000, 0x1000).expect("the range is valid");
+
+        set.insert(range).expect("there is capacity");
+        set.clear();
+
+        assert!(set.is_empty());
+        assert!(!set.contains(0x1000));
+        assert_eq!(set.iter().count(), 0);
+        set.insert(range).expect("capacity was released");
+        assert!(set.contains(0x1000));
+
+        let mut other: PhysicalRangeSet<1> = PhysicalRangeSet::empty();
+        other.insert(range).expect("there is capacity");
+        assert_eq!(set, other);
+    }
+
+    #[test]
+    fn set_slots_are_compact() {
+        assert_eq!(
+            core::mem::size_of::<PhysicalRangeSet<4096>>(),
+            4096 * 16 + core::mem::size_of::<usize>()
+        );
     }
 }

@@ -359,6 +359,24 @@ class LimineConfigTests(unittest.TestCase):
                 forbid_diagnostics=True,
             )
 
+    def test_config_validation_requires_deterministic_paging_and_hhdm(self):
+        config = p.LIMINE_CONF.read_text(encoding="utf-8")
+        entry = p.BOOT_ENTRIES[0]
+        for required in ("paging_mode: 4level", "kaslr: no", "randomise_hhdm_base: no"):
+            with self.subTest(setting=required):
+                self.assertIn(required, config)
+                broken = config.replace(required, required.split(":")[0] + ": yes")
+                with self.assertRaises(p.ToolError):
+                    build._validate_single_entry_config(
+                        broken, entry, forbid_diagnostics=True
+                    )
+
+        moved = config.replace("paging_mode: 4level\n", "").replace(
+            "/NOVA OS\n", "paging_mode: 4level\n/NOVA OS\n"
+        )
+        with self.assertRaises(p.ToolError):
+            build._validate_single_entry_config(moved, entry, forbid_diagnostics=True)
+
     def test_diagnostic_limine_configs_have_one_entry(self):
         for entry in p.DIAGNOSTIC_ENTRIES:
             with self.subTest(entry=entry["key"]):
@@ -680,6 +698,40 @@ class IsoStagingTests(unittest.TestCase):
                     build._validate_iso_staging(root, allowed)
 
 
+class HybridIsoTests(unittest.TestCase):
+    def test_hybrid_gpt_and_esp_validation_accepts_complete_report(self):
+        report = SimpleNamespace(
+            returncode=0,
+            stdout=(
+                "System area summary: MBR protective-msdos-label cyl-align-off GPT\n"
+                "MBR partition      :   1   0x00  0xee            1        6943\n"
+                "GPT partname local :   2  EFI boot partition\n"
+                "GPT partition path :   2  /boot/limine-uefi-cd.bin\n"
+            ),
+        )
+        with mock.patch.object(build.p, "run", return_value=report) as run:
+            with _quiet_stdout(self):
+                build._validate_hybrid_uefi(Path("xorriso"), Path("candidate.iso"))
+        self.assertIn("-report_system_area", run.call_args.args[0])
+
+    def test_hybrid_validation_rejects_a_non_hybrid_report(self):
+        report = SimpleNamespace(returncode=0, stdout="El Torito catalog  : 10  1\n")
+        with mock.patch.object(build.p, "run", return_value=report):
+            with _quiet_stdout(self):
+                with self.assertRaises(p.ToolError):
+                    build._validate_hybrid_uefi(Path("xorriso"), Path("candidate.iso"))
+
+    def test_hybrid_validation_rejects_a_missing_efi_partition(self):
+        report = SimpleNamespace(
+            returncode=0,
+            stdout="System area summary: MBR protective-msdos-label GPT\n",
+        )
+        with mock.patch.object(build.p, "run", return_value=report):
+            with _quiet_stdout(self):
+                with self.assertRaises(p.ToolError):
+                    build._validate_hybrid_uefi(Path("xorriso"), Path("candidate.iso"))
+
+
 class DiagnosticIsoTests(unittest.TestCase):
     def test_unknown_entry_and_output_inside_repository_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -766,6 +818,15 @@ class DiagnosticIsoTests(unittest.TestCase):
                     )
                     self.assertEqual(cargo_call[7:], list(entry["features"]))
                     self.assertTrue(any("-as" in call and "mkisofs" in call for call in calls))
+                    mkisofs = next(
+                        call for call in calls if "-as" in call and "mkisofs" in call
+                    )
+                    for option in (
+                        "--efi-boot-part",
+                        "--efi-boot-image",
+                        "--protective-msdos-label",
+                    ):
+                        self.assertIn(option, mkisofs)
 
                     config = (
                         staging / "boot" / "limine" / "limine.conf"

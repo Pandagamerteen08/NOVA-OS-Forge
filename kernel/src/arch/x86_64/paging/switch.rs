@@ -13,6 +13,11 @@
 use core::arch::asm;
 use core::ptr;
 
+use super::capabilities::PagingSnapshot;
+use super::reader::HhdmPageTableReader;
+use super::store::{
+    MAX_OWNED_TABLES, MAX_PENDING_RELEASES, PageTableFrameStore, describe_table_error, reservations,
+};
 use nova_acpi::madt::Madt;
 use nova_boot_protocol::{FramebufferResponse, LimineFramebuffer, MemoryMapResponse};
 use nova_memory::HhdmSummary;
@@ -25,14 +30,6 @@ use nova_memory::paging::ownership::PageTableOwnership;
 use nova_memory::paging::reader::{PageTableEntryReader, PageTableReader};
 use nova_memory::paging::table::OwnedPageTable;
 use nova_memory::paging::walker::{PageTranslation, translate};
-use nova_memory::range::PhysicalRangeSet;
-
-use super::capabilities::PagingSnapshot;
-use super::reader::HhdmPageTableReader;
-use super::store::{
-    MAX_OWNED_TABLES, MAX_PENDING_RELEASES, MAX_RESERVED_RANGES, PageTableFrameStore,
-    build_reservations, describe_table_error,
-};
 
 /// Ownership registry for the tree that the kernel runs on.
 ///
@@ -54,12 +51,6 @@ static mut ACTIVE_ROOT: u64 = 0;
 
 /// HHDM offset of the active tree. Zero before the switch.
 static mut ACTIVE_HHDM: u64 = 0;
-
-/// Reserved physical ranges captured before the switch.
-///
-/// The page-table store needs them after the switch when a later stage maps a
-/// device window. The kernel is single-core at this point.
-static mut ACTIVE_RESERVATIONS: PhysicalRangeSet<MAX_RESERVED_RANGES> = PhysicalRangeSet::empty();
 
 /// Physical address width recorded for the active NOVA-owned tree.
 static mut ACTIVE_PHYSICAL_BITS: u8 = 0;
@@ -129,12 +120,12 @@ pub fn open_active<'a>(
         .map_err(|_| "the active page table is outside the physical width")?;
 
     // Safety: early boot is single-core with interrupts disabled. The
-    // ownership registry and reservations were filled before the switch and
-    // are not used by another component while this handle exists.
+    // ownership registry was filled before the switch and is not used by
+    // another component while this handle exists.
     let ownership: &'static mut PageTableOwnership<MAX_OWNED_TABLES> =
         unsafe { &mut *ptr::addr_of_mut!(ACTIVE_OWNERSHIP) };
-    let reservations: &'static PhysicalRangeSet<MAX_RESERVED_RANGES> =
-        unsafe { &*ptr::addr_of!(ACTIVE_RESERVATIONS) };
+    let reservations =
+        reservations().map_err(|_| "the reserved physical range set is not available")?;
 
     // Safety: early boot is single-core with interrupts disabled, like the
     // ownership registry above. The pending list is shared across handles so
@@ -389,19 +380,10 @@ pub fn activate(
         crate::serial::write_line("[MEMORY] CR3 switch started.");
     }
 
-    let reservations = match build_reservations(memory_map) {
+    let reservations = match reservations() {
         Ok(reservations) => reservations,
         Err(error) => return fail(error.description()),
     };
-
-    // Keep the reservations for mappings that a later stage adds to the
-    // active tree. The store reads the same copy.
-    unsafe {
-        ptr::write(ptr::addr_of_mut!(ACTIVE_RESERVATIONS), reservations);
-    }
-
-    // Safety: the static was just filled and is not mutated again.
-    let reservations = unsafe { &*ptr::addr_of!(ACTIVE_RESERVATIONS) };
 
     let width = match paging.state.levels() {
         PagingLevels::Four => VirtualAddressWidth::FourLevel,

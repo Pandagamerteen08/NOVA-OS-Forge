@@ -24,6 +24,7 @@
 //! that it allocated itself.
 
 use core::ptr;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use nova_boot_protocol::MemoryMapResponse;
 use nova_memory::address::{PhysicalAddress, VirtualAddress, VirtualAddressWidth};
@@ -46,7 +47,11 @@ use nova_memory::{HhdmSummary, MAX_MEMORY_MAP_ENTRIES, MemoryType, PAGE_SIZE};
 pub const MAX_OWNED_TABLES: usize = 256;
 
 /// Maximum number of reserved physical ranges.
-pub const MAX_RESERVED_RANGES: usize = 128;
+///
+/// One reservation can be produced for every non-usable entry in a validated
+/// memory map, so the capacity matches the memory-map entry limit. Limine
+/// 12.11.3 caps its own map at 1024 entries, below this bound.
+pub const MAX_RESERVED_RANGES: usize = MAX_MEMORY_MAP_ENTRIES;
 
 /// Maximum number of frames retained for a deferred release retry.
 ///
@@ -75,6 +80,16 @@ const TEST_VIRTUAL_ADDRESS: u64 = 0xffff_ff80_0000_0000;
 /// before first use and is not accessed concurrently.
 static mut OWNERSHIP: PageTableOwnership<MAX_OWNED_TABLES> = PageTableOwnership::empty();
 
+/// Reservation set shared by the boot page-table stores.
+///
+/// It uses static storage because a full-capacity set is too large for the
+/// bootloader-provided stack. It is filled exactly once before any store uses
+/// it and is never mutated again, so shared references to it stay valid.
+static mut RESERVATIONS: PhysicalRangeSet<MAX_RESERVED_RANGES> = PhysicalRangeSet::empty();
+
+/// True after [`prepare_reservations`] has filled `RESERVATIONS` once.
+static RESERVATIONS_READY: AtomicBool = AtomicBool::new(false);
+
 /// Errors returned by the kernel page-table store.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum KernelStoreError {
@@ -96,6 +111,8 @@ pub enum KernelStoreError {
     InvalidReservationRange,
     /// The reservation set is at capacity.
     ReservationsFull,
+    /// The reservation set was not prepared before a store needed it.
+    ReservationsNotPrepared,
     /// The HHDM offset is zero or not page aligned.
     InvalidHhdmOffset,
     /// The CPU physical width is unusable.
@@ -160,6 +177,7 @@ impl KernelStoreError {
             Self::UnknownMemoryType { .. } => "a memory-map entry has an unknown type",
             Self::InvalidReservationRange => "a reserved physical range is invalid",
             Self::ReservationsFull => "the reserved physical range set is full",
+            Self::ReservationsNotPrepared => "the reserved physical range set was not prepared",
             Self::InvalidHhdmOffset => "the HHDM offset is invalid",
             Self::InvalidPhysicalAddressWidth => "the CPU physical address width is invalid",
             Self::UnalignedTableAddress { .. } => "a page-table frame is not page aligned",
@@ -610,9 +628,10 @@ impl PageTableStore for PageTableFrameStore<'_> {
 /// Usable memory is the only memory that the frame allocator manages. The
 /// reservations repeat that decision as a safety net: a table allocation that
 /// points into reserved memory is rejected even if the allocator is wrong.
-pub fn build_reservations(
+fn build_reservations_into(
+    set: &mut PhysicalRangeSet<MAX_RESERVED_RANGES>,
     response: *mut MemoryMapResponse,
-) -> Result<PhysicalRangeSet<MAX_RESERVED_RANGES>, KernelStoreError> {
+) -> Result<(), KernelStoreError> {
     if response.is_null() {
         return Err(KernelStoreError::InvalidMemoryMapResponse);
     }
@@ -632,7 +651,7 @@ pub fn build_reservations(
         return Err(KernelStoreError::NullMemoryMapEntries);
     }
 
-    let mut set: PhysicalRangeSet<MAX_RESERVED_RANGES> = PhysicalRangeSet::empty();
+    set.clear();
 
     for index in 0..entry_count as usize {
         // Safety: `index` is below the validated entry count.
@@ -663,7 +682,41 @@ pub fn build_reservations(
             .map_err(|_| KernelStoreError::ReservationsFull)?;
     }
 
-    Ok(set)
+    Ok(())
+}
+
+/// Fills the shared reservation set once during single-core early boot.
+///
+/// Must be called after memory-map validation and before the first page-table
+/// store. Calling it again while a store exists would invalidate shared
+/// references, so later calls fail closed.
+pub fn prepare_reservations(response: *mut MemoryMapResponse) -> Result<(), KernelStoreError> {
+    // Safety: early boot is single-core and the flag is checked before any
+    // shared reference to the static can exist.
+    if RESERVATIONS_READY.load(Ordering::Acquire) {
+        return Ok(());
+    }
+
+    // Safety: single-core early boot and no store has been created yet, so no
+    // shared reference to the static exists while it is being filled.
+    let set = unsafe { &mut *ptr::addr_of_mut!(RESERVATIONS) };
+    build_reservations_into(set, response)?;
+    RESERVATIONS_READY.store(true, Ordering::Release);
+    Ok(())
+}
+
+/// Returns the prepared boot reservation set.
+///
+/// The set is immutable after [`prepare_reservations`] succeeds, so the
+/// returned shared reference is valid for the rest of the boot.
+pub fn reservations() -> Result<&'static PhysicalRangeSet<MAX_RESERVED_RANGES>, KernelStoreError> {
+    if !RESERVATIONS_READY.load(Ordering::Acquire) {
+        return Err(KernelStoreError::ReservationsNotPrepared);
+    }
+
+    // Safety: the ready flag is set only after the one-time fill, and the
+    // static is never mutated again.
+    Ok(unsafe { &*ptr::addr_of!(RESERVATIONS) })
 }
 
 /// Returns a diagnostic for an owned page-table failure.
@@ -692,7 +745,7 @@ fn fail(reason: &str) -> bool {
 /// allocator frame count is restored.
 pub fn self_test(
     allocator: &mut FrameAllocator<'static>,
-    response: *mut MemoryMapResponse,
+    _response: *mut MemoryMapResponse,
     hhdm: HhdmSummary,
     capabilities: PagingCapabilities,
     state: ActivePagingState,
@@ -701,7 +754,7 @@ pub fn self_test(
         crate::serial::write_line("[MEMORY] Page-table store self-test started.");
     }
 
-    let reservations = match build_reservations(response) {
+    let reservations = match reservations() {
         Ok(reservations) => reservations,
         Err(error) => return fail(error.description()),
     };
@@ -723,7 +776,7 @@ pub fn self_test(
         let store = match PageTableFrameStore::new(
             allocator,
             ownership,
-            &reservations,
+            reservations,
             hhdm.offset,
             capabilities,
             width,

@@ -172,6 +172,15 @@ pub fn decode_apic_base(msr: u64) -> Result<ApicBase, ApicError> {
     })
 }
 
+/// Returns the `IA32_APIC_BASE` value that selects xAPIC MMIO mode.
+///
+/// Clearing bit 10 (x2APIC enable) switches a CPU that firmware left in x2APIC
+/// mode back to the MMIO register interface. All other bits, including the
+/// global APIC enable and base address, are preserved.
+pub const fn xapic_mode_base(msr: u64) -> u64 {
+    msr & !(1 << 10)
+}
+
 /// Returns the virtual window of the local APIC.
 pub const fn local_window() -> u64 {
     MMIO_VIRTUAL_BASE

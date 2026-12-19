@@ -95,9 +95,10 @@ static REQUESTS_END: [u64; 2] = REQUESTS_END_MARKER;
 
 /// Maximum number of discontiguous usable physical memory regions.
 ///
-/// This is metadata capacity, not a limit on physical memory discovered
-/// by the bootloader.
-const MAX_FRAME_REGIONS: usize = 64;
+/// A memory map can have at most one usable region per entry, so this
+/// capacity matches the validated memory-map entry limit. The table lives in
+/// static BSS and does not consume bootloader stack.
+const MAX_FRAME_REGIONS: usize = nova_memory::MAX_MEMORY_MAP_ENTRIES;
 
 /// Maximum number of 64-bit bitmap words.
 ///
@@ -486,6 +487,117 @@ fn render_boot_screen(display: &mut Display) {
 }
 
 // ============================================================
+// EARLY BOOT DIAGNOSTICS
+// ============================================================
+
+/// Returns a short label for a framebuffer validation error.
+fn graphics_error_reason(error: GraphicsError) -> &'static str {
+    match error {
+        GraphicsError::MissingResponse => "no framebuffer response",
+        GraphicsError::NoFramebuffer => "no framebuffer available",
+        GraphicsError::InvalidDimensions => "invalid framebuffer dimensions",
+        GraphicsError::UnsupportedFormat => "unsupported framebuffer format",
+        GraphicsError::InvalidAddress => "invalid framebuffer address",
+    }
+}
+
+/// Renders the boot screen as early as possible.
+///
+/// Rendering proves that the kernel was entered and that the bootloader-provided
+/// framebuffer is writable. A failure is reported on serial and does not stop
+/// boot, because later initialization reports the same display error in detail.
+fn render_early_boot_screen() {
+    let framebuffer_response =
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(FRAMEBUFFER_REQUEST.response)) };
+
+    match unsafe { Display::from_limine(framebuffer_response) } {
+        Ok(mut display) => {
+            render_boot_screen(&mut display);
+
+            unsafe {
+                serial::write_line("[GRAPHICS] Early boot screen rendered.");
+            }
+        }
+
+        Err(error) => unsafe {
+            serial::write_string("[GRAPHICS] Early boot screen unavailable: ");
+            serial::write_line(graphics_error_reason(error));
+        },
+    }
+}
+
+/// Draws a visible failure screen when the framebuffer is usable.
+///
+/// The stage and detail strings are fixed ASCII messages from kernel code, so
+/// they always fit on a 640-pixel-wide display at the chosen scale.
+fn render_failure_screen(display: &mut Display, stage: &str, detail: &str) {
+    let info = display.info();
+    let width = info.width;
+    let height = info.height as i32;
+    let primary = Color::NOVA_TEXT;
+    let secondary = Color::NOVA_SECONDARY;
+    let alert = Color::new(225, 72, 72);
+
+    display.clear(Color::new(10, 14, 24));
+    display.fill_rect(0, 0, width as u32, 6, alert);
+    display.fill_rect(0, height.saturating_sub(6), width as u32, 6, alert);
+
+    let title_y = (height / 4).max(24);
+    display.draw_text_centered(title_y, "NOVA OS COULD NOT START", primary, 2);
+
+    let stage_label_y = title_y + 52;
+    display.draw_text_centered(stage_label_y, "BOOT STAGE", secondary, 1);
+    display.draw_text_centered(stage_label_y + 22, stage, alert, 2);
+    display.draw_text_centered(stage_label_y + 64, detail, primary, 1);
+    display.draw_text_centered(
+        height.saturating_sub(52),
+        "Take a photo of this screen.",
+        secondary,
+        1,
+    );
+    display.draw_text_centered(
+        height.saturating_sub(34),
+        "Serial diagnostics use COM1 at 115200 baud.",
+        secondary,
+        1,
+    );
+}
+
+/// Reports a fatal early boot failure on serial and, when possible, on screen.
+fn boot_failed_screen(stage: &str, detail: &str) -> ! {
+    unsafe {
+        serial::write_string("[BOOT] FAILED at ");
+        serial::write_string(stage);
+        serial::write_string(": ");
+        serial::write_line(detail);
+    }
+
+    let framebuffer_response =
+        unsafe { core::ptr::read_volatile(core::ptr::addr_of!(FRAMEBUFFER_REQUEST.response)) };
+
+    match unsafe { Display::from_limine(framebuffer_response) } {
+        Ok(mut display) => {
+            render_failure_screen(&mut display, stage, detail);
+
+            unsafe {
+                serial::write_line("[GRAPHICS] Boot failure screen rendered.");
+            }
+        }
+
+        Err(error) => unsafe {
+            serial::write_string("[GRAPHICS] Boot failure screen unavailable: ");
+            serial::write_line(graphics_error_reason(error));
+        },
+    }
+
+    unsafe {
+        serial::write_line("[BOOT] Kernel initialization halted.");
+    }
+
+    halt()
+}
+
+// ============================================================
 // KERNEL ENTRY POINT
 // ============================================================
 
@@ -506,6 +618,8 @@ pub extern "C" fn _start() -> ! {
         serial::write_line("[BOOT] Serial interface: COM1");
         serial::write_line("[BOOT] Kernel initialization started.");
 
+        render_early_boot_screen();
+
         let _ = logging::report();
 
         #[cfg(feature = "exception-test")]
@@ -518,10 +632,7 @@ pub extern "C" fn _start() -> ! {
         let cpu = arch::x86_64::cpuid::report();
 
         if !cpu.features.contains(nova_cpu::cpuid::Feature::LongMode) {
-            serial::write_line("[CPU] Long mode is required but was not reported.");
-            serial::write_line("[BOOT] Kernel initialization halted.");
-
-            halt();
+            boot_failed_screen("CPU", "64-bit long mode is required");
         }
     }
 
@@ -530,12 +641,7 @@ pub extern "C" fn _start() -> ! {
     // and no control register is written. The snapshot is reused later by the
     // live translation diagnostic.
     let Some(paging) = arch::x86_64::paging::capabilities::report() else {
-        unsafe {
-            serial::write_line("[BOOT] Paging validation failed.");
-            serial::write_line("[BOOT] Kernel initialization halted.");
-        }
-
-        halt();
+        boot_failed_screen("paging", "live paging-state validation failed");
     };
 
     unsafe {
@@ -574,10 +680,7 @@ pub extern "C" fn _start() -> ! {
 
         // Read the live processor state back and validate it.
         if !arch::x86_64::validation::validate_descriptors() {
-            serial::write_line("[BOOT] Descriptor validation failed.");
-            serial::write_line("[BOOT] Kernel initialization halted.");
-
-            halt();
+            boot_failed_screen("descriptors", "GDT, IDT and TSS validation failed");
         }
 
         // Interrupts deliberately remain disabled until the APIC timer and
@@ -589,6 +692,10 @@ pub extern "C" fn _start() -> ! {
 
     // Discover and validate the bootloader memory map and HHDM.
     let discovery = report_memory_discovery();
+
+    if discovery.is_none() {
+        boot_failed_screen("memory discovery", "memory map or HHDM validation failed");
+    }
 
     // The validated MADT and MCFG stay alive until the ECAM probe and the
     // APIC register reads after the switch.
@@ -611,6 +718,10 @@ pub extern "C" fn _start() -> ! {
             // CR3 switch. Limine still owns the page tables and the HHDM.
             acpi_tables = arch::x86_64::acpi::report(memory_map, hhdm, paging);
 
+            if acpi_tables.is_none() {
+                boot_failed_screen("ACPI", "RSDP, XSDT and MADT discovery failed");
+            }
+
             // Define PAT entry 4 as uncacheable before any device window is
             // mapped. A CPU without PAT stops boot because APIC MMIO is unsafe
             // without an uncacheable mapping.
@@ -620,10 +731,20 @@ pub extern "C" fn _start() -> ! {
                 unsafe {
                     serial::write_string("[BOOT] PAT initialization failed: ");
                     serial::write_line(reason);
-                    serial::write_line("[BOOT] Kernel initialization halted.");
                 }
 
-                halt();
+                boot_failed_screen("PAT", "page attribute table initialization failed");
+            }
+
+            // Build the immutable reservation set once before any page-table
+            // store or active-tree handle can reference it.
+            if let Err(error) = arch::x86_64::paging::store::prepare_reservations(memory_map) {
+                unsafe {
+                    serial::write_string("[MEMORY] Reservation preparation failed: ");
+                    serial::write_line(error.description());
+                }
+
+                boot_failed_screen("page tables", "reserved-range preparation failed");
             }
         }
 
@@ -634,12 +755,10 @@ pub extern "C" fn _start() -> ! {
 
     // Initialize the physical frame allocator.
     if !initialize_frame_allocator() {
-        unsafe {
-            serial::write_line("[BOOT] Physical memory initialization failed.");
-            serial::write_line("[BOOT] Kernel initialization halted.");
-        }
-
-        halt();
+        boot_failed_screen(
+            "memory allocator",
+            "physical frame allocator initialization failed",
+        );
     }
 
     // Verify the NOVA page-table store against the live memory map.
@@ -659,21 +778,11 @@ pub extern "C" fn _start() -> ! {
             paging.capabilities,
             paging.state,
         ) {
-            unsafe {
-                serial::write_line("[BOOT] Page-table store verification failed.");
-                serial::write_line("[BOOT] Kernel initialization halted.");
-            }
-
-            halt();
+            boot_failed_screen("page tables", "page-table store self-test failed");
         }
 
         if !arch::x86_64::paging::clone::self_test(allocator, memory_map, hhdm, paging) {
-            unsafe {
-                serial::write_line("[BOOT] Mapping clone verification failed.");
-                serial::write_line("[BOOT] Kernel initialization halted.");
-            }
-
-            halt();
+            boot_failed_screen("page tables", "mapping clone self-test failed");
         }
 
         // Load the cloned tree into CR3. The switch checks every live address,
@@ -690,23 +799,13 @@ pub extern "C" fn _start() -> ! {
             acpi_tables.as_ref().map(|tables| &tables.madt),
             framebuffer_response,
         ) {
-            unsafe {
-                serial::write_line("[BOOT] Page-table switch failed.");
-                serial::write_line("[BOOT] Kernel initialization halted.");
-            }
-
-            halt();
+            boot_failed_screen("page tables", "CR3 switch failed; Limine tables restored");
         }
 
         // Exercise page and full-address-space invalidation on the live tree.
         // A failure stops boot because the mapping API depends on it.
         if !arch::x86_64::paging::tlb::self_test(paging) {
-            unsafe {
-                serial::write_line("[BOOT] TLB invalidation verification failed.");
-                serial::write_line("[BOOT] Kernel initialization halted.");
-            }
-
-            halt();
+            boot_failed_screen("TLB", "invalidation self-test failed");
         }
 
         // The heap window is mapped and active now. Initialize the allocator
@@ -715,19 +814,13 @@ pub extern "C" fn _start() -> ! {
             unsafe {
                 serial::write_string("[BOOT] Heap initialization failed: ");
                 serial::write_line(reason);
-                serial::write_line("[BOOT] Kernel initialization halted.");
             }
 
-            halt();
+            boot_failed_screen("heap", "heap initialization failed");
         }
 
         if !heap::self_test() {
-            unsafe {
-                serial::write_line("[BOOT] Heap self-test failed.");
-                serial::write_line("[BOOT] Kernel initialization halted.");
-            }
-
-            halt();
+            boot_failed_screen("heap", "heap self-test failed");
         }
 
         // Probe PCI Express ECAM on the active tree. One 1 MiB bus window is
@@ -772,40 +865,24 @@ pub extern "C" fn _start() -> ! {
         if let Some(tables) = acpi_tables.as_ref() {
             let topology = &tables.madt;
             if !arch::x86_64::apic::report(paging, Some(topology)) {
-                unsafe {
-                    serial::write_line("[BOOT] APIC register access failed.");
-                    serial::write_line("[BOOT] Kernel initialization halted.");
-                }
-
-                halt();
+                boot_failed_screen("APIC", "controller register access failed");
             }
 
             if let Err(reason) = arch::x86_64::interrupts::initialize(topology) {
                 unsafe {
                     serial::write_string("[BOOT] Interrupt initialization failed: ");
                     serial::write_line(reason);
-                    serial::write_line("[BOOT] Kernel initialization halted.");
                 }
 
-                halt();
+                boot_failed_screen("interrupts", "interrupt initialization failed");
             }
 
             if !arch::x86_64::interrupts::run_controlled_test() {
-                unsafe {
-                    serial::write_line("[BOOT] Controlled interrupt test failed.");
-                    serial::write_line("[BOOT] Kernel initialization halted.");
-                }
-
-                halt();
+                boot_failed_screen("interrupts", "controlled interrupt test failed");
             }
 
             if !arch::x86_64::interrupts::run_vector_claim_regression() {
-                unsafe {
-                    serial::write_line("[BOOT] IRQ vector claim regression failed.");
-                    serial::write_line("[BOOT] Kernel initialization halted.");
-                }
-
-                halt();
+                boot_failed_screen("interrupts", "IRQ vector claim regression failed");
             }
 
             // Enable native x87/SSE state and load the default state before
@@ -819,10 +896,9 @@ pub extern "C" fn _start() -> ! {
                 unsafe {
                     serial::write_string("[BOOT] FPU initialization failed: ");
                     serial::write_line(reason);
-                    serial::write_line("[BOOT] Kernel initialization halted.");
                 }
 
-                halt();
+                boot_failed_screen("FPU", "x87/SSE initialization failed");
             }
 
             // Install the software syscall gate before the scheduler test can
@@ -831,19 +907,13 @@ pub extern "C" fn _start() -> ! {
                 unsafe {
                     serial::write_string("[BOOT] Syscall initialization failed: ");
                     serial::write_line(reason);
-                    serial::write_line("[BOOT] Kernel initialization halted.");
                 }
 
-                halt();
+                boot_failed_screen("syscalls", "syscall gate initialization failed");
             }
 
             if !sched::run() {
-                unsafe {
-                    serial::write_line("[BOOT] Scheduler self-test failed.");
-                    serial::write_line("[BOOT] Kernel initialization halted.");
-                }
-
-                halt();
+                boot_failed_screen("scheduler", "scheduler self-test failed");
             }
         }
     } else {

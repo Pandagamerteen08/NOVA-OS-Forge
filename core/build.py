@@ -205,10 +205,10 @@ def _build_metadata():
     }
 
 
-def _runtime_asset_records():
-    """Return deterministic source, size and hash metadata for ISO assets."""
+def _source_file_records(paths):
+    """Return deterministic size and hash metadata for boot source files."""
     records = []
-    for iso_path, source in sorted(ISO_RUNTIME_ASSETS.items()):
+    for iso_path, source in sorted(paths.items()):
         source_path = p.ROOT / source
         p.require_file(source_path, source)
         records.append(
@@ -220,6 +220,43 @@ def _runtime_asset_records():
             }
         )
     return records
+
+
+def _runtime_asset_records():
+    """Return deterministic source, size and hash metadata for ISO assets."""
+    return _source_file_records(ISO_RUNTIME_ASSETS)
+
+
+def _boot_file_records():
+    """Return SHA-256 and size metadata for the EFI, Limine and config files."""
+    return _source_file_records(
+        {
+            "EFI/BOOT/BOOTX64.EFI": "tools/limine/BOOTX64.EFI",
+            "boot/limine-uefi-cd.bin": "tools/limine/limine-uefi-cd.bin",
+            "boot/limine/limine.conf": "boot/limine/limine.conf",
+        }
+    )
+
+
+def _kernel_version():
+    """Return the workspace package version used by the kernel crate."""
+    text = (p.ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    match = re.search(
+        r'(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"', text
+    )
+    if match is None:
+        raise p.ToolError("Unable to read the workspace kernel version from Cargo.toml.")
+    return match.group(1)
+
+
+def _limine_version():
+    """Return the pinned Limine version from the tracked Limine tool source."""
+    source = p.ROOT / "tools" / "limine" / "limine.c"
+    p.require_file(source, "tools/limine/limine.c")
+    match = re.search(r'#define\s+LIMINE_VERSION\s+"([^"]+)"', source.read_text(encoding="utf-8"))
+    if match is None:
+        raise p.ToolError("Unable to read LIMINE_VERSION from tools/limine/limine.c.")
+    return match.group(1)
 
 
 def _candidate_manifest(
@@ -244,7 +281,10 @@ def _candidate_manifest(
         },
         "build": _build_metadata(),
         "toolchain": _toolchain_metadata(cargo, rustup, xorriso),
+        "kernel_version": _kernel_version(),
+        "bootloader": {"name": "Limine", "version": _limine_version()},
         "entries": [kernels[entry["key"]] for entry in p.BOOT_ENTRIES],
+        "boot_files": _boot_file_records(),
         "runtime_assets": _runtime_asset_records(),
     }
     if nexe_artifacts is not None:
@@ -419,14 +459,26 @@ def _validate_single_entry_config(config_text, expected_entry, forbid_diagnostic
     for required in (
         "timeout: 0",
         "default_entry: 1",
-        "path: " + expected_path,
     ):
         if required not in stripped:
             raise p.ToolError(
                 "The Limine configuration is missing required setting: " + required
             )
 
-    path_lines = [line for line in stripped if line.startswith("path:")]
+    menu_index = stripped.index(expected_menu)
+    entry_lines = stripped[menu_index + 1 :]
+    for required in (
+        "path: " + expected_path,
+        "paging_mode: 4level",
+        "kaslr: no",
+        "randomise_hhdm_base: no",
+    ):
+        if required not in entry_lines:
+            raise p.ToolError(
+                "The Limine configuration entry is missing required setting: " + required
+            )
+
+    path_lines = [line for line in entry_lines if line.startswith("path:")]
     expected_path_line = "path: " + expected_path
     if path_lines != [expected_path_line]:
         raise p.ToolError(
@@ -464,6 +516,9 @@ def _diagnostic_limine_config(entry):
         "    path: boot():/boot/limine/" + entry["kernel"] + "\n"
         "    comment: Development-only automated test kernel; not in the production ISO\n"
         "    resolution: 1024x768x32\n"
+        "    paging_mode: 4level\n"
+        "    kaslr: no\n"
+        "    randomise_hhdm_base: no\n"
     )
 
 
@@ -1132,6 +1187,9 @@ def _generate_iso_tree(xorriso, iso_root, building_iso):
         "-e",
         "boot/limine-uefi-cd.bin",
         "-no-emul-boot",
+        "--efi-boot-part",
+        "--efi-boot-image",
+        "--protective-msdos-label",
         "-o",
         _xorriso_path(building_iso),
         _xorriso_path(iso_root),
@@ -1283,6 +1341,63 @@ def _validate_el_torito(xorriso, iso):
     p.ok("El Torito UEFI boot record present")
 
 
+def _validate_hybrid_uefi(xorriso, iso):
+    """Check that the ISO is also a GPT disk image with a UEFI ESP partition.
+
+    El Torito UEFI covers optical/QEMU boot. The embedded GPT EFI system
+    partition makes the same ISO directly writable to a USB drive as a
+    standalone UEFI boot image.
+    """
+    report = p.run(
+        [
+            str(xorriso),
+            "-indev",
+            _xorriso_path(iso),
+            "-report_system_area",
+            "plain",
+        ],
+        capture=True,
+        check=False,
+    )
+
+    if report.returncode != 0:
+        raise p.ToolError("Unable to read the ISO system area.")
+
+    output_text = report.stdout or ""
+    lines = [line.strip() for line in output_text.splitlines()]
+    summaries = [
+        line for line in lines if line.startswith("System area summary:")
+    ]
+
+    if len(summaries) != 1 or "GPT" not in summaries[0]:
+        raise p.ToolError(
+            "The generated ISO has no hybrid GPT system area for direct USB boot."
+        )
+
+    if "protective-msdos-label" not in summaries[0]:
+        raise p.ToolError(
+            "The generated ISO has no protective MBR for direct USB boot."
+        )
+
+    efi_paths = [
+        line
+        for line in lines
+        if line.startswith("GPT partition path")
+        and line.endswith("/boot/limine-uefi-cd.bin")
+    ]
+    if not efi_paths:
+        raise p.ToolError(
+            "The generated ISO has no GPT EFI system partition with the Limine EFI image."
+        )
+
+    if "EFI boot partition" not in output_text:
+        raise p.ToolError(
+            "The generated ISO GPT layout has no EFI system partition."
+        )
+
+    p.ok("Hybrid GPT EFI system partition present for direct USB boot")
+
+
 def _validate_iso(
     xorriso, iso, nexe_artifacts=None, devtools=None, trust_spec=None
 ):
@@ -1340,6 +1455,7 @@ def _validate_iso(
         xorriso, devtools, iso, nexe_artifacts, trust_spec
     )
     _validate_el_torito(xorriso, iso)
+    _validate_hybrid_uefi(xorriso, iso)
 
 
 def _validate_diagnostic_iso(xorriso, iso, entry):
@@ -1354,6 +1470,7 @@ def _validate_diagnostic_iso(xorriso, iso, entry):
 
     p.ok("Diagnostic ISO menu has exactly one entry and the test kernel path")
     _validate_el_torito(xorriso, iso)
+    _validate_hybrid_uefi(xorriso, iso)
 
 
 def build_diagnostic_iso(entry_key, output_root):

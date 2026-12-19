@@ -16,7 +16,7 @@ use nova_acpi::madt::Madt;
 use nova_apic::{
     IA32_APIC_BASE_MSR, MAX_IO_APIC_WINDOWS, MMIO_WINDOW_BYTES, decode_apic_base, decode_io_id,
     decode_io_version, decode_local_id, decode_local_version, decode_spurious_vector,
-    decode_task_priority, io, local, local_window, validate_mmio_window,
+    decode_task_priority, io, local, local_window, validate_mmio_window, xapic_mode_base,
 };
 
 use super::paging::capabilities::PagingSnapshot;
@@ -75,7 +75,31 @@ fn read_topology(paging: PagingSnapshot, topology: Option<&Madt>) -> Result<(), 
     )
     .map_err(|error| error.description())?;
 
-    let msr = read_apic_base_msr();
+    let mut msr = read_apic_base_msr();
+
+    // Firmware may leave x2APIC enabled. Limine tries to disable it when the
+    // kernel does not request the MP feature, but does not fail if firmware
+    // refuses. Clear the x2APIC enable bit so the local APIC uses its MMIO
+    // window, then verify the mode switch took effect.
+    if msr & (1 << 10) != 0 {
+        unsafe {
+            crate::serial::write_line(
+                "[APIC] Firmware left x2APIC enabled; switching to xAPIC MMIO mode.",
+            );
+        }
+
+        // Safety: CPL0 early boot; clearing bit 10 preserves the APIC base
+        // address, enable bit and reserved bits.
+        unsafe {
+            write_apic_base_msr(xapic_mode_base(msr));
+        }
+        msr = read_apic_base_msr();
+
+        if msr & (1 << 10) != 0 {
+            return Err("the local APIC x2APIC mode could not be disabled");
+        }
+    }
+
     let base = decode_apic_base(msr).map_err(|error| error.description())?;
 
     if base.address != summary.local_apic_address {
@@ -83,7 +107,7 @@ fn read_topology(paging: PagingSnapshot, topology: Option<&Madt>) -> Result<(), 
     }
 
     if base.x2apic {
-        return Err("the local APIC is in x2APIC mode, so its MMIO window is not active");
+        return Err("the local APIC is still in x2APIC mode");
     }
 
     if !base.enabled {
@@ -266,6 +290,29 @@ fn read_apic_base_msr() -> u64 {
     }
 
     ((high as u64) << 32) | low as u64
+}
+
+/// Writes `IA32_APIC_BASE`.
+///
+/// # Safety
+///
+/// The caller must be in kernel mode on an x86-64 processor and must pass a
+/// value that preserves the APIC base address and reserved bits.
+unsafe fn write_apic_base_msr(value: u64) {
+    let low = value as u32;
+    let high = (value >> 32) as u32;
+
+    // Safety: kernel mode is required for `wrmsr`; the caller guarantees the
+    // value keeps the base address and reserved bits valid.
+    unsafe {
+        asm!(
+            "wrmsr",
+            in("ecx") IA32_APIC_BASE_MSR,
+            in("eax") low,
+            in("edx") high,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
 }
 
 /// Reports a validation or read failure and returns false.

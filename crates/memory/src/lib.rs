@@ -131,7 +131,7 @@ pub enum MemoryError {
     },
     /// The sum of all usable regions does not fit in 64 bits.
     UsableSizeOverflow,
-    /// Two memory-map entries overlap, regardless of their types.
+    /// A usable or bootloader-reclaimable entry overlaps another entry.
     OverlappingEntries {
         /// Index of the earlier entry.
         first: usize,
@@ -157,7 +157,9 @@ impl MemoryError {
             Self::ZeroLengthEntry { .. } => "memory map contains a zero-length region",
             Self::AddressOverflow { .. } => "memory map region wraps the address space",
             Self::UsableSizeOverflow => "usable memory size overflows 64 bits",
-            Self::OverlappingEntries { .. } => "memory map entries overlap",
+            Self::OverlappingEntries { .. } => {
+                "usable or bootloader-reclaimable memory overlaps another entry"
+            }
             Self::InvalidHhdmOffset => "HHDM offset is zero or not page aligned",
             Self::HhdmCoverageOverflow => "HHDM offset plus the highest address overflows",
         }
@@ -272,18 +274,38 @@ pub fn validate_entries(entries: &[MemoryMapEntry]) -> Result<MemoryMapSummary, 
     Ok(summary)
 }
 
-/// Rejects overlapping ranges across every memory-map entry type.
+/// Returns true when the Limine protocol guarantees the entry type cannot
+/// overlap with any other memory-map entry.
+///
+/// The protocol guarantees this only for usable and bootloader-reclaimable
+/// entries. All other entries (including executable/modules, ACPI,
+/// framebuffer and reserved ranges) may be unaligned and may overlap each
+/// other, so rejecting those overlaps would reject valid firmware maps.
+fn entry_requires_exclusive_mapping(entry: &MemoryMapEntry) -> bool {
+    matches!(
+        MemoryType::from_raw(entry.entry_type),
+        Some(MemoryType::Usable | MemoryType::BootloaderReclaimable)
+    )
+}
+
+/// Rejects overlaps that violate the Limine memory-map guarantee.
 ///
 /// The entries must already have passed [`SummaryBuilder::push`], so every
-/// `base + length` is known to be in range and nonzero.
+/// `base + length` is known to be in range and nonzero and every type is
+/// known. Overlaps between two non-usable, non-bootloader-reclaimable entries
+/// are accepted.
 fn validate_no_overlaps(entries: &[MemoryMapEntry]) -> Result<(), MemoryError> {
     for (second, entry) in entries.iter().enumerate() {
         let end = entry.base + entry.length;
+        let second_exclusive = entry_requires_exclusive_mapping(entry);
 
         for (first, previous) in entries[..second].iter().enumerate() {
             let previous_end = previous.base + previous.length;
 
-            if entry.base < previous_end && previous.base < end {
+            if entry.base < previous_end
+                && previous.base < end
+                && (second_exclusive || entry_requires_exclusive_mapping(previous))
+            {
                 return Err(MemoryError::OverlappingEntries { first, second });
             }
         }
@@ -363,19 +385,24 @@ pub unsafe fn inspect_limine_memory_map(
     let summary = builder.finish()?;
 
     // The raw response has no contiguous slice. Re-read its already validated
-    // pointers in a second bounded pass to reject overlapping ranges across
-    // every entry type.
+    // pointers in a second bounded pass. Only overlaps involving a usable or
+    // bootloader-reclaimable entry violate the Limine protocol guarantee;
+    // overlapping non-usable entries are legal and accepted.
     for second in 0..entry_count {
         let second_pointer = unsafe { core::ptr::read_volatile(response.entries.add(second)) };
         let second_entry = unsafe { core::ptr::read_volatile(second_pointer) };
         let second_end = second_entry.base + second_entry.length;
+        let second_exclusive = entry_requires_exclusive_mapping(&second_entry);
 
         for first in 0..second {
             let first_pointer = unsafe { core::ptr::read_volatile(response.entries.add(first)) };
             let first_entry = unsafe { core::ptr::read_volatile(first_pointer) };
             let first_end = first_entry.base + first_entry.length;
 
-            if second_entry.base < first_end && first_entry.base < second_end {
+            if second_entry.base < first_end
+                && first_entry.base < second_end
+                && (second_exclusive || entry_requires_exclusive_mapping(&first_entry))
+            {
                 return Err(MemoryError::OverlappingEntries { first, second });
             }
         }

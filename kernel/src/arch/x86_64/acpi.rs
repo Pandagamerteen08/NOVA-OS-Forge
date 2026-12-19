@@ -287,7 +287,10 @@ fn discover(
 
         let mut table_header_bytes = [0u8; HEADER_BYTES];
 
-        read_acpi_bytes(
+        // One malformed or inaccessible non-MADT root-table entry must not
+        // prevent discovery of the MADT. Skip entries whose header cannot be
+        // read or validated. A necessary MADT is still required below.
+        if read_acpi_bytes(
             table_physical,
             HEADER_BYTES,
             &mut table_header_bytes,
@@ -298,9 +301,15 @@ fn discover(
             root,
             width,
             &mut walker,
-        )?;
+        )
+        .is_err()
+        {
+            continue;
+        }
 
-        let table_header = SdtHeader::parse(&table_header_bytes).map_err(AcpiError::description)?;
+        let Ok(table_header) = SdtHeader::parse(&table_header_bytes) else {
+            continue;
+        };
 
         table_count += 1;
 
@@ -455,12 +464,13 @@ fn read_acpi_bytes(
     Ok(())
 }
 
-/// Checks that every page of a physical range is ACPI memory and is mapped
+/// Checks that every byte of a physical range is covered by ACPI or
+/// reserved-mapped memory-map entries and that every touched page is mapped
 /// directly in the HHDM.
 ///
-/// The page-table walk is read-only. A page outside ACPI reclaimable, ACPI NVS
-/// or reserved-mapped memory, or a page that the HHDM does not map directly,
-/// is rejected.
+/// Non-usable Limine entries are not guaranteed alignment or non-overlap, so
+/// coverage is checked as a byte-range union over every acceptable entry.
+/// The page-table walk is read-only.
 #[allow(clippy::too_many_arguments)]
 fn validate_acpi_range(
     physical: u64,
@@ -480,15 +490,12 @@ fn validate_acpi_range(
     let end = physical
         .checked_add(length as u64)
         .ok_or("the ACPI table range overflows")?;
+
+    validate_acpi_byte_range(memory_map, physical, end)?;
+
     let mut page = physical & !(PAGE_SIZE - 1);
 
     while page < end {
-        let kind = page_kind(memory_map, page)?;
-
-        if !is_acpi_memory(kind) {
-            return Err("an ACPI page is not in ACPI or reserved-mapped memory");
-        }
-
         let page_virtual = hhdm
             .offset
             .checked_add(page)
@@ -505,6 +512,83 @@ fn validate_acpi_range(
         page = page
             .checked_add(PAGE_SIZE)
             .ok_or("the ACPI page walk overflows")?;
+    }
+
+    Ok(())
+}
+
+/// Verifies that acceptable memory-map entries cover every byte of
+/// `[start, end)`.
+///
+/// Overlapping entries are legal for non-usable Limine memory types. The walk
+/// advances to the furthest acceptable entry end covering the current byte,
+/// so partial-page and overlapping entries are handled without allocations.
+fn validate_acpi_byte_range(
+    memory_map: *mut MemoryMapResponse,
+    start: u64,
+    end: u64,
+) -> Result<(), &'static str> {
+    if memory_map.is_null() {
+        return Err("the memory-map response is null");
+    }
+
+    // Safety: the memory map was validated before this call.
+    let count = unsafe { ptr::read_volatile(ptr::addr_of!((*memory_map).entry_count)) };
+
+    if count == 0 || count > MAX_MEMORY_MAP_ENTRIES as u64 {
+        return Err("the memory-map entry count is invalid");
+    }
+
+    // Safety: same guarantee as above.
+    let entries = unsafe { ptr::read_volatile(ptr::addr_of!((*memory_map).entries)) };
+
+    if entries.is_null() {
+        return Err("the memory-map entry array is null");
+    }
+
+    let mut cursor = start;
+
+    while cursor < end {
+        let mut furthest = cursor;
+
+        for index in 0..count as usize {
+            // Safety: the array holds `count` readable entry pointers.
+            let entry: *mut MemoryMapEntry = unsafe { ptr::read_volatile(entries.add(index)) };
+
+            if entry.is_null() {
+                return Err("a memory-map entry is null");
+            }
+
+            // Safety: the entry pointer is non-null and readable.
+            let base = unsafe { ptr::read_volatile(ptr::addr_of!((*entry).base)) };
+            let length = unsafe { ptr::read_volatile(ptr::addr_of!((*entry).length)) };
+            let raw_type = unsafe { ptr::read_volatile(ptr::addr_of!((*entry).entry_type)) };
+
+            if length == 0 || base > cursor {
+                continue;
+            }
+
+            let Some(entry_end) = base.checked_add(length) else {
+                return Err("a memory-map entry range overflows");
+            };
+
+            if cursor >= entry_end {
+                continue;
+            }
+
+            let kind = MemoryType::from_raw(raw_type)
+                .ok_or("an ACPI page has an unknown memory-map type")?;
+
+            if is_acpi_memory(kind) && entry_end > furthest {
+                furthest = entry_end;
+            }
+        }
+
+        if furthest == cursor {
+            return Err("an ACPI page is not in ACPI or reserved-mapped memory");
+        }
+
+        cursor = furthest.min(end);
     }
 
     Ok(())

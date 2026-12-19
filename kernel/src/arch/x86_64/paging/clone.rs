@@ -25,8 +25,7 @@ use nova_memory::paging::walker::translate;
 use super::capabilities::PagingSnapshot;
 use super::reader::HhdmPageTableReader;
 use super::store::{
-    MAX_OWNED_TABLES, MAX_PENDING_RELEASES, PageTableFrameStore, build_reservations,
-    describe_table_error,
+    MAX_OWNED_TABLES, MAX_PENDING_RELEASES, PageTableFrameStore, describe_table_error, reservations,
 };
 
 /// Ownership registry for the boot-time clone test.
@@ -66,7 +65,7 @@ pub fn self_test(
         crate::serial::write_line("[MEMORY] Mapping clone started.");
     }
 
-    let reservations = match build_reservations(memory_map) {
+    let reservations = match reservations() {
         Ok(reservations) => reservations,
         Err(error) => return fail(error.description()),
     };
@@ -110,7 +109,7 @@ pub fn self_test(
         let store = match PageTableFrameStore::new(
             allocator,
             ownership,
-            &reservations,
+            reservations,
             hhdm.offset,
             paging.capabilities,
             width,
