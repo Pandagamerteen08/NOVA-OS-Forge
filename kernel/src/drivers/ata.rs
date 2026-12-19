@@ -142,14 +142,41 @@ static mut PARTITIONS: PartitionList = PartitionList::new();
 /// Timeout in timestamp-counter cycles.
 const TIMEOUT_CYCLES: u64 = 2_000_000_000;
 
-/// One probed read-only disk.
+/// One probed ATA disk.
 #[derive(Clone, Copy)]
 struct Disk {
     drive: u8,
     identify: Identify,
     sectors: u64,
+    serial: [u8; 20],
+    firmware: [u8; 8],
     #[cfg(feature = "block-test")]
     geometry: Geometry,
+}
+
+/// Bounded hardware identity for one primary-channel ATA drive.
+///
+/// The installer uses this metadata to distinguish the writable target from
+/// the read-only source when a kernel-side capability exposes it. The serial
+/// and firmware fields are trimmed ASCII strings extracted from IDENTIFY
+/// words 10..19 and 23..26 respectively.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockIdentity {
+    /// Model string from IDENTIFY words 27..46.
+    pub model: [u8; 40],
+    /// Length of the model string.
+    pub model_len: usize,
+    /// Serial number string from IDENTIFY words 10..19.
+    pub serial: [u8; 20],
+    /// Length of the serial string.
+    pub serial_len: usize,
+    /// Firmware revision string from IDENTIFY words 23..26.
+    pub firmware: [u8; 8],
+    /// Length of the firmware string.
+    pub firmware_len: usize,
+    /// LBA28-bounded sector capacity.
+    pub sectors: u64,
 }
 
 #[cfg(feature = "block-test")]
@@ -246,18 +273,7 @@ pub fn read_blocks_for(
         return Err("the block buffer length does not match the request");
     }
 
-    let mut sector = [0u8; SECTOR_BYTES];
-
-    for offset in 0..count_usize {
-        let sector_lba = lba
-            .checked_add(offset as u64)
-            .ok_or("the block address overflows")?;
-        read_sector(&disk, sector_lba, &mut sector)?;
-        let start = offset * SECTOR_BYTES;
-        out[start..start + SECTOR_BYTES].copy_from_slice(&sector);
-    }
-
-    Ok(())
+    read_sectors(&disk, lba, count_usize, out)
 }
 
 /// Writes a bounded run of 512-byte blocks to the primary master.
@@ -285,17 +301,36 @@ pub fn write_blocks_for(drive: u8, lba: u64, count: u32, data: &[u8]) -> Result<
         return Err("the block buffer length does not match the request");
     }
 
-    for offset in 0..count_usize {
-        let sector_lba = lba
-            .checked_add(offset as u64)
-            .ok_or("the block address overflows")?;
-        let start = offset * SECTOR_BYTES;
-        let mut sector = [0u8; SECTOR_BYTES];
-        sector.copy_from_slice(&data[start..start + SECTOR_BYTES]);
-        write_sector(&disk, sector_lba, &sector)?;
-    }
+    // Durability is explicit: callers that need stable media call
+    // SYS_BLOCK_FLUSH / flush_cache_for() after their write batch. Flushing
+    // after every single block made PIO installs unusably slow in QEMU and
+    // was redundant for filesystems that already flush at metadata and
+    // completion boundaries.
+    write_sectors(&disk, lba, count_usize, data)
+}
 
-    flush_cache_for(drive)
+/// Returns the bounded hardware identity of one primary-channel drive.
+///
+/// This reads the cached IDENTIFY metadata without issuing new hardware
+/// commands. An absent or failed device returns an error.
+#[allow(dead_code)]
+pub fn identity_for(drive: u8) -> Result<BlockIdentity, &'static str> {
+    let disk = cached_disk(drive)?;
+    let model_text = disk.identify.model_str().as_bytes();
+    let mut model = [0u8; 40];
+    let model_len = model_text.len().min(model.len());
+    model[..model_len].copy_from_slice(&model_text[..model_len]);
+    let serial_len = trimmed_len(&disk.serial);
+    let firmware_len = trimmed_len(&disk.firmware);
+    Ok(BlockIdentity {
+        model,
+        model_len,
+        serial: disk.serial,
+        serial_len,
+        firmware: disk.firmware,
+        firmware_len,
+        sectors: disk.sectors,
+    })
 }
 
 /// Flushes the primary-master write cache to stable media.
@@ -2451,6 +2486,13 @@ fn probe(drive: u8) -> Result<Disk, &'static str> {
 
     let identify = parse_identify(&words).map_err(|error| error.description())?;
 
+    // Capture the ASCII identity fields before the raw IDENTIFY words are
+    // discarded. ATA stores each 16-bit word byte-swapped.
+    let mut serial = [0u8; 20];
+    copy_identify_string(&words, 10, &mut serial);
+    let mut firmware = [0u8; 8];
+    copy_identify_string(&words, 23, &mut firmware);
+
     // This path issues only LBA28 commands. Do not advertise blocks beyond
     // the 28-bit transport limit even when a larger drive reports more.
     let transport_sectors = identify.sectors.min(0x1000_0000);
@@ -2463,21 +2505,57 @@ fn probe(drive: u8) -> Result<Disk, &'static str> {
         drive,
         identify,
         sectors: transport_sectors,
+        serial,
+        firmware,
         #[cfg(feature = "block-test")]
         geometry,
     })
 }
 
-/// Reads one sector by LBA28 into `buffer`.
+/// Copies and trims one ATA IDENTIFY ASCII word field.
+fn copy_identify_string(words: &[u16; SECTOR_WORDS], start: usize, out: &mut [u8]) {
+    let mut length = 0usize;
+    for word in &words[start..start + out.len() / 2] {
+        for byte in [(*word >> 8) as u8, *word as u8] {
+            if byte != 0 && length < out.len() {
+                out[length] = byte;
+                length += 1;
+            }
+        }
+    }
+    while out.last() == Some(&b' ') {
+        out[out.len() - 1] = 0;
+    }
+}
+
+/// Returns the length of a NUL/space-trimmed fixed-size identity string.
+fn trimmed_len(bytes: &[u8]) -> usize {
+    let mut length = bytes.len();
+    while length > 0 && (bytes[length - 1] == 0 || bytes[length - 1] == b' ') {
+        length -= 1;
+    }
+    length
+}
+
+/// Reads one sector by LBA28 into `buffer` (single-sector wrapper).
 fn read_sector(disk: &Disk, lba: u64, buffer: &mut [u8; SECTOR_BYTES]) -> Result<(), &'static str> {
+    read_sectors(disk, lba, 1, buffer)
+}
+
+/// Reads `count` consecutive sectors with one multi-sector PIO READ command.
+fn read_sectors(disk: &Disk, lba: u64, count: usize, out: &mut [u8]) -> Result<(), &'static str> {
     if lba > 0x0fff_ffff {
         return Err("the LBA is above the LBA28 limit");
     }
-
-    validate_read(lba, 1, disk.sectors).map_err(|error| error.description())?;
+    validate_read(lba, count, disk.sectors).map_err(|error| error.description())?;
+    let expected = count
+        .checked_mul(SECTOR_BYTES)
+        .ok_or("the block buffer length overflows")?;
+    if out.len() != expected {
+        return Err("the block buffer length does not match the request");
+    }
 
     wait_until_ready()?;
-
     unsafe {
         outb(
             IO_BASE + REG_DRIVE,
@@ -2485,9 +2563,8 @@ fn read_sector(disk: &Disk, lba: u64, buffer: &mut [u8; SECTOR_BYTES]) -> Result
         );
     }
     io_delay();
-
     unsafe {
-        outb(IO_BASE + REG_COUNT, 1);
+        outb(IO_BASE + REG_COUNT, count as u8);
         outb(IO_BASE + REG_LBA_LOW, lba as u8);
         outb(IO_BASE + REG_LBA_MID, (lba >> 8) as u8);
         outb(IO_BASE + REG_LBA_HIGH, (lba >> 16) as u8);
@@ -2495,47 +2572,59 @@ fn read_sector(disk: &Disk, lba: u64, buffer: &mut [u8; SECTOR_BYTES]) -> Result
     }
     io_delay();
 
-    let status = wait_until_ready()?;
-
-    if status & STATUS_ERR != 0 {
-        #[cfg(feature = "block-test")]
-        {
-            let error = unsafe { inb(IO_BASE + REG_ERROR) };
-            unsafe {
-                crate::serial::write_string("[ATA] Device error register: ");
-                crate::write_hex_u64(u64::from(error));
-                crate::serial::write_line("");
+    for sector in 0..count {
+        let status = wait_until_drq()?;
+        if status & STATUS_ERR != 0 {
+            #[cfg(feature = "block-test")]
+            {
+                let error = unsafe { inb(IO_BASE + REG_ERROR) };
+                unsafe {
+                    crate::serial::write_string("[ATA] Device error register: ");
+                    crate::write_hex_u64(u64::from(error));
+                    crate::serial::write_line("");
+                }
             }
+            return Err("the READ SECTOR command failed");
         }
-        return Err("the READ SECTOR command failed");
+        if status & STATUS_DF != 0 {
+            return Err("the READ SECTOR command reported a device fault");
+        }
+        if status & STATUS_DRQ == 0 {
+            return Err("the READ SECTOR command produced no data");
+        }
+        let start = sector * SECTOR_BYTES;
+        for index in 0..SECTOR_WORDS {
+            let word = unsafe { inw(IO_BASE + REG_DATA) };
+            out[start + index * 2] = word as u8;
+            out[start + index * 2 + 1] = (word >> 8) as u8;
+        }
+        io_delay();
     }
 
+    let status = wait_until_ready()?;
+    if status & STATUS_ERR != 0 {
+        return Err("the READ SECTOR command failed");
+    }
     if status & STATUS_DF != 0 {
         return Err("the READ SECTOR command reported a device fault");
     }
-
-    if status & STATUS_DRQ == 0 {
-        return Err("the READ SECTOR command produced no data");
-    }
-
-    for index in 0..SECTOR_WORDS {
-        let word = unsafe { inw(IO_BASE + REG_DATA) };
-        buffer[index * 2] = word as u8;
-        buffer[index * 2 + 1] = (word >> 8) as u8;
-    }
-
     Ok(())
 }
 
-/// Writes one sector by LBA28 through PIO mode.
-fn write_sector(disk: &Disk, lba: u64, buffer: &[u8; SECTOR_BYTES]) -> Result<(), &'static str> {
+/// Writes `count` consecutive sectors with one multi-sector PIO WRITE command.
+fn write_sectors(disk: &Disk, lba: u64, count: usize, data: &[u8]) -> Result<(), &'static str> {
     if lba > 0x0fff_ffff {
         return Err("the LBA is above the LBA28 limit");
     }
+    validate_read(lba, count, disk.sectors).map_err(|error| error.description())?;
+    let expected = count
+        .checked_mul(SECTOR_BYTES)
+        .ok_or("the block buffer length overflows")?;
+    if data.len() != expected {
+        return Err("the block buffer length does not match the request");
+    }
 
-    validate_read(lba, 1, disk.sectors).map_err(|error| error.description())?;
     wait_until_ready()?;
-
     unsafe {
         outb(
             IO_BASE + REG_DRIVE,
@@ -2544,7 +2633,7 @@ fn write_sector(disk: &Disk, lba: u64, buffer: &[u8; SECTOR_BYTES]) -> Result<()
     }
     io_delay();
     unsafe {
-        outb(IO_BASE + REG_COUNT, 1);
+        outb(IO_BASE + REG_COUNT, count as u8);
         outb(IO_BASE + REG_LBA_LOW, lba as u8);
         outb(IO_BASE + REG_LBA_MID, (lba >> 8) as u8);
         outb(IO_BASE + REG_LBA_HIGH, (lba >> 16) as u8);
@@ -2552,30 +2641,32 @@ fn write_sector(disk: &Disk, lba: u64, buffer: &[u8; SECTOR_BYTES]) -> Result<()
     }
     io_delay();
 
-    let status = wait_until_drq()?;
-    if status & STATUS_ERR != 0 {
-        return Err("the WRITE SECTOR command failed");
-    }
-    if status & STATUS_DF != 0 {
-        return Err("the WRITE SECTOR command reported a device fault");
-    }
-    if status & STATUS_DRQ == 0 {
-        return Err("the WRITE SECTOR command did not request data");
-    }
-
-    for index in 0..SECTOR_WORDS {
-        let word = u16::from(buffer[index * 2]) | (u16::from(buffer[index * 2 + 1]) << 8);
-        unsafe {
-            outw(IO_BASE + REG_DATA, word);
+    for sector in 0..count {
+        let status = wait_until_drq()?;
+        if status & STATUS_ERR != 0 {
+            return Err("the WRITE SECTOR command failed");
         }
+        if status & STATUS_DF != 0 {
+            return Err("the WRITE SECTOR command reported a device fault");
+        }
+        if status & STATUS_DRQ == 0 {
+            return Err("the WRITE SECTOR command did not request data");
+        }
+        let start = sector * SECTOR_BYTES;
+        for index in 0..SECTOR_WORDS {
+            let word =
+                u16::from(data[start + index * 2]) | (u16::from(data[start + index * 2 + 1]) << 8);
+            unsafe {
+                outw(IO_BASE + REG_DATA, word);
+            }
+        }
+        io_delay();
     }
-    io_delay();
 
     let status = wait_until_ready()?;
     if status & (STATUS_ERR | STATUS_DF) != 0 {
         return Err("the WRITE SECTOR command did not complete");
     }
-
     Ok(())
 }
 

@@ -1011,6 +1011,22 @@ fn usb_modifier_bits(modifiers: u8) -> u8 {
     bits
 }
 
+/// Logs one decoded USB HID key event for QEMU/runtime verification.
+fn log_usb_key_event(event: KeyEvent, modifiers: u8, pushed: bool) {
+    let code = encode_key(event.code);
+    unsafe {
+        crate::serial::write_string("[INPUT] USB key event code=");
+        crate::write_number(u64::from(code));
+        crate::serial::write_string(" pressed=");
+        crate::write_number(u64::from(event.pressed));
+        crate::serial::write_string(" modifiers=");
+        crate::write_number(u64::from(modifiers));
+        crate::serial::write_string(" queued=");
+        crate::write_number(u64::from(pushed));
+        crate::serial::write_line("");
+    }
+}
+
 /// Queues one decoded USB HID key event for the current input owner.
 ///
 /// System shortcuts are handled identically to the PS/2 path. This function
@@ -1021,54 +1037,59 @@ pub fn queue_usb_key_event(event: KeyEvent, modifier_bits: u8) -> bool {
         modifiers & nova_syscall::MODIFIER_CTRL != 0 && modifiers & nova_syscall::MODIFIER_ALT != 0;
     let is_t = event.code == KeyCode::T;
     let is_q = event.code == KeyCode::Q;
-    let (pushed, owner_pid) = with_service(|state| {
-        let mut pushed = false;
-        if (is_t || is_q) && event.pressed && chord {
-            if !state.shortcut_latched {
-                state.shortcut_latched = true;
-                state.shortcut_count = state.shortcut_count.saturating_add(1);
-                if is_t {
-                    pushed |= state.push(ServiceEvent {
-                        code: abi_key::SHORTCUT_FOCUS_TERMINAL,
-                        pressed: true,
-                        modifiers,
-                    });
-                    unsafe {
-                        crate::serial::write_line(
-                            "[INPUT] USB shortcut Ctrl+Alt+T: Terminal focus requested (single instance).",
-                        );
-                    }
-                } else {
-                    pushed |= state.push(ServiceEvent {
-                        code: abi_key::SHORTCUT_CLOSE_TERMINAL,
-                        pressed: true,
-                        modifiers,
-                    });
-                    unsafe {
-                        crate::serial::write_line(
-                            "[INPUT] USB shortcut Ctrl+Alt+Q: Terminal close requested.",
-                        );
+    let (pushed, owner_pid) = without_interrupts(|| {
+        with_service(|state| {
+            let mut pushed = false;
+            if (is_t || is_q) && event.pressed && chord {
+                if !state.shortcut_latched {
+                    state.shortcut_latched = true;
+                    state.shortcut_count = state.shortcut_count.saturating_add(1);
+                    if is_t {
+                        pushed |= state.push(ServiceEvent {
+                            code: abi_key::SHORTCUT_FOCUS_TERMINAL,
+                            pressed: true,
+                            modifiers,
+                        });
+                        unsafe {
+                            crate::serial::write_line(
+                                "[INPUT] USB shortcut Ctrl+Alt+T: Terminal focus requested (single instance).",
+                            );
+                        }
+                    } else {
+                        pushed |= state.push(ServiceEvent {
+                            code: abi_key::SHORTCUT_CLOSE_TERMINAL,
+                            pressed: true,
+                            modifiers,
+                        });
+                        unsafe {
+                            crate::serial::write_line(
+                                "[INPUT] USB shortcut Ctrl+Alt+Q: Terminal close requested.",
+                            );
+                        }
                     }
                 }
+                return (pushed, state.owner_pid);
             }
-            return (pushed, state.owner_pid);
-        }
-        if (is_t || is_q) && state.shortcut_latched {
-            if !event.pressed {
-                state.shortcut_latched = false;
+            if (is_t || is_q) && state.shortcut_latched {
+                if !event.pressed {
+                    state.shortcut_latched = false;
+                }
+                return (false, state.owner_pid);
             }
-            return (false, state.owner_pid);
-        }
-        if state.ignore_hardware_events {
-            return (false, state.owner_pid);
-        }
-        pushed = state.push(ServiceEvent {
-            code: encode_key(event.code),
-            pressed: event.pressed,
-            modifiers,
-        });
-        (pushed, state.owner_pid)
+            if state.ignore_hardware_events {
+                return (false, state.owner_pid);
+            }
+            pushed = state.push(ServiceEvent {
+                code: encode_key(event.code),
+                pressed: event.pressed,
+                modifiers,
+            });
+            (pushed, state.owner_pid)
+        })
     });
+    if pushed {
+        log_usb_key_event(event, modifiers, true);
+    }
     if pushed && owner_pid != 0 {
         crate::user_sched::notify_keyboard_event(owner_pid);
     }
@@ -1096,6 +1117,11 @@ fn set_input_owner_with_filter(pid: u64, ignore_hardware_events: bool) -> Result
     if pid == 0 {
         return Err("the keyboard owner PID is zero");
     }
+
+    // Drain completed USB reports before the new owner is installed so input
+    // that arrived while unowned (or for the previous focus) cannot leak into
+    // the new focus. The queue is cleared immediately afterwards.
+    crate::hardware::poll_usb_input();
 
     let result = without_interrupts(|| {
         with_service(|state| {

@@ -1,16 +1,19 @@
 # NOVA OS Pre-Desktop Milestone Plan and Decision Register
 
 **Status:** Approved by owner on 2026-12-17. Implementation proceeds in the
-approved dependency sequence. **Progress note (2026-12-18):** the PS/2 mouse
-path, pointer syscalls, neutral pre-desktop session, software cursor,
-explicit Ctrl+Alt+T Terminal launch and Ctrl+Alt+Q Terminal close/return are
-implemented and locally QEMU/OVMF-tested. Most approved pre-desktop systems
-remain unimplemented at runtime (USB HID, networking service, audio service,
-writable storage, signed disk-backed `.nexe` loading, service manager,
-settings/accounts, installer, first-run setup, updates, recovery,
-compositor/windowing, graphical test app, pre-desktop applications, full
-accessibility/localization). The desktop shell has not been started and the
-desktop interview has not begun because this milestone is not complete.
+approved dependency sequence. **Progress note (2026-12-19):** QEMU/OVMF
+runtime acceptance against the signed testing candidate passes `usb`, `window`,
+`ui`, `logging`, `recovery`, `audio`, `update` and `network` scenarios: USB HID
+keyboard/mouse delivery and re-attach, two-window compositor input routing and
+clean close, pre-desktop application launch/exit with per-component runtime
+logs, Settings verbosity persistence, four-boot log rotation/retention,
+update/rollback/interrupted-staging recovery, Intel HDA chime playback and
+VirtIO-net DHCP/ARP/ICMP. Signed embedded `.nexe` verification and spawn tests
+pass in the boot self-test. Installer media write/completion and installed-disk
+boot, first-run setup/account creation on the signed runtime path, a disk-backed
+`.nexe` loader, full accessibility/localization, the desktop shell and physical
+hardware remain unfinished or **NOT VERIFIED**; the desktop interview has not
+begun because this milestone is not complete.
 **Date:** 2026-12-17.
 **Baseline:** `c05cc8f3e9ab71d34cd3aeb95b2ec3af5b92b907` on `origin/main`
 (the automatic badge refresh after `80f7844`, the capability/IPC/read-only

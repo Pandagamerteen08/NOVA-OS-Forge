@@ -952,6 +952,11 @@ pub extern "C" fn _start() -> ! {
         feature = "block-test"
     )))]
     {
+        // Verify the signed `.nexe` containers embedded by the production ISO
+        // build before any trusted user-space service is launched.
+        #[cfg(nova_signed_nexe)]
+        nexe::run_embedded_nexe_self_test();
+
         let keyboard_service_ok = match drivers::keyboard::start_service() {
             Ok(()) => true,
             Err(reason) => {

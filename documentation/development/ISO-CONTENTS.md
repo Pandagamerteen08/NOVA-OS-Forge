@@ -1,7 +1,7 @@
 # NOVA OS ISO Contents
 
 **Status:** Current production-ISO inventory.
-**Last verified:** 2026-12-18.
+**Last verified:** 2026-12-19 (signed `.nexe`/`.npkg` layout; no runtime log files are present in the ISO).
 **Scope:** The files inside `build/testing/nova-os-uefi-candidate.iso`, as
 produced by `core/build.py` and inspected with `xorriso` and the staging tree.
 The testing collection retains the current validated candidate and its previous
@@ -25,7 +25,11 @@ wait or input.
 
 The tree has the eight static/runtime files, nine signed `.nexe` executables
 and six signed `.npkg` package records, plus the generated `boot.catalog`
-(24 files):
+(24 files). The nine signed executables are inspected from the ISO and their
+Ed25519 signatures are validated by the build; the tree contains no
+`runtime-logs/` directory, sample log or log policy file.
+
+The table rows list the current 24-file layout:
 
 | Field | Value |
 | --- | --- |
@@ -81,13 +85,17 @@ Each `.nexe` file is a genuine `NEXE` container with a signed header around the
 compiled ring-3 ELF payload; files are not renamed ELF or Windows binaries. The
 build verifies the extracted ISO artifacts with the trust policy before it
 accepts the ISO. UEFI does not execute root `startup.nexe` directly: Limine
-loads the kernel, which launches the supervisor and the embedded startup image;
-the signed root executable is verified packaging output in this milestone. The
-kernel embeds the ring-3 supervisor, startup overlay, setup, installer, storage
-service, audio service and Terminal; the ISO copies are packaged artifacts, not
-a second independent boot path. The storage probe is not embedded in the
-production kernel and is compiled only in the isolated `storage-probe-test`
-diagnostic build. The ISO also contains ISO9660, Rock Ridge, Joliet and El Torito
+loads the kernel. During the build, the signed packaging output for startup,
+setup, installer, Terminal, Files, Settings, System Monitor, Package Manager,
+Help and the window-test is embedded into the kernel; at spawn the kernel
+verifies the container (Ed25519 signature against `assets/trust/nova-dev-root.pub`,
+purpose, metadata length and payload SHA-256) and loads only the verified
+payload. The ring-3 supervisor, storage, audio, network, runtime-log, update,
+recovery, display, settings, accounts, package and other trusted services
+remain embedded service images. There is no runtime disk-backed `.nexe` loader
+yet; the ISO copies are verified packaging artifacts, not a second boot path.
+The storage probe is not embedded in the production kernel and is compiled only
+in the isolated `storage-probe-test` diagnostic build. The ISO also contains ISO9660, Rock Ridge, Joliet and El Torito
 metadata around these files.
 
 ## Build process that includes these files

@@ -410,16 +410,46 @@ pub fn mark_usb_mouse_ready(ready: bool) {
     USB_MOUSE_READY.store(ready, Ordering::SeqCst);
 }
 
+/// Logs one decoded USB HID pointer event for QEMU/runtime verification.
+fn log_usb_pointer_event(event: PointerEvent, pushed: bool) {
+    unsafe {
+        crate::serial::write_string("[INPUT] USB pointer event dx=");
+        log_signed(i32::from(event.dx));
+        crate::serial::write_string(" dy=");
+        log_signed(i32::from(event.dy));
+        crate::serial::write_string(" buttons=");
+        crate::write_number(u64::from(event.buttons));
+        crate::serial::write_string(" wheel=");
+        log_signed(i32::from(event.wheel));
+        crate::serial::write_string(" queued=");
+        crate::write_number(u64::from(pushed));
+        crate::serial::write_line("");
+    }
+}
+
+fn log_signed(value: i32) {
+    if value < 0 {
+        unsafe {
+            crate::serial::write_string("-");
+        }
+    }
+    crate::write_number(value.unsigned_abs() as u64);
+}
+
 /// Queues one decoded USB HID pointer event into the owned pointer queue.
 pub fn queue_usb_pointer_event(event: PointerEvent) {
-    without_interrupts(|| {
+    let pushed = without_interrupts(|| {
         with_state(|state| {
             state.bytes = state.bytes.saturating_add(1);
-            if !state.queue.push(event) {
+            if state.queue.push(event) {
+                true
+            } else {
                 state.queue_overflows = state.queue_overflows.saturating_add(1);
+                false
             }
         })
     });
+    log_usb_pointer_event(event, pushed);
 }
 
 /// Grants the pointer queue to one kernel-selected process.
@@ -427,6 +457,9 @@ pub fn set_input_owner(pid: u64) -> Result<(), &'static str> {
     if pid == 0 {
         return Err("the pointer owner PID is zero");
     }
+
+    // Drain pending USB reports before clearing the queue for the new owner.
+    crate::hardware::poll_usb_input();
 
     let result = without_interrupts(|| {
         with_state(|state| {

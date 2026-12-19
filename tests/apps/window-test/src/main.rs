@@ -132,6 +132,79 @@ fn log_number(prefix: &str, value: u64) {
     write_bytes(&line[..length]);
 }
 
+fn append_u64(buffer: &mut [u8; 160], length: &mut usize, mut value: u64) {
+    let mut digits = [0u8; 24];
+    let mut start = digits.len();
+    if value == 0 {
+        start -= 1;
+        digits[start] = b'0';
+    } else {
+        while value > 0 && start > 0 {
+            start -= 1;
+            digits[start] = b'0' + (value % 10) as u8;
+            value /= 10;
+        }
+    }
+    let bytes = &digits[start..];
+    let take = bytes.len().min(buffer.len().saturating_sub(*length));
+    buffer[*length..*length + take].copy_from_slice(&bytes[..take]);
+    *length += take;
+}
+
+fn append_signed(buffer: &mut [u8; 160], length: &mut usize, value: i32) {
+    if value < 0 && *length < buffer.len() {
+        buffer[*length] = b'-';
+        *length += 1;
+    }
+    append_u64(buffer, length, value.unsigned_abs() as u64);
+}
+
+fn append_text(buffer: &mut [u8; 160], length: &mut usize, text: &[u8]) {
+    let take = text.len().min(buffer.len().saturating_sub(*length));
+    buffer[*length..*length + take].copy_from_slice(&text[..take]);
+    *length += take;
+}
+
+fn log_window_geometry(window_index: u32, content_x: i32, content_y: i32, width: u32, height: u32) {
+    let mut line = [0u8; 160];
+    let mut length = 0usize;
+    append_text(&mut line, &mut length, b"[WINDOW-TEST] Geometry window=");
+    append_u64(&mut line, &mut length, u64::from(window_index));
+    append_text(&mut line, &mut length, b" x=");
+    append_signed(&mut line, &mut length, content_x);
+    append_text(&mut line, &mut length, b" y=");
+    append_signed(&mut line, &mut length, content_y);
+    append_text(&mut line, &mut length, b" w=");
+    append_u64(&mut line, &mut length, u64::from(width));
+    append_text(&mut line, &mut length, b" h=");
+    append_u64(&mut line, &mut length, u64::from(height));
+    append_text(&mut line, &mut length, b"\n");
+    write_bytes(&line[..length]);
+}
+
+fn log_pointer_routed(window_index: u32, kind: u16, button: u32, x: i32, y: i32, scroll: i32) {
+    let mut line = [0u8; 160];
+    let mut length = 0usize;
+    append_text(
+        &mut line,
+        &mut length,
+        b"[WINDOW-TEST] Pointer routed window=",
+    );
+    append_u64(&mut line, &mut length, u64::from(window_index));
+    append_text(&mut line, &mut length, b" kind=");
+    append_u64(&mut line, &mut length, u64::from(kind));
+    append_text(&mut line, &mut length, b" button=");
+    append_u64(&mut line, &mut length, u64::from(button));
+    append_text(&mut line, &mut length, b" x=");
+    append_signed(&mut line, &mut length, x);
+    append_text(&mut line, &mut length, b" y=");
+    append_signed(&mut line, &mut length, y);
+    append_text(&mut line, &mut length, b" scroll=");
+    append_signed(&mut line, &mut length, scroll);
+    append_text(&mut line, &mut length, b"\n");
+    write_bytes(&line[..length]);
+}
+
 fn exit_process(code: u64) -> ! {
     let _ = unsafe { syscall4(SYS_EXIT, code, 0, 0, 0) };
     loop {
@@ -696,8 +769,8 @@ fn commit_window(
     app.windows[index].sequence += 1;
     app.windows[index].write_buffer ^= 1;
     app.windows[index].dirty = false;
-    if *first_key {
-        *first_key = false;
+    if !*first_key {
+        *first_key = true;
         log_line("[WINDOW-TEST] Initial frames committed.\n");
     }
     true
@@ -776,6 +849,15 @@ pub extern "C" fn _start() -> ! {
         exit_process(3);
     }
     log_line("[WINDOW-TEST] Two windows created and mapped.\n");
+    for window in &app.windows {
+        log_window_geometry(
+            window.index,
+            window.content_x,
+            window.content_y,
+            window.content_width,
+            window.content_height,
+        );
+    }
 
     let mut first_frame_logged = false;
     for index in 0..CLIENT_WINDOWS {
@@ -803,13 +885,48 @@ pub extern "C" fn _start() -> ! {
         for event in events.into_iter().take(count as usize).flatten() {
             handled_any = true;
             match event {
-                WireEvent::Key { .. } if !key_logged => {
-                    key_logged = true;
-                    log_line("[WINDOW-TEST] Key event received.\n");
+                WireEvent::Focused {
+                    window_index,
+                    focused,
+                    ..
+                } => {
+                    if focused {
+                        log_number(
+                            "[WINDOW-TEST] Focus gained window=",
+                            u64::from(window_index),
+                        );
+                    } else {
+                        log_number("[WINDOW-TEST] Focus lost window=", u64::from(window_index));
+                    }
                 }
-                WireEvent::Pointer { .. } if !pointer_logged => {
-                    pointer_logged = true;
-                    log_line("[WINDOW-TEST] Pointer event received.\n");
+                WireEvent::Key {
+                    window_index,
+                    key,
+                    modifiers,
+                    ..
+                } => {
+                    if !key_logged {
+                        key_logged = true;
+                        log_line("[WINDOW-TEST] Key event received.\n");
+                    }
+                    log_number("[WINDOW-TEST] Key routed window=", u64::from(window_index));
+                    log_number("[WINDOW-TEST] Key code=", u64::from(key));
+                    log_number("[WINDOW-TEST] Key modifiers=", u64::from(modifiers));
+                }
+                WireEvent::Pointer {
+                    window_index,
+                    kind,
+                    button,
+                    x,
+                    y,
+                    scroll,
+                    ..
+                } => {
+                    if !pointer_logged {
+                        pointer_logged = true;
+                        log_line("[WINDOW-TEST] Pointer event received.\n");
+                    }
+                    log_pointer_routed(window_index, kind, button, x, y, scroll);
                 }
                 WireEvent::CloseRequested {
                     window_index,
@@ -862,6 +979,10 @@ pub extern "C" fn _start() -> ! {
             if let Some(target) = action.focus_switch_requested {
                 if let Some(window) = app.windows.get(target) {
                     if window.mapped {
+                        log_number(
+                            "[WINDOW-TEST] Focus switch requested window=",
+                            u64::from(window.index),
+                        );
                         let focus = WireRequest::FocusWindow {
                             window_index: window.index,
                             window_generation: window.generation,

@@ -29,9 +29,10 @@ use common::{
 use nova_syscall::{
     ABI_RECORD_VERSION, MAX_TRANSFER_HANDLES, RIGHT_CALL, RIGHT_SEND, RIGHT_TRANSFER,
     SERVICE_ID_ACCOUNTS, SERVICE_ID_AUDIO, SERVICE_ID_DEVICE_MANAGER, SERVICE_ID_DISPLAY,
-    SERVICE_ID_NETWORK, SERVICE_ID_PACKAGE, SERVICE_ID_SERVICE_MANAGER, SERVICE_ID_SETTINGS,
-    SERVICE_ID_STORAGE, STATUS_BUSY, STATUS_INVALID_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_FOUND,
-    STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_PEER_DEAD, STATUS_STATE, STATUS_TIMEOUT,
+    SERVICE_ID_LOGGING, SERVICE_ID_NETWORK, SERVICE_ID_PACKAGE, SERVICE_ID_RECOVERY,
+    SERVICE_ID_SERVICE_MANAGER, SERVICE_ID_SETTINGS, SERVICE_ID_STORAGE, SERVICE_ID_UPDATE,
+    STATUS_BUSY, STATUS_INVALID_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_FOUND, STATUS_NOT_SUPPORTED,
+    STATUS_OK, STATUS_PEER_DEAD, STATUS_STATE, STATUS_TIMEOUT,
 };
 
 const CONTROL_HANDLE: u64 = 0x0001_0001;
@@ -50,7 +51,7 @@ const STATE_READY: u8 = 2;
 const STATE_FAILED: u8 = 3;
 const STATE_STOPPED: u8 = 4;
 
-const MAX_SERVICES: usize = 7;
+const MAX_SERVICES: usize = 10;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -141,17 +142,44 @@ static mut SLOTS: [ServiceSlot; MAX_SERVICES] = [
         state: STATE_NOT_STARTED,
         managed: true,
     },
+    ServiceSlot {
+        id: SERVICE_ID_LOGGING,
+        name: "logging",
+        pid: 0,
+        endpoint: 0,
+        state: STATE_NOT_STARTED,
+        managed: true,
+    },
+    ServiceSlot {
+        id: SERVICE_ID_UPDATE,
+        name: "update",
+        pid: 0,
+        endpoint: 0,
+        state: STATE_NOT_STARTED,
+        managed: true,
+    },
+    ServiceSlot {
+        id: SERVICE_ID_RECOVERY,
+        name: "recovery",
+        pid: 0,
+        endpoint: 0,
+        state: STATE_NOT_STARTED,
+        managed: true,
+    },
 ];
 
 static mut REQUEST_BUFFER: Aligned<MAX_IPC> = Aligned([0; MAX_IPC]);
 
-const STARTUP_ORDER: [u32; 6] = [
+const STARTUP_ORDER: [u32; 9] = [
+    SERVICE_ID_LOGGING,
     SERVICE_ID_DEVICE_MANAGER,
     SERVICE_ID_SETTINGS,
     SERVICE_ID_ACCOUNTS,
     SERVICE_ID_PACKAGE,
     SERVICE_ID_AUDIO,
     SERVICE_ID_NETWORK,
+    SERVICE_ID_UPDATE,
+    SERVICE_ID_RECOVERY,
 ];
 
 fn slots() -> &'static mut [ServiceSlot; MAX_SERVICES] {
@@ -225,7 +253,11 @@ fn poll_slot(index: usize) {
             list[index].pid = 0;
             list[index].endpoint = 0;
             if list[index].state != STATE_STOPPED {
-                list[index].state = STATE_FAILED;
+                list[index].state = if code == 0 {
+                    STATE_STOPPED
+                } else {
+                    STATE_FAILED
+                };
             }
             close_handle(endpoint);
             log_service_exit(name, code);
@@ -260,7 +292,8 @@ fn start_initial_services() {
             if slots()[slot].pid == 0 && slots()[slot].state == STATE_NOT_STARTED {
                 let arg_handle = match service_id {
                     SERVICE_ID_SETTINGS | SERVICE_ID_ACCOUNTS | SERVICE_ID_PACKAGE
-                    | SERVICE_ID_AUDIO => STORAGE_HANDLE,
+                    | SERVICE_ID_AUDIO | SERVICE_ID_LOGGING | SERVICE_ID_UPDATE
+                    | SERVICE_ID_RECOVERY => STORAGE_HANDLE,
                     _ => 0,
                 };
                 let _ = start_slot(slot, arg_handle);

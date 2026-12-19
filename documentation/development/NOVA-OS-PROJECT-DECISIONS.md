@@ -1,7 +1,7 @@
 # NOVA OS Project Decisions
 
 **Status:** Active decision record.
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-19
 
 This is the record of settled direction. A decision is not deleted when it
 changes; it becomes `superseded` and points to its replacement. Anything not
@@ -286,5 +286,12 @@ changed.
 | Read-only storage only; embedded ELF loading only | D-099 and D-100 (writable native filesystem and signed disk-backed `.nexe` loading approved) |
 | `userland/` service/Terminal layout; future moves deferred | D-109 (approved move map under `services/`, `applications/`, `startup/`, `crates/`, `userland/libs/`) |
 | Dedicated milestone/feature branch and pull request workflow required | D-111 (work directly on `main`; no branch without explicit owner approval; no automatic pull request workflow) |
+
+## 16. Pre-desktop milestone owner approvals (2026-12-18)
+
+| ID | Decision | Status |
+| --- | --- | --- |
+| D-116 | Application runtime logging uses live files at `/system/runtime-logs/<component>/runtime.log` on the writable NOVA system volume, mirrored for inspection into the in-repository `runtime-logs/` tree; development logs stay under `D:\Nova OS logs`; no runtime or sample logs are packaged in the ISO. Levels are Error, Warning, Info (default) and Debug. Each active file is capped at 128 KiB; a component rotates its existing file to `runtime.log.1` when it first logs in a service run, retaining at most three previous files in total. Settings changes verbosity, persists it in the settings snapshot and mirrors it to `/system/runtime-log-level`. Logging failures and rotation failures must not crash the OS. | accepted (owner interview, 2026-12-18) |
+| D-117 | The production ISO layout is `/startup.nexe`, `/system/setup.nexe`, `/system/installer.nexe`, `/system/apps/<app-id>.nexe` and `/system/packages/<app-id>.npkg`. All built-in utilities are mandatory. Only signed `.nexe`/`.npkg` artifacts are packaged; PE or plain `.exe` payloads are not used. | accepted (owner interview, 2026-12-18) |
 
 [Back to top](#nova-os-project-decisions)

@@ -34,6 +34,8 @@ const USERLAND_LIBRARIES: &[&str] = &[
     "nova-installer",
     "nova-networking",
     "nova-audio",
+    "nova-updates",
+    "nova-recovery",
 ];
 
 fn main() {
@@ -77,11 +79,25 @@ fn main() {
         root.join("crates/setup"),
         root.join("crates/networking"),
         root.join("crates/audio"),
+        root.join("crates/updates"),
+        root.join("crates/recovery"),
     ] {
         println!("cargo:rerun-if-changed={}", path.display());
     }
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_STORAGE_PROBE_TEST");
     println!("cargo:rerun-if-env-changed=NOVA_PAYLOAD_EXPORT_DIR");
+    println!("cargo:rerun-if-env-changed=NOVA_SIGNED_NEXE_DIR");
+    println!("cargo:rustc-check-cfg=cfg(nova_signed_nexe)");
+
+    // Second production-build pass: the ring-3 images already exist in OUT_DIR
+    // from the first pass, so embed the freshly signed `.nexe` containers
+    // without rebuilding the userland images again.
+    if let Some(signed_dir) = env::var_os("NOVA_SIGNED_NEXE_DIR")
+        && userland_images_exist(&out)
+    {
+        embed_signed_nexes(&PathBuf::from(signed_dir), &out);
+        return;
+    }
 
     let target_dir = out.join("userland-target");
     build_userland_libraries(&cargo, &root, &target_dir);
@@ -99,6 +115,8 @@ fn main() {
     let installer_rlib = out.join("libnova_installer.rlib");
     let networking_rlib = out.join("libnova_networking.rlib");
     let audio_rlib = out.join("libnova_audio.rlib");
+    let updates_rlib = out.join("libnova_updates.rlib");
+    let recovery_rlib = out.join("libnova_recovery.rlib");
 
     let remap = format!("--remap-path-prefix={}=/nova", root.display());
     build_rlib(
@@ -357,6 +375,56 @@ fn main() {
         &[],
         &remap,
     );
+    let service_linker = |directory: &str| {
+        let local = root.join(format!("services/{directory}/linker.ld"));
+        if local.is_file() {
+            local
+        } else {
+            root.join("services/settings/linker.ld")
+        }
+    };
+    build_service(
+        &rustc,
+        &root,
+        &out,
+        &service_linker("runtime-log"),
+        &syscall_rlib,
+        &[],
+        "runtime_log_service.elf",
+        "nova_runtime_log_service",
+        root.join("services/runtime-log/src/main.rs"),
+        &[],
+        &remap,
+    );
+    build_service(
+        &rustc,
+        &root,
+        &out,
+        &service_linker("update"),
+        &syscall_rlib,
+        &[("nova_updates", updates_rlib.as_path())],
+        "update_service.elf",
+        "nova_update_service",
+        root.join("services/update/src/main.rs"),
+        &[],
+        &remap,
+    );
+    build_service(
+        &rustc,
+        &root,
+        &out,
+        &service_linker("recovery"),
+        &syscall_rlib,
+        &[
+            ("nova_updates", updates_rlib.as_path()),
+            ("nova_recovery", recovery_rlib.as_path()),
+        ],
+        "recovery_service.elf",
+        "nova_recovery_service",
+        root.join("services/recovery/src/main.rs"),
+        &[],
+        &remap,
+    );
     build_service(
         &rustc,
         &root,
@@ -480,6 +548,100 @@ fn main() {
         &remap,
     );
     export_signing_payloads(&out);
+    if let Some(signed_dir) = env::var_os("NOVA_SIGNED_NEXE_DIR") {
+        embed_signed_nexes(&PathBuf::from(signed_dir), &out);
+    }
+}
+
+/// Returns true when every ring-3 image that this build script emits already
+/// exists in `out` from the first production-build pass.
+fn userland_images_exist(out: &Path) -> bool {
+    const IMAGES: &[&str] = &[
+        "security_probe.elf",
+        "survivor_probe.elf",
+        "storage_probe.elf",
+        "storage_write_probe.elf",
+        "nexe_probe.elf",
+        "terminal.elf",
+        "terminal_exit_test.elf",
+        "terminal_fault_test.elf",
+        "startup.elf",
+        "session.elf",
+        "storage_service.elf",
+        "supervisor.elf",
+        "display.elf",
+        "service_manager.elf",
+        "device_manager.elf",
+        "settings_service.elf",
+        "accounts_service.elf",
+        "package_service.elf",
+        "audio_service.elf",
+        "network_service.elf",
+        "runtime_log_service.elf",
+        "update_service.elf",
+        "recovery_service.elf",
+        "installer_service.elf",
+        "setup_service.elf",
+        "window_test.elf",
+        "files.elf",
+        "settings.elf",
+        "system_monitor.elf",
+        "package_manager.elf",
+        "help.elf",
+    ];
+    IMAGES.iter().all(|name| out.join(name).is_file())
+}
+
+/// Copies the signed `.nexe` containers produced by the ISO builder into
+/// `OUT_DIR/signed_nexe` and enables `cfg(nova_signed_nexe)`. The kernel then
+/// verifies these exact containers against the embedded trust root before
+/// spawning their payloads.
+fn embed_signed_nexes(staging_root: &Path, out: &Path) {
+    const SIGNED_IMAGES: &[(&str, &str)] = &[
+        ("startup.nexe", "startup.nexe"),
+        ("system/setup.nexe", "setup.nexe"),
+        ("system/installer.nexe", "installer.nexe"),
+        ("system/apps/org.nova.terminal.nexe", "terminal.nexe"),
+        ("system/apps/org.nova.settings.nexe", "settings.nexe"),
+        ("system/apps/org.nova.help.nexe", "help.nexe"),
+        ("system/apps/org.nova.files.nexe", "files.nexe"),
+        (
+            "system/apps/org.nova.system-monitor.nexe",
+            "system_monitor.nexe",
+        ),
+        (
+            "system/apps/org.nova.package-manager.nexe",
+            "package_manager.nexe",
+        ),
+        ("../built-embedded/window-test.nexe", "window_test.nexe"),
+    ];
+    let destination = out.join("signed_nexe");
+    fs::create_dir_all(&destination).unwrap_or_else(|error| {
+        panic!(
+            "create signed nexe output directory {}: {error}",
+            destination.display()
+        )
+    });
+    for &(relative, output_name) in SIGNED_IMAGES {
+        let source = if let Some(extra) = relative.strip_prefix("../built-embedded/") {
+            staging_root.join("built-embedded").join(extra)
+        } else {
+            staging_root.join("built").join(relative)
+        };
+        let bytes = fs::read(&source)
+            .unwrap_or_else(|error| panic!("read signed container {}: {error}", source.display()));
+        assert!(
+            !bytes.is_empty() && bytes.len() <= 512 * 1024,
+            "signed container {} is outside the kernel embed budget: {} bytes",
+            source.display(),
+            bytes.len()
+        );
+        let target = destination.join(output_name);
+        fs::write(&target, &bytes)
+            .unwrap_or_else(|error| panic!("write signed container {}: {error}", target.display()));
+        println!("cargo:rerun-if-changed={}", source.display());
+    }
+    println!("cargo:rustc-cfg=nova_signed_nexe");
 }
 
 /// Copies the ring-3 ELF payloads used for signed `.nexe` ISO packaging into
@@ -506,6 +668,7 @@ fn export_signing_payloads(out: &Path) {
         "package_manager.elf",
         "files.elf",
         "help.elf",
+        "window_test.elf",
     ] {
         let source = out.join(name);
         let target = destination.join(name);

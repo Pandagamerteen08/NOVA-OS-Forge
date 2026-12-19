@@ -69,6 +69,10 @@ fn defaults_cover_privacy_and_diagnostics_policy() {
         text("/system/diagnostics")
     );
     assert_eq!(
+        store.get("diagnostics.runtime_log_level").unwrap(),
+        text("Info")
+    );
+    assert_eq!(
         store.get("privacy.export_requires_confirmation").unwrap(),
         Value::Bool(true)
     );

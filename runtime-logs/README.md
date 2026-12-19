@@ -6,9 +6,11 @@ Development execution records stay outside the repository under the existing
 `D:\Nova OS logs` directory. Application runtime output must not be written
 under paths such as `D:\Nova OS logs\main\nova-run`.
 
-**Status:** The directory layout, retention policy and separation rules are
-owner-approved. NOVA OS does not yet have a live ring-3 file log sink, so no
-runtime logger is claimed by this document. The canonical policy is
+**Status:** Implemented and exercised in QEMU/OVMF runtime acceptance: a
+trusted ring-3 logging service (`services/runtime-log`) accepts bounded
+structured records over IPC, persists them to the writable NOVA system volume
+at `/system/runtime-logs/<component>/runtime.log`, rotates files and mirrors
+them into this tree through `core/runtime_logs.py`. The canonical policy is
 [APPLICATION-RUNTIME-LOGS.md](../documentation/development/APPLICATION-RUNTIME-LOGS.md).
 
 ## Directory layout
@@ -52,31 +54,47 @@ are not application-owned directories.
 
 ## Storage and persistence
 
-- Live logs are written to the writable NOVA system volume on a running system.
+- Live logs are written by the trusted logging service to the writable NOVA
+  system volume at `/system/runtime-logs/<component>/runtime.log`.
+- Records are JSON lines with `seq`, `level`, `component` and `message` fields.
+  The component field must be one of the approved component IDs above.
 - This repository tree is the canonical naming and policy tree. The QEMU test
   harness mirrors live logs into the matching directory after a run.
-- Errors, warnings and boot/session summaries persist across reboots.
-- Verbose Info and Debug records stay in memory unless the configured level
-  permits them to persist.
+- Errors, warnings and Info records persist when permitted by the configured
+  level; Debug records are suppressed by default. Filtered records are counted
+  in memory by the logging service.
 - Diagnostic verbosity is controlled in Settings with `Error`, `Warning`,
-  `Info` and `Debug`. The default is `Info`.
+  `Info` and `Debug`. The default is `Info`. The trusted Settings service
+  persists the key `diagnostics.runtime_log_level` and mirrors it to
+  `/system/runtime-log-level`, which the logging service re-reads for each
+  record.
 - No runtime log directory, sample log or log policy file is placed in the ISO.
   NOVA creates the directories on the writable system volume at runtime.
 
 ## Rotation and limits
 
-- Each active log file is capped at 128 KiB.
-- A component rotates its active file at startup.
-- Each component keeps at most three previous files.
+- Each active log file is capped at 128 KiB. A record that would exceed the
+  cap rotates the active file first.
+- When a component first logs in a service run, its existing `runtime.log` is
+  rotated to `runtime.log.1`; older files shift to `.2` and `.3`.
+- Each component keeps at most three previous files (`runtime.log.1` to `.3`).
 - Rotation must never block boot or application startup. A full or unavailable
-  log volume must drop or mark records instead of stalling the application.
+  log volume returns an error and keeps the service alive instead of stalling
+  the application.
 
-## Verification status
+## Implementation and verification status
 
-- **Host-tested:** directory layout, ignore rules and policy links are checked
-  by repository verification.
-- **Implemented:** no live ring-3 application file logger, no live Settings log
-  level control, and no automatic host mirroring of live NOVA logs yet.
-- **Not run:** QEMU verification of per-component live logs, persistence,
-  rotation and mirroring. Add that evidence before marking those features
-  complete.
+- **Implemented and runtime-tested:** `services/runtime-log` (storage-backed
+  sink, allowlisted component directories, rotation, level filtering,
+  malformed request rejection and storage-failure handling), client helpers in
+  `applications/pre-desktop-common.rs` and `services/setup`, runtime log calls
+  in the pre-desktop applications and setup, supervisor/startup boot summary
+  wiring, and the Settings verbosity key and UI row.
+- **Host-tested:** FAT-volume log reader and mirror (`core/runtime_logs.py`,
+  `core/test_runtime_logs.py`), directory layout, ignore rules, policy links
+  and the settings schema/runtime-log-level default.
+- **QEMU/OVMF-tested:** `logging` and `ui` scenarios cover per-component files,
+  default Info suppression of Debug, Settings change to Debug persisting across
+  reboot, rotation with `.1`–`.3` retention, and host mirroring. Storage-busy
+  I/O failure injection in a live VM, physical hardware and clean-ISO
+  re-verification remain tracked in the candidate validation record.

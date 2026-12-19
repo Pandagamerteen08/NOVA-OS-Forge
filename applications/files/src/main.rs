@@ -20,7 +20,8 @@ use common::{
     AppWindow, COLOR_ACCENT, COLOR_ERROR, COLOR_MUTED, COLOR_OK, COLOR_SELECTED, COLOR_TEXT,
     DisplayClient, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_UP, call_endpoint, draw_chrome,
     draw_rect_outline, draw_text, draw_u64, exit_process, key_letter, log_text, poll_display,
-    registry_get_service, yield_now,
+    registry_get_service, runtime_log, yield_now, LOG_LEVEL_ERROR, LOG_LEVEL_INFO,
+    LOG_LEVEL_WARNING,
 };
 use nova_compositor::wire::WireEvent;
 use nova_syscall::SERVICE_ID_DISPLAY;
@@ -731,6 +732,7 @@ fn render(window: &mut AppWindow, state: &FilesState) {
 
 #[panic_handler]
 fn panic_handler(_info: &PanicInfo) -> ! {
+    runtime_log("files", LOG_LEVEL_ERROR, "Files application panic");
     log_text("[FILES] FAILED: panic\n");
     exit_process(1)
 }
@@ -738,12 +740,15 @@ fn panic_handler(_info: &PanicInfo) -> ! {
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     log_text("[FILES] Starting NOVA Files application.\n");
+    runtime_log("files", LOG_LEVEL_INFO, "Starting NOVA Files application");
     let Some(display_handle) = registry_get_service(SERVICE_ID_DISPLAY) else {
+        runtime_log("files", LOG_LEVEL_ERROR, "Display service unavailable");
         log_text("[FILES] Display service unavailable.\n");
         exit_process(2);
     };
     let mut client = DisplayClient::new(display_handle);
     if !client.hello() {
+        runtime_log("files", LOG_LEVEL_ERROR, "Display handshake failed");
         log_text("[FILES] Display handshake failed.\n");
         exit_process(2);
     }
@@ -756,6 +761,7 @@ pub extern "C" fn _start() -> ! {
         180,
         140,
     ) {
+        runtime_log("files", LOG_LEVEL_ERROR, "Window creation failed");
         log_text("[FILES] Window creation failed.\n");
         exit_process(3);
     }
@@ -764,14 +770,18 @@ pub extern "C" fn _start() -> ! {
     let storage_endpoint = registry_get_service(SERVICE_STORAGE).unwrap_or(0);
     state.connect(storage_endpoint);
     if state.connected {
+        runtime_log("files", LOG_LEVEL_INFO, "Storage connected and root directory requested");
         log_text("[FILES] Storage connected and root directory requested.\n");
     } else {
+        runtime_log("files", LOG_LEVEL_WARNING, "Storage unavailable; showing truthful empty state");
         log_text("[FILES] Storage unavailable; showing truthful empty state.\n");
     }
     render(&mut window, &state);
     if !window.commit(&mut client) {
+        runtime_log("files", LOG_LEVEL_ERROR, "First frame commit failed");
         exit_process(4);
     }
+    runtime_log("files", LOG_LEVEL_INFO, "Window mapped and first frame committed");
     log_text("[FILES] Window mapped and first frame committed.\n");
 
     let mut dirty = false;
@@ -784,6 +794,7 @@ pub extern "C" fn _start() -> ! {
                     {
                         window.destroy(&mut client);
                         state.close_all();
+                        runtime_log("files", LOG_LEVEL_INFO, "Close requested; closed cleanly");
                         log_text("[FILES] Close requested; closed cleanly.\n");
                         exit_process(0);
                     }
@@ -803,6 +814,7 @@ pub extern "C" fn _start() -> ! {
                         KEY_ESCAPE => {
                             window.destroy(&mut client);
                             state.close_all();
+                            runtime_log("files", LOG_LEVEL_INFO, "Closed by Escape");
                             log_text("[FILES] Closed by Escape.\n");
                             exit_process(0);
                         }

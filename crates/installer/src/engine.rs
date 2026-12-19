@@ -25,7 +25,7 @@ use crate::layout::{FsKind, LayoutPlan, PartitionRole};
 use crate::plan::VerificationChecks;
 
 /// Maximum payload files in one install request.
-pub const MAX_INSTALL_FILES: usize = 32;
+pub const MAX_INSTALL_FILES: usize = 64;
 /// Maximum bytes in one payload file handled by the bounded installer path.
 pub const MAX_INSTALL_FILE_BYTES: usize = 128 * 1024;
 /// Maximum files installable into one NovaFS partition.

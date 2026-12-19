@@ -147,6 +147,31 @@ pub struct WritableFat32<D: WritableBlockDevice> {
     data_start: u64,
     cluster_bytes: u64,
     next_free: u32,
+    // One cached FAT sector per FAT copy for 512-byte-sector volumes. Keeping
+    // a FAT sector dirty across consecutive cluster allocations avoids a
+    // read/flush round trip per cluster and lets data writes coalesce.
+    fat_cache: [FatSectorCache; 2],
+}
+
+const FAT_CACHE_SECTOR_BYTES: usize = 512;
+
+#[derive(Clone, Copy)]
+struct FatSectorCache {
+    valid: bool,
+    dirty: bool,
+    sector: u64,
+    data: [u8; FAT_CACHE_SECTOR_BYTES],
+}
+
+impl FatSectorCache {
+    const fn empty() -> Self {
+        Self {
+            valid: false,
+            dirty: false,
+            sector: 0,
+            data: [0u8; FAT_CACHE_SECTOR_BYTES],
+        }
+    }
 }
 
 #[repr(align(8))]
@@ -358,7 +383,47 @@ impl<D: WritableBlockDevice> WritableFat32<D> {
             .map_err(|error| Self::device_error(lba, error))
     }
 
+    fn flush_fat_copy(&mut self, copy: usize) -> Result<(), FatWriteError<D::Error>> {
+        if self.bps != FAT_CACHE_SECTOR_BYTES || copy >= self.fat_cache.len() {
+            return Ok(());
+        }
+        if !self.fat_cache[copy].valid || !self.fat_cache[copy].dirty {
+            return Ok(());
+        }
+        let sector = self.fat_cache[copy].sector;
+        let data = self.fat_cache[copy].data;
+        self.write_block(sector, &data)?;
+        self.fat_cache[copy].dirty = false;
+        Ok(())
+    }
+
+    fn ensure_fat_sector(
+        &mut self,
+        copy: usize,
+        sector: u64,
+    ) -> Result<(), FatWriteError<D::Error>> {
+        if self.fat_cache[copy].valid && self.fat_cache[copy].sector == sector {
+            return Ok(());
+        }
+        self.flush_fat_copy(copy)?;
+        let mut data = [0u8; FAT_CACHE_SECTOR_BYTES];
+        self.read_block(sector, &mut data)?;
+        self.fat_cache[copy] = FatSectorCache {
+            valid: true,
+            dirty: false,
+            sector,
+            data,
+        };
+        Ok(())
+    }
+
     fn flush_device(&mut self) -> Result<(), FatWriteError<D::Error>> {
+        if self.bps == FAT_CACHE_SECTOR_BYTES {
+            let copies = usize::from(self.num_fats).min(self.fat_cache.len());
+            for copy in 0..copies {
+                self.flush_fat_copy(copy)?;
+            }
+        }
         self.device.flush().map_err(|error| FatWriteError::Device {
             lba: self.total_sectors.saturating_sub(1),
             error,
@@ -442,12 +507,32 @@ impl<D: WritableBlockDevice> WritableFat32<D> {
 
     fn read_fat_entry(&mut self, cluster: u32) -> Result<u32, FatWriteError<D::Error>> {
         let (sector, within) = self.fat_entry_location(cluster, 0)?;
+        if self.bps == FAT_CACHE_SECTOR_BYTES {
+            self.ensure_fat_sector(0, sector)?;
+            return Ok(read_u32(&self.fat_cache[0].data, within) & FAT32_MASK);
+        }
         let mut buffer = BlockBuffer([0u8; 4096]);
         self.read_block(sector, &mut buffer.0[..self.bps])?;
         Ok(read_u32(&buffer.0, within) & FAT32_MASK)
     }
 
     fn write_fat_entry(&mut self, cluster: u32, value: u32) -> Result<(), FatWriteError<D::Error>> {
+        if self.bps == FAT_CACHE_SECTOR_BYTES {
+            for copy in 0..self.num_fats {
+                let (sector, within) = self.fat_entry_location(cluster, copy)?;
+                let cache_index = usize::from(copy);
+                if cache_index >= self.fat_cache.len() {
+                    return Err(FatWriteError::Unsupported);
+                }
+                self.ensure_fat_sector(cache_index, sector)?;
+                let data = &mut self.fat_cache[cache_index].data;
+                let existing = read_u32(data, within);
+                let merged = (existing & !FAT32_MASK) | (value & FAT32_MASK);
+                put_u32(data, within, merged);
+                self.fat_cache[cache_index].dirty = true;
+            }
+            return Ok(());
+        }
         let mut buffer = BlockBuffer([0u8; 4096]);
         for copy in 0..self.num_fats {
             let (sector, within) = self.fat_entry_location(cluster, copy)?;
@@ -1084,6 +1169,7 @@ impl<D: WritableBlockDevice> WritableFat32<D> {
             data_start,
             cluster_bytes: bps as u64 * u64::from(spc),
             next_free: 3,
+            fat_cache: [FatSectorCache::empty(); 2],
         };
 
         // Build boot sector and backup boot sector.
@@ -1269,6 +1355,7 @@ impl<D: WritableBlockDevice> WritableFat32<D> {
             data_start,
             cluster_bytes,
             next_free: 2,
+            fat_cache: [FatSectorCache::empty(); 2],
         };
         let fat_capacity = u64::from(fat_size) * bps as u64 / 4;
         if fat_capacity < u64::from(cluster_count) + 2 {
@@ -1287,7 +1374,12 @@ impl<D: WritableBlockDevice> WritableFat32<D> {
     }
 
     /// Consumes the mount and returns the underlying device.
-    pub fn into_device(self) -> D {
+    ///
+    /// Any dirty FAT cache sector is flushed best-effort before the device is
+    /// returned; callers that need error reporting should call `flush()`
+    /// first.
+    pub fn into_device(mut self) -> D {
+        let _ = self.flush_device();
         self.device
     }
 
@@ -1306,7 +1398,7 @@ impl<D: WritableBlockDevice> WritableFat32<D> {
         self.cluster_count
     }
 
-    /// Returns free cluster count by scanning the FAT (bounded, no cache).
+    /// Returns free cluster count by scanning the FAT (bounded).
     pub fn free_clusters(&mut self) -> Result<u32, FatWriteError<D::Error>> {
         let mut free = 0u32;
         for cluster in 2..=self.max_cluster {

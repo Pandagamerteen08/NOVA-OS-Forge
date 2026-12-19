@@ -19,10 +19,10 @@ use nova_syscall::{
     HandleCloseRequest, HandleCloseResponse, HandleTransfer, IpcCallRequest, IpcCallResponse,
     IpcReceiveRequest, IpcReceiveResponse, IpcReplyRequest, IpcReplyResponse, IpcSendRequest,
     IpcSendResponse, MAX_IPC_PAYLOAD_BYTES, MAX_STORAGE_VOLUMES, MAX_TRANSFER_HANDLES,
-    RandomRequest, RandomResponse, RecordHeader, ResponseHeader, SYS_EXIT, SYS_HANDLE_CLOSE,
-    SYS_GETPID, SYS_IPC_CALL, SYS_IPC_RECEIVE, SYS_IPC_REPLY, SYS_IPC_SEND, SYS_SERVICE_START, SYS_UPTIME_INFO,
-    SYS_WAIT_TRY, SYS_WRITE, SYS_YIELD, ServiceStartRequest, ServiceStartResponse,
-    UPTIME_INFO_BYTES, UptimeInfo, WaitTryRequest, WaitTryResponse, is_error,
+    RandomRequest, RandomResponse, RecordHeader, ResponseHeader, SYS_EXIT, SYS_GETPID,
+    SYS_HANDLE_CLOSE, SYS_IPC_CALL, SYS_IPC_RECEIVE, SYS_IPC_REPLY, SYS_IPC_SEND,
+    SYS_SERVICE_START, SYS_UPTIME_INFO, SYS_WAIT_TRY, SYS_WRITE, SYS_YIELD, ServiceStartRequest,
+    ServiceStartResponse, UPTIME_INFO_BYTES, UptimeInfo, WaitTryRequest, WaitTryResponse, is_error,
 };
 
 /// IPC payload upper bound re-exported for service-local receive buffers.
@@ -722,7 +722,8 @@ fn storage_call(
         ) {
             Ok(length) => break length as usize,
             Err(status)
-                if (status == nova_syscall::STATUS_BUSY || status == nova_syscall::STATUS_STATE)
+                if (status == nova_syscall::STATUS_BUSY
+                    || status == nova_syscall::STATUS_STATE)
                     && attempts < 400 =>
             {
                 attempts += 1;
@@ -1099,61 +1100,20 @@ pub fn storage_create(endpoint: u64, volume: u32, path: &str) -> Result<(), i32>
     Ok(())
 }
 
-/// Finds the first writable volume (FAT32 or NovaFS) and ensures `/system`
-/// exists by probing an actual write/remove cycle.
+/// Finds the first volume that the storage service mounted writable
+/// (FAT32 or NovaFS) and ensures `/system` exists. The storage service owns
+/// the authority on mount writability, so services do not race with extra
+/// write/remove probes at boot; every real write still reports its failure.
 pub fn find_writable_volume(endpoint: u64) -> Option<u32> {
     let volumes = storage_volumes(endpoint).ok()?;
     let count = volumes.count.min(MAX_STORAGE_VOLUMES as u32);
-    // Each service probes with its own process-unique filename so concurrent
-    // startup probes cannot open, truncate or delete each other's test file.
-    let mut probe_path = [0u8; 40];
-    let prefix = b"/system/.np";
-    probe_path[..prefix.len()].copy_from_slice(prefix);
-    let mut path_len = prefix.len();
-    let pid = unsafe { syscall4(SYS_GETPID, 0, 0, 0, 0) };
-    let mut digits = [0u8; 20];
-    let mut digit_len = 0usize;
-    let mut value = pid;
-    if value == 0 {
-        digits[0] = b'0';
-        digit_len = 1;
-    } else {
-        while value > 0 {
-            digits[digit_len] = b'0' + (value % 10) as u8;
-            digit_len += 1;
-            value /= 10;
-        }
-    }
-    while digit_len > 0 {
-        digit_len -= 1;
-        probe_path[path_len] = digits[digit_len];
-        path_len += 1;
-    }
-    let Ok(probe_name) = core::str::from_utf8(&probe_path[..path_len]) else {
-        return None;
-    };
     let mut index = 0u32;
     while index < count {
-        let fs_type = volumes.volumes[index as usize].fs_type;
-        if fs_type == STORAGE_FS_FAT32 || fs_type == STORAGE_FS_NOVAFS {
+        let entry = volumes.volumes[index as usize];
+        let fs_ok = entry.fs_type == STORAGE_FS_FAT32 || entry.fs_type == STORAGE_FS_NOVAFS;
+        if fs_ok && entry.writable != 0 {
             let _ = storage_mkdir(endpoint, index, "/system");
-            let probe_ok = (|| -> bool {
-                let Ok((handle, _)) =
-                    storage_open_write(endpoint, index, probe_name, true, true)
-                else {
-                    return false;
-                };
-                let write_ok = storage_write_handle(endpoint, handle, 0, b"x")
-                    .map(|written| written == 1)
-                    .unwrap_or(false);
-                let flush_ok = write_ok && storage_flush(endpoint).is_ok();
-                let close_ok = storage_close(endpoint, handle).is_ok();
-                let _ = storage_remove(endpoint, index, probe_name, false);
-                flush_ok && close_ok
-            })();
-            if probe_ok {
-                return Some(index);
-            }
+            return Some(index);
         }
         index += 1;
     }
@@ -1235,3 +1195,154 @@ pub fn parse_text<'a>(field: &'a [u8], declared_len: u32) -> Option<&'a str> {
 
 /// Exposes an aligned static buffer type for service receive loops.
 pub type IpcBuffer = Aligned<MAX_IPC>;
+
+// ============================================================
+// RUNTIME LOGGING CLIENT
+// ============================================================
+
+/// Magic for bounded runtime logging IPC records (`"NVRL"` little-endian).
+pub const RUNTIME_LOG_MAGIC: u32 = 0x4C52_564E;
+/// Runtime logging protocol version.
+pub const RUNTIME_LOG_VERSION: u32 = 1;
+/// Append one structured record.
+pub const RUNTIME_LOG_OP_LOG: u32 = 1;
+/// Query logging service state.
+pub const RUNTIME_LOG_OP_STATUS: u32 = 2;
+/// Maximum component identifier bytes (approved names fit).
+pub const RUNTIME_LOG_COMPONENT_MAX: usize = 24;
+/// Maximum message bytes in one record.
+pub const RUNTIME_LOG_MESSAGE_MAX: usize = 400;
+/// Error level numeric threshold.
+pub const RUNTIME_LOG_LEVEL_ERROR: u8 = 0;
+/// Warning level numeric threshold.
+pub const RUNTIME_LOG_LEVEL_WARNING: u8 = 1;
+/// Info level numeric threshold (default).
+pub const RUNTIME_LOG_LEVEL_INFO: u8 = 2;
+/// Debug level numeric threshold.
+pub const RUNTIME_LOG_LEVEL_DEBUG: u8 = 3;
+
+/// Fixed runtime logging request record (456 bytes, within one IPC payload).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RuntimeLogRequest {
+    pub magic: u32,
+    pub version: u32,
+    pub opcode: u32,
+    pub sequence: u32,
+    pub level: u32,
+    pub component_len: u32,
+    pub message_len: u32,
+    pub reserved: u32,
+    pub component: [u8; RUNTIME_LOG_COMPONENT_MAX],
+    pub message: [u8; RUNTIME_LOG_MESSAGE_MAX],
+}
+
+/// Fixed runtime logging reply record (52 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RuntimeLogReply {
+    pub magic: u32,
+    pub version: u32,
+    pub opcode: u32,
+    pub sequence: u32,
+    pub status: i32,
+    pub level: u32,
+    pub storage_ready: u32,
+    pub persisted: u32,
+    pub filtered: u32,
+    pub sequence_no: u32,
+    pub write_failures: u32,
+    pub dropped: u32,
+    pub reserved: u32,
+}
+
+const _: () = assert!(size_of::<RuntimeLogRequest>() == 456);
+const _: () = assert!(size_of::<RuntimeLogRequest>() <= MAX_IPC);
+const _: () = assert!(size_of::<RuntimeLogReply>() == 52);
+
+static mut RUNTIME_LOG_SEQUENCE: u32 = 1;
+
+fn next_runtime_log_sequence() -> u32 {
+    // Safety: every service is single-threaded.
+    unsafe {
+        let value = RUNTIME_LOG_SEQUENCE;
+        RUNTIME_LOG_SEQUENCE = RUNTIME_LOG_SEQUENCE.wrapping_add(1);
+        if RUNTIME_LOG_SEQUENCE == 0 {
+            RUNTIME_LOG_SEQUENCE = 1;
+        }
+        value
+    }
+}
+
+/// Sends one structured runtime log record to the trusted logging service.
+///
+/// `level` is one of `RUNTIME_LOG_LEVEL_*`. Component and message are bounded
+/// and validated; callers treat any error as non-fatal because logging must
+/// never crash an application or service.
+pub fn send_runtime_log(
+    endpoint: u64,
+    component: &str,
+    level: u8,
+    message: &str,
+) -> Result<RuntimeLogReply, i32> {
+    if endpoint == 0
+        || component.is_empty()
+        || component.len() > RUNTIME_LOG_COMPONENT_MAX
+        || message.len() > RUNTIME_LOG_MESSAGE_MAX
+        || level > RUNTIME_LOG_LEVEL_DEBUG
+    {
+        return Err(nova_syscall::STATUS_INVALID_ARGUMENT);
+    }
+    let sequence = next_runtime_log_sequence();
+    let mut request = RuntimeLogRequest {
+        magic: RUNTIME_LOG_MAGIC,
+        version: RUNTIME_LOG_VERSION,
+        opcode: RUNTIME_LOG_OP_LOG,
+        sequence,
+        level: u32::from(level),
+        component_len: component.len() as u32,
+        message_len: message.len() as u32,
+        reserved: 0,
+        component: [0; RUNTIME_LOG_COMPONENT_MAX],
+        message: [0; RUNTIME_LOG_MESSAGE_MAX],
+    };
+    request.component[..component.len()].copy_from_slice(component.as_bytes());
+    request.message[..message.len()].copy_from_slice(message.as_bytes());
+    let mut reply = RuntimeLogReply {
+        magic: 0,
+        version: 0,
+        opcode: 0,
+        sequence: 0,
+        status: nova_syscall::STATUS_IO,
+        level: 0,
+        storage_ready: 0,
+        persisted: 0,
+        filtered: 0,
+        sequence_no: 0,
+        write_failures: 0,
+        dropped: 0,
+        reserved: 0,
+    };
+    let reply_len = ipc_call_raw(
+        endpoint,
+        &request as *const RuntimeLogRequest as *const u8,
+        size_of::<RuntimeLogRequest>() as u32,
+        &mut reply as *mut RuntimeLogReply as *mut u8,
+        size_of::<RuntimeLogReply>() as u32,
+        500,
+    )?;
+    if reply_len as usize != size_of::<RuntimeLogReply>() {
+        return Err(nova_syscall::STATUS_INVALID_ARGUMENT);
+    }
+    if reply.magic != RUNTIME_LOG_MAGIC
+        || reply.version != RUNTIME_LOG_VERSION
+        || reply.opcode != RUNTIME_LOG_OP_LOG
+        || reply.sequence != sequence
+    {
+        return Err(nova_syscall::STATUS_INVALID_ARGUMENT);
+    }
+    if reply.status != nova_syscall::STATUS_OK {
+        return Err(reply.status);
+    }
+    Ok(reply)
+}

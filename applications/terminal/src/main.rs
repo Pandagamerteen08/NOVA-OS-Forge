@@ -11,18 +11,23 @@
 #![allow(unexpected_cfgs)]
 
 use core::arch::asm;
+use core::mem::{MaybeUninit, size_of};
 use core::panic::PanicInfo;
 use core::ptr::addr_of_mut;
 
 use nova_syscall::key as key_code;
 use nova_syscall::{
-    KEY_EVENT_BYTES, KeyEventRecord, MAX_PROCESS_SNAPSHOT, MEMORY_FLAG_FRAMES, MEMORY_FLAG_HEAP,
-    MEMORY_INFO_BYTES, MODIFIER_ALT, MODIFIER_CAPS_LOCK, MODIFIER_CTRL, MODIFIER_SHIFT,
-    MemoryInfo, PROCESS_SNAPSHOT_BYTES, ProcessInfo, ProcessSnapshot, SYS_EXIT, SYS_GETPID,
-    SYS_KEY_READ, SYS_MEMORY_INFO, SYS_PROCESS_INFO, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT,
-    SYS_SYSTEM_INFO, SYS_UPTIME_INFO, SYS_VERSION, SYS_WRITE, SURFACE_FORMAT_XRGB8888,
-    SURFACE_INFO_BYTES, SURFACE_PRESENT_BYTES, SYSTEM_INFO_BYTES, SurfaceInfo, SurfacePresent,
-    SystemInfo, UPTIME_INFO_BYTES, UptimeInfo, VERSION_VALUE, is_error,
+    ABI_RECORD_VERSION, EndpointCreateRequest, EndpointCreateResponse, HandleCloseRequest,
+    HandleCloseResponse, HandleTransfer, IpcCallRequest, IpcCallResponse, IpcReceiveRequest,
+    IpcReceiveResponse, KEY_EVENT_BYTES, KeyEventRecord, MAX_PROCESS_SNAPSHOT, MAX_TRANSFER_HANDLES,
+    MEMORY_FLAG_FRAMES, MEMORY_FLAG_HEAP, MEMORY_INFO_BYTES, MODIFIER_ALT, MODIFIER_CAPS_LOCK,
+    MODIFIER_CTRL, MODIFIER_SHIFT, MemoryInfo, PROCESS_SNAPSHOT_BYTES, ProcessInfo, ProcessSnapshot,
+    RIGHT_SEND, RIGHT_TRANSFER, RecordHeader, SERVICE_ID_LOGGING, STATUS_OK, SYS_ENDPOINT_CREATE,
+    SYS_EXIT, SYS_GETPID, SYS_HANDLE_CLOSE, SYS_IPC_CALL, SYS_IPC_RECEIVE, SYS_KEY_READ,
+    SYS_MEMORY_INFO, SYS_PROCESS_INFO, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT, SYS_SYSTEM_INFO,
+    SYS_UPTIME_INFO, SYS_VERSION, SYS_WRITE, SURFACE_FORMAT_XRGB8888, SURFACE_INFO_BYTES,
+    SURFACE_PRESENT_BYTES, SYSTEM_INFO_BYTES, SurfaceInfo, SurfacePresent, SystemInfo,
+    UPTIME_INFO_BYTES, UptimeInfo, VERSION_VALUE, is_error,
 };
 use nova_terminal::font::{FONT_HEIGHT, FONT_WIDTH, glyph};
 use nova_terminal::screen::{ATTR_ACCENT, ATTR_DEFAULT, ATTR_DIM, ATTR_ERROR};
@@ -145,8 +150,274 @@ fn exit_process(code: u64) -> ! {
     }
 }
 
+// ============================================================
+// RUNTIME LOGGING CLIENT
+// ============================================================
+
+const REGISTRY_HANDLE: u64 = 0x0001_0001;
+const RUNTIME_LOG_MAGIC: u32 = 0x4C52_564E;
+const RUNTIME_LOG_VERSION: u32 = 1;
+const RUNTIME_LOG_OP_LOG: u32 = 1;
+const RUNTIME_LOG_COMPONENT_MAX: usize = 24;
+const RUNTIME_LOG_MESSAGE_MAX: usize = 400;
+const REGISTRY_MAGIC: u32 = 0x4156_4F4E;
+const REGISTRY_VERSION: u32 = 1;
+const REGISTRY_GET_SERVICE: u32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RuntimeLogRequest {
+    magic: u32,
+    version: u32,
+    opcode: u32,
+    sequence: u32,
+    level: u32,
+    component_len: u32,
+    message_len: u32,
+    reserved: u32,
+    component: [u8; RUNTIME_LOG_COMPONENT_MAX],
+    message: [u8; RUNTIME_LOG_MESSAGE_MAX],
+}
+
+static mut TERMINAL_LOG_ENDPOINT: u64 = 0;
+static mut TERMINAL_LOG_SEQUENCE: u32 = 1;
+
+#[inline]
+unsafe fn syscall4(number: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
+    let result: u64;
+    // Safety: same register contract as syscall with the fourth argument in
+    // r10; all caller-saved registers are declared clobbered.
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") number => result,
+            inlateout("rdi") a => _,
+            inlateout("rsi") b => _,
+            inlateout("rdx") c => _,
+            inlateout("r10") d => _,
+            lateout("rcx") _,
+            lateout("r8") _,
+            lateout("r9") _,
+            lateout("r11") _,
+            options(nostack),
+        );
+    }
+    result
+}
+
+fn log_zeroed<T: Copy>() -> T {
+    // Safety: every caller uses plain-data syscall records.
+    unsafe { MaybeUninit::<T>::zeroed().assume_init() }
+}
+
+fn terminal_ipc_call(
+    endpoint: u64,
+    payload: &[u8],
+    transfer: (u64, u32),
+    reply: &mut [u8],
+) -> Option<usize> {
+    let mut transfers = [HandleTransfer {
+        handle: 0,
+        rights: 0,
+        reserved: 0,
+    }; MAX_TRANSFER_HANDLES];
+    let mut handle_count = 0u32;
+    if transfer.0 != 0 {
+        transfers[0] = HandleTransfer {
+            handle: transfer.0,
+            rights: transfer.1,
+            reserved: 0,
+        };
+        handle_count = 1;
+    }
+    let request = IpcCallRequest {
+        header: RecordHeader::new(size_of::<IpcCallRequest>() as u32),
+        flags: 0,
+        handle_count,
+        endpoint_handle: endpoint,
+        payload_ptr: payload.as_ptr() as u64,
+        payload_len: payload.len() as u32,
+        reserved: 0,
+        timeout_ticks: 500,
+        transfers,
+        reply_ptr: reply.as_mut_ptr() as u64,
+        reply_capacity: reply.len() as u32,
+        reserved2: 0,
+    };
+    let mut response = log_zeroed::<IpcCallResponse>();
+    let result = unsafe {
+        syscall4(
+            SYS_IPC_CALL,
+            (&raw const request) as u64,
+            size_of::<IpcCallRequest>() as u64,
+            (&raw mut response) as u64,
+            size_of::<IpcCallResponse>() as u64,
+        )
+    };
+    if is_error(result)
+        || response.header.version != ABI_RECORD_VERSION
+        || response.header.status != STATUS_OK
+        || response.reply_len as usize > reply.len()
+    {
+        return None;
+    }
+    Some(response.reply_len as usize)
+}
+
+fn close_log_handle(handle: u64) {
+    let request = HandleCloseRequest {
+        header: RecordHeader::new(size_of::<HandleCloseRequest>() as u32),
+        handle,
+        reserved: 0,
+    };
+    let mut response = log_zeroed::<HandleCloseResponse>();
+    let _ = unsafe {
+        syscall4(
+            SYS_HANDLE_CLOSE,
+            (&raw const request) as u64,
+            size_of::<HandleCloseRequest>() as u64,
+            (&raw mut response) as u64,
+            size_of::<HandleCloseResponse>() as u64,
+        )
+    };
+}
+
+fn registry_logging_endpoint() -> Option<u64> {
+    let endpoint_request = EndpointCreateRequest {
+        header: RecordHeader::new(size_of::<EndpointCreateRequest>() as u32),
+        flags: 0,
+        reserved: 0,
+    };
+    let mut endpoint_response = log_zeroed::<EndpointCreateResponse>();
+    let result = unsafe {
+        syscall4(
+            SYS_ENDPOINT_CREATE,
+            (&raw const endpoint_request) as u64,
+            size_of::<EndpointCreateRequest>() as u64,
+            (&raw mut endpoint_response) as u64,
+            size_of::<EndpointCreateResponse>() as u64,
+        )
+    };
+    if is_error(result)
+        || endpoint_response.header.version != ABI_RECORD_VERSION
+        || endpoint_response.header.status != STATUS_OK
+        || endpoint_response.endpoint_handle == 0
+    {
+        return None;
+    }
+    let temp = endpoint_response.endpoint_handle;
+    let mut request = [0u8; 24];
+    request[0..4].copy_from_slice(&REGISTRY_MAGIC.to_le_bytes());
+    request[4..8].copy_from_slice(&REGISTRY_VERSION.to_le_bytes());
+    request[8..12].copy_from_slice(&REGISTRY_GET_SERVICE.to_le_bytes());
+    request[12..16].copy_from_slice(&1u32.to_le_bytes());
+    request[16..20].copy_from_slice(&SERVICE_ID_LOGGING.to_le_bytes());
+    let mut reply = [0u8; 32];
+    let Some(reply_len) = terminal_ipc_call(
+        REGISTRY_HANDLE,
+        &request,
+        (temp, RIGHT_SEND | RIGHT_TRANSFER),
+        &mut reply,
+    ) else {
+        close_log_handle(temp);
+        return None;
+    };
+    if reply_len < 24
+        || u32::from_le_bytes([reply[0], reply[1], reply[2], reply[3]]) != REGISTRY_MAGIC
+        || u32::from_le_bytes([reply[4], reply[5], reply[6], reply[7]]) != REGISTRY_VERSION
+        || i32::from_le_bytes([reply[16], reply[17], reply[18], reply[19]]) != STATUS_OK
+    {
+        close_log_handle(temp);
+        return None;
+    }
+    let mut delivery = [0u8; 8];
+    let receive_request = IpcReceiveRequest {
+        header: RecordHeader::new(size_of::<IpcReceiveRequest>() as u32),
+        flags: 0,
+        reserved: 0,
+        endpoint_handle: temp,
+        payload_ptr: delivery.as_mut_ptr() as u64,
+        payload_len: delivery.len() as u32,
+        reserved2: 0,
+        timeout_ticks: 500,
+    };
+    let mut received = log_zeroed::<IpcReceiveResponse>();
+    let receive_result = unsafe {
+        syscall4(
+            SYS_IPC_RECEIVE,
+            (&raw const receive_request) as u64,
+            size_of::<IpcReceiveRequest>() as u64,
+            (&raw mut received) as u64,
+            size_of::<IpcReceiveResponse>() as u64,
+        )
+    };
+    close_log_handle(temp);
+    if is_error(receive_result)
+        || received.header.version != ABI_RECORD_VERSION
+        || received.header.status != STATUS_OK
+        || received.handle_count == 0
+        || received.installed_handles[0] == 0
+    {
+        return None;
+    }
+    Some(received.installed_handles[0])
+}
+
+fn runtime_log_terminal(level: u8, message: &str) {
+    let endpoint = unsafe {
+        let cached = *(&raw const TERMINAL_LOG_ENDPOINT);
+        if cached != 0 {
+            cached
+        } else {
+            match registry_logging_endpoint() {
+                Some(handle) => {
+                    *(&raw mut TERMINAL_LOG_ENDPOINT) = handle;
+                    handle
+                }
+                None => return,
+            }
+        }
+    };
+    let mut message_len = message.len().min(RUNTIME_LOG_MESSAGE_MAX);
+    while message_len > 0 && !message.is_char_boundary(message_len) {
+        message_len -= 1;
+    }
+    if message_len == 0 {
+        return;
+    }
+    let sequence = unsafe {
+        let value = *(&raw const TERMINAL_LOG_SEQUENCE);
+        let next = value.wrapping_add(1).max(1);
+        *(&raw mut TERMINAL_LOG_SEQUENCE) = next;
+        value
+    };
+    let mut request = log_zeroed::<RuntimeLogRequest>();
+    request.magic = RUNTIME_LOG_MAGIC;
+    request.version = RUNTIME_LOG_VERSION;
+    request.opcode = RUNTIME_LOG_OP_LOG;
+    request.sequence = sequence;
+    request.level = u32::from(level);
+    request.component_len = 8;
+    request.message_len = message_len as u32;
+    request.component[..8].copy_from_slice(b"terminal");
+    request.message[..message_len].copy_from_slice(&message.as_bytes()[..message_len]);
+    let request_bytes = unsafe {
+        core::slice::from_raw_parts(
+            (&raw const request) as *const u8,
+            size_of::<RuntimeLogRequest>(),
+        )
+    };
+    let mut reply = [0u8; 64];
+    if terminal_ipc_call(endpoint, request_bytes, (0, 0), &mut reply).is_none() {
+        unsafe {
+            *(&raw mut TERMINAL_LOG_ENDPOINT) = 0;
+        }
+    }
+}
+
 #[panic_handler]
 fn panic_handler(info: &PanicInfo) -> ! {
+    runtime_log_terminal(0, "Terminal panic");
     write_bytes(b"[TERMINAL] PANIC: user-space terminal aborted");
 
     if let Some(location) = info.location() {
@@ -443,6 +714,7 @@ fn present_screen(session: &Session) -> bool {
         };
 
         if is_error(result) {
+            runtime_log_terminal(0, "Surface present failed");
             log_text("[TERMINAL] Surface present failed: ");
             log_hex(result);
             log_newline();
@@ -526,9 +798,14 @@ fn log_submission(session: &Session, outcome: KeyOutcome) {
     log_changed_rows(session);
 
     let command = line.split_whitespace().next().unwrap_or("");
+    if matches!(outcome, KeyOutcome::Submitted) {
+        runtime_log_terminal(2, "Command submitted");
+        runtime_log_terminal(3, "Submitted command parsed");
+    }
 
     match outcome {
         KeyOutcome::ParseError => {
+            runtime_log_terminal(1, "Invalid input rejected safely");
             log_text("[TERMINAL] Invalid input rejected safely.\n");
         }
         KeyOutcome::Clear => {
@@ -561,6 +838,7 @@ fn log_submission(session: &Session, outcome: KeyOutcome) {
         let first = parsed.token(0).map(|token| token.as_str()).unwrap_or("");
 
         if find(first).is_none() {
+            runtime_log_terminal(1, "Unknown command handled safely");
             log_text("[TERMINAL] Unknown command handled safely.\n");
         }
     }
@@ -785,10 +1063,12 @@ pub extern "C" fn _start() -> ! {
     }
 
     log_text("[TERMINAL] User-space Terminal entry.\n");
+    runtime_log_terminal(2, "Starting NOVA Terminal");
 
     let pid = unsafe { syscall(SYS_GETPID, 0, 0, 0) };
 
     if is_error(pid) {
+        runtime_log_terminal(0, "SYS_GETPID failed");
         log_text("[TERMINAL] SYS_GETPID failed.\n");
         exit_process(2);
     }
@@ -796,6 +1076,7 @@ pub extern "C" fn _start() -> ! {
     let version = unsafe { syscall(SYS_VERSION, 0, 0, 0) };
 
     if version != VERSION_VALUE {
+        runtime_log_terminal(0, "Syscall ABI mismatch");
         log_text("[TERMINAL] Syscall ABI mismatch.\n");
         exit_process(3);
     }
@@ -804,6 +1085,7 @@ pub extern "C" fn _start() -> ! {
     let info_result = unsafe { syscall(SYS_SURFACE_INFO, info_pointer, SURFACE_INFO_BYTES, 0) };
 
     if is_error(info_result) {
+        runtime_log_terminal(0, "SYS_SURFACE_INFO failed");
         log_text("[TERMINAL] SYS_SURFACE_INFO failed: ");
         log_hex(info_result);
         log_newline();
@@ -817,6 +1099,7 @@ pub extern "C" fn _start() -> ! {
         || (info.height as usize) < SCREEN_HEIGHT
         || (info.max_present_pixels as usize) < BAND_PIXEL_COUNT
     {
+        runtime_log_terminal(0, "Display surface is not supported");
         log_text("[TERMINAL] Display surface is not supported.\n");
         exit_process(5);
     }
@@ -836,12 +1119,14 @@ pub extern "C" fn _start() -> ! {
     log_hex(version);
     log_newline();
     log_text("[TERMINAL] Prompt ready.\n");
+    runtime_log_terminal(2, "Terminal ready; prompt displayed");
 
     loop {
         let event_pointer = ptr_mut(&raw mut KEY_EVENT);
         let read = unsafe { syscall(SYS_KEY_READ, event_pointer, KEY_EVENT_BYTES, 0) };
 
         if read != KEY_EVENT_BYTES {
+            runtime_log_terminal(0, "Keyboard read failed");
             log_text("[TERMINAL] Keyboard read failed: ");
             log_hex(read);
             log_newline();
@@ -851,6 +1136,7 @@ pub extern "C" fn _start() -> ! {
         let event = unsafe { *(&raw const KEY_EVENT) };
 
         if event.code == key_code::SHORTCUT_FOCUS_TERMINAL {
+            runtime_log_terminal(2, "Terminal focus shortcut received");
             log_text("[TERMINAL] Ctrl+Alt+T received; Terminal already focused, single instance retained.\n");
             let session = unsafe { &mut *addr_of_mut!(SESSION) };
             session.show_notice("[NOVA] Terminal focused (Ctrl+Alt+T).");
@@ -864,6 +1150,7 @@ pub extern "C" fn _start() -> ! {
         }
 
         if event.code == key_code::SHORTCUT_CLOSE_TERMINAL {
+            runtime_log_terminal(2, "Close shortcut received; exiting cleanly");
             log_text("[TERMINAL] Close shortcut received; exiting cleanly.\n");
             exit_process(0);
         }

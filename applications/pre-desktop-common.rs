@@ -304,6 +304,119 @@ pub fn registry_get_service(service_id: u32) -> Option<u64> {
 }
 
 // ============================================================
+// RUNTIME LOGGING CLIENT
+// ============================================================
+
+/// Error runtime log level.
+pub const LOG_LEVEL_ERROR: u8 = 0;
+/// Warning runtime log level.
+pub const LOG_LEVEL_WARNING: u8 = 1;
+/// Info runtime log level (default).
+pub const LOG_LEVEL_INFO: u8 = 2;
+/// Debug runtime log level.
+pub const LOG_LEVEL_DEBUG: u8 = 3;
+
+const RUNTIME_LOG_MAGIC: u32 = 0x4C52_564E;
+const RUNTIME_LOG_VERSION: u32 = 1;
+const RUNTIME_LOG_OP_LOG: u32 = 1;
+const RUNTIME_LOG_COMPONENT_MAX: usize = 24;
+const RUNTIME_LOG_MESSAGE_MAX: usize = 400;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RuntimeLogRequest {
+    magic: u32,
+    version: u32,
+    opcode: u32,
+    sequence: u32,
+    level: u32,
+    component_len: u32,
+    message_len: u32,
+    reserved: u32,
+    component: [u8; RUNTIME_LOG_COMPONENT_MAX],
+    message: [u8; RUNTIME_LOG_MESSAGE_MAX],
+}
+
+static mut RUNTIME_LOG_ENDPOINT: u64 = 0;
+static mut RUNTIME_LOG_SEQUENCE: u32 = 1;
+
+fn runtime_logging_endpoint() -> u64 {
+    let cached = unsafe { *core::ptr::addr_of!(RUNTIME_LOG_ENDPOINT) };
+    if cached != 0 {
+        return cached;
+    }
+    let mut attempts = 0u32;
+    loop {
+        if let Some(handle) = registry_get_service(nova_syscall::SERVICE_ID_LOGGING) {
+            unsafe {
+                *core::ptr::addr_of_mut!(RUNTIME_LOG_ENDPOINT) = handle;
+            }
+            return handle;
+        }
+        attempts += 1;
+        if attempts >= 8 {
+            return 0;
+        }
+        yield_now();
+    }
+}
+
+/// Sends one structured record to the trusted runtime logging service.
+///
+/// Errors are ignored on purpose: logging must never crash or block an
+/// application. The component identifier must be one of the approved names
+/// (`terminal`, `files`, `settings-app`, etc.).
+pub fn runtime_log(component: &str, level: u8, message: &str) {
+    if level > LOG_LEVEL_DEBUG {
+        return;
+    }
+    let endpoint = runtime_logging_endpoint();
+    if endpoint == 0 {
+        return;
+    }
+    let mut component_len = component.len().min(RUNTIME_LOG_COMPONENT_MAX);
+    while component_len > 0 && !component.is_char_boundary(component_len) {
+        component_len -= 1;
+    }
+    let mut message_len = message.len().min(RUNTIME_LOG_MESSAGE_MAX);
+    while message_len > 0 && !message.is_char_boundary(message_len) {
+        message_len -= 1;
+    }
+    if component_len == 0 || message_len == 0 {
+        return;
+    }
+    let sequence = unsafe {
+        let value = *core::ptr::addr_of!(RUNTIME_LOG_SEQUENCE);
+        let next = value.wrapping_add(1).max(1);
+        *core::ptr::addr_of_mut!(RUNTIME_LOG_SEQUENCE) = next;
+        value
+    };
+    let mut request = zeroed::<RuntimeLogRequest>();
+    request.magic = RUNTIME_LOG_MAGIC;
+    request.version = RUNTIME_LOG_VERSION;
+    request.opcode = RUNTIME_LOG_OP_LOG;
+    request.sequence = sequence;
+    request.level = u32::from(level);
+    request.component_len = component_len as u32;
+    request.message_len = message_len as u32;
+    request.component[..component_len].copy_from_slice(&component.as_bytes()[..component_len]);
+    request.message[..message_len].copy_from_slice(&message.as_bytes()[..message_len]);
+    let request_bytes = unsafe {
+        core::slice::from_raw_parts(
+            &request as *const RuntimeLogRequest as *const u8,
+            size_of::<RuntimeLogRequest>(),
+        )
+    };
+    let mut reply = [0u8; 64];
+    if call_endpoint(endpoint, request_bytes, &[], &mut reply).is_none() {
+        // The logging service may have stopped; resolve it again next time.
+        unsafe {
+            *core::ptr::addr_of_mut!(RUNTIME_LOG_ENDPOINT) = 0;
+        }
+    }
+}
+
+// ============================================================
 // DISPLAY CLIENT AND WINDOW
 // ============================================================
 

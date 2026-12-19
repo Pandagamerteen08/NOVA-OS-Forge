@@ -41,6 +41,15 @@ const REGISTRY_HANDLE: u64 = 0x0001_0001;
 const SERVICE_STORAGE: u32 = 1;
 const SERVICE_SETTINGS: u32 = 10;
 const SERVICE_ACCOUNTS: u32 = 11;
+const SERVICE_LOGGING: u32 = 26;
+
+const RUNTIME_LOG_MAGIC: u32 = 0x4C52_564E;
+const RUNTIME_LOG_VERSION: u32 = 1;
+const RUNTIME_LOG_OP_LOG: u32 = 1;
+const RUNTIME_LOG_LEVEL_ERROR: u8 = 0;
+const RUNTIME_LOG_LEVEL_INFO: u8 = 2;
+const RUNTIME_LOG_COMPONENT_MAX: usize = 24;
+const RUNTIME_LOG_MESSAGE_MAX: usize = 400;
 
 const SERVICE_MAGIC: u32 = 0x4156_4F4E;
 const ACCOUNTS_MAGIC: u32 = 0x4143_4354;
@@ -175,11 +184,13 @@ fn exit_process(code: u64) -> ! {
 
 #[panic_handler]
 fn panic_handler(_info: &PanicInfo) -> ! {
+    runtime_log_setup(RUNTIME_LOG_LEVEL_ERROR, "Setup service panic");
     log_text("[SETUP] FAILED: panic\n");
     exit_process(1)
 }
 
 fn fail(reason: &str, code: u64) -> ! {
+    runtime_log_setup(RUNTIME_LOG_LEVEL_ERROR, "Setup failed; see serial output");
     log_text("[SETUP] FAILED: ");
     log_text(reason);
     log_text("\n");
@@ -512,6 +523,84 @@ fn registry_get_service(service_id: u32) -> Result<u64, &'static str> {
         return Err("service handle transfer failed");
     }
     Ok(receive.installed_handles[0])
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RuntimeLogRequest {
+    magic: u32,
+    version: u32,
+    opcode: u32,
+    sequence: u32,
+    level: u32,
+    component_len: u32,
+    message_len: u32,
+    reserved: u32,
+    component: [u8; RUNTIME_LOG_COMPONENT_MAX],
+    message: [u8; RUNTIME_LOG_MESSAGE_MAX],
+}
+
+static mut SETUP_LOG_ENDPOINT: u64 = 0;
+static mut SETUP_LOG_SEQUENCE: u32 = 1;
+
+/// Sends one structured setup record to the trusted logging service. Failure is
+/// ignored so logging never interrupts first-run setup.
+fn runtime_log_setup(level: u8, message: &str) {
+    let endpoint = unsafe {
+        let cached = *(&raw const SETUP_LOG_ENDPOINT);
+        if cached != 0 {
+            cached
+        } else {
+            match registry_get_service(SERVICE_LOGGING) {
+                Ok(handle) => {
+                    *(&raw mut SETUP_LOG_ENDPOINT) = handle;
+                    handle
+                }
+                Err(_) => return,
+            }
+        }
+    };
+    let mut message_len = message.len().min(RUNTIME_LOG_MESSAGE_MAX);
+    while message_len > 0 && !message.is_char_boundary(message_len) {
+        message_len -= 1;
+    }
+    if message_len == 0 {
+        return;
+    }
+    let sequence = unsafe {
+        let value = *(&raw const SETUP_LOG_SEQUENCE);
+        let next = value.wrapping_add(1).max(1);
+        *(&raw mut SETUP_LOG_SEQUENCE) = next;
+        value
+    };
+    let mut request = zeroed::<RuntimeLogRequest>();
+    request.magic = RUNTIME_LOG_MAGIC;
+    request.version = RUNTIME_LOG_VERSION;
+    request.opcode = RUNTIME_LOG_OP_LOG;
+    request.sequence = sequence;
+    request.level = u32::from(level);
+    request.component_len = 5;
+    request.message_len = message_len as u32;
+    request.component[..5].copy_from_slice(b"setup");
+    request.message[..message_len].copy_from_slice(&message.as_bytes()[..message_len]);
+    let mut reply_storage = [0u8; 64];
+    if ipc_call(
+        endpoint,
+        unsafe {
+            core::slice::from_raw_parts(
+                (&raw const request) as *const u8,
+                size_of::<RuntimeLogRequest>(),
+            )
+        },
+        &mut reply_storage,
+        [(0, 0)],
+    )
+    .is_err()
+    {
+        unsafe {
+            *(&raw mut SETUP_LOG_ENDPOINT) = 0;
+        }
+    }
 }
 
 fn accounts_create_owner(
@@ -1521,6 +1610,7 @@ impl Setup {
     }
 
     fn apply(&mut self) -> Result<(), &'static str> {
+        runtime_log_setup(RUNTIME_LOG_LEVEL_INFO, "Applying first-run setup configuration");
         log_text("[SETUP] applying configuration\n");
         self.acquire_services()?;
         log_text("[SETUP] creating owner account\n");
@@ -1576,6 +1666,7 @@ impl Setup {
 
         log_text("[SETUP] writing completion marker\n");
         write_completion_marker(self.storage)?;
+        runtime_log_setup(RUNTIME_LOG_LEVEL_INFO, "First-run setup complete; completion marker written");
         Ok(())
     }
 
@@ -1700,6 +1791,7 @@ impl Setup {
                             self.clear_notice();
                         }
                         Err(reason) => {
+                            runtime_log_setup(RUNTIME_LOG_LEVEL_ERROR, "Setup apply failed; see serial output");
                             log_text("[SETUP] FAILED: ");
                             log_text(reason);
                             log_text("\n");
@@ -1717,6 +1809,7 @@ impl Setup {
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     log_text("[SETUP] started\n");
+    runtime_log_setup(RUNTIME_LOG_LEVEL_INFO, "Starting NOVA first-run setup");
     if let Err(reason) = init_surface() {
         fail(reason, 2);
     }

@@ -452,11 +452,28 @@ impl WindowTestApp {
                 focused,
                 ..
             } => {
-                for (index, window) in self.windows.iter_mut().enumerate() {
-                    window.focused = index == window_index as usize && focused;
-                    if window.focused && !window.closed {
+                // Focus transitions arrive as a False event for the old window
+                // and a True event for the new window. They can be delivered in
+                // either order, so a False event must only clear its own window
+                // and must not clear a newly focused lower-index window.
+                let target = window_index as usize;
+                if focused {
+                    for (index, window) in self.windows.iter_mut().enumerate() {
+                        if index != target && window.focused {
+                            window.focused = false;
+                            if !window.closed {
+                                window.dirty = true;
+                                action.dirty_windows |= 1 << index;
+                            }
+                        }
+                    }
+                }
+                if let Some(window) = self.windows.get_mut(target) {
+                    let changed = window.focused != focused;
+                    window.focused = focused;
+                    if !window.closed && (focused || changed) {
                         window.dirty = true;
-                        action.dirty_windows |= 1 << index;
+                        action.dirty_windows |= 1 << target;
                     }
                 }
             }
@@ -713,6 +730,36 @@ mod tests {
         // Keys for a non-focused window are ignored.
         app.handle_event(key_event(1, h, 0));
         assert_eq!(app.windows[1].text(), "");
+    }
+
+    #[test]
+    fn out_of_order_focus_events_keep_the_new_window_focused() {
+        let mut app = WindowTestApp::new();
+        app.apply_geometry(&geometry(0, 320, 220));
+        app.apply_geometry(&geometry(1, 320, 220));
+        app.handle_event(WireEvent::Focused {
+            window_index: 1,
+            window_generation: 1,
+            focused: true,
+        });
+        assert_eq!(app.focused_window(), Some(1));
+        // New lower-index window gains focus before the old window reports
+        // its release. The stale False event must not clear window 0.
+        let gained = app.handle_event(WireEvent::Focused {
+            window_index: 0,
+            window_generation: 1,
+            focused: true,
+        });
+        assert_eq!(app.focused_window(), Some(0));
+        assert!(gained.dirty_windows & 0b11 == 0b11);
+        app.handle_event(WireEvent::Focused {
+            window_index: 1,
+            window_generation: 1,
+            focused: false,
+        });
+        assert_eq!(app.focused_window(), Some(0));
+        assert!(app.windows[0].focused);
+        assert!(!app.windows[1].focused);
     }
 
     #[test]

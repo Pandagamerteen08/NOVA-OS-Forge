@@ -147,6 +147,214 @@ fn write_response<T: Copy>(pid: u64, address: u64, value: &T) -> u64 {
     }
 }
 
+/// Verifies one embedded signed `.nexe` container and returns its payload.
+///
+/// Used by the production service-start path when the ISO build pipeline has
+/// embedded canonical signed containers. Verification is always fail-closed:
+/// unsigned containers are rejected and no error path returns executable
+/// bytes.
+#[cfg(nova_signed_nexe)]
+pub fn verify_signed_embedded<'a>(
+    container: &'a [u8],
+    purpose: u32,
+    name: &'static str,
+) -> Result<&'a [u8], i32> {
+    let trust = match dev_trust_store() {
+        Ok(trust) => trust,
+        Err(()) => {
+            unsafe {
+                crate::serial::write_string("[NEXE] Rejected signed ");
+                crate::serial::write_string(name);
+                crate::serial::write_line(": embedded trust root is invalid");
+            }
+            return Err(STATUS_PERMISSION);
+        }
+    };
+    match verify_container(
+        container,
+        ContainerKind::Nexe,
+        &trust,
+        purpose,
+        VerifyOptions {
+            now: 0,
+            allow_dev_unsigned: false,
+        },
+    ) {
+        Ok(verified) => {
+            unsafe {
+                crate::serial::write_string("[NEXE] Verified signed ");
+                crate::serial::write_string(name);
+                crate::serial::write_line(" container.");
+            }
+            Ok(verified.payload)
+        }
+        Err(error) => {
+            unsafe {
+                crate::serial::write_string("[NEXE] Rejected signed ");
+                crate::serial::write_string(name);
+                crate::serial::write_string(": ");
+                crate::serial::write_line(error.description());
+            }
+            Err(verification_error_status(error))
+        }
+    }
+}
+
+#[cfg(nova_signed_nexe)]
+fn self_test_verify(bytes: &[u8], purpose: u32, trust: &TrustStore) -> bool {
+    verify_container(
+        bytes,
+        ContainerKind::Nexe,
+        trust,
+        purpose,
+        VerifyOptions {
+            now: 0,
+            allow_dev_unsigned: false,
+        },
+    )
+    .is_ok()
+}
+
+/// Runs a bounded fail-closed verification self-test over the embedded signed
+/// startup container and logs stable markers for runtime acceptance tests.
+///
+/// Tampering occurs only in the kernel's private bounded scratch buffer; no
+/// process is created for any rejected case and the valid boot continues.
+#[cfg(nova_signed_nexe)]
+pub fn run_embedded_nexe_self_test() {
+    let startup = crate::service_images::STARTUP_NEXE;
+    let terminal = crate::service_images::TERMINAL_NEXE;
+    let Ok(trust) = dev_trust_store() else {
+        unsafe {
+            crate::serial::write_line("[NEXE-TEST] FAILED trust=invalid valid=rejected");
+        }
+        return;
+    };
+    let valid = self_test_verify(startup, PURPOSE_SYSTEM, &trust);
+    let app_valid = self_test_verify(terminal, PURPOSE_APP, &trust);
+    let invalid_purpose = !self_test_verify(startup, 0, &trust);
+
+    let len = startup.len();
+    let mut signature_tamper = false;
+    let mut signature_missing = false;
+    let mut metadata_tamper = false;
+    let mut metadata_length = false;
+    let mut payload_tamper = false;
+    let mut truncated = false;
+
+    if len > 0 && len <= MAX_NEXE_CONTAINER_BYTES && len >= 177 {
+        let scratch = unsafe {
+            core::slice::from_raw_parts_mut(
+                core::ptr::addr_of_mut!(NEXE_CONTAINER).cast::<u8>(),
+                len,
+            )
+        };
+
+        // Signature tamper: one bit in the Ed25519 signature is changed.
+        scratch.copy_from_slice(startup);
+        scratch[112] ^= 0x01;
+        signature_tamper = !self_test_verify(scratch, PURPOSE_SYSTEM, &trust);
+
+        // Missing signature: an all-zero signature with a non-zero key id.
+        scratch.copy_from_slice(startup);
+        for byte in &mut scratch[112..176] {
+            *byte = 0;
+        }
+        signature_missing = !self_test_verify(scratch, PURPOSE_SYSTEM, &trust);
+
+        // Metadata tamper: the signed manifest bytes no longer match their hash.
+        scratch.copy_from_slice(startup);
+        let manifest_len = u64::from_le_bytes([
+            scratch[32],
+            scratch[33],
+            scratch[34],
+            scratch[35],
+            scratch[36],
+            scratch[37],
+            scratch[38],
+            scratch[39],
+        ]) as usize;
+        if manifest_len > 0 {
+            scratch[176] ^= 0x01;
+            metadata_tamper = !self_test_verify(scratch, PURPOSE_SYSTEM, &trust);
+        }
+
+        // Invalid metadata: manifest length beyond the approved format bound.
+        scratch.copy_from_slice(startup);
+        scratch[32..40].copy_from_slice(&u64::MAX.to_le_bytes());
+        metadata_length = !self_test_verify(scratch, PURPOSE_SYSTEM, &trust);
+
+        // Invalid payload: the executable payload hash no longer matches.
+        scratch.copy_from_slice(startup);
+        scratch[len - 1] ^= 0x01;
+        payload_tamper = !self_test_verify(scratch, PURPOSE_SYSTEM, &trust);
+
+        // Truncated container: no complete manifest/payload is present.
+        scratch.copy_from_slice(startup);
+        truncated = !self_test_verify(&scratch[..len - 1], PURPOSE_SYSTEM, &trust);
+
+        // Restore the valid container copy after the destructive cases.
+        scratch.copy_from_slice(startup);
+    }
+
+    let passed = valid
+        && app_valid
+        && invalid_purpose
+        && signature_tamper
+        && signature_missing
+        && metadata_tamper
+        && metadata_length
+        && payload_tamper
+        && truncated;
+    let verdict = if passed { "passed" } else { "FAILED" };
+    unsafe {
+        crate::serial::write_string("[NEXE-TEST] ");
+        crate::serial::write_line(verdict);
+        crate::serial::write_string("[NEXE-TEST] valid=");
+        crate::serial::write_line(if valid { "accepted" } else { "rejected" });
+        crate::serial::write_string("[NEXE-TEST] app_valid=");
+        crate::serial::write_line(if app_valid { "accepted" } else { "rejected" });
+        crate::serial::write_string("[NEXE-TEST] invalid_purpose=");
+        crate::serial::write_line(if invalid_purpose {
+            "rejected"
+        } else {
+            "accepted"
+        });
+        crate::serial::write_string("[NEXE-TEST] signature_tamper=");
+        crate::serial::write_line(if signature_tamper {
+            "rejected"
+        } else {
+            "accepted"
+        });
+        crate::serial::write_string("[NEXE-TEST] signature_missing=");
+        crate::serial::write_line(if signature_missing {
+            "rejected"
+        } else {
+            "accepted"
+        });
+        crate::serial::write_string("[NEXE-TEST] metadata_tamper=");
+        crate::serial::write_line(if metadata_tamper {
+            "rejected"
+        } else {
+            "accepted"
+        });
+        crate::serial::write_string("[NEXE-TEST] metadata_length=");
+        crate::serial::write_line(if metadata_length {
+            "rejected"
+        } else {
+            "accepted"
+        });
+        crate::serial::write_string("[NEXE-TEST] payload_tamper=");
+        crate::serial::write_line(if payload_tamper {
+            "rejected"
+        } else {
+            "accepted"
+        });
+        crate::serial::write_string("[NEXE-TEST] truncated=");
+        crate::serial::write_line(if truncated { "rejected" } else { "accepted" });
+    }
+}
+
 /// Handles `SYS_NEXE_SPAWN`.
 ///
 /// The complete signed container is copied from the caller, verified in ring

@@ -684,6 +684,8 @@ pub const SERVICE_ID_HELP: u32 = 23;
 pub const SERVICE_ID_WINDOW_TEST: u32 = 24;
 /// Settings application (distinct from the settings service).
 pub const SERVICE_ID_SETTINGS_APP: u32 = 25;
+/// Trusted runtime logging service (owner-approved application log sink).
+pub const SERVICE_ID_LOGGING: u32 = 26;
 
 /// Kernel-granted block-device object identifier.
 pub const BLOCK_DEVICE_ATA: u32 = 1;

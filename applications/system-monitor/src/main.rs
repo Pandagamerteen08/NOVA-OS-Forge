@@ -17,7 +17,8 @@ use core::panic::PanicInfo;
 
 use common::{
     AppWindow, DisplayClient, KEY_ESCAPE, draw_chrome, draw_text, draw_u64, exit_process,
-    key_letter, log_text, poll_display, registry_get_service, yield_now, zeroed,
+    key_letter, log_text, poll_display, registry_get_service, runtime_log, yield_now, zeroed,
+    LOG_LEVEL_ERROR, LOG_LEVEL_INFO,
 };
 use nova_compositor::wire::WireEvent;
 use nova_syscall::{
@@ -31,6 +32,7 @@ const WINDOW_HEIGHT: u32 = 470;
 
 #[panic_handler]
 fn panic_handler(_info: &PanicInfo) -> ! {
+    runtime_log("system-monitor", LOG_LEVEL_ERROR, "System Monitor application panic");
     log_text("[SYS-MON] FAILED: panic\n");
     exit_process(1)
 }
@@ -476,12 +478,15 @@ fn render(window: &mut AppWindow, metrics: &Metrics) {
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     log_text("[SYS-MON] Starting NOVA System Monitor application.\n");
+    runtime_log("system-monitor", LOG_LEVEL_INFO, "Starting NOVA System Monitor application");
     let Some(display_handle) = registry_get_service(SERVICE_ID_DISPLAY) else {
+        runtime_log("system-monitor", LOG_LEVEL_ERROR, "Display service unavailable");
         log_text("[SYS-MON] Display service unavailable.\n");
         exit_process(2);
     };
     let mut client = DisplayClient::new(display_handle);
     if !client.hello() {
+        runtime_log("system-monitor", LOG_LEVEL_ERROR, "Display handshake failed");
         log_text("[SYS-MON] Display handshake failed.\n");
         exit_process(2);
     }
@@ -494,14 +499,17 @@ pub extern "C" fn _start() -> ! {
         160,
         90,
     ) {
+        runtime_log("system-monitor", LOG_LEVEL_ERROR, "Window creation failed");
         log_text("[SYS-MON] Window creation failed.\n");
         exit_process(3);
     }
     let mut metrics = collect();
     render(&mut window, &metrics);
     if !window.commit(&mut client) {
+        runtime_log("system-monitor", LOG_LEVEL_ERROR, "First frame commit failed");
         exit_process(4);
     }
+    runtime_log("system-monitor", LOG_LEVEL_INFO, "Window mapped and first frame committed");
     log_text("[SYS-MON] Window mapped and first frame committed.\n");
 
     let mut last_seconds = metrics.uptime.seconds;
@@ -514,6 +522,7 @@ pub extern "C" fn _start() -> ! {
                         if *window_index == window.index =>
                     {
                         window.destroy(&mut client);
+                        runtime_log("system-monitor", LOG_LEVEL_INFO, "Close requested; closed cleanly");
                         log_text("[SYS-MON] Close requested; closed cleanly.\n");
                         exit_process(0);
                     }
@@ -535,6 +544,7 @@ pub extern "C" fn _start() -> ! {
                     WireEvent::Key { key, .. } => {
                         if *key == KEY_ESCAPE || key_letter(*key) == Some(b'q') {
                             window.destroy(&mut client);
+                            runtime_log("system-monitor", LOG_LEVEL_INFO, "Closed by keyboard");
                             log_text("[SYS-MON] Closed by keyboard.\n");
                             exit_process(0);
                         }

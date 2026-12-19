@@ -712,7 +712,7 @@ fn empty_volume() -> VolumeInfo {
         fs_type: STORAGE_FS_UNKNOWN,
         first_lba: 0,
         block_count: 0,
-        reserved: 0,
+        writable: 0,
         name: [0; 36],
     }
 }
@@ -831,12 +831,12 @@ fn mount_volume(
     let view = PartitionView::new(block, entry).ok()?;
     if let Ok(read_mount) = ReadOnlyFatMount::new(view) {
         let variant = read_mount.volume().variant();
-        let volume = VolumeInfo {
+        let mut volume = VolumeInfo {
             partition_index: entry.index(),
             fs_type: fs_type(variant),
             first_lba: entry.first_lba(),
             block_count: entry.block_count(),
-            reserved: 0,
+            writable: 0,
             name,
         };
         let block_size = u32::from(read_mount.volume().bytes_per_sector());
@@ -844,6 +844,7 @@ fn mount_volume(
         if variant == FatVariant::Fat32 && block.writable {
             if let Some(partition) = PartitionDevice::from_entry(block, entry) {
                 if let Ok(writable_mount) = WritableFat32::mount(partition) {
+                    volume.writable = 1;
                     return Some(VolumeState {
                         fs: VolumeFs::FatWrite(writable_mount),
                         volume,
@@ -877,7 +878,7 @@ fn mount_volume(
                     fs_type: STORAGE_FS_NOVAFS,
                     first_lba: entry.first_lba(),
                     block_count: entry.block_count(),
-                    reserved: 0,
+                    writable: u32::from(writable),
                     name,
                 },
                 block_size: 4096,

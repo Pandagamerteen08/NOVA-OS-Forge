@@ -17,6 +17,7 @@ use core::cell::UnsafeCell;
 use core::mem::size_of;
 use core::panic::PanicInfo;
 
+use nova_compositor::input::{KeyRoute, PointerReport};
 use nova_compositor::protocol::WindowId;
 use nova_compositor::server::{DisplayServer, SurfaceBackend};
 use nova_compositor::wire::{
@@ -1007,6 +1008,69 @@ fn map_key(code: u16) -> Option<Key> {
     }
 }
 
+fn focused_index() -> Option<u16> {
+    server_mut().focused_window_id().map(|id| id.index)
+}
+
+fn append_bounded(line: &mut [u8; 96], len: &mut usize, bytes: &[u8]) {
+    let take = bytes.len().min(line.len().saturating_sub(*len));
+    line[*len..*len + take].copy_from_slice(&bytes[..take]);
+    *len += take;
+}
+
+fn log_focus(source: &str) {
+    let mut line = [0u8; 96];
+    let mut len = 0usize;
+    append_bounded(&mut line, &mut len, b"[DISPLAY] focus ");
+    match focused_index() {
+        Some(index) => {
+            append_bounded(&mut line, &mut len, b"window=");
+            let mut digits = [0u8; 12];
+            let mut start = digits.len();
+            let mut value = u64::from(index);
+            if value == 0 {
+                start -= 1;
+                digits[start] = b'0';
+            } else {
+                while value > 0 && start > 0 {
+                    start -= 1;
+                    digits[start] = b'0' + (value % 10) as u8;
+                    value /= 10;
+                }
+            }
+            append_bounded(&mut line, &mut len, &digits[start..]);
+        }
+        None => append_bounded(&mut line, &mut len, b"none"),
+    }
+    append_bounded(&mut line, &mut len, b" source=");
+    append_bounded(&mut line, &mut len, source.as_bytes());
+    append_bounded(&mut line, &mut len, b"\n");
+    if let Ok(text) = core::str::from_utf8(&line[..len]) {
+        log_text(text);
+    }
+}
+
+fn log_pointer_report(report: PointerReport) {
+    if report.focus_changed {
+        log_focus("pointer");
+    }
+    if let Some(event) = report.app_event {
+        log_number(
+            "[DISPLAY] pointer routed window=",
+            u64::from(event.window.index),
+        );
+        log_text(match event.kind {
+            nova_compositor::input::PointerEventKind::Down => "[DISPLAY] pointer kind=down\n",
+            nova_compositor::input::PointerEventKind::Move => "[DISPLAY] pointer kind=move\n",
+            nova_compositor::input::PointerEventKind::Up => "[DISPLAY] pointer kind=up\n",
+            nova_compositor::input::PointerEventKind::Scroll => "[DISPLAY] pointer kind=scroll\n",
+        });
+    }
+    if report.close_requested {
+        log_text("[DISPLAY] pointer close requested\n");
+    }
+}
+
 fn inject_key_event(event: KeyEventRecord, now_ms: u64) -> bool {
     if event.pressed == 0 {
         return false;
@@ -1028,14 +1092,25 @@ fn inject_key_event(event: KeyEventRecord, now_ms: u64) -> bool {
         return false;
     };
     let modifiers = modifiers_from_byte(event.modifiers);
+    let before = focused_index();
     let route = server_mut().inject_key(key, modifiers);
+    if focused_index() != before {
+        log_focus("key");
+    }
+    match route {
+        KeyRoute::Application { window, .. } => {
+            log_number("[DISPLAY] key routed window=", u64::from(window.index));
+        }
+        KeyRoute::Unrouted => log_text("[DISPLAY] key unrouted\n"),
+        KeyRoute::SystemShortcut(_) | KeyRoute::TrustedCredential => {}
+    }
     // Drain system events so applications can never observe them.
     while server_mut().poll_system_event().is_some() {}
     // Safety: single-task display service.
     unsafe {
         KEY_EVENT_COUNT = KEY_EVENT_COUNT.wrapping_add(1);
     }
-    !matches!(route, nova_compositor::input::KeyRoute::Unrouted)
+    !matches!(route, KeyRoute::Unrouted)
 }
 
 fn pointer_button(bit: u8) -> Option<PointerButton> {
@@ -1062,7 +1137,12 @@ fn inject_pointer_event(event: PointerEventRecord, now_ms: u64) -> bool {
             CURSOR_X = x;
             CURSOR_Y = y;
         }
-        let _ = server_mut().inject_pointer_move(Point::new(x, y));
+        log_number("[DISPLAY] pointer moved x=", x as u64);
+        log_number("[DISPLAY] pointer moved y=", y as u64);
+        let report = server_mut().inject_pointer_move(Point::new(x, y));
+        if report.app_event.is_some() || report.focus_changed || report.captured_released {
+            log_pointer_report(report);
+        }
     }
     let buttons = event.buttons;
     for bit in [
@@ -1076,13 +1156,16 @@ fn inject_pointer_event(event: PointerEventRecord, now_ms: u64) -> bool {
         let was_down = previous & bit != 0;
         let is_down = buttons & bit != 0;
         if !was_down && is_down {
-            let _ = server_mut().inject_pointer_down(Point::new(x, y), button);
+            let report = server_mut().inject_pointer_down(Point::new(x, y), button);
+            log_pointer_report(report);
         } else if was_down && !is_down {
-            let _ = server_mut().inject_pointer_up(Point::new(x, y), button, now_ms);
+            let report = server_mut().inject_pointer_up(Point::new(x, y), button, now_ms);
+            log_pointer_report(report);
         }
     }
     if event.wheel != 0 {
-        let _ = server_mut().inject_pointer_scroll(Point::new(x, y), i32::from(event.wheel));
+        let report = server_mut().inject_pointer_scroll(Point::new(x, y), i32::from(event.wheel));
+        log_pointer_report(report);
     }
     unsafe {
         PREVIOUS_BUTTONS = buttons;
@@ -1302,6 +1385,7 @@ fn process_message(receive: &IpcReceiveResponse, payload: &[u8], now_ms: u64) ->
         return false;
     };
 
+    let focus_before = focused_index();
     let mut dirty = false;
     match request {
         WireRequest::Hello { .. } => {
@@ -1670,6 +1754,9 @@ fn process_message(receive: &IpcReceiveResponse, payload: &[u8], now_ms: u64) ->
         }
     };
 
+    if focused_index() != focus_before {
+        log_focus("request");
+    }
     if dirty {
         let _ = render_and_present();
     }

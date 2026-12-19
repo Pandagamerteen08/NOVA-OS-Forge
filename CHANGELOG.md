@@ -7,10 +7,40 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
-## Current state (2026-12-18)
+## Current state (2026-12-19)
 
 NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
 usable general-purpose OS. Physical-hardware verification is outstanding.
+
+### Pre-desktop runtime acceptance on the signed candidate (2026-12-19)
+
+- Added live ring-3 application runtime logging: `services/runtime-log` writes
+  JSON-line records to `/system/runtime-logs/<component>/runtime.log` on the
+  writable system volume, with allowlisted component directories, Error /
+  Warning / Info / Debug levels (default Info), a 128 KiB active-file cap,
+  rotation at first log per service run and three previous runs (`.1`–`.3`).
+  The Settings service persists `diagnostics.runtime_log_level` to
+  `/system/runtime-log-level` and the Settings application exposes the row.
+  Terminal, Files, Settings, System Monitor, Package Manager, Help, Setup,
+  the supervisor and boot-summary records use it; failures are swallowed so
+  logging cannot crash the OS. `core/runtime_logs.py` reads the FAT volume and
+  mirrors logs into the in-repository `runtime-logs/` tree.
+- Added `services/update` (A/B slot staging from a bundle file with SHA-256
+  verification, request markers, boot-attempt and rollback metadata,
+  `fault=stage-write` fault injection) and `services/recovery` (metadata
+  repair, slot restore, user-data preservation and result reporting).
+- Kernel boot now verifies embedded signed `.nexe` containers (Ed25519,
+  purpose, metadata and payload hash) and spawns the ring-3 services and
+  applications from verified payloads; the boot self-test reports accepted and
+  rejected (tampered, missing, truncated, invalid-purpose) cases.
+- Runtime acceptance (`core/runtime_acceptance.py`) passes `usb`, `window`,
+  `ui`, `logging`, `recovery`, `audio`, `update` and `network` in QEMU/OVMF
+  against the signed testing candidate. The network service completes link,
+  DHCP, ARP and ICMP; its UDP/TCP echo self-tests time out under QEMU user-mode
+  networking. Installer media write/completion, installed-disk boot, first-run
+  setup and account creation were not re-verified on this signed runtime path.
+  Physical hardware, audible playback and a disk-backed `.nexe` loader remain
+  **NOT RUN** or unimplemented; see [PROJECT-STATUS.md](PROJECT-STATUS.md).
 
 ### Post-interview runtime log, signed ISO and hardware update (2026-12-18)
 

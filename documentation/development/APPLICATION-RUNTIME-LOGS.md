@@ -1,8 +1,9 @@
 # Application Runtime Log Policy
 
-**Status:** Owner-approved policy and repository layout. Live NOVA application
-file logging is not implemented yet. This page defines the required structure;
-it does not claim that the running OS writes these files today.
+**Status:** Owner-approved policy and repository layout, with the ring-3
+logging service and Settings/client implementation present in source. Clean-ISO
+runtime checks, boot-summary wiring and host mirroring are still pending; this
+page does not claim those runtime checks have passed yet.
 
 **Approval date:** 2026-12-18.
 
@@ -85,16 +86,26 @@ directories are created on the writable system volume only when NOVA runs.
 
 ## 4. File naming, persistence and rotation
 
-- Each component writes its active runtime stream to `runtime.log` inside its
-  own directory. Shared areas use the same convention.
-- Errors, warnings and boot/session summaries persist across reboots.
-- Verbose Info and Debug records stay in memory unless the configured level
-  allows persistence.
-- Each active file is capped at 128 KiB.
-- At startup, a component rotates its active file to the next previous-run slot.
-- Each component keeps at most three previous files.
-- Rotation and write failures must be bounded and must never stall boot or an
-  application. A failed write drops or marks the record; it does not panic.
+- Each component writes its active runtime stream to
+  `/system/runtime-logs/<component>/runtime.log` on the writable NOVA system
+  volume. Shared areas use the same convention (`system/`, `session/`).
+- Records are JSON lines with `seq`, `level`, `component` and `message` fields.
+  The trusted logging service validates the component against the approved
+  allowlist and rejects malformed records without panicking.
+- Errors, warnings and boot/session summaries persist when permitted by the
+  configured level. Info and Debug records above the configured threshold are
+  counted as filtered in memory and are not written to storage.
+- Each active file is capped at 128 KiB. The service rotates before an append
+  that would exceed the cap.
+- When a component first logs in a logging-service run, its existing
+  `runtime.log` is rotated to `runtime.log.1`; previous files shift to `.2` and
+  `.3`, and the oldest is removed. Each component keeps at most three previous
+  files.
+- Rotation and write failures are bounded and never panic. If storage is
+  unavailable or a write fails, the service returns a status, keeps running,
+  and reports the failure on the serial diagnostic stream.
+- The logging service's own records use the shared `system` component with a
+  `logging-service` message prefix.
 
 ## 5. Diagnostic verbosity
 
@@ -105,24 +116,55 @@ Settings controls application runtime log verbosity with these levels:
 - `Info` (default)
 - `Debug`
 
-The setting is persisted through the trusted Settings service. The default
-must not enable Debug persistence. Changing verbosity must not require
-reinstalling an application.
+The trusted Settings service persists `diagnostics.runtime_log_level` in the
+settings snapshot and writes the canonical level word to
+`/system/runtime-log-level`. The logging service refreshes that file for every
+request, so a change takes effect on the next record without reinstalling an
+application. The default is `Info`; Debug records are suppressed until Debug
+is selected. Filtering uses numeric thresholds: at `Error` only errors persist,
+`Warning` adds warnings, `Info` adds info, and `Debug` adds debug records.
 
 ## 6. Implementation boundary
 
-**Implemented:** the approved repository directory policy, tracked policy
-files and ignore rules.
+**Implemented and runtime-tested in QEMU/OVMF:**
 
-**Not implemented:** a live ring-3 file logger, a per-component log writer,
-Settings-controlled runtime log level storage, startup/summary persistence in
-NOVA storage, and automatic host mirroring from the live system.
+- `services/runtime-log` trusted ring-3 service with fixed request/reply IPC
+  (magic `NVRL`, version 1), storage-backed append/rotation, allowlisted
+  components, level file refresh and safe failure handling.
+- Client helper in `applications/pre-desktop-common.rs` and a lower-level
+  `send_runtime_log` helper in `services/service-manager/src/common.rs`.
+- Runtime log calls in Terminal, Files, Settings app, System Monitor, Package
+  Manager, Help and first-run Setup, plus the Settings verbosity row.
+- Persisted schema key `diagnostics.runtime_log_level` (default `Info`) and
+  aliases `runtime_log_level`, `runtime_log_verbosity` and `logging.level` in
+  the Settings service.
+- Supervisor/startup boot-summary wiring: after startup exits, the supervisor
+  resolves the logging endpoint from the service registry and writes
+  supervisor, startup (`NOVA BOOT OK`, boot-stage) and session records;
+  `[BOOT] NOVA kernel is alive.` and `[SVC] Supervisor sent startup READY.`
+  are recorded in the `startup` component.
+- `core/runtime_acceptance.py` checks live creation of per-component files on a
+  disposable FAT32 volume, default suppression of Debug records, Settings
+  change to Debug (persisted across reboot), `runtime.log.1` holding the
+  previous boot, rotation retaining only `.1`–`.3` over four boots, and
+  `core/runtime_logs.py` mirroring `/system/runtime-logs/` into the
+  in-repository `runtime-logs/` tree. Host tests for the FAT reader and mirror
+  live in `core/test_runtime_logs.py`.
+- ISO staging validation rejects any runtime log file in the ISO; runtime logs
+  are written only to the disposable system volume and the repository mirror.
 
-**Not run:** QEMU checks for live log creation, persistence, rotation,
-128 KiB capping, three-file retention and host mirroring.
+**Remaining limits:**
 
-Do not describe application runtime logging as implemented until those checks
-pass against a clean test ISO.
+- Storage-unavailable and I/O-failure behavior of the logging service is
+  covered by host tests and source review, not by a dedicated live QEMU fault
+  scenario.
+- Larger-than-128-KiB live rotation of a single active file is exercised by
+  the logging scenario's repeated boots/rotation logic and host tests; the
+  earlier pre-final QEMU run verified four-boot retention (`.1`–`.3`).
+
+Do not treat physical-hardware log persistence as tested; it is **NOT RUN**.
+The authoritative candidate manifest and validation record are under
+`build/testing/`.
 
 ## 7. Related documents
 

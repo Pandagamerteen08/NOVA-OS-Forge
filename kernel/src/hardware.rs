@@ -20,10 +20,11 @@ use nova_drivers::net::virtio::{
 use nova_drivers::pci::{ConfigAccess, ConfigWrite, PciAddress, PciDevice, ResourceType};
 use nova_drivers::xhci::{
     COMPLETION_SHORT_PACKET, COMPLETION_SUCCESS, EP_TYPE_INTERRUPT_IN, HidBootInterface,
-    HidBootProtocol, ProducerRing, TRANSFER_RING_TRBS, USB_DESC_CONFIGURATION, USB_DESC_DEVICE,
-    Xhci, XhciEvent, XhciMemory, data_stage_trb, doorbell_target, interrupt_in_trb,
-    parse_configuration_descriptor, parse_device_descriptor, setup_get_descriptor,
-    setup_set_configuration, setup_set_idle, setup_set_protocol, setup_stage_trb, status_stage_trb,
+    HidBootProtocol, PortTransition, ProducerRing, TRANSFER_RING_TRBS, USB_DESC_CONFIGURATION,
+    USB_DESC_DEVICE, Xhci, XhciEvent, XhciMemory, data_stage_trb, doorbell_target,
+    interrupt_in_trb, parse_configuration_descriptor, parse_device_descriptor,
+    setup_get_descriptor, setup_set_configuration, setup_set_idle, setup_set_protocol,
+    setup_stage_trb, status_stage_trb,
 };
 use nova_input::usb_hid::{MAX_KEYBOARD_REPORT_EVENTS, UsbKeyboardDecoder, UsbMouseDecoder};
 use nova_input::{KeyCode, KeyEvent};
@@ -346,6 +347,8 @@ enum UsbHidKind {
 #[derive(Clone, Copy)]
 struct UsbHidDevice {
     slot_id: u8,
+    port: u8,
+    attached: bool,
     kind: UsbHidKind,
     keyboard: UsbKeyboardDecoder,
     mouse: UsbMouseDecoder,
@@ -359,6 +362,8 @@ struct UsbHidDevice {
 impl UsbHidDevice {
     const EMPTY: Self = Self {
         slot_id: 0,
+        port: 0,
+        attached: false,
         kind: UsbHidKind::Keyboard,
         keyboard: UsbKeyboardDecoder::new(),
         mouse: UsbMouseDecoder::new(),
@@ -778,18 +783,25 @@ fn xhci_enumerate_port(
             )
         }
         HidBootProtocol::Mouse => {
-            let mut decoder = UsbMouseDecoder::new();
+            // QEMU and many boot mice advertise a four-byte report with a
+            // wheel byte, while three-byte boot mice advertise three. Request
+            // the advertised bounded length; completion handling also accepts
+            // a short three-byte report.
+            let report_len = if max_packet_size >= 4 { 4usize } else { 3usize };
+            let mut decoder = UsbMouseDecoder::with_wheel(report_len == 4);
             decoder.connect();
             (
                 UsbHidKind::Mouse,
                 UsbKeyboardDecoder::new(),
                 decoder,
-                3usize,
+                report_len,
             )
         }
     };
     Ok(UsbHidDevice {
         slot_id,
+        port,
+        attached: true,
         kind,
         keyboard,
         mouse,
@@ -818,6 +830,173 @@ fn xhci_arm_interrupt(state: &mut XhciState, index: usize) {
         );
         device.pending = true;
         state.devices[index] = device;
+    }
+}
+
+fn refresh_usb_readiness(state: &XhciState) {
+    let mut keyboard = false;
+    let mut mouse = false;
+    for device in &state.devices[..state.device_count] {
+        if !device.attached {
+            continue;
+        }
+        match device.kind {
+            UsbHidKind::Keyboard => keyboard = true,
+            UsbHidKind::Mouse => mouse = true,
+        }
+    }
+    crate::drivers::keyboard::mark_usb_keyboard_ready(keyboard);
+    crate::drivers::mouse::mark_usb_mouse_ready(mouse);
+}
+
+fn xhci_arm_runtime(
+    state: &mut XhciState,
+    index: usize,
+    mmio: &mut HdaBusAdapter,
+    dma: &mut HdaBusAdapter,
+    db_base: usize,
+) -> bool {
+    let mut device = state.devices[index];
+    if !device.attached {
+        return false;
+    }
+    let Ok(trb) = interrupt_in_trb(device.report_phys, device.report_len) else {
+        return false;
+    };
+    if device.intr_ring.push(dma, trb).is_err() {
+        return false;
+    }
+    mmio.write32(
+        db_base + usize::from(device.slot_id) * 4,
+        u32::from(device.endpoint_dci),
+    );
+    device.pending = true;
+    state.devices[index] = device;
+    true
+}
+
+/// Releases held input and removes one disconnected USB HID device.
+fn xhci_detach_port(state: &mut XhciState, port_id: u8) {
+    let mut index = 0usize;
+    let mut detached = false;
+    while index < state.device_count {
+        let mut device = state.devices[index];
+        if device.port != port_id || !device.attached {
+            index += 1;
+            continue;
+        }
+        device.attached = false;
+        device.pending = false;
+        match device.kind {
+            UsbHidKind::Keyboard => {
+                let mut decoded = [KeyEvent {
+                    code: KeyCode::Other(0),
+                    pressed: false,
+                }; MAX_KEYBOARD_REPORT_EVENTS];
+                let count = device.keyboard.disconnect(&mut decoded);
+                for event in &decoded[..count.min(MAX_KEYBOARD_REPORT_EVENTS)] {
+                    let _ = crate::drivers::keyboard::queue_usb_key_event(*event, 0);
+                }
+                unsafe {
+                    crate::serial::write_string("[INPUT] USB keyboard disconnected port=");
+                    crate::write_number(u64::from(port_id));
+                    crate::serial::write_line("");
+                }
+            }
+            UsbHidKind::Mouse => {
+                if let Some(pointer) = device.mouse.disconnect() {
+                    crate::drivers::mouse::queue_usb_pointer_event(pointer);
+                }
+                unsafe {
+                    crate::serial::write_string("[INPUT] USB mouse disconnected port=");
+                    crate::write_number(u64::from(port_id));
+                    crate::serial::write_line("");
+                }
+            }
+        }
+        let mut next = index + 1;
+        while next < state.device_count {
+            state.devices[next - 1] = state.devices[next];
+            next += 1;
+        }
+        state.device_count -= 1;
+        state.devices[state.device_count] = UsbHidDevice::EMPTY;
+        detached = true;
+    }
+    if detached {
+        refresh_usb_readiness(state);
+    }
+}
+
+/// Re-enumerates one newly connected USB port within the bounded frame budget.
+fn xhci_attach_port(
+    state: &mut XhciState,
+    controller: &mut Xhci,
+    mmio: &mut HdaBusAdapter,
+    dma: &mut HdaBusAdapter,
+    db_base: usize,
+    port_id: u8,
+) -> bool {
+    if state.devices[..state.device_count]
+        .iter()
+        .any(|device| device.attached && device.port == port_id)
+    {
+        return true;
+    }
+    let Ok((initial, _)) = controller.observe_port(mmio, port_id) else {
+        return false;
+    };
+    if !initial.connected {
+        return false;
+    }
+    if state.device_count >= XHCI_MAX_HID_DEVICES || state.frame_count + 4 > state.frames.len() {
+        unsafe {
+            crate::serial::write_line("[HW] USB port re-enumeration capacity reached.");
+        }
+        return false;
+    }
+    if !initial.enabled
+        && (controller.begin_port_reset(mmio, port_id).is_err()
+            || controller.finish_port_reset(mmio, port_id).is_err())
+    {
+        let _ = controller.clear_port_changes(mmio, port_id);
+        return false;
+    }
+    let _ = controller.clear_port_changes(mmio, port_id);
+    let Ok(status) = controller.port_status(mmio, port_id) else {
+        return false;
+    };
+    let speed = ((status.raw & XHCI_PORTSC_SPEED_MASK) >> 10) as u8;
+    if speed == 0 || speed > 4 {
+        return false;
+    }
+    match xhci_enumerate_port(state, controller, mmio, dma, port_id, speed) {
+        Ok(device) => {
+            let kind = device.kind;
+            let index = state.device_count;
+            state.devices[index] = device;
+            state.device_count += 1;
+            let _ = xhci_arm_runtime(state, index, mmio, dma, db_base);
+            refresh_usb_readiness(state);
+            unsafe {
+                crate::serial::write_string("[INPUT] USB HID attached port=");
+                crate::write_number(u64::from(port_id));
+                crate::serial::write_string(match kind {
+                    UsbHidKind::Keyboard => " kind=keyboard",
+                    UsbHidKind::Mouse => " kind=mouse",
+                });
+                crate::serial::write_line("");
+            }
+            true
+        }
+        Err(()) => {
+            unsafe {
+                crate::serial::write_string("[HW] USB port ");
+                crate::write_number(u64::from(port_id));
+                crate::serial::write_line(" re-enumeration failed.");
+            }
+            false
+        }
     }
 }
 
@@ -851,70 +1030,107 @@ fn xhci_poll_runtime(state: &mut XhciState) {
                 let Some(index) = state.devices[..state.device_count]
                     .iter()
                     .position(|device| {
-                        device.slot_id == slot_id && device.endpoint_dci == endpoint_id
+                        device.attached
+                            && device.slot_id == slot_id
+                            && device.endpoint_dci == endpoint_id
                     })
                 else {
                     continue;
                 };
                 let mut device = state.devices[index];
+                if !device.pending {
+                    // Ignore duplicate/stale transfer events instead of arming
+                    // a second request on the same endpoint.
+                    continue;
+                }
+                device.pending = false;
                 if completion_code != COMPLETION_SUCCESS
                     && completion_code != COMPLETION_SHORT_PACKET
                 {
                     // A stalled or disconnected HID endpoint is not re-armed
-                    // in a tight loop; the bounded controller poll continues.
-                    device.pending = false;
+                    // in a tight loop; log it once and wait for port status.
+                    unsafe {
+                        crate::serial::write_string("[HW] USB HID transfer error port=");
+                        crate::write_number(u64::from(device.port));
+                        crate::serial::write_string(" code=");
+                        crate::write_number(u64::from(completion_code));
+                        crate::serial::write_line("");
+                    }
                     state.devices[index] = device;
                     continue;
                 }
-                {
-                    let requested = device.report_len;
-                    let residual = (residual_length as usize).min(requested);
-                    let actual = requested.saturating_sub(residual);
-                    if actual > 0 && actual <= 16 {
-                        let mut report = [0u8; 16];
-                        if dma.read_bytes(device.report_phys, &mut report[..actual]) {
-                            match device.kind {
-                                UsbHidKind::Keyboard => {
-                                    let mut decoded = [KeyEvent {
-                                        code: KeyCode::Other(0),
-                                        pressed: false,
-                                    };
-                                        MAX_KEYBOARD_REPORT_EVENTS];
-                                    if let Ok(emitted) =
-                                        device.keyboard.decode(&report[..actual], &mut decoded)
+                let requested = device.report_len;
+                let residual = (residual_length as usize).min(requested);
+                let actual = requested.saturating_sub(residual);
+                if actual > 0 && actual <= 16 {
+                    let mut report = [0u8; 16];
+                    if dma.read_bytes(device.report_phys, &mut report[..actual]) {
+                        match device.kind {
+                            UsbHidKind::Keyboard => {
+                                let mut decoded = [KeyEvent {
+                                    code: KeyCode::Other(0),
+                                    pressed: false,
+                                };
+                                    MAX_KEYBOARD_REPORT_EVENTS];
+                                if let Ok(emitted) =
+                                    device.keyboard.decode(&report[..actual], &mut decoded)
+                                {
+                                    let modifiers = device.keyboard.modifiers();
+                                    for event in &decoded[..emitted.min(MAX_KEYBOARD_REPORT_EVENTS)]
                                     {
-                                        let modifiers = device.keyboard.modifiers();
-                                        for event in &decoded[..emitted] {
-                                            let _ = crate::drivers::keyboard::queue_usb_key_event(
-                                                *event, modifiers,
-                                            );
-                                        }
+                                        let _ = crate::drivers::keyboard::queue_usb_key_event(
+                                            *event, modifiers,
+                                        );
                                     }
                                 }
-                                UsbHidKind::Mouse => {
-                                    if let Ok(pointer) = device.mouse.decode(&report[..actual]) {
-                                        crate::drivers::mouse::queue_usb_pointer_event(pointer);
-                                    }
+                            }
+                            UsbHidKind::Mouse => {
+                                // Accept both three-byte boot reports and the
+                                // four-byte wheel variant advertised by QEMU.
+                                let mut mouse = device.mouse;
+                                let pointer = if actual == 3 {
+                                    mouse.set_wheel(false);
+                                    mouse.decode(&report[..3]).ok()
+                                } else if actual == 4 {
+                                    mouse.set_wheel(true);
+                                    mouse.decode(&report[..4]).ok()
+                                } else {
+                                    None
+                                };
+                                device.mouse = mouse;
+                                if let Some(pointer) = pointer {
+                                    crate::drivers::mouse::queue_usb_pointer_event(pointer);
                                 }
                             }
                         }
                     }
                 }
-                device.pending = false;
-                if let Ok(trb) = interrupt_in_trb(device.report_phys, device.report_len)
-                    && device.intr_ring.push(&mut dma, trb).is_ok()
-                {
-                    mmio.write32(
-                        db_base + usize::from(device.slot_id) * 4,
-                        u32::from(device.endpoint_dci),
-                    );
-                    device.pending = true;
-                }
                 state.devices[index] = device;
+                let _ = xhci_arm_runtime(state, index, &mut mmio, &mut dma, db_base);
             }
             XhciEvent::PortStatusChange { port_id } => {
-                let _ = controller.observe_port(&mut mmio, port_id);
+                let transition = match controller.observe_port(&mut mmio, port_id) {
+                    Ok((_, transition)) => transition,
+                    Err(_) => {
+                        let _ = controller.clear_port_changes(&mut mmio, port_id);
+                        continue;
+                    }
+                };
                 let _ = controller.clear_port_changes(&mut mmio, port_id);
+                match transition {
+                    PortTransition::Disconnected => xhci_detach_port(state, port_id),
+                    PortTransition::Connected => {
+                        let _ = xhci_attach_port(
+                            state,
+                            &mut controller,
+                            &mut mmio,
+                            &mut dma,
+                            db_base,
+                            port_id,
+                        );
+                    }
+                    PortTransition::Unchanged => {}
+                }
             }
             _ => {}
         }
@@ -1074,12 +1290,7 @@ fn init_xhci(
         state.controller = None;
         state.device_count = 0;
     } else {
-        for device in &state.devices[..state.device_count] {
-            match device.kind {
-                UsbHidKind::Keyboard => crate::drivers::keyboard::mark_usb_keyboard_ready(true),
-                UsbHidKind::Mouse => crate::drivers::mouse::mark_usb_mouse_ready(true),
-            }
-        }
+        refresh_usb_readiness(&state);
     }
     let success = result.is_ok();
     let devices = state.device_count;
@@ -1091,9 +1302,24 @@ fn init_xhci(
         let mut keyboard = false;
         let mut mouse = false;
         for index in 0..devices {
+            let port = unsafe { (*xhci_state()).devices[index].port };
             match unsafe { (*xhci_state()).devices[index].kind } {
-                UsbHidKind::Keyboard => keyboard = true,
-                UsbHidKind::Mouse => mouse = true,
+                UsbHidKind::Keyboard => {
+                    keyboard = true;
+                    unsafe {
+                        crate::serial::write_string("[INPUT] USB HID attached port=");
+                        crate::write_number(u64::from(port));
+                        crate::serial::write_line(" kind=keyboard");
+                    }
+                }
+                UsbHidKind::Mouse => {
+                    mouse = true;
+                    unsafe {
+                        crate::serial::write_string("[INPUT] USB HID attached port=");
+                        crate::write_number(u64::from(port));
+                        crate::serial::write_line(" kind=mouse");
+                    }
+                }
             }
         }
         unsafe {

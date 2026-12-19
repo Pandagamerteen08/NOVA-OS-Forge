@@ -18,7 +18,8 @@ use core::panic::PanicInfo;
 use common::{
     AppWindow, COLOR_ACCENT, COLOR_ERROR, COLOR_MUTED, COLOR_OK, COLOR_SELECTED, COLOR_TEXT,
     DisplayClient, KEY_DOWN, KEY_ESCAPE, KEY_UP, call_endpoint, draw_chrome, draw_text,
-    exit_process, key_letter, log_text, poll_display, registry_get_service, yield_now,
+    exit_process, key_letter, log_text, poll_display, registry_get_service, runtime_log,
+    yield_now, LOG_LEVEL_ERROR, LOG_LEVEL_INFO, LOG_LEVEL_WARNING,
 };
 use nova_compositor::wire::WireEvent;
 use nova_syscall::SERVICE_ID_DISPLAY;
@@ -336,6 +337,7 @@ fn render(window: &mut AppWindow, state: &PackageState) {
 
 #[panic_handler]
 fn panic_handler(_info: &PanicInfo) -> ! {
+    runtime_log("package-manager", LOG_LEVEL_ERROR, "Package Manager application panic");
     log_text("[PKG-MGR] FAILED: panic\n");
     exit_process(1)
 }
@@ -343,12 +345,15 @@ fn panic_handler(_info: &PanicInfo) -> ! {
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     log_text("[PKG-MGR] Starting NOVA Package Manager application.\n");
+    runtime_log("package-manager", LOG_LEVEL_INFO, "Starting NOVA Package Manager application");
     let Some(display_handle) = registry_get_service(SERVICE_ID_DISPLAY) else {
+        runtime_log("package-manager", LOG_LEVEL_ERROR, "Display service unavailable");
         log_text("[PKG-MGR] Display service unavailable.\n");
         exit_process(2);
     };
     let mut client = DisplayClient::new(display_handle);
     if !client.hello() {
+        runtime_log("package-manager", LOG_LEVEL_ERROR, "Display handshake failed");
         log_text("[PKG-MGR] Display handshake failed.\n");
         exit_process(2);
     }
@@ -361,6 +366,7 @@ pub extern "C" fn _start() -> ! {
         190,
         150,
     ) {
+        runtime_log("package-manager", LOG_LEVEL_ERROR, "Window creation failed");
         log_text("[PKG-MGR] Window creation failed.\n");
         exit_process(3);
     }
@@ -368,14 +374,18 @@ pub extern "C" fn _start() -> ! {
     let endpoint = registry_get_service(SERVICE_PACKAGE).unwrap_or(0);
     state.connect(endpoint);
     if state.connected {
+        runtime_log("package-manager", LOG_LEVEL_INFO, "Package service connected and list requested");
         log_text("[PKG-MGR] Package service connected and list requested.\n");
     } else {
+        runtime_log("package-manager", LOG_LEVEL_WARNING, "Package service unavailable; showing truthful state");
         log_text("[PKG-MGR] Package service unavailable; showing truthful state.\n");
     }
     render(&mut window, &state);
     if !window.commit(&mut client) {
+        runtime_log("package-manager", LOG_LEVEL_ERROR, "First frame commit failed");
         exit_process(4);
     }
+    runtime_log("package-manager", LOG_LEVEL_INFO, "Window mapped and first frame committed");
     log_text("[PKG-MGR] Window mapped and first frame committed.\n");
 
     let mut dirty = false;
@@ -388,6 +398,7 @@ pub extern "C" fn _start() -> ! {
                     {
                         window.destroy(&mut client);
                         state.close_all();
+                        runtime_log("package-manager", LOG_LEVEL_INFO, "Close requested; closed cleanly");
                         log_text("[PKG-MGR] Close requested; closed cleanly.\n");
                         exit_process(0);
                     }
@@ -407,6 +418,7 @@ pub extern "C" fn _start() -> ! {
                         KEY_ESCAPE => {
                             window.destroy(&mut client);
                             state.close_all();
+                            runtime_log("package-manager", LOG_LEVEL_INFO, "Closed by Escape");
                             log_text("[PKG-MGR] Closed by Escape.\n");
                             exit_process(0);
                         }
@@ -421,12 +433,14 @@ pub extern "C" fn _start() -> ! {
                             }
                         }
                         code if key_letter(code) == Some(b'r') => {
+                            runtime_log("package-manager", LOG_LEVEL_INFO, "Refreshing package list");
                             state.refresh();
                             dirty = true;
                         }
                         code if key_letter(code) == Some(b'q') => {
                             window.destroy(&mut client);
                             state.close_all();
+                            runtime_log("package-manager", LOG_LEVEL_INFO, "Closed by keyboard");
                             exit_process(0);
                         }
                         _ => {}

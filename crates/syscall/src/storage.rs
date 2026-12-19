@@ -150,8 +150,13 @@ pub struct VolumeInfo {
     pub first_lba: u64,
     /// Partition length in logical blocks.
     pub block_count: u64,
-    /// Reserved, zero.
-    pub reserved: u32,
+    /// Non-zero when the storage service mounted this volume writable.
+    ///
+    /// Callers that need persistence use this flag instead of probing the
+    /// volume with extra writes at boot. A real write can still fail later
+    /// (for example when a volume is full), and every writer must handle that
+    /// failure without crashing.
+    pub writable: u32,
     /// NUL-padded partition name.
     pub name: [u8; 36],
 }
@@ -807,7 +812,7 @@ mod tests {
             fs_type: crate::STORAGE_FS_FAT16,
             first_lba: 2,
             block_count: 3,
-            reserved: 0,
+            writable: 0,
             name: [0; 36],
         };
         let base = core::ptr::addr_of!(volume) as usize;
@@ -819,7 +824,7 @@ mod tests {
         assert_eq!(core::ptr::addr_of!(volume.fs_type) as usize - base, 4);
         assert_eq!(core::ptr::addr_of!(volume.first_lba) as usize - base, 8);
         assert_eq!(core::ptr::addr_of!(volume.block_count) as usize - base, 16);
-        assert_eq!(core::ptr::addr_of!(volume.reserved) as usize - base, 24);
+        assert_eq!(core::ptr::addr_of!(volume.writable) as usize - base, 24);
         assert_eq!(core::ptr::addr_of!(volume.name) as usize - base, 28);
     }
 

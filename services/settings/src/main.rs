@@ -51,9 +51,11 @@ const OP_STATUS: u32 = 4;
 
 const SETTINGS_PATH: &str = "/system/settings.bin";
 const STARTUP_SOUND_PATH: &str = "/system/startup-sound";
+const RUNTIME_LOG_LEVEL_PATH: &str = "/system/runtime-log-level";
 
 const KEY_STARTUP_SOUND: u8 = 1;
 const KEY_HIGH_CONTRAST: u8 = 2;
+const KEY_RUNTIME_LOG_LEVEL: u8 = 3;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -211,6 +213,15 @@ fn load_settings() {
         }
     }
     let _ = buffer_ptr;
+    // Keep the logging service's level file synchronized with the persisted
+    // schema value, even when the snapshot predates the level file.
+    if unsafe { STORAGE_AVAILABLE } && !unsafe { READ_ONLY_FALLBACK } {
+        let level = match store_ref().get("diagnostics.runtime_log_level") {
+            Ok(Value::Text(text)) => canonical_runtime_log_level(text.as_str()).unwrap_or("Info"),
+            _ => "Info",
+        };
+        let _ = write_runtime_log_level(level);
+    }
 }
 
 fn map_settings_error(error: nova_settings::SettingsError) -> i32 {
@@ -267,6 +278,51 @@ fn persist_store() -> Result<(), i32> {
     }
 }
 
+fn canonical_runtime_log_level(input: &str) -> Option<&'static str> {
+    let value = input.trim();
+    if value.eq_ignore_ascii_case("error") {
+        Some("Error")
+    } else if value.eq_ignore_ascii_case("warning") || value.eq_ignore_ascii_case("warn") {
+        Some("Warning")
+    } else if value.eq_ignore_ascii_case("info") {
+        Some("Info")
+    } else if value.eq_ignore_ascii_case("debug") {
+        Some("Debug")
+    } else {
+        None
+    }
+}
+
+fn write_runtime_log_level(level: &str) -> Result<(), i32> {
+    if !unsafe { STORAGE_AVAILABLE } || unsafe { READ_ONLY_FALLBACK } {
+        return Err(STATUS_NO_DEVICE);
+    }
+    let endpoint = unsafe { STORAGE_ENDPOINT };
+    let volume = unsafe { STORE_VOLUME };
+    let data: &[u8] = match level {
+        "Error" => b"Error\n",
+        "Warning" => b"Warning\n",
+        "Debug" => b"Debug\n",
+        _ => b"Info\n",
+    };
+    match storage_write_file_atomic(endpoint, volume, RUNTIME_LOG_LEVEL_PATH, data) {
+        Ok(()) => {
+            log_text("[SETTINGS] runtime log level file updated: ");
+            log_text(level);
+            log_text("\n");
+            Ok(())
+        }
+        Err(status) => {
+            log_number(
+                "[SETTINGS] runtime log level file failed status ",
+                status as u64,
+                "\n",
+            );
+            Err(status)
+        }
+    }
+}
+
 fn write_startup_sound_flag(enabled: bool) -> Result<(), i32> {
     if !unsafe { STORAGE_AVAILABLE } || unsafe { READ_ONLY_FALLBACK } {
         return Err(STATUS_NO_DEVICE);
@@ -311,6 +367,10 @@ fn resolve_key(input: &str) -> Option<(&str, u8)> {
         "interface_scale" => Some(("display.scale", 0)),
         "reduced_motion" => Some(("accessibility.reduced_motion", 0)),
         "locale" => Some(("locale.language", 0)),
+        "runtime_log_level" | "runtime_log_verbosity" | "logging.level"
+        | "runtime_logging.level" | "diagnostics.runtime_log_level" => {
+            Some(("diagnostics.runtime_log_level", KEY_RUNTIME_LOG_LEVEL))
+        }
         _ => None,
     };
     if let Some(pair) = alias {
@@ -540,9 +600,24 @@ fn handle_set(reply_handle: u64, request: &SettingsRequest) -> bool {
             Err(status) => send_reply(reply_handle, request, status, 0, ""),
         };
     }
-    let value = match parse_value_for(canonical, value_text) {
-        Ok(value) => value,
-        Err(status) => return send_reply(reply_handle, request, status, 0, ""),
+    let level_text = if special == KEY_RUNTIME_LOG_LEVEL {
+        match canonical_runtime_log_level(value_text) {
+            Some(level) => Some(level),
+            None => return send_reply(reply_handle, request, STATUS_INVALID_ARGUMENT, 0, ""),
+        }
+    } else {
+        None
+    };
+    let value = if let Some(level) = level_text {
+        match Text::new(level) {
+            Ok(text) => Value::Text(text),
+            Err(error) => return send_reply(reply_handle, request, map_settings_error(error), 0, ""),
+        }
+    } else {
+        match parse_value_for(canonical, value_text) {
+            Ok(value) => value,
+            Err(status) => return send_reply(reply_handle, request, status, 0, ""),
+        }
     };
     if let Err(error) = store.set(Layer::User, canonical, value, false) {
         return send_reply(reply_handle, request, map_settings_error(error), 0, "");
@@ -552,6 +627,11 @@ fn handle_set(reply_handle: u64, request: &SettingsRequest) -> bool {
         if let Err(status) = write_startup_sound_flag(enabled) {
             return send_reply(reply_handle, request, status, 0, "");
         }
+    }
+    if let Some(level) = level_text
+        && let Err(status) = write_runtime_log_level(level)
+    {
+        return send_reply(reply_handle, request, status, 0, "");
     }
     match persist_store() {
         Ok(()) => {
@@ -577,9 +657,14 @@ fn handle_reset(reply_handle: u64, request: &SettingsRequest) -> bool {
         return send_reply(reply_handle, request, STATUS_INVALID_ARGUMENT, 0, "");
     }
     let store = store_ref();
+    let mut reset_runtime_log_level = false;
     let reset_result = match key_text {
-        None => store.reset_user_profile().map(|_| ()),
-        Some("*") => store.reset_user_profile().map(|_| ()),
+        None => store.reset_user_profile().map(|_| {
+            reset_runtime_log_level = true;
+        }),
+        Some("*") => store.reset_user_profile().map(|_| {
+            reset_runtime_log_level = true;
+        }),
         Some(input) => {
             let Some((canonical, special)) = resolve_key(input) else {
                 return send_reply(reply_handle, request, STATUS_INVALID_ARGUMENT, 0, "");
@@ -588,11 +673,19 @@ fn handle_reset(reply_handle: u64, request: &SettingsRequest) -> bool {
             if result.is_ok() && special == KEY_STARTUP_SOUND {
                 let _ = write_startup_sound_flag(false);
             }
+            if result.is_ok() && special == KEY_RUNTIME_LOG_LEVEL {
+                reset_runtime_log_level = true;
+            }
             result
         }
     };
     if let Err(error) = reset_result {
         return send_reply(reply_handle, request, map_settings_error(error), 0, "");
+    }
+    if reset_runtime_log_level
+        && let Err(status) = write_runtime_log_level("Info")
+    {
+        return send_reply(reply_handle, request, status, 0, "");
     }
     match persist_store() {
         Ok(()) => {

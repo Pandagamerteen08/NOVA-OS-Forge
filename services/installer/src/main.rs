@@ -44,8 +44,11 @@ const TARGET_HANDLE: u64 = 0x0001_0001;
 const SOURCE_HANDLE: u64 = 0x0001_0002;
 
 const MAX_PRESENT_PIXELS: usize = 16_384;
-const MAX_SYSTEM_FILES: usize = 8;
-const MAX_STREAM_FILES: usize = 32;
+// Direct plus recursive /system payloads. The approved ISO has 14 files; the
+// bound leaves room for packaged metadata while keeping stack arrays small.
+const MAX_SYSTEM_FILES: usize = 16;
+// Three ESP boot files plus up to three destination copies per /system file.
+const MAX_STREAM_FILES: usize = 64;
 const SECTORS_PER_MIB: u64 = 2048;
 const MAX_BOOT_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -189,10 +192,24 @@ fn fail(reason: &str, code: u64) -> ! {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct BlockIoError;
 
+const BLOCK_SIZE: usize = 512;
+const BLOCK_BATCH_SECTORS: usize = 8;
+const BLOCK_BATCH_BYTES: usize = BLOCK_BATCH_SECTORS * BLOCK_SIZE;
+
 struct KernelBlock {
     handle: u64,
     geometry: Geometry,
     writable: bool,
+    // Coalesce contiguous single-sector writes into one 4 KiB kernel block
+    // request. The kernel accepts at most MAX_BLOCK_WRITE_BYTES (4 KiB) in a
+    // request and performs the whole run as one multi-sector PIO command.
+    pending: [u8; BLOCK_BATCH_BYTES],
+    pending_lba: u64,
+    pending_count: u32,
+    // Small read cache for sequential FAT and verification reads.
+    read_cache: [u8; BLOCK_BATCH_BYTES],
+    read_lba: u64,
+    read_count: u32,
 }
 
 const LBA28_SECTOR_BOUND: u64 = 0x1000_0000;
@@ -223,7 +240,113 @@ fn query_block_info() -> Result<BlockInfoResponse, &'static str> {
     Ok(response)
 }
 
+fn raw_block_read(
+    handle: u64,
+    lba: u64,
+    count: u32,
+    buffer_ptr: u64,
+    buffer_len: u32,
+) -> Result<(), BlockIoError> {
+    let request = BlockReadRequest {
+        header: RecordHeader::new(size_of::<BlockReadRequest>() as u32),
+        block_device_handle: handle,
+        lba,
+        count,
+        buffer_len,
+        buffer_ptr,
+    };
+    let mut response = zeroed::<BlockReadResponse>();
+    let result = unsafe {
+        syscall4(
+            SYS_BLOCK_READ,
+            (&raw const request) as u64,
+            size_of::<BlockReadRequest>() as u64,
+            (&raw mut response) as u64,
+            size_of::<BlockReadResponse>() as u64,
+        )
+    };
+    if is_error(result)
+        || response.header.version != ABI_RECORD_VERSION
+        || response.header.status != STATUS_OK
+    {
+        return Err(BlockIoError);
+    }
+    Ok(())
+}
+
+fn raw_block_write(
+    handle: u64,
+    lba: u64,
+    count: u32,
+    buffer_ptr: u64,
+    buffer_len: u32,
+) -> Result<(), BlockIoError> {
+    let request = BlockWriteRequest {
+        header: RecordHeader::new(size_of::<BlockWriteRequest>() as u32),
+        block_device_handle: handle,
+        lba,
+        count,
+        buffer_len,
+        buffer_ptr,
+    };
+    let mut response = zeroed::<BlockWriteResponse>();
+    let result = unsafe {
+        syscall4(
+            SYS_BLOCK_WRITE,
+            (&raw const request) as u64,
+            size_of::<BlockWriteRequest>() as u64,
+            (&raw mut response) as u64,
+            size_of::<BlockWriteResponse>() as u64,
+        )
+    };
+    if is_error(result)
+        || response.header.version != ABI_RECORD_VERSION
+        || response.header.status != STATUS_OK
+    {
+        return Err(BlockIoError);
+    }
+    Ok(())
+}
+
+fn raw_block_flush(handle: u64) -> Result<(), BlockIoError> {
+    let request = BlockFlushRequest {
+        header: RecordHeader::new(size_of::<BlockFlushRequest>() as u32),
+        block_device_handle: handle,
+    };
+    let mut response = zeroed::<BlockFlushResponse>();
+    let result = unsafe {
+        syscall4(
+            SYS_BLOCK_FLUSH,
+            (&raw const request) as u64,
+            size_of::<BlockFlushRequest>() as u64,
+            (&raw mut response) as u64,
+            size_of::<BlockFlushResponse>() as u64,
+        )
+    };
+    if is_error(result)
+        || response.header.version != ABI_RECORD_VERSION
+        || response.header.status != STATUS_OK
+    {
+        return Err(BlockIoError);
+    }
+    Ok(())
+}
+
 impl KernelBlock {
+    fn new_empty(handle: u64, geometry: Geometry, writable: bool) -> Self {
+        Self {
+            handle,
+            geometry,
+            writable,
+            pending: [0u8; BLOCK_BATCH_BYTES],
+            pending_lba: 0,
+            pending_count: 0,
+            read_cache: [0u8; BLOCK_BATCH_BYTES],
+            read_lba: 0,
+            read_count: 0,
+        }
+    }
+
     fn open(handle: u64, require_writable: bool) -> Result<Self, &'static str> {
         let response = query_block_info()?;
         if require_writable && response.read_only != 0 {
@@ -232,15 +355,11 @@ impl KernelBlock {
         let geometry = Geometry::new(
             response.block_size as usize,
             response.block_count,
-            (response.max_transfer_blocks as usize).clamp(1, 1),
+            (response.max_transfer_blocks as usize).clamp(1, BLOCK_BATCH_SECTORS),
             8,
         )
         .map_err(|_| "block device geometry is invalid")?;
-        Ok(Self {
-            handle,
-            geometry,
-            writable: require_writable,
-        })
+        Ok(Self::new_empty(handle, geometry, require_writable))
     }
 
     /// Opens the secondary (source) block capability.
@@ -252,20 +371,48 @@ impl KernelBlock {
     /// any GPT or FAT parser uses it.
     fn open_source(handle: u64) -> Result<Self, &'static str> {
         let response = query_block_info()?;
-        let mut block = Self {
-            handle,
-            geometry: Geometry::new(response.block_size as usize, LBA28_SECTOR_BOUND, 1, 8)
-                .map_err(|_| "source block geometry is invalid")?,
-            writable: false,
-        };
+        let initial = Geometry::new(
+            response.block_size as usize,
+            LBA28_SECTOR_BOUND,
+            (response.max_transfer_blocks as usize).clamp(1, BLOCK_BATCH_SECTORS),
+            8,
+        )
+        .map_err(|_| "source block geometry is invalid")?;
+        let mut block = Self::new_empty(handle, initial, false);
         let sectors = block.measure_source_capacity()?;
-        block.geometry = Geometry::new(response.block_size as usize, sectors, 1, 8)
-            .map_err(|_| "source block capacity is invalid")?;
+        block.geometry = Geometry::new(
+            response.block_size as usize,
+            sectors,
+            (response.max_transfer_blocks as usize).clamp(1, BLOCK_BATCH_SECTORS),
+            8,
+        )
+        .map_err(|_| "source block capacity is invalid")?;
         Ok(block)
     }
 
+    fn invalidate_read_cache(&mut self) {
+        self.read_count = 0;
+    }
+
+    fn flush_pending(&mut self) -> Result<(), BlockIoError> {
+        if self.pending_count == 0 {
+            return Ok(());
+        }
+        let lba = self.pending_lba;
+        let count = self.pending_count;
+        let ptr = self.pending.as_ptr() as u64;
+        let len = count * BLOCK_SIZE as u32;
+        let end = lba.checked_add(u64::from(count)).ok_or(BlockIoError)?;
+        if end > self.geometry.block_count() {
+            return Err(BlockIoError);
+        }
+        raw_block_write(self.handle, lba, count, ptr, len)?;
+        self.pending_count = 0;
+        Ok(())
+    }
+
     fn probe_readable_sector(&mut self, lba: u64) -> bool {
-        let mut sector = [0u8; 512];
+        let mut sector = [0u8; BLOCK_SIZE];
         self.read_block(lba, &mut sector).is_ok()
     }
 
@@ -296,65 +443,57 @@ impl BlockDevice for KernelBlock {
     }
 
     fn read_block(&mut self, lba: u64, buffer: &mut [u8]) -> Result<(), Self::Error> {
-        if buffer.len() != 512 || lba >= self.geometry.block_count() {
+        if buffer.len() != BLOCK_SIZE || lba >= self.geometry.block_count() {
             return Err(BlockIoError);
         }
-        let request = BlockReadRequest {
-            header: RecordHeader::new(size_of::<BlockReadRequest>() as u32),
-            block_device_handle: self.handle,
-            lba,
-            count: 1,
-            buffer_len: 512,
-            buffer_ptr: buffer.as_mut_ptr() as u64,
-        };
-        let mut response = zeroed::<BlockReadResponse>();
-        let result = unsafe {
-            syscall4(
-                SYS_BLOCK_READ,
-                (&raw const request) as u64,
-                size_of::<BlockReadRequest>() as u64,
-                (&raw mut response) as u64,
-                size_of::<BlockReadResponse>() as u64,
-            )
-        };
-        if is_error(result)
-            || response.header.version != ABI_RECORD_VERSION
-            || response.header.status != STATUS_OK
-        {
-            return Err(BlockIoError);
+        // A read after buffered writes must observe those writes first.
+        self.flush_pending()?;
+        let hit = self.read_count > 0
+            && lba >= self.read_lba
+            && lba < self.read_lba + u64::from(self.read_count);
+        if !hit {
+            let remaining = self.geometry.block_count() - lba;
+            let batch = remaining.min(BLOCK_BATCH_SECTORS as u64) as u32;
+            let ptr = self.read_cache.as_mut_ptr() as u64;
+            let result = raw_block_read(self.handle, lba, batch, ptr, batch * BLOCK_SIZE as u32);
+            if result.is_err() && batch > 1 {
+                // The final sectors of a device may not support a full batch
+                // spanning the geometry boundary. Fall back to one sector so
+                // capacity probing and end-of-volume reads stay exact.
+                raw_block_read(self.handle, lba, 1, ptr, BLOCK_SIZE as u32)?;
+                self.read_lba = lba;
+                self.read_count = 1;
+            } else {
+                result?;
+                self.read_lba = lba;
+                self.read_count = batch;
+            }
         }
+        let offset = (lba - self.read_lba) as usize * BLOCK_SIZE;
+        buffer.copy_from_slice(&self.read_cache[offset..offset + BLOCK_SIZE]);
         Ok(())
     }
 }
 
 impl WritableBlockDevice for KernelBlock {
     fn write_block(&mut self, lba: u64, buffer: &[u8]) -> Result<(), Self::Error> {
-        if !self.writable || buffer.len() != 512 || lba >= self.geometry.block_count() {
+        if !self.writable || buffer.len() != BLOCK_SIZE || lba >= self.geometry.block_count() {
             return Err(BlockIoError);
         }
-        let request = BlockWriteRequest {
-            header: RecordHeader::new(size_of::<BlockWriteRequest>() as u32),
-            block_device_handle: self.handle,
-            lba,
-            count: 1,
-            buffer_len: 512,
-            buffer_ptr: buffer.as_ptr() as u64,
-        };
-        let mut response = zeroed::<BlockWriteResponse>();
-        let result = unsafe {
-            syscall4(
-                SYS_BLOCK_WRITE,
-                (&raw const request) as u64,
-                size_of::<BlockWriteRequest>() as u64,
-                (&raw mut response) as u64,
-                size_of::<BlockWriteResponse>() as u64,
-            )
-        };
-        if is_error(result)
-            || response.header.version != ABI_RECORD_VERSION
-            || response.header.status != STATUS_OK
-        {
-            return Err(BlockIoError);
+        self.invalidate_read_cache();
+        let contiguous =
+            self.pending_count > 0 && lba == self.pending_lba + u64::from(self.pending_count);
+        if self.pending_count > 0 && !contiguous {
+            self.flush_pending()?;
+        }
+        if self.pending_count == 0 {
+            self.pending_lba = lba;
+        }
+        let offset = self.pending_count as usize * BLOCK_SIZE;
+        self.pending[offset..offset + BLOCK_SIZE].copy_from_slice(buffer);
+        self.pending_count += 1;
+        if self.pending_count as usize >= BLOCK_BATCH_SECTORS {
+            self.flush_pending()?;
         }
         Ok(())
     }
@@ -363,27 +502,16 @@ impl WritableBlockDevice for KernelBlock {
         if !self.writable {
             return Ok(());
         }
-        let request = BlockFlushRequest {
-            header: RecordHeader::new(size_of::<BlockFlushRequest>() as u32),
-            block_device_handle: self.handle,
-        };
-        let mut response = zeroed::<BlockFlushResponse>();
-        let result = unsafe {
-            syscall4(
-                SYS_BLOCK_FLUSH,
-                (&raw const request) as u64,
-                size_of::<BlockFlushRequest>() as u64,
-                (&raw mut response) as u64,
-                size_of::<BlockFlushResponse>() as u64,
-            )
-        };
-        if is_error(result)
-            || response.header.version != ABI_RECORD_VERSION
-            || response.header.status != STATUS_OK
-        {
-            return Err(BlockIoError);
+        self.flush_pending()?;
+        raw_block_flush(self.handle)
+    }
+}
+
+impl Drop for KernelBlock {
+    fn drop(&mut self) {
+        if self.writable && self.pending_count > 0 {
+            let _ = self.flush_pending();
         }
-        Ok(())
     }
 }
 
@@ -698,7 +826,8 @@ fn poll_keyboard() -> Option<nova_syscall::KeyEventRecord> {
 }
 
 /// Waits for one explicit confirmation key. Returns true on Enter, false on
-/// Escape. No timeout installs automatically.
+/// Escape. No timeout installs automatically. Used by informational screens
+/// (completion/error) where no disk write follows.
 fn wait_for_confirmation() -> bool {
     loop {
         if let Some(event) = poll_keyboard()
@@ -709,6 +838,66 @@ fn wait_for_confirmation() -> bool {
             }
             if event.code == key::ESCAPE {
                 return false;
+            }
+        }
+        let _ = unsafe { syscall3(SYS_YIELD, 0, 0, 0) };
+    }
+}
+
+/// Requires the operator to select the displayed target disk by pressing its
+/// number (1). Enter alone does not select a disk, and Escape cancels.
+fn wait_for_target_selection() -> bool {
+    loop {
+        if let Some(event) = poll_keyboard()
+            && event.pressed != 0
+        {
+            if event.code == key::DIGIT0 + 1 {
+                return true;
+            }
+            if event.code == key::ESCAPE {
+                return false;
+            }
+        }
+        let _ = unsafe { syscall3(SYS_YIELD, 0, 0, 0) };
+    }
+}
+
+/// Requires the operator to type the word `INSTALL` followed by Enter before
+/// any write command is issued. Escape cancels; Backspace edits; a wrong
+/// letter restarts the phrase.
+fn wait_for_typed_confirmation() -> bool {
+    // Desired key codes for I N S T A L L (letters use A=1..Z=26).
+    const EXPECTED: [u16; 7] = [
+        key::A + 8,
+        key::A + 13,
+        key::A + 18,
+        key::A + 19,
+        key::A,
+        key::A + 11,
+        key::A + 11,
+    ];
+    let mut matched = 0usize;
+    loop {
+        if let Some(event) = poll_keyboard()
+            && event.pressed != 0
+        {
+            if event.code == key::ESCAPE {
+                return false;
+            }
+            if event.code == key::ENTER {
+                if matched == EXPECTED.len() {
+                    return true;
+                }
+                continue;
+            }
+            if event.code == key::BACKSPACE {
+                matched = matched.saturating_sub(1);
+                continue;
+            }
+            if matched < EXPECTED.len() && event.code == EXPECTED[matched] {
+                matched += 1;
+            } else if (key::A..=key::Z).contains(&event.code) {
+                matched = usize::from(event.code == EXPECTED[0]);
             }
         }
         let _ = unsafe { syscall3(SYS_YIELD, 0, 0, 0) };
@@ -799,7 +988,7 @@ pub extern "C" fn _start() -> ! {
     let target_blocks = target.geometry().block_count();
     let source_blocks = source_block.geometry().block_count();
     log_line_number(
-        "[INSTALLER] target selected capacity=",
+        "[INSTALLER] target detected capacity=",
         target_blocks,
         " sectors",
     );
@@ -808,40 +997,56 @@ pub extern "C" fn _start() -> ! {
         source_blocks,
         " sectors",
     );
+    log_text(
+        "[INSTALLER] catalog target count=1 index=1 bus=ATA role=primary-master read_only=0 writable=1\n",
+    );
+    log_text(
+        "[INSTALLER] catalog source count=1 index=1 bus=ATA role=primary-slave read_only=1 writable=0\n",
+    );
+
+    // Safety: the current block ABI exposes only capacities, not hardware
+    // serials. Refuse the ambiguous case where source and target are the same
+    // size so a miswired or duplicate attachment cannot overwrite the source.
+    if target_blocks == source_blocks {
+        log_text("[INSTALLER] REFUSED reason=target_and_source_same_capacity\n");
+        fail(
+            "target and source disks have identical capacity; cannot prove distinct disks safely",
+            13,
+        );
+    }
 
     let layout = match layout_for_disk(target_blocks) {
         Ok(plan) => plan,
         Err(reason) => fail(reason, 5),
     };
+    log_text(
+        "[INSTALLER] layout validated: ESP 64 MiB, SystemA/SystemB 512 MiB, Recovery 64 MiB, Data remaining\n",
+    );
 
     let mut fat_source = match FatStreamSource::open(&mut source_block) {
         Ok(source) => source,
         Err(_) => fail("source disk has no valid GPT/FAT32 partition", 6),
     };
 
-    let mut source_details = [0u8; 160];
+    let mut source_details = [0u8; 200];
     let mut details_len = 0usize;
     append_bytes(
         &mut source_details,
         &mut details_len,
-        b"Source: GPT + FAT32 payload disk, capacity ",
+        b"Source ATA slave (read-only): FAT32 payload, ",
     );
     append_u64(&mut source_details, &mut details_len, source_blocks);
     append_bytes(&mut source_details, &mut details_len, b" sectors");
 
-    let mut target_details = [0u8; 160];
+    let mut target_details = [0u8; 200];
     let mut target_len = 0usize;
     append_bytes(
         &mut target_details,
         &mut target_len,
-        b"Target: disposable disk, capacity ",
+        b"Target 1/1 ATA master (ERASE ALL DATA): ",
     );
     append_u64(&mut target_details, &mut target_len, target_blocks);
-    append_bytes(
-        &mut target_details,
-        &mut target_len,
-        b" sectors (will be erased)",
-    );
+    append_bytes(&mut target_details, &mut target_len, b" sectors");
 
     let mut layout_details = [0u8; 160];
     let mut layout_len = 0usize;
@@ -861,18 +1066,14 @@ pub extern "C" fn _start() -> ! {
         b" MiB (NovaFS bounded 16 MiB model)",
     );
 
-    let mut source_name_storage = [[0u8; 64]; MAX_SYSTEM_FILES];
+    let mut source_name_storage = [[0u8; 96]; MAX_SYSTEM_FILES];
     let mut source_name_lens = [0usize; MAX_SYSTEM_FILES];
     let mut source_sizes = [0u64; MAX_SYSTEM_FILES];
     let mut system_count = 0usize;
     let mut skipped = 0u32;
     if fat_source
-        .for_each_file("/system", |name, size| {
-            if system_count >= MAX_SYSTEM_FILES
-                || name.len() > 64
-                || size == 0
-                || size > nova_installer::engine::MAX_INSTALL_FILE_BYTES as u64
-            {
+        .for_each_file_recursive("/system", |name, size| {
+            if system_count >= MAX_SYSTEM_FILES || name.len() > 96 || size == 0 {
                 skipped += 1;
                 return;
             }
@@ -886,6 +1087,11 @@ pub extern "C" fn _start() -> ! {
     {
         fail("source /system directory is unreadable", 7);
     }
+    log_line_number(
+        "[INSTALLER] source system payloads discovered=",
+        system_count as u64,
+        "",
+    );
 
     let bootx64_size = match fat_source.file_size("/EFI/BOOT/BOOTX64.EFI") {
         Ok(size) if size > 0 && size <= MAX_BOOT_FILE_BYTES => size,
@@ -913,20 +1119,46 @@ pub extern "C" fn _start() -> ! {
     let layout_line = core::str::from_utf8(&layout_details[..layout_len]).unwrap_or("");
     let summary_title = "NOVA OS Installer";
     let summary_lines = [source_line, target_line, layout_line];
+
+    // Step 1: explicit target selection. No disk write has been issued yet.
     if !present_screen(
         summary_title,
         &summary_lines,
-        "Enter = Install (erases target)    Esc = Cancel",
+        "Select target disk [1 of 1]: press 1    Esc = Cancel",
         None,
     ) {
         fail("cannot present installer screen", 9);
     }
-    let confirmed = wait_for_confirmation();
-    if !confirmed {
+    if !wait_for_target_selection() {
+        log_text("[INSTALLER] target selection cancelled; no writes performed\n");
         log_text("[INSTALLER] cancelled by user\n");
         exit_process(2);
     }
-    log_text("[INSTALLER] confirmed\n");
+    log_text("[INSTALLER] target selected: catalog count=1 index=1 bus=ATA role=primary-master\n");
+
+    // Step 2: destructive-operation confirmation by typing INSTALL.
+    if !present_screen(
+        summary_title,
+        &[
+            source_line,
+            target_line,
+            layout_line,
+            "Type INSTALL and press Enter to erase the selected target disk.",
+        ],
+        "Confirm erase: type INSTALL then Enter    Esc = Cancel",
+        Some((
+            "Destructive operation: target partition table and data will be replaced",
+            COLOR_WARN,
+        )),
+    ) {
+        fail("cannot present installer confirmation screen", 9);
+    }
+    if !wait_for_typed_confirmation() {
+        log_text("[INSTALLER] confirmation cancelled; no writes performed\n");
+        log_text("[INSTALLER] cancelled by user\n");
+        exit_process(2);
+    }
+    log_text("[INSTALLER] confirmed: typed INSTALL\n");
     let _ = present_screen(
         summary_title,
         &summary_lines,
@@ -985,6 +1217,8 @@ pub extern "C" fn _start() -> ! {
         append_bytes(&mut b_paths[index], &mut entry.3, b"/system/");
         append_bytes(&mut b_paths[index], &mut entry.3, name);
     }
+    let mut esp_only = 0u32;
+    let mut nova_count = 0usize;
     for index in 0..system_count {
         let (src_len, esp_len, a_len, b_len) = path_lens[index];
         let Ok(src) = core::str::from_utf8(&source_paths[index][..src_len]) else {
@@ -993,26 +1227,57 @@ pub extern "C" fn _start() -> ! {
         let Ok(esp) = core::str::from_utf8(&esp_paths[index][..esp_len]) else {
             fail("ESP payload name is invalid", 10);
         };
-        let Ok(sys_a) = core::str::from_utf8(&a_paths[index][..a_len]) else {
-            fail("System A payload name is invalid", 10);
+        if count >= MAX_STREAM_FILES {
+            fail("too many payload files for the bounded installer", 10);
+        }
+        // The ESP is FAT32 and can hold every approved signed payload.
+        files[count] = StreamInstallFile {
+            partition: nova_installer::PartitionRole::Esp,
+            path: esp,
+            source_path: src,
+            size: source_sizes[index],
         };
-        let Ok(sys_b) = core::str::from_utf8(&b_paths[index][..b_len]) else {
-            fail("System B payload name is invalid", 10);
-        };
-        for (partition, path) in [
-            (nova_installer::PartitionRole::Esp, esp),
-            (nova_installer::PartitionRole::SystemA, sys_a),
-            (nova_installer::PartitionRole::SystemB, sys_b),
-        ] {
-            files[count] = StreamInstallFile {
-                partition,
-                path,
-                source_path: src,
-                size: source_sizes[index],
+        count += 1;
+        // The bounded NovaFS slots accept files up to 128 KiB. Larger files
+        // remain available on the ESP and in the signed kernel-embedded set;
+        // never silently drop them from the installed disk.
+        if source_sizes[index] <= nova_installer::engine::MAX_INSTALL_FILE_BYTES as u64
+            && nova_count < nova_installer::engine::MAX_FILES_PER_NOVA_PARTITION
+        {
+            let Ok(sys_a) = core::str::from_utf8(&a_paths[index][..a_len]) else {
+                fail("System A payload name is invalid", 10);
             };
-            count += 1;
+            let Ok(sys_b) = core::str::from_utf8(&b_paths[index][..b_len]) else {
+                fail("System B payload name is invalid", 10);
+            };
+            for (partition, path) in [
+                (nova_installer::PartitionRole::SystemA, sys_a),
+                (nova_installer::PartitionRole::SystemB, sys_b),
+            ] {
+                if count >= MAX_STREAM_FILES {
+                    fail("too many payload files for the bounded installer", 10);
+                }
+                files[count] = StreamInstallFile {
+                    partition,
+                    path,
+                    source_path: src,
+                    size: source_sizes[index],
+                };
+                count += 1;
+            }
+            nova_count += 1;
+        } else {
+            esp_only += 1;
         }
     }
+    if esp_only > 0 {
+        log_line_number(
+            "[INSTALLER] payloads ESP-only (NovaFS 128 KiB/slot limit)=",
+            u64::from(esp_only),
+            "",
+        );
+    }
+    log_line_number("[INSTALLER] write started payload_files=", count as u64, "");
     let result = install_to_disk_streaming(&mut target, &layout, &files[..count], &mut fat_source);
     let report: InstallReport = match result {
         Ok(report) => report,
@@ -1029,6 +1294,7 @@ pub extern "C" fn _start() -> ! {
         }
     };
 
+    log_text("[INSTALLER] write completed\n");
     log_text("[INSTALLER] partition table written\n");
     log_text("[INSTALLER] filesystem formatted ESP/SystemA/SystemB/Recovery/Data\n");
     log_text("[INSTALLER] boot files installed\n");

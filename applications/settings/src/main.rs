@@ -2,9 +2,10 @@
 //!
 //! Connects to the trusted settings service through the service-manager
 //! registry. Shows only implemented, persisted settings: startup sound,
-//! display theme and text scale. Changes are sent with the real service SET
-//! operation and are reflected only after the service accepts them. When
-//! storage or the service is unavailable, the app says so truthfully.
+//! display theme, text scale and runtime log verbosity. Changes are sent with
+//! the real service SET operation and are reflected only after the service
+//! accepts them. When storage or the service is unavailable, the app says so
+//! truthfully.
 
 #![no_std]
 #![no_main]
@@ -19,7 +20,8 @@ use common::{
     AppWindow, COLOR_ACCENT, COLOR_ERROR, COLOR_MUTED, COLOR_OK, COLOR_SELECTED, COLOR_TEXT,
     DisplayClient, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_SPACE, KEY_UP, call_endpoint,
     draw_chrome, draw_rect_outline, draw_text, exit_process, key_letter, log_text, poll_display,
-    registry_get_service, yield_now,
+    registry_get_service, runtime_log, yield_now, LOG_LEVEL_ERROR, LOG_LEVEL_INFO,
+    LOG_LEVEL_WARNING,
 };
 use nova_compositor::wire::WireEvent;
 use nova_syscall::{SERVICE_ID_DISPLAY, SERVICE_ID_SETTINGS};
@@ -68,6 +70,8 @@ struct SettingsState {
     theme: [u8; 16],
     theme_len: usize,
     text_scale: u32,
+    log_level: [u8; 8],
+    log_level_len: usize,
     selected: usize,
     status: [u8; 96],
     status_len: usize,
@@ -85,6 +89,8 @@ impl SettingsState {
             theme: *b"dark\0\0\0\0\0\0\0\0\0\0\0\0",
             theme_len: 4,
             text_scale: 100,
+            log_level: *b"Info\0\0\0\0",
+            log_level_len: 4,
             selected: 0,
             status: *b"Connecting...\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
             status_len: 13,
@@ -98,6 +104,10 @@ impl SettingsState {
 
     fn theme_text(&self) -> &str {
         core::str::from_utf8(&self.theme[..self.theme_len]).unwrap_or("dark")
+    }
+
+    fn log_level_text(&self) -> &str {
+        core::str::from_utf8(&self.log_level[..self.log_level_len]).unwrap_or("Info")
     }
 
     fn set_status(&mut self, text: &str, error: bool) {
@@ -188,7 +198,14 @@ impl SettingsState {
                 self.theme[..take].copy_from_slice(&bytes[..take]);
                 self.theme_len = take;
             }
-            _ => self.text_scale = value.parse::<u32>().unwrap_or(100),
+            2 => self.text_scale = value.parse::<u32>().unwrap_or(100),
+            _ => {
+                let bytes = value.as_bytes();
+                let take = bytes.len().min(self.log_level.len());
+                self.log_level = [0u8; 8];
+                self.log_level[..take].copy_from_slice(&bytes[..take]);
+                self.log_level_len = take;
+            }
         }
     }
 
@@ -207,6 +224,7 @@ impl SettingsState {
         self.load_value("startup.sound", 0);
         self.load_value("theme", 1);
         self.load_value("text_scale", 2);
+        self.load_value("runtime_log_level", 3);
         if self.writable {
             self.set_status("Changes are persisted by the settings service", false);
         }
@@ -263,6 +281,7 @@ impl SettingsState {
                 } else {
                     "Startup sound disabled"
                 };
+                runtime_log("settings-app", LOG_LEVEL_INFO, "Startup sound setting changed");
                 self.apply_change("startup.sound", value, success);
                 if !self.status_error {
                     self.startup_sound = next;
@@ -289,7 +308,7 @@ impl SettingsState {
                     self.theme_len = next.len();
                 }
             }
-            _ => {
+            2 => {
                 let scales = [100u32, 125, 150, 175, 200];
                 let index = scales
                     .iter()
@@ -312,6 +331,29 @@ impl SettingsState {
                 self.apply_change("text_scale", text, success);
                 if !self.status_error {
                     self.text_scale = next;
+                }
+            }
+            _ => {
+                let levels: [&str; 4] = ["Error", "Warning", "Info", "Debug"];
+                let current = self.log_level_text();
+                let index = levels
+                    .iter()
+                    .position(|level| *level == current)
+                    .unwrap_or(2);
+                let next = levels[(index + 1) % levels.len()];
+                let success = match next {
+                    "Error" => "Runtime log level set: Error",
+                    "Warning" => "Runtime log level set: Warning",
+                    "Info" => "Runtime log level set: Info",
+                    _ => "Runtime log level set: Debug",
+                };
+                runtime_log("settings-app", LOG_LEVEL_INFO, "Requesting runtime log level change");
+                self.apply_change("runtime_log_level", next, success);
+                if !self.status_error {
+                    let bytes = next.as_bytes();
+                    self.log_level = [0u8; 8];
+                    self.log_level[..bytes.len()].copy_from_slice(bytes);
+                    self.log_level_len = bytes.len();
                 }
             }
         }
@@ -389,6 +431,7 @@ fn render(window: &mut AppWindow, state: &SettingsState) {
             ("Startup sound", sound),
             ("Theme", state.theme_text()),
             ("Text scale", ""),
+            ("Runtime log level", state.log_level_text()),
         ];
         for (index, (label, value)) in rows.iter().enumerate() {
             let selected = index == state.selected;
@@ -456,6 +499,7 @@ fn render(window: &mut AppWindow, state: &SettingsState) {
 
 #[panic_handler]
 fn panic_handler(_info: &PanicInfo) -> ! {
+    runtime_log("settings-app", LOG_LEVEL_ERROR, "Settings application panic");
     log_text("[SETTINGS-APP] FAILED: panic\n");
     exit_process(1)
 }
@@ -463,12 +507,15 @@ fn panic_handler(_info: &PanicInfo) -> ! {
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     log_text("[SETTINGS-APP] Starting NOVA Settings application.\n");
+    runtime_log("settings-app", LOG_LEVEL_INFO, "Starting NOVA Settings application");
     let Some(display_handle) = registry_get_service(SERVICE_ID_DISPLAY) else {
+        runtime_log("settings-app", LOG_LEVEL_ERROR, "Display service unavailable");
         log_text("[SETTINGS-APP] Display service unavailable.\n");
         exit_process(2);
     };
     let mut client = DisplayClient::new(display_handle);
     if !client.hello() {
+        runtime_log("settings-app", LOG_LEVEL_ERROR, "Display handshake failed");
         log_text("[SETTINGS-APP] Display handshake failed.\n");
         exit_process(2);
     }
@@ -481,6 +528,7 @@ pub extern "C" fn _start() -> ! {
         190,
         150,
     ) {
+        runtime_log("settings-app", LOG_LEVEL_ERROR, "Window creation failed");
         log_text("[SETTINGS-APP] Window creation failed.\n");
         exit_process(3);
     }
@@ -489,14 +537,18 @@ pub extern "C" fn _start() -> ! {
     let endpoint = registry_get_service(SERVICE_ID_SETTINGS).unwrap_or(0);
     state.connect(endpoint);
     if state.connected {
+        runtime_log("settings-app", LOG_LEVEL_INFO, "Settings service connected");
         log_text("[SETTINGS-APP] Settings service connected.\n");
     } else {
+        runtime_log("settings-app", LOG_LEVEL_WARNING, "Settings service unavailable");
         log_text("[SETTINGS-APP] Settings service unavailable.\n");
     }
     render(&mut window, &state);
     if !window.commit(&mut client) {
+        runtime_log("settings-app", LOG_LEVEL_ERROR, "First frame commit failed");
         exit_process(4);
     }
+    runtime_log("settings-app", LOG_LEVEL_INFO, "Window mapped and first frame committed");
     log_text("[SETTINGS-APP] Window mapped and first frame committed.\n");
 
     let mut dirty = false;
@@ -511,6 +563,7 @@ pub extern "C" fn _start() -> ! {
                         if state.endpoint != 0 {
                             common::close_handle(state.endpoint);
                         }
+                        runtime_log("settings-app", LOG_LEVEL_INFO, "Close requested; closed cleanly");
                         log_text("[SETTINGS-APP] Close requested; closed cleanly.\n");
                         exit_process(0);
                     }
@@ -532,6 +585,7 @@ pub extern "C" fn _start() -> ! {
                             if state.endpoint != 0 {
                                 common::close_handle(state.endpoint);
                             }
+                            runtime_log("settings-app", LOG_LEVEL_INFO, "Closed by Escape");
                             log_text("[SETTINGS-APP] Closed by Escape.\n");
                             exit_process(0);
                         }
@@ -540,7 +594,7 @@ pub extern "C" fn _start() -> ! {
                             dirty = true;
                         }
                         KEY_DOWN => {
-                            if state.selected < 2 {
+                            if state.selected < 3 {
                                 state.selected += 1;
                             }
                             dirty = true;
@@ -560,6 +614,11 @@ pub extern "C" fn _start() -> ! {
                         }
                         code if key_letter(code) == Some(b't') => {
                             state.selected = 1;
+                            state.activate();
+                            dirty = true;
+                        }
+                        code if key_letter(code) == Some(b'l') => {
+                            state.selected = 3;
                             state.activate();
                             dirty = true;
                         }

@@ -721,6 +721,52 @@ def _build_nexe_artifacts(devtools, signing_key, output):
             app_records[iso_path] = (spec, built_path, record)
         p.ok("Signed and staged /" + iso_path)
 
+    # The window-management test executable is launched in production-style
+    # builds too, so it gets its own signed container embedded in the kernel
+    # without being placed in the approved ISO layout.
+    extra_spec = {
+        "payload": "window_test.elf",
+        "id": "org.nova.window-test",
+        "display_name": "NOVA Window Test",
+    }
+    extra_payload = output.payload_export / extra_spec["payload"]
+    if not extra_payload.is_file():
+        raise p.ToolError(
+            "The kernel build did not export the embedded .nexe source payload "
+            + extra_spec["payload"]
+        )
+    extra_sha = p.sha256_file(extra_payload)
+    extra_manifest = staging / "manifests" / (extra_spec["id"] + ".nexe.toml")
+    _write_nexe_manifest(extra_manifest, extra_spec)
+    extra_built = staging / "built-embedded" / "window-test.nexe"
+    extra_built.parent.mkdir(parents=True, exist_ok=True)
+    packed = p.run(
+        [
+            str(devtools),
+            "pack",
+            "nexe",
+            "--manifest",
+            str(extra_manifest),
+            "--payload",
+            str(extra_payload),
+            "--out",
+            str(extra_built),
+            "--key",
+            str(signing_key),
+        ],
+        capture=True,
+        check=False,
+    )
+    if packed.returncode != 0 or not extra_built.is_file():
+        raise p.ToolError(
+            "Failed to sign embedded window-test.nexe: "
+            + (packed.stdout or "").strip()
+        )
+    _verify_devtools_container(
+        devtools, "nexe", extra_built, trust_spec, key_id, extra_sha
+    )
+    p.ok("Signed embedded container for window-test")
+
     for iso_path in sorted(app_records):
         spec, built_path, record = app_records[iso_path]
         spec_sha = record["sha256"]
@@ -992,6 +1038,26 @@ def _validate_kernel_isolation(entry, kernel):
                 "The " + key + " kernel contains another test configuration: "
                 + marker.decode("ascii", errors="replace")
             )
+
+
+def _validate_signed_embedding(kernel, staging):
+    """Check that a staged kernel embeds the exact signed startup container."""
+    kernel = Path(kernel)
+    staging = Path(staging)
+    startup = staging / "built" / "startup.nexe"
+    if not startup.is_file():
+        raise p.ToolError("Signed startup.nexe staging artifact is missing.")
+    if not kernel.is_file():
+        raise p.ToolError("Signed-embedding kernel binary is missing.")
+    data = kernel.read_bytes()
+    if startup.read_bytes() not in data:
+        raise p.ToolError(
+            "The production kernel does not embed the signed startup.nexe container."
+        )
+    if b"[NEXE-TEST] valid=" not in data:
+        raise p.ToolError(
+            "The production kernel does not contain the .nexe verification self-test."
+        )
 
 
 def _build_kernels(cargo, output):
@@ -1560,6 +1626,7 @@ def main(argv=None):
 
         p.section("Kernel compilation")
         previous_export = os.environ.get("NOVA_PAYLOAD_EXPORT_DIR")
+        previous_signed = os.environ.pop("NOVA_SIGNED_NEXE_DIR", None)
         output.payload_export.mkdir(parents=True, exist_ok=True)
         os.environ["NOVA_PAYLOAD_EXPORT_DIR"] = str(output.payload_export)
         try:
@@ -1569,8 +1636,28 @@ def main(argv=None):
                 os.environ.pop("NOVA_PAYLOAD_EXPORT_DIR", None)
             else:
                 os.environ["NOVA_PAYLOAD_EXPORT_DIR"] = previous_export
+            if previous_signed is not None:
+                os.environ["NOVA_SIGNED_NEXE_DIR"] = previous_signed
 
         nexe_artifacts = _build_nexe_artifacts(devtools, signing_key, output)
+
+        p.section("Signed .nexe embedding kernel build")
+        previous_signed = os.environ.get("NOVA_SIGNED_NEXE_DIR")
+        previous_export_second = os.environ.pop("NOVA_PAYLOAD_EXPORT_DIR", None)
+        os.environ["NOVA_SIGNED_NEXE_DIR"] = str(output.nexe_staging)
+        try:
+            kernels = _build_kernels(cargo, output)
+        finally:
+            if previous_export_second is not None:
+                os.environ["NOVA_PAYLOAD_EXPORT_DIR"] = previous_export_second
+            if previous_signed is None:
+                os.environ.pop("NOVA_SIGNED_NEXE_DIR", None)
+            else:
+                os.environ["NOVA_SIGNED_NEXE_DIR"] = previous_signed
+        for entry in p.BOOT_ENTRIES:
+            staged_kernel = output.iso_root / "boot" / "limine" / entry["kernel"]
+            _validate_signed_embedding(staged_kernel, output.nexe_staging)
+        p.ok("Production kernel embeds the verified signed .nexe containers")
 
         p.section("ISO staging boundary")
         _validate_iso_staging(output.iso_root)

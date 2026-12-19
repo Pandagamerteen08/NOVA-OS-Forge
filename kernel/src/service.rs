@@ -17,13 +17,16 @@ use nova_syscall::{
     InputStatusRequest, InputStatusResponse, KeyEventRecord, MAX_BLOCK_READ_BYTES,
     MAX_BLOCK_WRITE_BYTES, PointerEventRecord, SERVICE_ID_ACCOUNTS, SERVICE_ID_AUDIO,
     SERVICE_ID_DEVICE_MANAGER, SERVICE_ID_DISPLAY, SERVICE_ID_FILES, SERVICE_ID_HELP,
-    SERVICE_ID_INSTALLER, SERVICE_ID_NETWORK, SERVICE_ID_PACKAGE, SERVICE_ID_PACKAGE_MANAGER,
-    SERVICE_ID_SERVICE_MANAGER, SERVICE_ID_SESSION, SERVICE_ID_SETTINGS, SERVICE_ID_SETTINGS_APP,
-    SERVICE_ID_SETUP, SERVICE_ID_STARTUP, SERVICE_ID_STORAGE, SERVICE_ID_SYSTEM_MONITOR,
-    SERVICE_ID_TERMINAL, SERVICE_ID_WINDOW_TEST, STATUS_BUSY, STATUS_FAULT,
-    STATUS_INVALID_ARGUMENT, STATUS_IO, STATUS_NO_DEVICE, STATUS_NOT_SUPPORTED, STATUS_OK,
-    STATUS_PERMISSION, STATUS_STATE, STATUS_WRONG_TYPE, ServiceStartRequest, ServiceStartResponse,
+    SERVICE_ID_INSTALLER, SERVICE_ID_LOGGING, SERVICE_ID_NETWORK, SERVICE_ID_PACKAGE,
+    SERVICE_ID_PACKAGE_MANAGER, SERVICE_ID_RECOVERY, SERVICE_ID_SERVICE_MANAGER,
+    SERVICE_ID_SESSION, SERVICE_ID_SETTINGS, SERVICE_ID_SETTINGS_APP, SERVICE_ID_SETUP,
+    SERVICE_ID_STARTUP, SERVICE_ID_STORAGE, SERVICE_ID_SYSTEM_MONITOR, SERVICE_ID_TERMINAL,
+    SERVICE_ID_UPDATE, SERVICE_ID_WINDOW_TEST, STATUS_BUSY, STATUS_FAULT, STATUS_INVALID_ARGUMENT,
+    STATUS_IO, STATUS_NO_DEVICE, STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_PERMISSION, STATUS_STATE,
+    STATUS_WRONG_TYPE, ServiceStartRequest, ServiceStartResponse,
 };
+#[cfg(nova_signed_nexe)]
+use nova_syscall::{NEXE_PURPOSE_APP, NEXE_PURPOSE_SYSTEM};
 
 use crate::capability;
 use crate::drivers::ata;
@@ -384,6 +387,109 @@ fn spawn_error_status(error: crate::user_sched::SpawnError) -> i32 {
     }
 }
 
+/// Returns the executable payload for one trusted service or application.
+///
+/// Production builds verify the embedded signed `.nexe` container in ring 0
+/// and return only its payload; unsigned or tampered containers fail closed
+/// before any process is created. Development compile-only builds without the
+/// signed staging directory use the raw embedded ELF image.
+fn verified_image(service_id: u32, raw: &'static [u8]) -> Result<&'static [u8], i32> {
+    #[cfg(nova_signed_nexe)]
+    {
+        let (container, purpose, name) = match service_id {
+            SERVICE_ID_STARTUP => (
+                crate::service_images::STARTUP_NEXE,
+                NEXE_PURPOSE_SYSTEM,
+                "startup.nexe",
+            ),
+            SERVICE_ID_SETUP => (
+                crate::service_images::SETUP_NEXE,
+                NEXE_PURPOSE_SYSTEM,
+                "setup.nexe",
+            ),
+            SERVICE_ID_INSTALLER => (
+                crate::service_images::INSTALLER_NEXE,
+                NEXE_PURPOSE_SYSTEM,
+                "installer.nexe",
+            ),
+            SERVICE_ID_TERMINAL => (
+                crate::service_images::TERMINAL_NEXE,
+                NEXE_PURPOSE_APP,
+                "terminal.nexe",
+            ),
+            SERVICE_ID_FILES => (
+                crate::service_images::FILES_NEXE,
+                NEXE_PURPOSE_APP,
+                "files.nexe",
+            ),
+            SERVICE_ID_SETTINGS_APP => (
+                crate::service_images::SETTINGS_NEXE,
+                NEXE_PURPOSE_APP,
+                "settings.nexe",
+            ),
+            SERVICE_ID_SYSTEM_MONITOR => (
+                crate::service_images::SYSTEM_MONITOR_NEXE,
+                NEXE_PURPOSE_APP,
+                "system-monitor.nexe",
+            ),
+            SERVICE_ID_PACKAGE_MANAGER => (
+                crate::service_images::PACKAGE_MANAGER_NEXE,
+                NEXE_PURPOSE_APP,
+                "package-manager.nexe",
+            ),
+            SERVICE_ID_HELP => (
+                crate::service_images::HELP_NEXE,
+                NEXE_PURPOSE_APP,
+                "help.nexe",
+            ),
+            SERVICE_ID_WINDOW_TEST => (
+                crate::service_images::WINDOW_TEST_NEXE,
+                NEXE_PURPOSE_APP,
+                "window-test.nexe",
+            ),
+            _ => return Ok(raw),
+        };
+        crate::nexe::verify_signed_embedded(container, purpose, name)
+    }
+    #[cfg(not(nova_signed_nexe))]
+    {
+        let _ = service_id;
+        Ok(raw)
+    }
+}
+
+/// Logs proof that a production child was launched only after signed-container
+/// verification succeeded.
+fn log_signed_spawn(service_id: u32, child_pid: u64) {
+    #[cfg(nova_signed_nexe)]
+    {
+        let name = match service_id {
+            SERVICE_ID_STARTUP => "startup.nexe",
+            SERVICE_ID_SETUP => "setup.nexe",
+            SERVICE_ID_INSTALLER => "installer.nexe",
+            SERVICE_ID_TERMINAL => "terminal.nexe",
+            SERVICE_ID_FILES => "files.nexe",
+            SERVICE_ID_SETTINGS_APP => "settings.nexe",
+            SERVICE_ID_SYSTEM_MONITOR => "system-monitor.nexe",
+            SERVICE_ID_PACKAGE_MANAGER => "package-manager.nexe",
+            SERVICE_ID_HELP => "help.nexe",
+            SERVICE_ID_WINDOW_TEST => "window-test.nexe",
+            _ => return,
+        };
+        unsafe {
+            crate::serial::write_string("[NEXE] Spawned PID ");
+            crate::write_number(child_pid);
+            crate::serial::write_string(" from verified signed ");
+            crate::serial::write_string(name);
+            crate::serial::write_line(" container.");
+        }
+    }
+    #[cfg(not(nova_signed_nexe))]
+    {
+        let _ = (service_id, child_pid);
+    }
+}
+
 /// Rejects a missing or wrong-typed service argument capability.
 fn duplicate_endpoint_arg(pid: u64, arg_handle: u64, rights: Rights) -> Result<Capability, i32> {
     if arg_handle == 0 {
@@ -449,6 +555,9 @@ fn start_optional_service(
         SERVICE_ID_AUDIO => crate::service_images::AUDIO_SERVICE_ELF,
         SERVICE_ID_NETWORK => crate::service_images::NETWORK_SERVICE_ELF,
         SERVICE_ID_DISPLAY => crate::service_images::DISPLAY_SERVICE_ELF,
+        SERVICE_ID_LOGGING => crate::service_images::RUNTIME_LOG_SERVICE_ELF,
+        SERVICE_ID_UPDATE => crate::service_images::UPDATE_SERVICE_ELF,
+        SERVICE_ID_RECOVERY => crate::service_images::RECOVERY_SERVICE_ELF,
         _ => return Err(STATUS_NOT_SUPPORTED),
     };
     let arg = if named {
@@ -465,6 +574,7 @@ fn start_optional_service(
         SERVICE_ID_SETTINGS => 256,
         SERVICE_ID_PACKAGE => 96,
         SERVICE_ID_DISPLAY => 32,
+        SERVICE_ID_LOGGING | SERVICE_ID_UPDATE | SERVICE_ID_RECOVERY => 64,
         _ => 16,
     };
     let child_pid = crate::user_sched::spawn_service_with_stack(image, pid, stack_pages)
@@ -622,9 +732,9 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     return Err(STATUS_INVALID_ARGUMENT);
                 }
 
+                let image = verified_image(req.service_id, crate::service_images::STARTUP_ELF)?;
                 let child_pid =
-                    crate::user_sched::spawn_service(crate::service_images::STARTUP_ELF, pid)
-                        .map_err(spawn_error_status)?;
+                    crate::user_sched::spawn_service(image, pid).map_err(spawn_error_status)?;
 
                 if crate::display_service::grant_owner(child_pid).is_err() {
                     let _ = crate::user_sched::terminate_unstarted_service(child_pid);
@@ -666,6 +776,7 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     }
                 };
 
+                log_signed_spawn(req.service_id, child_pid);
                 unsafe {
                     crate::serial::write_string("[STARTUP] Launching native startup, PID ");
                     crate::write_number(child_pid);
@@ -745,9 +856,9 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     return Err(STATUS_WRONG_TYPE);
                 }
 
+                let image = verified_image(req.service_id, crate::terminal_image::TERMINAL_ELF)?;
                 let child_pid =
-                    crate::user_sched::spawn_service(crate::terminal_image::TERMINAL_ELF, pid)
-                        .map_err(spawn_error_status)?;
+                    crate::user_sched::spawn_service(image, pid).map_err(spawn_error_status)?;
 
                 if capability::install(
                     child_pid,
@@ -772,6 +883,7 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     return Err(STATUS_STATE);
                 }
 
+                log_signed_spawn(req.service_id, child_pid);
                 // Exact existing Terminal launch marker: service bootstrap
                 // replaces only the kernel launch wrapper, not the Terminal.
                 unsafe {
@@ -845,13 +957,19 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
             | SERVICE_ID_PACKAGE
             | SERVICE_ID_AUDIO
             | SERVICE_ID_NETWORK
-            | SERVICE_ID_DISPLAY => {
+            | SERVICE_ID_DISPLAY
+            | SERVICE_ID_LOGGING
+            | SERVICE_ID_UPDATE
+            | SERVICE_ID_RECOVERY => {
                 let named = matches!(
                     req.service_id,
                     SERVICE_ID_SETTINGS
                         | SERVICE_ID_ACCOUNTS
                         | SERVICE_ID_PACKAGE
                         | SERVICE_ID_AUDIO
+                        | SERVICE_ID_LOGGING
+                        | SERVICE_ID_UPDATE
+                        | SERVICE_ID_RECOVERY
                 );
                 let (child_pid, parent_handle) =
                     start_optional_service(pid, req.service_id, req.arg_handle, named)?;
@@ -869,12 +987,10 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
             SERVICE_ID_SETUP => {
                 let arg =
                     duplicate_endpoint_arg(pid, req.arg_handle, Rights::SEND.union(Rights::CALL))?;
-                let child_pid = crate::user_sched::spawn_service_with_stack(
-                    crate::service_images::SETUP_SERVICE_ELF,
-                    pid,
-                    32,
-                )
-                .map_err(spawn_error_status)?;
+                let image =
+                    verified_image(req.service_id, crate::service_images::SETUP_SERVICE_ELF)?;
+                let child_pid = crate::user_sched::spawn_service_with_stack(image, pid, 32)
+                    .map_err(spawn_error_status)?;
                 if capability::install(child_pid, arg.object_type, arg.object_id, arg.rights)
                     .is_err()
                 {
@@ -891,6 +1007,7 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     cleanup_child_endpoint(child_pid, None);
                     return Err(STATUS_STATE);
                 }
+                log_signed_spawn(req.service_id, child_pid);
                 unsafe {
                     crate::serial::write_string("[SVC] Launching trusted setup service PID ");
                     crate::write_number(child_pid);
@@ -913,12 +1030,10 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                 {
                     return Err(STATUS_NO_DEVICE);
                 }
-                let child_pid = crate::user_sched::spawn_service_with_stack(
-                    crate::service_images::INSTALLER_SERVICE_ELF,
-                    pid,
-                    48,
-                )
-                .map_err(spawn_error_status)?;
+                let image =
+                    verified_image(req.service_id, crate::service_images::INSTALLER_SERVICE_ELF)?;
+                let child_pid = crate::user_sched::spawn_service_with_stack(image, pid, 48)
+                    .map_err(spawn_error_status)?;
                 // Deterministic installer handle order:
                 // slot 0 (0x0001_0001): writable target disk
                 // slot 1 (0x0001_0002): read-only source payload disk
@@ -952,6 +1067,7 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     cleanup_child_endpoint(child_pid, None);
                     return Err(STATUS_STATE);
                 }
+                log_signed_spawn(req.service_id, child_pid);
                 unsafe {
                     crate::serial::write_string("[SVC] Launching trusted installer service PID ");
                     crate::write_number(child_pid);
@@ -975,8 +1091,10 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     SERVICE_ID_HELP => crate::service_images::HELP_APP_ELF,
                     _ => crate::service_images::SETTINGS_APP_ELF,
                 };
+                let image = verified_image(req.service_id, image)?;
                 let stack_pages = 32;
                 let child_pid = start_registry_client(pid, req.arg_handle, image, stack_pages)?;
+                log_signed_spawn(req.service_id, child_pid);
                 unsafe {
                     crate::serial::write_string("[SVC] Launching client application ");
                     crate::write_number(u64::from(req.service_id));

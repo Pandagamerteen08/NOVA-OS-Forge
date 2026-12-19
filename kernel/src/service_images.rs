@@ -80,6 +80,18 @@ pub static INSTALLER_SERVICE_ELF: &[u8] =
 pub static SETUP_SERVICE_ELF: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/setup_service.elf"));
 
+/// Trusted runtime logging service.
+pub static RUNTIME_LOG_SERVICE_ELF: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/runtime_log_service.elf"));
+
+/// Trusted A/B update runtime service.
+pub static UPDATE_SERVICE_ELF: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/update_service.elf"));
+
+/// Trusted recovery runtime service.
+pub static RECOVERY_SERVICE_ELF: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/recovery_service.elf"));
+
 /// Real two-window graphical test application.
 pub static WINDOW_TEST_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/window_test.elf"));
 
@@ -91,3 +103,37 @@ pub static SYSTEM_MONITOR_APP_ELF: &[u8] =
 pub static PACKAGE_MANAGER_APP_ELF: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/package_manager.elf"));
 pub static HELP_APP_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/help.elf"));
+
+// Signed `.nexe` containers embedded by the production build pipeline. The
+// kernel verifies each container against the embedded trust root before it
+// spawns the payload; debug/host builds without the signed staging directory
+// continue to use the raw ELF images above for compile-only checks.
+#[cfg(nova_signed_nexe)]
+pub static STARTUP_NEXE: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/signed_nexe/startup.nexe"));
+#[cfg(nova_signed_nexe)]
+pub static SETUP_NEXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/signed_nexe/setup.nexe"));
+#[cfg(nova_signed_nexe)]
+pub static INSTALLER_NEXE: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/signed_nexe/installer.nexe"));
+#[cfg(nova_signed_nexe)]
+pub static TERMINAL_NEXE: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/signed_nexe/terminal.nexe"));
+#[cfg(nova_signed_nexe)]
+pub static FILES_NEXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/signed_nexe/files.nexe"));
+#[cfg(nova_signed_nexe)]
+pub static SETTINGS_NEXE: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/signed_nexe/settings.nexe"));
+#[cfg(nova_signed_nexe)]
+pub static SYSTEM_MONITOR_NEXE: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/signed_nexe/system_monitor.nexe"));
+#[cfg(nova_signed_nexe)]
+pub static PACKAGE_MANAGER_NEXE: &[u8] = include_bytes!(concat!(
+    env!("OUT_DIR"),
+    "/signed_nexe/package_manager.nexe"
+));
+#[cfg(nova_signed_nexe)]
+pub static HELP_NEXE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/signed_nexe/help.nexe"));
+#[cfg(nova_signed_nexe)]
+pub static WINDOW_TEST_NEXE: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/signed_nexe/window_test.nexe"));

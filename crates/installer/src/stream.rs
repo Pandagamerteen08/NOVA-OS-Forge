@@ -71,7 +71,7 @@ pub trait StreamSource {
 /// chunks do not reopen and revalidate the full cluster chain each time.
 pub struct FatStreamSource<'a, D: BlockDevice> {
     mount: ReadOnlyFatMount<&'a mut D>,
-    handles: [Option<SourceHandle>; 8],
+    handles: [Option<SourceHandle>; 24],
 }
 
 #[derive(Clone, Copy)]
@@ -104,7 +104,7 @@ impl<'a, D: BlockDevice> FatStreamSource<'a, D> {
             ReadOnlyFatMount::new(view).map_err(|_| StreamError)?;
         Ok(Self {
             mount,
-            handles: [None; 8],
+            handles: [None; 24],
         })
     }
 
@@ -210,6 +210,140 @@ impl<'a, D: BlockDevice> FatStreamSource<'a, D> {
         for (name, length, size) in names.iter().take(count) {
             if let Ok(text) = core::str::from_utf8(&name[..*length]) {
                 visitor(text, *size);
+            }
+        }
+        Ok(())
+    }
+
+    /// Visits every regular file below `directory` and delivers its path
+    /// relative to that directory (for example `apps/org.nova.files.nexe`).
+    ///
+    /// Traversal is bounded to four directory levels and 32 entries per
+    /// directory. Dot entries are skipped, non-ASCII names are ignored, and
+    /// the source is never modified.
+    pub fn for_each_file_recursive<F>(
+        &mut self,
+        directory: &str,
+        mut visitor: F,
+    ) -> Result<(), StreamError>
+    where
+        F: FnMut(&str, u64),
+    {
+        self.walk_files(directory, "", 0, &mut visitor)
+    }
+
+    fn walk_files<F>(
+        &mut self,
+        directory: &str,
+        prefix: &str,
+        depth: usize,
+        visitor: &mut F,
+    ) -> Result<(), StreamError>
+    where
+        F: FnMut(&str, u64),
+    {
+        if depth > 3 {
+            return Err(StreamError);
+        }
+        let mut names: [([u8; 128], usize, bool, u64); 32] =
+            [([0u8; 128], 0usize, false, 0u64); 32];
+        let mut count = 0usize;
+        self.mount
+            .enumerate_directory_path(directory, |slot| {
+                if count >= names.len() {
+                    return;
+                }
+                let entry = slot.entry();
+                let base = entry.name().base();
+                if base == b"." || base == b".." {
+                    return;
+                }
+                let mut buffer = [0u8; 128];
+                let mut length = 0usize;
+                if let Some(long) = slot.long_name() {
+                    for unit in long.units() {
+                        if *unit == 0 || *unit > 0x7e || *unit < 0x20 || length >= buffer.len() {
+                            return;
+                        }
+                        buffer[length] = *unit as u8;
+                        length += 1;
+                    }
+                }
+                if length == 0 {
+                    let ext = entry.name().extension();
+                    if base.is_empty() || base.len() + 1 + ext.len() > buffer.len() {
+                        return;
+                    }
+                    for &byte in base {
+                        if !(0x20..=0x7e).contains(&byte) {
+                            return;
+                        }
+                        buffer[length] = byte;
+                        length += 1;
+                    }
+                    if !ext.is_empty() {
+                        buffer[length] = b'.';
+                        length += 1;
+                        for &byte in ext {
+                            if !(0x20..=0x7e).contains(&byte) {
+                                return;
+                            }
+                            buffer[length] = byte;
+                            length += 1;
+                        }
+                    }
+                }
+                if length == 0 {
+                    return;
+                }
+                names[count] = (
+                    buffer,
+                    length,
+                    entry.is_directory(),
+                    u64::from(entry.file_size()),
+                );
+                count += 1;
+            })
+            .map_err(|_| StreamError)?;
+
+        for (name, length, is_dir, size) in names.iter().take(count) {
+            let Ok(text) = core::str::from_utf8(&name[..*length]) else {
+                continue;
+            };
+            let mut relative = [0u8; 128];
+            let mut rel_len = 0usize;
+            if !prefix.is_empty() {
+                let prefix_bytes = prefix.as_bytes();
+                if prefix_bytes.len() + 1 + text.len() > relative.len() {
+                    continue;
+                }
+                relative[..prefix_bytes.len()].copy_from_slice(prefix_bytes);
+                rel_len = prefix_bytes.len();
+                relative[rel_len] = b'/';
+                rel_len += 1;
+            }
+            if rel_len + text.len() > relative.len() || directory.len() + 1 + text.len() > 128 {
+                continue;
+            }
+            relative[rel_len..rel_len + text.len()].copy_from_slice(text.as_bytes());
+            rel_len += text.len();
+            let Ok(rel_text) = core::str::from_utf8(&relative[..rel_len]) else {
+                continue;
+            };
+            if *is_dir {
+                let mut child = [0u8; 128];
+                child[..directory.len()].copy_from_slice(directory.as_bytes());
+                child[directory.len()] = b'/';
+                child[directory.len() + 1..directory.len() + 1 + text.len()]
+                    .copy_from_slice(text.as_bytes());
+                let Ok(child_text) =
+                    core::str::from_utf8(&child[..directory.len() + 1 + text.len()])
+                else {
+                    continue;
+                };
+                self.walk_files(child_text, rel_text, depth + 1, visitor)?;
+            } else {
+                visitor(rel_text, *size);
             }
         }
         Ok(())
@@ -941,5 +1075,32 @@ mod tests {
             install_to_disk_streaming(&mut target, &layout, &files, &mut slice).unwrap_err();
         assert_eq!(error, InstallEngineError::MissingBootFiles);
         assert!(target.blocks.is_empty());
+    }
+
+    #[test]
+    fn recursive_enumeration_keeps_nested_system_paths() {
+        let mut source = source_disk(&[
+            ("/system/setup.nexe", b"setup"),
+            ("/system/apps/org.nova.files.nexe", b"app"),
+            ("/system/packages/org.nova.files.npkg", b"pkg"),
+        ]);
+        let mut stream = FatStreamSource::open(&mut source).unwrap();
+        let mut saw_setup = false;
+        let mut saw_app = false;
+        let mut saw_package = false;
+        stream
+            .for_each_file_recursive("/system", |name, size| {
+                if name == "setup.nexe" && size == 5 {
+                    saw_setup = true;
+                } else if name == "apps/org.nova.files.nexe" && size == 3 {
+                    saw_app = true;
+                } else if name == "packages/org.nova.files.npkg" && size == 3 {
+                    saw_package = true;
+                }
+            })
+            .unwrap();
+        assert!(saw_setup);
+        assert!(saw_app);
+        assert!(saw_package);
     }
 }

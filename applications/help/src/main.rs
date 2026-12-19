@@ -16,7 +16,8 @@ use core::panic::PanicInfo;
 
 use common::{
     AppWindow, DisplayClient, KEY_ENTER, KEY_ESCAPE, draw_chrome, draw_text, exit_process,
-    key_letter, log_text, poll_display, registry_get_service, yield_now,
+    key_letter, log_text, poll_display, registry_get_service, runtime_log, yield_now,
+    LOG_LEVEL_ERROR, LOG_LEVEL_INFO,
 };
 use nova_compositor::wire::WireEvent;
 use nova_syscall::SERVICE_ID_DISPLAY;
@@ -26,6 +27,7 @@ const WINDOW_HEIGHT: u32 = 400;
 
 #[panic_handler]
 fn panic_handler(_info: &PanicInfo) -> ! {
+    runtime_log("help", LOG_LEVEL_ERROR, "Help application panic");
     log_text("[HELP] FAILED: panic\n");
     exit_process(1)
 }
@@ -92,12 +94,15 @@ fn render(window: &mut AppWindow) {
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     log_text("[HELP] Starting NOVA Help application.\n");
+    runtime_log("help", LOG_LEVEL_INFO, "Starting NOVA Help application");
     let Some(display_handle) = registry_get_service(SERVICE_ID_DISPLAY) else {
+        runtime_log("help", LOG_LEVEL_ERROR, "Display service unavailable");
         log_text("[HELP] Display service unavailable.\n");
         exit_process(2);
     };
     let mut client = DisplayClient::new(display_handle);
     if !client.hello() {
+        runtime_log("help", LOG_LEVEL_ERROR, "Display handshake failed");
         log_text("[HELP] Display handshake failed.\n");
         exit_process(2);
     }
@@ -110,13 +115,16 @@ pub extern "C" fn _start() -> ! {
         190,
         150,
     ) {
+        runtime_log("help", LOG_LEVEL_ERROR, "Window creation failed");
         log_text("[HELP] Window creation failed.\n");
         exit_process(3);
     }
     render(&mut window);
     if !window.commit(&mut client) {
+        runtime_log("help", LOG_LEVEL_ERROR, "First frame commit failed");
         exit_process(4);
     }
+    runtime_log("help", LOG_LEVEL_INFO, "Window mapped and first frame committed");
     log_text("[HELP] Window mapped and first frame committed.\n");
 
     loop {
@@ -128,6 +136,7 @@ pub extern "C" fn _start() -> ! {
                         if *window_index == window.index =>
                     {
                         window.destroy(&mut client);
+                        runtime_log("help", LOG_LEVEL_INFO, "Close requested; closed cleanly");
                         log_text("[HELP] Close requested; closed cleanly.\n");
                         exit_process(0);
                     }
@@ -147,6 +156,7 @@ pub extern "C" fn _start() -> ! {
                         if *key == KEY_ESCAPE || *key == KEY_ENTER || key_letter(*key) == Some(b'q')
                         {
                             window.destroy(&mut client);
+                            runtime_log("help", LOG_LEVEL_INFO, "Help closed by keyboard");
                             log_text("[HELP] Help closed by keyboard.\n");
                             exit_process(0);
                         }
@@ -154,6 +164,7 @@ pub extern "C" fn _start() -> ! {
                     WireEvent::SurfaceRevoked { window_index, .. }
                         if *window_index == window.index =>
                     {
+                        runtime_log("help", LOG_LEVEL_ERROR, "Surface revoked");
                         log_text("[HELP] Surface revoked.\n");
                         window.destroy(&mut client);
                         exit_process(0);
