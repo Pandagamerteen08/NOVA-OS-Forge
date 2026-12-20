@@ -34,6 +34,14 @@ usable general-purpose OS. Physical-hardware verification is outstanding.
 - Updated the syscall reference for ABI `0x0410` calls 0-47 (calls 30-47 were
   previously undocumented), including record layouts, error statuses and
   permissions, without changing existing call numbers, layouts or versioning.
+- Rotated the development-only embedded trust anchor
+  (`assets/trust/nova-dev-root.pub`, new `key_id=1894866988`) because the
+  previous external development key file was removed during log cleanup. The
+  matching new private key stays outside Git at
+  `D:/Nova OS logs/nova-dev-keys/nova-dev-root.key` (now the stable default
+  path in `core/build.py`), and the CI secret `NOVA_DEV_SIGNING_KEY` uses the
+  matching key. Production keys and the signing trust mechanism are unchanged;
+  the preserved known-good ISOs still use the earlier development anchor.
 
 ### Pre-desktop runtime acceptance on the signed candidate (2026-12-19)
 

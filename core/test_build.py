@@ -509,7 +509,7 @@ class ManifestTests(unittest.TestCase):
                         "payload_sha256": "d" * 64,
                         "sha256": "e" * 64,
                         "size": 100,
-                        "key_id": 23821273,
+                        "key_id": 1894866988,
                         "signed": True,
                     }
                 )
@@ -525,7 +525,7 @@ class ManifestTests(unittest.TestCase):
                         "app_nexe_sha256": "e" * 64,
                         "sha256": "f" * 64,
                         "size": 100,
-                        "key_id": 23821273,
+                        "key_id": 1894866988,
                         "signed": True,
                     }
                 )

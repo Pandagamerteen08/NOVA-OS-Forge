@@ -12,8 +12,8 @@ The file is UTF-8 text with one `key=value` field per line:
 
 ```text
 NOVA-TRUST-V1
-key_id=23821273
-public_key=23d20a5f5dc383e3aa4e72eb255910c80c26445548c2ef76981dc143397cde67
+key_id=1894866988
+public_key=d09e24e00cccec14e53503fa76f33c9d006bbfcdff1423d77eedaa5c8d13e3d7
 purposes=127
 valid_from=0
 valid_until=4294967295
@@ -30,6 +30,11 @@ valid_until=4294967295
 
 This record identifies a development/test root only. Production releases must
 use an owner-controlled offline private key and a separately reviewed trust
-record; neither is present in this repository. The `nova-devtools` test
+record; neither is present in this repository. The development root was rotated
+on 2026-12-19 (new `key_id=1894866988`) after the previous external development
+key file was removed during log cleanup; the matching new private key stays
+external to the repository and the CI secret `NOVA_DEV_SIGNING_KEY` uses it.
+Only this development anchor changed; no production key or trust mechanism was
+altered. The `nova-devtools` test
 `dev_root_public_metadata_matches_derived_key_id` validates the key ID,
 public-key encoding, purpose mask and validity fields.

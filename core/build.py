@@ -118,12 +118,11 @@ ISO_PACKAGE_FILES = {
     if spec["package"]
 }
 NEXE_VERSION = "1.0.0"
+# Stable external location for the development-only signing key. It is
+# deliberately outside the repository and outside cleanup-managed run
+# directories, and is never deleted by `nova clean`.
 DEFAULT_DEV_SIGNING_KEY = (
-    p.ROOT.parent
-    / "Nova OS logs"
-    / "nova-run-20261218-093422"
-    / "dev-keys"
-    / "nova-dev-root.key"
+    p.ROOT.parent / "Nova OS logs" / "nova-dev-keys" / "nova-dev-root.key"
 )
 
 # Exact static files that may enter the production ISO staging tree. A future

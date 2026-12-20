@@ -1221,12 +1221,12 @@ mod tests {
             let (name, value) = line.split_once('=').unwrap();
             fields.insert(name, value);
         }
-        assert_eq!(fields.get("key_id"), Some(&"23821273"));
+        assert_eq!(fields.get("key_id"), Some(&"1894866988"));
         let public_hex = fields.get("public_key").unwrap();
         let public_bytes = hex_decode(public_hex, 32).unwrap();
         let mut public = [0u8; 32];
         public.copy_from_slice(&public_bytes);
-        assert_eq!(derive_key_id(&public), 23821273);
+        assert_eq!(derive_key_id(&public), 1894866988);
         assert_eq!(fields.get("purposes"), Some(&"127"));
         assert_eq!(fields.get("valid_from"), Some(&"0"));
         assert_eq!(fields.get("valid_until"), Some(&"4294967295"));
