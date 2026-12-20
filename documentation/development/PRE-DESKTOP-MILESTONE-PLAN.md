@@ -12,9 +12,9 @@ to the candidate slot only after staged files verify, keeps it after a healthy
 boot and restores the previous entry on rollback; recovery keeps the entry
 aligned with the repaired or restored slot; the kernel detects the booted slot
 from the Limine executable-file request and prefers `/slots/a` or `/slots/b`
-for disk-backed `.nexe` loads. The current candidate ISO passed the
+for disk-backed `.nexe` loads. The clean candidate ISO `f78e70ae…` built from commit `8663b9d` passed the
 seven-test boot suite and the `update`, `recovery`, `boot-switch` and
-`install` runtime acceptance scenarios; the other runtime scenarios
+`install` runtime acceptance scenarios on the same ISO; the other runtime scenarios
 (`logging`, `ui`, `usb`, `window`, `audio`, `network`, `disk-nexe`) were last
 verified on candidate ISO `b2afb121638e6de3ad7c8bc3a7392f2db0600bd4a1f26efee9939ce6f523ef1c`
 and were not re-run for this change set. The new `boot-switch` scenario boots
