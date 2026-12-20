@@ -18,8 +18,9 @@
 //!
 //! Results are written to `/system/recovery/result` (key=value lines) and
 //! stable serial markers begin with `[RECOVERY]`. Approved slot and boot
-//! metadata formats from `nova-updates` are reused; recovery never writes
-//! `/users/**` or `/system/settings.bin`.
+//! metadata formats from `nova-updates` are reused. Recovery also keeps the
+//! installed Limine A/B default entry aligned with the selected slot; it never
+//! writes `/users/**` or `/system/settings.bin`.
 
 #![no_std]
 #![no_main]
@@ -52,7 +53,10 @@ use nova_updates::storage::{
 };
 use nova_updates::{Slot, SlotStorageError};
 
-use runtime_storage::{VolumeSlots, slot_path_is_valid, storage_path_is_valid, write_file_bounded};
+use runtime_storage::{
+    BootEntrySyncError, VolumeSlots, ensure_boot_entry, slot_path_is_valid,
+    storage_path_is_valid, write_file_bounded,
+};
 
 const STORAGE_HANDLE: u64 = 0x0001_0001;
 const ENDPOINT_HANDLE: u64 = 0x0001_0002;
@@ -377,6 +381,25 @@ fn write_marker(endpoint: u64, volume: u32, path: &str, slot: Slot) {
     }
 }
 
+/// Keeps the Limine default entry aligned with the selected system slot.
+///
+/// An absent configuration is ignored so data-only recovery volumes keep
+/// working. A present but invalid or unwritable configuration fails closed.
+fn sync_boot_entry(endpoint: u64, volume: u32, slot: Slot) -> Result<(), &'static str> {
+    match ensure_boot_entry(endpoint, volume, slot) {
+        Ok(changed) => {
+            if changed {
+                log_text("[RECOVERY] boot-entry default=");
+                log_text(slot_name(slot));
+                log_text("\n");
+            }
+            Ok(())
+        }
+        Err(BootEntrySyncError::Missing) => Ok(()),
+        Err(error) => Err(error.description()),
+    }
+}
+
 fn read_known_good_slot(endpoint: u64, volume: u32) -> Slot {
     let mut buffer = [0u8; 16];
     match runtime_storage::read_file_exact(endpoint, volume, KNOWN_GOOD_PATH, &mut buffer) {
@@ -574,6 +597,8 @@ fn recover_operation(
         }
     }
 
+    sync_boot_entry(endpoint, volume, metadata.active_slot)?;
+
     log_text("[RECOVERY] user-data-preserved\n");
     let mut buffer = [0u8; RESULT_BUFFER_BYTES];
     let mut length = 0usize;
@@ -623,6 +648,7 @@ fn restore_previous_operation(
     };
     write_marker(endpoint, volume, KNOWN_GOOD_PATH, active);
     write_marker(endpoint, volume, BOOT_SLOT_PATH, active);
+    sync_boot_entry(endpoint, volume, active)?;
     log_text("[RECOVERY] restored active=");
     log_text(system_slot_name(outcome.active_slot));
     log_text(" failed=");
@@ -661,11 +687,12 @@ fn repair_boot_operation(
     slots
         .read_boot_metadata(&mut raw)
         .map_err(|_| "boot metadata unavailable")?;
-    let _ = decode_boot_metadata(&raw).map_err(|_| "boot metadata corrupt; run recover first")?;
+    let metadata = decode_boot_metadata(&raw).map_err(|_| "boot metadata corrupt; run recover first")?;
     let (files, count) = load_boot_files(endpoint, volume, request)?;
     if !run_boot_file_repair(slots, endpoint, volume, &files, count, "repair-boot") {
         return Ok(());
     }
+    sync_boot_entry(endpoint, volume, metadata.active_slot)?;
     Ok(())
 }
 

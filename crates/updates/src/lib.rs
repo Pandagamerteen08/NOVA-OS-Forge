@@ -13,10 +13,15 @@
 #[cfg(test)]
 extern crate std;
 
+pub mod bootentry;
 pub mod engine;
 pub mod storage;
 pub mod version;
 
+pub use bootentry::{
+    BOOT_CONFIG_PATH, BootEntryError, KERNEL_A_PATH, KERNEL_B_PATH, MAX_BOOT_CONFIG_BYTES,
+    default_entry_slot, render_boot_config, set_default_entry,
+};
 pub use engine::{
     BootDecision, BootFailure, BootRecord, FailureReason, MAX_BOOT_ATTEMPTS, RecoveryOutcome,
     RestartPrompt, ShutdownNotice, UpdateEngine, UpdatePhase,

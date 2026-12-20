@@ -406,6 +406,40 @@ impl StreamSource for SliceStreamSource<'_> {
     }
 }
 
+/// Stream source that serves one synthetic file and delegates every other
+/// path to an inner source.
+///
+/// The installer uses this to write a generated Limine A/B configuration from
+/// a bounded in-memory buffer while every other payload still streams from the
+/// read-only source disk.
+pub struct OverlayStreamSource<'a, S: StreamSource> {
+    inner: S,
+    path: &'a str,
+    data: &'a [u8],
+}
+
+impl<'a, S: StreamSource> OverlayStreamSource<'a, S> {
+    /// Wraps `inner` and serves `data` for exactly `path`.
+    pub const fn new(inner: S, path: &'a str, data: &'a [u8]) -> Self {
+        Self { inner, path, data }
+    }
+}
+
+impl<S: StreamSource> StreamSource for OverlayStreamSource<'_, S> {
+    fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize, StreamError> {
+        if path == self.path {
+            let offset = usize::try_from(offset).map_err(|_| StreamError)?;
+            if offset >= self.data.len() || out.is_empty() {
+                return Ok(0);
+            }
+            let count = out.len().min(self.data.len() - offset);
+            out[..count].copy_from_slice(&self.data[offset..offset + count]);
+            return Ok(count);
+        }
+        self.inner.read_at(path, offset, out)
+    }
+}
+
 /// Reads exactly `out.len()` bytes from a stream source at `offset`.
 fn read_exact<S: StreamSource>(
     source: &mut S,
@@ -830,6 +864,41 @@ mod tests {
     use nova_storage::gpt_write::{GptPartitionSpec, write_gpt};
     use std::collections::BTreeMap;
     use std::vec;
+
+    #[test]
+    fn overlay_source_serves_generated_file_and_delegates_others() {
+        let base = ["/boot/limine/nova-kernel", "/a", "/b"];
+        let payloads = [
+            b"kernel".as_slice(),
+            b"first".as_slice(),
+            b"second".as_slice(),
+        ];
+        let entries: [(&str, &[u8]); 3] = [
+            (base[0], payloads[0]),
+            (base[1], payloads[1]),
+            (base[2], payloads[2]),
+        ];
+        let generated = b"generated boot configuration\n";
+        let mut source = OverlayStreamSource::new(
+            SliceStreamSource::new(&entries),
+            "nova:generated",
+            generated.as_slice(),
+        );
+        let mut out = [0u8; 9];
+        assert_eq!(source.read_at("nova:generated", 0, &mut out).unwrap(), 9);
+        assert_eq!(&out, b"generated");
+        let mut rest = [0u8; 64];
+        let count = source.read_at("nova:generated", 9, &mut rest).unwrap();
+        assert_eq!(&rest[..count], &generated[9..]);
+        assert_eq!(source.read_at("nova:generated", 999, &mut rest).unwrap(), 0);
+        let count = source
+            .read_at("/boot/limine/nova-kernel", 2, &mut rest)
+            .unwrap();
+        assert_eq!(&rest[..count], b"rnel");
+        let count = source.read_at("/b", 0, &mut rest).unwrap();
+        assert_eq!(&rest[..count], b"second");
+        assert!(source.read_at("/missing", 0, &mut rest).is_err());
+    }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum DiskError {

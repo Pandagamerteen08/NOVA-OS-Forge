@@ -26,6 +26,7 @@ use nova_memory::{
 };
 
 mod arch;
+mod bootslot;
 mod capability;
 mod display_service;
 mod drivers;
@@ -617,6 +618,8 @@ pub extern "C" fn _start() -> ! {
         serial::write_line("[BOOT] Bootloader: Limine");
         serial::write_line("[BOOT] Serial interface: COM1");
         serial::write_line("[BOOT] Kernel initialization started.");
+
+        let _ = bootslot::detect();
 
         render_early_boot_screen();
 

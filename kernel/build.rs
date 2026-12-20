@@ -438,6 +438,7 @@ fn main() {
             ("nova_terminal", terminal_rlib.as_path()),
             ("nova_installer", installer_rlib.as_path()),
             ("nova_storage", storage_rlib.as_path()),
+            ("nova_updates", updates_rlib.as_path()),
         ],
         "installer_service.elf",
         "nova_installer_service",

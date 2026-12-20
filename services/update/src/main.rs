@@ -18,6 +18,10 @@
 //!       candidate_fail=1          (optional; candidate boot fails health check)
 //! - `/system/update/bundle/...` — bounded update payload sources.
 //! - `/slots/a`, `/slots/b` — A/B slot roots managed by `VolumeSlots`.
+//! - `/boot/limine/limine.conf` — installed Limine A/B boot configuration;
+//!   `default_entry` selects the kernel entry for slot A or slot B. The
+//!   update service switches it only after staged files are verified and
+//!   switches it back when a candidate is not marked healthy.
 //! - `/system/update/boot-metadata.bin` — 128-byte CRC-protected A/B metadata.
 //! - `/system/update/boot-slot` — slot selected by the latest boot decision.
 //! - `/system/update/known-good` — last known-good slot for recovery.
@@ -31,14 +35,19 @@
 //! little-endian u32 payload length, and SHA-256 of the payload bytes.
 //!
 //! Boot cycle:
-//! 1. A request stages and verifies files into the inactive slot, then records
-//!    pending activation without changing the active slot.
-//! 2. On the next boot the pending candidate gets one boot attempt. If the
-//!    failure marker is absent and the candidate version matches, the service
-//!    marks it healthy and switches the active slot. If the candidate fails,
-//!    the following boot rolls back to the previous slot with no loop.
-//! 3. Interrupted staging failures remove partial files and leave metadata and
-//!    user data untouched.
+//! 1. A request stages and verifies files into the inactive slot, switches the
+//!    Limine default entry to the candidate slot, then records pending
+//!    activation. A missing, invalid or unwritable boot configuration fails
+//!    closed before activation and removes the staged files.
+//! 2. On the next boot Limine loads the candidate kernel. The pending candidate
+//!    gets one boot attempt. If the failure marker is absent and the candidate
+//!    version matches, the service marks it healthy and keeps the candidate
+//!    boot entry. If the candidate fails, the following boot rolls back to the
+//!    previous slot, switches the boot entry back, and does not loop at the
+//!    service level. A candidate that never reaches this service needs the boot
+//!    menu or recovery to select the previous slot.
+//! 3. Interrupted staging failures remove partial files and leave metadata,
+//!    the boot entry and user data untouched.
 
 #![no_std]
 #![no_main]
@@ -68,7 +77,10 @@ use nova_updates::storage::{
 };
 use nova_updates::{Channel, Slot, VerifiedUpdate, Version};
 
-use runtime_storage::{VolumeSlots, slot_path_is_valid, storage_path_is_valid, write_file_bounded};
+use runtime_storage::{
+    BootEntrySyncError, VolumeSlots, ensure_boot_entry, slot_path_is_valid,
+    storage_path_is_valid, write_file_bounded,
+};
 
 const STORAGE_HANDLE: u64 = 0x0001_0001;
 const ENDPOINT_HANDLE: u64 = 0x0001_0002;
@@ -637,9 +649,38 @@ fn stage_request(
     log_number(" files=", u64::from(staged.files), "");
     log_number(" bytes=", staged.bytes, "\n");
 
+    // Select the candidate Limine entry before recording the pending
+    // activation. A missing, invalid or unwritable boot configuration fails
+    // closed: the staged files are removed and the active slot is untouched.
+    match ensure_boot_entry(endpoint, volume, target_slot) {
+        Ok(changed) => {
+            if changed {
+                log_text("[UPDATE] boot-entry default=");
+                log_text(slot_name(target_slot));
+                log_text("\n");
+            }
+        }
+        Err(error) => {
+            log_text("[UPDATE] error: boot-entry activation: ");
+            log_text(error.description());
+            log_text("\n");
+            let mut cleaned = 0usize;
+            while cleaned < request.entry_count {
+                if let Some(dest) = entry_text(&request.entries[cleaned]) {
+                    let _ = slots.remove_file(target_slot, dest);
+                }
+                cleaned += 1;
+            }
+            let _ = slots.flush();
+            write_error_result(endpoint, volume, "update", "activation", error.description());
+            return;
+        }
+    }
+
     let metadata = match activate_update(slots, active_slot, &update) {
         Ok(metadata) => metadata,
         Err(error) => {
+            let _ = ensure_boot_entry(endpoint, volume, active_slot);
             log_text("[UPDATE] error: activate ");
             log_text(error.description());
             log_text("\n");
@@ -700,6 +741,19 @@ fn handle_boot_cycle(slots: &mut VolumeSlots, endpoint: u64, volume: u32) {
         log_text("[UPDATE] idle active=");
         log_text(slot_name(metadata.active_slot));
         log_text("\n");
+        match ensure_boot_entry(endpoint, volume, metadata.active_slot) {
+            Ok(true) => {
+                log_text("[UPDATE] boot-entry default=");
+                log_text(slot_name(metadata.active_slot));
+                log_text("\n");
+            }
+            Ok(false) | Err(BootEntrySyncError::Missing) => {}
+            Err(error) => {
+                log_text("[UPDATE] error: boot-entry idle: ");
+                log_text(error.description());
+                log_text("\n");
+            }
+        }
         set_last_status(STATUS_OK, 0, "idle");
         return;
     }
@@ -721,6 +775,22 @@ fn handle_boot_cycle(slots: &mut VolumeSlots, endpoint: u64, volume: u32) {
             rollback_slot,
             attempt,
         } => {
+            match ensure_boot_entry(endpoint, volume, slot) {
+                Ok(changed) => {
+                    if changed {
+                        log_text("[UPDATE] boot-entry default=");
+                        log_text(slot_name(slot));
+                        log_text("\n");
+                    }
+                }
+                Err(error) => {
+                    log_text("[UPDATE] error: boot-entry boot-attempt: ");
+                    log_text(error.description());
+                    log_text("\n");
+                    write_error_result(endpoint, volume, "boot", "boot-entry", error.description());
+                    return;
+                }
+            }
             write_two_line_marker(endpoint, volume, BOOT_SLOT_PATH, slot);
             log_text("[UPDATE] boot-attempt slot=");
             log_text(slot_name(slot));
@@ -778,6 +848,22 @@ fn handle_boot_cycle(slots: &mut VolumeSlots, endpoint: u64, volume: u32) {
             }
         }
         DiskBootDecision::RollbackToSlot { slot, failed_slot } => {
+            match ensure_boot_entry(endpoint, volume, slot) {
+                Ok(changed) => {
+                    if changed {
+                        log_text("[UPDATE] boot-entry default=");
+                        log_text(slot_name(slot));
+                        log_text("\n");
+                    }
+                }
+                Err(error) => {
+                    log_text("[UPDATE] error: boot-entry rollback: ");
+                    log_text(error.description());
+                    log_text("\n");
+                    write_error_result(endpoint, volume, "boot", "boot-entry", error.description());
+                    return;
+                }
+            }
             write_two_line_marker(endpoint, volume, KNOWN_GOOD_PATH, slot);
             write_two_line_marker(endpoint, volume, BOOT_SLOT_PATH, slot);
             log_text("[UPDATE] rolled-back active=");
@@ -815,6 +901,19 @@ fn run_cycle(endpoint: u64, volume: u32) {
                 write_two_line_marker(endpoint, volume, KNOWN_GOOD_PATH, metadata.active_slot);
                 write_two_line_marker(endpoint, volume, BOOT_SLOT_PATH, metadata.active_slot);
                 log_text("[UPDATE] initialized active=A\n");
+                match ensure_boot_entry(endpoint, volume, metadata.active_slot) {
+                    Ok(true) => {
+                        log_text("[UPDATE] boot-entry default=");
+                        log_text(slot_name(metadata.active_slot));
+                        log_text("\n");
+                    }
+                    Ok(false) | Err(BootEntrySyncError::Missing) => {}
+                    Err(error) => {
+                        log_text("[UPDATE] error: boot-entry init: ");
+                        log_text(error.description());
+                        log_text("\n");
+                    }
+                }
             }
             Err(error) => {
                 log_text("[UPDATE] error: metadata init ");

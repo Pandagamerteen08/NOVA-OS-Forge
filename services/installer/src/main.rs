@@ -7,8 +7,12 @@
 //!
 //! The source disk is a GPT disk whose first partition is FAT32 with the
 //! install payload (`/EFI/BOOT/BOOTX64.EFI`, `/boot/limine/limine.conf`,
-//! `/boot/limine/nova-kernel`, and optional `/system/*` files). The target is
-//! a disposable disk. No disk is written until the operator confirms with
+//! `/boot/limine/nova-kernel`, and optional `/system/*` files). The installer
+//! validates the source Limine configuration and kernel, then writes a
+//! generated two-entry Limine A/B configuration (`default_entry: 1`) plus two
+//! separate kernel files (`/boot/limine/nova-kernel` and
+//! `/boot/limine/nova-kernel-b`) to the target ESP. The target is a
+//! disposable disk. No disk is written until the operator confirms with
 //! Enter; Escape cancels. All payload copies use bounded 4 KiB streaming;
 //! NovaFS remains the bounded 16 MiB model with its documented 128 KiB file
 //! limit.
@@ -25,7 +29,7 @@ use nova_installer::layout::{
     ALIGNMENT_SECTORS, LayoutPlan, LayoutRequest, MIN_DATA_MIB, MIN_ESP_MIB, MIN_RECOVERY_MIB,
     MIN_SYSTEM_MIB, guided_layout,
 };
-use nova_installer::stream::{FatStreamSource, StreamInstallFile};
+use nova_installer::stream::{FatStreamSource, OverlayStreamSource, StreamInstallFile};
 use nova_installer::{InstallEngineError, InstallReport, install_to_disk_streaming};
 use nova_storage::{BlockDevice, Geometry, WritableBlockDevice};
 use nova_syscall::key;
@@ -51,6 +55,8 @@ const MAX_SYSTEM_FILES: usize = 16;
 const MAX_STREAM_FILES: usize = 64;
 const SECTORS_PER_MIB: u64 = 2048;
 const MAX_BOOT_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Synthetic stream path that serves the generated Limine A/B configuration.
+const GENERATED_BOOT_CONFIG_SOURCE: &str = "nova:generated-boot-config";
 
 const COLOR_BACKGROUND: u32 = 0x0009_0E1C;
 const COLOR_PANEL: u32 = 0x0010_1828;
@@ -1106,6 +1112,11 @@ pub extern "C" fn _start() -> ! {
         _ => fail("source /boot/limine/nova-kernel is missing or invalid", 8),
     };
     log_line_number("[INSTALLER] source kernel bytes=", kernel_size, "");
+    log_line_number(
+        "[INSTALLER] source limine config bytes=",
+        limine_conf_size,
+        "",
+    );
     if skipped > 0 {
         log_line_number(
             "[INSTALLER] skipped unbounded /system entries=",
@@ -1169,6 +1180,19 @@ pub extern "C" fn _start() -> ! {
         )),
     );
 
+    // Installed systems get two Limine entries and two separate kernel files
+    // on the ESP. The generated configuration selects slot A by default; the
+    // update and recovery services switch the default entry for A/B boots.
+    let mut boot_config = [0u8; nova_updates::bootentry::MAX_BOOT_CONFIG_BYTES];
+    let boot_config_len = match nova_updates::bootentry::render_boot_config(
+        nova_updates::Slot::A,
+        &mut boot_config,
+    ) {
+        Ok(length) => length,
+        Err(_) => fail("cannot render A/B boot configuration", 11),
+    };
+    let boot_config_bytes = &boot_config[..boot_config_len];
+
     // Prepare fixed destination/path buffers. Because the file list borrows
     // these arrays, everything is declared before the call.
     let mut files: [StreamInstallFile<'_>; MAX_STREAM_FILES] = [StreamInstallFile {
@@ -1188,8 +1212,8 @@ pub extern "C" fn _start() -> ! {
     files[count] = StreamInstallFile {
         partition: nova_installer::PartitionRole::Esp,
         path: "/boot/limine/limine.conf",
-        source_path: "/boot/limine/limine.conf",
-        size: limine_conf_size,
+        source_path: GENERATED_BOOT_CONFIG_SOURCE,
+        size: boot_config_len as u64,
     };
     count += 1;
     files[count] = StreamInstallFile {
@@ -1199,6 +1223,16 @@ pub extern "C" fn _start() -> ! {
         size: kernel_size,
     };
     count += 1;
+    files[count] = StreamInstallFile {
+        partition: nova_installer::PartitionRole::Esp,
+        path: "/boot/limine/nova-kernel-b",
+        source_path: "/boot/limine/nova-kernel",
+        size: kernel_size,
+    };
+    count += 1;
+    log_text(
+        "[INSTALLER] boot configuration generated: entries=2 default=A slot_a=/boot/limine/nova-kernel slot_b=/boot/limine/nova-kernel-b\n",
+    );
 
     let mut source_paths = [[0u8; 128]; MAX_SYSTEM_FILES];
     let mut esp_paths = [[0u8; 128]; MAX_SYSTEM_FILES];
@@ -1278,7 +1312,14 @@ pub extern "C" fn _start() -> ! {
         );
     }
     log_line_number("[INSTALLER] write started payload_files=", count as u64, "");
-    let result = install_to_disk_streaming(&mut target, &layout, &files[..count], &mut fat_source);
+    let mut install_source =
+        OverlayStreamSource::new(fat_source, GENERATED_BOOT_CONFIG_SOURCE, boot_config_bytes);
+    let result = install_to_disk_streaming(
+        &mut target,
+        &layout,
+        &files[..count],
+        &mut install_source,
+    );
     let report: InstallReport = match result {
         Ok(report) => report,
         Err(error) => {
@@ -1301,6 +1342,7 @@ pub extern "C" fn _start() -> ! {
     log_text("[INSTALLER] partition table written\n");
     log_text("[INSTALLER] filesystem formatted ESP/SystemA/SystemB/Recovery/Data\n");
     log_text("[INSTALLER] boot files installed\n");
+    log_text("[INSTALLER] boot entries installed count=2 default=A\n");
     log_line_number(
         "[INSTALLER] payloads installed count=",
         u64::from(report.installed_files),

@@ -10,14 +10,22 @@ This document owns detailed subsystem status, dependencies, risks, tests and exi
 
 The approved pre-desktop stack is now implemented to varying degrees and
 tracked by runtime acceptance (`core/runtime_acceptance.py`: `logging`, `ui`,
-`update`, `recovery`, `usb`, `window`, `audio`, `network`, `install`,
-`disk-nexe`), which runs scenarios against one candidate ISO.
+`update`, `recovery`, `boot-switch`, `usb`, `window`, `audio`, `network`,
+`install`, `disk-nexe`), which runs scenarios against one candidate ISO.
 
 - Implemented and QEMU/OVMF-verified: writable FAT32 runtime storage and
   runtime logging; native installer target selection, typed confirmation,
-  39-file write and read-back verification, and installed-disk boot under
-  OVMF; keyboard-driven first-run setup with account creation, persisted
-  settings and second-boot setup skip; signed embedded and disk-backed `.nexe`
+  40-file write and read-back verification (including the generated two-entry
+  Limine A/B configuration and slot B kernel copy), and installed-disk boot
+  under OVMF through the slot A kernel; real A/B boot-entry and kernel-path
+  switching with service-level rollback (staging switches `default_entry` to
+  slot B, Limine loads `/boot/limine/nova-kernel-b`, the kernel reports
+  `[BOOT] Boot slot: B`, healthy boots keep slot B, candidate failure rolls
+  back to slot A and restores the slot A entry, and recovery syncs the entry;
+  both ESP kernel files are copies of the current kernel and update bundles
+  cannot replace a kernel image yet);
+  keyboard-driven first-run setup with account creation, persisted settings
+  and second-boot setup skip; signed embedded and disk-backed `.nexe`
   verification and launch (disk-backed `setup.nexe` and Help, tampered disk
   file rejected without fallback); PS/2 input and xHCI USB HID input with
   disconnect/re-attach; ring-3 display service with software compositor,
@@ -30,11 +38,13 @@ tracked by runtime acceptance (`core/runtime_acceptance.py`: `logging`, `ui`,
   dependency graph, nine boot services, bounded restart/backoff, child
   tracking and display release); package service (inventory and history only;
   install/remove/update/rollback return `STATUS_NOT_SUPPORTED`); update
-  service (file staging with SHA-256 and boot-attempt metadata; no Limine
-  entry switch or kernel rollback); recovery service (normal-boot
-  `/system/recovery/request` handling; no separate recovery environment);
-  accounts (Argon2id verifiers, account creation during setup; no login/session
-  gating); IPv6, NDP, SLAAC, mDNS, interface profiles and static configuration
+  service (file staging with SHA-256, boot-attempt metadata, real Limine
+  default-entry switching and service-level rollback; update bundle signature
+  and ABI/downgrade enforcement are not implemented, and Limine has no
+  boot-attempt counter for a kernel that fails before the service runs);
+  recovery service (normal-boot `/system/recovery/request` handling and boot
+  entry sync; no separate recovery environment); accounts (Argon2id verifiers,
+  account creation during setup; no login/session gating); IPv6, NDP, SLAAC, mDNS, interface profiles and static configuration
   are library-only; audio capture, persistent volume and per-app mixing are not
   wired; the semantic accessibility tree is window-level only with no
   screen-reader service or TTS; NovaFS formatting, writing and read-back run

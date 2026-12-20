@@ -479,29 +479,62 @@ fn log_disk_nexe(name: &'static str, path: &str, verdict: &str, detail: &str) {
     }
 }
 
+/// Builds `/slots/<a|b>` + `path` for the booted slot in a caller buffer.
+///
+/// Returns `None` when the prefixed path would exceed the bounded buffer; the
+/// caller then leaves the staged lookup out and uses the base path only.
+#[cfg_attr(not(nova_signed_nexe), allow(dead_code))]
+fn staged_disk_path<'a>(path: &str, buffer: &'a mut [u8; 128]) -> Option<&'a str> {
+    let prefix = crate::bootslot::current().staged_root();
+    let total = prefix.len().checked_add(path.len())?;
+    if total > buffer.len() {
+        return None;
+    }
+    buffer[..prefix.len()].copy_from_slice(prefix.as_bytes());
+    buffer[prefix.len()..total].copy_from_slice(path.as_bytes());
+    core::str::from_utf8(&buffer[..total]).ok()
+}
+
 /// Loads, verifies and returns the payload of a signed `.nexe` stored on the
 /// installed system volume.
 ///
-/// The container uses the same embedded development trust root, purpose,
-/// SHA-256 and Ed25519 checks as the embedded path. Verification is fail
-/// closed: a present but tampered or malformed file is rejected and never
-/// falls back to another copy.
+/// The booted slot's staged directory (`/slots/a` or `/slots/b`) is checked
+/// first, so a staged slot keeps its own payloads across a boot-entry switch;
+/// the base path is used when the staged file is absent. The container uses
+/// the same embedded development trust root, purpose, SHA-256 and Ed25519
+/// checks as the embedded path. Verification is fail closed: a present but
+/// tampered or malformed file is rejected and never falls back to another
+/// copy.
 #[cfg_attr(not(nova_signed_nexe), allow(dead_code))]
 pub fn load_disk_backed(path: &str, purpose: u32, name: &'static str) -> DiskNexeOutcome {
     let pointer = core::ptr::addr_of_mut!(NEXE_CONTAINER).cast::<u8>();
-    let result = {
+    let mut staged_buffer = [0u8; 128];
+    let staged_path = staged_disk_path(path, &mut staged_buffer);
+    let result: Result<(Option<usize>, &str), &'static str> = {
         // Safety: single-core service-start path with interrupts disabled and
         // a static buffer with one owner. The read writes at most the buffer
         // length and is finished before the immutable verification slice is
         // created below.
         let buffer = unsafe { core::slice::from_raw_parts_mut(pointer, MAX_NEXE_CONTAINER_BYTES) };
-        read_disk_container(path, buffer)
+        match staged_path {
+            Some(staged) => match read_disk_container(staged, buffer) {
+                Ok(Some(length)) => Ok((Some(length), staged)),
+                Ok(None) => read_disk_container(path, buffer).map(|found| (found, path)),
+                Err(reason) => Err(reason),
+            },
+            None => read_disk_container(path, buffer).map(|found| (found, path)),
+        }
     };
     match result {
-        Ok(None) => DiskNexeOutcome::Absent,
-        Ok(Some(length)) => {
+        Ok((None, _)) => DiskNexeOutcome::Absent,
+        Ok((Some(length), used_path)) => {
             let Ok(trust) = dev_trust_store() else {
-                log_disk_nexe(name, path, "Rejected", "embedded trust root is invalid");
+                log_disk_nexe(
+                    name,
+                    used_path,
+                    "Rejected",
+                    "embedded trust root is invalid",
+                );
                 return DiskNexeOutcome::Rejected(STATUS_PERMISSION);
             };
             // Safety: the read above finished and the static buffer is not
@@ -519,17 +552,18 @@ pub fn load_disk_backed(path: &str, purpose: u32, name: &'static str) -> DiskNex
                 },
             ) {
                 Ok(verified) => {
-                    log_disk_nexe(name, path, "Verified", "");
+                    log_disk_nexe(name, used_path, "Verified", "");
                     DiskNexeOutcome::Loaded(verified.payload)
                 }
                 Err(error) => {
-                    log_disk_nexe(name, path, "Rejected", error.description());
+                    log_disk_nexe(name, used_path, "Rejected", error.description());
                     DiskNexeOutcome::Rejected(verification_error_status(error))
                 }
             }
         }
         Err(reason) => {
-            log_disk_nexe(name, path, "Rejected", reason);
+            let log_path = staged_path.unwrap_or(path);
+            log_disk_nexe(name, log_path, "Rejected", reason);
             DiskNexeOutcome::Rejected(STATUS_INVALID_ARGUMENT)
         }
     }

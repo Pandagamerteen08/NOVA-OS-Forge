@@ -21,7 +21,11 @@ The production ISO has one production Limine entry named `NOVA OS`, one kernel
 `/boot/limine/nova-kernel`, the tracked Limine UEFI payloads, the generated boot
 catalog and the explicit runtime-asset allowlist. Limine uses `timeout: 0` and
 `default_entry: 1`, so the single entry starts automatically without a menu
-wait or input.
+wait or input. Installed systems differ: the native installer validates the
+source ISO Limine configuration and writes a generated two-entry A/B
+configuration on the target ESP with `/boot/limine/nova-kernel` (slot A) and
+`/boot/limine/nova-kernel-b` (slot B). The ISO itself does not carry the
+installed A/B configuration or the slot B kernel file.
 
 The tree has the eight static/runtime files, nine signed `.nexe` executables
 and six signed `.npkg` package records, plus the generated `boot.catalog`
@@ -98,7 +102,9 @@ and the installer needs two attached disks. The ring-3 supervisor, storage,
 audio, network, runtime-log, update, recovery, display, settings, accounts,
 package and other trusted services remain embedded service images. There is no
 runtime disk-backed `.nexe` loader yet; the ISO copies are verified packaging
-artifacts, not a second boot path.
+artifacts, not a second boot path on the ISO. On installed disks the kernel
+loads disk-backed signed `.nexe` files from the booted slot directory
+(`/slots/a` or `/slots/b`) first, then the base `/system` path.
 The storage probe is not embedded in the production kernel and is compiled only
 in the isolated `storage-probe-test` diagnostic build. The ISO also contains ISO9660, Rock Ridge, Joliet and El Torito
 metadata around these files.

@@ -4,9 +4,11 @@
 
 - CPU architecture: x86-64.
 - Firmware: UEFI.
-- Bootloader: Limine 12.11.3 with one production entry named `NOVA OS`
-  (`default_entry: 1`, `timeout: 0`) that auto-boots `/boot/limine/nova-kernel`
-  without a menu wait. Diagnostic tests are not packaged in the production ISO.
+- Bootloader: Limine 12.11.3. The production ISO has one entry named
+  `NOVA OS` (`default_entry: 1`, `timeout: 0`) that auto-boots
+  `/boot/limine/nova-kernel` without a menu wait; diagnostic tests are not
+  packaged in the production ISO. Installed systems get a generated two-entry
+  A/B configuration on the ESP (see Section 2.2).
 - Virtual machine: QEMU.
 - Virtual firmware: OVMF.
 - Kernel: Rust `no_std` where appropriate.
@@ -152,6 +154,75 @@ full 256-bus ECAM validation still dominate stage 3; physical hardware has not
 been tested. The startup overlay uses the same real service states and its
 first and completed frames remain full-screen renders.
 
+## 2.2 Installed A/B boot entries and kernel switching (2026-12-20)
+
+The production ISO keeps its single `NOVA OS` entry. The native installer
+validates the source Limine configuration and kernel, then writes a generated
+two-entry configuration to `/boot/limine/limine.conf` on the target ESP and
+copies the source kernel to both `/boot/limine/nova-kernel` (slot A) and
+`/boot/limine/nova-kernel-b` (slot B). The generated configuration is:
+
+- `timeout: 0`, `default_entry: 1` (slot A) or `default_entry: 2` (slot B),
+  `verbose: yes`, `graphics: yes`, `serial: yes`;
+- `/NOVA OS` with `protocol: limine`, `path: boot():/boot/limine/nova-kernel`;
+- `/NOVA OS Slot B` with `protocol: limine`,
+  `path: boot():/boot/limine/nova-kernel-b`;
+- both entries keep `resolution: 1024x768x32`, `paging_mode: 4level`,
+  `kaslr: no` and `randomise_hhdm_base: no`.
+
+The shared host-tested module `crates/updates/src/bootentry.rs` renders this
+configuration, validates the complete two-entry layout and rewrites only the
+`default_entry` digit. The update and recovery services share
+`ensure_boot_entry` in `services/update/src/runtime_storage.rs`, which reads
+the whole file into a bounded 1024-byte buffer, validates it, rewrites it when
+the default differs, flushes and reads it back for verification.
+
+Boot-cycle behaviour:
+
+1. On update staging, the update service verifies the staged files in the
+   inactive slot, then switches `default_entry` to the candidate slot. A
+   missing, invalid or unwritable boot configuration fails closed: staged
+   files are removed and metadata and the active slot are untouched. If
+   activation then fails, the service restores the previous entry.
+2. Limine loads the kernel file named by the selected entry. The kernel asks
+   Limine's executable-file request which file it loaded, logs
+   `[BOOT] Kernel image: <path>` and `[BOOT] Boot slot: A|B`, and prefers
+   `/slots/a` or `/slots/b` when loading a disk-backed `.nexe` before the base
+   path.
+3. On the candidate boot, the update service records the boot attempt and, if
+   the candidate is healthy, marks it active and keeps the candidate entry. If
+   the candidate fails its health check, the next boot rolls back to the
+   previous slot and restores the previous `default_entry`. Recovery keeps the
+   entry aligned with the repaired or restored slot.
+
+**Limitation:** Limine 12.11.3 has no boot-attempt counter or automatic
+fallback entry. A candidate kernel that fails before the update service runs
+cannot be switched back automatically; the operator uses the Limine boot menu
+or recovery to select the previous entry. Service-level failure detection and
+health rollback work automatically.
+
+**Kernel-image limit:** the installer writes the same current kernel bytes to
+both `/boot/limine/nova-kernel` and `/boot/limine/nova-kernel-b` because the
+ISO produces one kernel image. Limine loads the file named by the selected
+entry and the kernel reports the booted slot, but update bundles stage only
+files under `/slots/<slot>` (bounded to 8 files and a 16 KiB pool) and never
+write either kernel file on the ESP. Staging a different kernel image through
+updates is therefore not implemented yet. Slot-preferred `.nexe` lookup under
+`/slots/<slot>` is implemented in the kernel, but no runtime scenario has
+staged a `.nexe` there yet (the smallest signed application exceeds the
+current bundle size limit).
+
+The `boot-switch` runtime acceptance scenario boots a disk-only GPT/EFI-system
+FAT32 image under OVMF. It confirms staging switches the entry to slot B, the
+next boot loads `/boot/limine/nova-kernel-b` and reports `[BOOT] Boot slot: B`,
+a healthy candidate stays on slot B across an idle reboot, and with a failed
+candidate the rollback boot restores `default_entry: 1` and the next boot
+loads `/boot/limine/nova-kernel` with `[BOOT] Boot slot: A`, with user data
+preserved throughout. The `update` scenario also checks that staging with an
+invalid `default_entry: 7` configuration fails closed: no activation or
+boot-attempt marker appears, the staged file is removed, the boot-slot and
+known-good markers stay at slot A, and the configuration bytes are unchanged.
+
 ## 3. CPU-state ownership work
 
 K2 is the CPU foundation milestone. GDT, TSS and IDT are implemented, and QEMU shows their activation in the serial log. The milestone is complete: a controlled exception test verifies delivery, handler output and IST selection, and the kernel reads the live descriptor state back before boot continues.
@@ -228,6 +299,7 @@ NMI is not blocked by `CLI`. The GDT transition and NMI path must be considered 
 | B11 | Add read-only page-table walking and translation (K3.2) | Complete; live walk QEMU-verified for the kernel, HHDM root and framebuffer |
 | B12 | Single production entry, automatic boot, startup overlay and neutral session | Implemented and QEMU-verified: one `NOVA OS` entry, Limine `timeout: 0`, one normal kernel, allowlisted audio/font runtime assets, native startup overlay, no-device storage reporting, neutral session, PS/2 mouse cursor and explicit Terminal launch via Ctrl+Alt+T (no automatic Terminal) |
 | B13 | Isolated storage-probe and diagnostic tests | Implemented and QEMU-tested in the seven-test suite: production normal/driver/DMA boots; temporary `storage_probe`, `exception`, `page_fault` and `block` images outside the repository with disposable disks for storage probe and block tests |
+| B14 | Installed A/B Limine entries and kernel switching | Implemented and QEMU-verified: generated two-entry ESP configuration, slot A/slot B kernel files, update-service entry switch and rollback, recovery entry sync, kernel slot detection from the Limine executable-file request, and the disk-only `boot-switch` runtime scenario (service-level rollback only; Limine has no boot counter or fallback entry) |
 
 ## 5. Display handoff
 

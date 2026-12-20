@@ -11,12 +11,12 @@ State every check as **PASS**, **FAIL** or **NOT RUN**.
 
 | Category | Status |
 | --- | --- |
-| Host-tested | **PASS** — 2,006 workspace tests, 11 devtools tests (`cargo test --manifest-path devtools/Cargo.toml`, 11 passed on 2026-12-20), 173 Python tooling tests (1 skipped), custom badge check, formatting, host/freestanding and four kernel-feature Clippy configurations, `nova verify`, `nova links` and Markdown lint. The earlier 2026-12-18 record (1,757 workspace tests, 161 Python tooling tests) remains historical. |
-| QEMU-tested | **PASS** — the clean candidate ISO built from `6acd7ba968802f7dd870ec75d8c9c26bd9dbbcfd` (`source_dirty: false`; 21,483,520 bytes, SHA-256 `b2afb121638e6de3ad7c8bc3a7392f2db0600bd4a1f26efee9939ce6f523ef1c`) passed all seven sequential boot tests (`normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver` and `dma`) and all ten runtime acceptance scenarios (`logging`, `ui`, `update`, `recovery`, `usb`, `window`, `audio`, `network`, `install` and `disk-nexe`) on the same ISO. `install` wrote and verified 39 payload files, booted the installed disk under OVMF, completed first-run setup with persisted account and settings and skipped setup on the second boot; `disk-nexe` launched the signed Help executable from disk and rejected a tampered copy with a hash mismatch and no fallback. Network pass covers DHCP, ARP, ICMP, UDP echo, TCP echo and DNS lookup of `example.com`; IPv6 is not implemented at runtime and DNS depends on QEMU user-mode networking and a working host resolver. Except for the documented installer ISO boot memory-only status 23 fallback (it has no writable volume until the target is formatted), run logs have no `[RUNTIME-LOG] persistence failed` or `failed component=` markers. Earlier 2026-12-17 baseline results for `606de54` and the `74a722a` eight-scenario record remain historical. |
+| Host-tested | **PASS** — 2,012 workspace tests, 11 devtools tests (`cargo test --manifest-path devtools/Cargo.toml`, 11 passed on 2026-12-20), 173 Python tooling tests (1 skipped), custom badge check, formatting, host/freestanding and four kernel-feature Clippy configurations, `nova verify`, `nova links` and Markdown lint (121 files). The earlier 2026-12-18 record (1,757 workspace tests, 161 Python tooling tests) remains historical. |
+| QEMU-tested | **PASS** — candidate ISO `edfd8c06d185da6dc726bf2132a498e361d855053b74204a9a583dd48ca92d06` (21,544,960 bytes), built from the uncommitted validation tree (`source_dirty: true`; the clean rebuild identity is recorded in the candidate manifest and validation record), passed all seven sequential boot tests (`normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver` and `dma`) and the `update`, `recovery`, `boot-switch` and `install` runtime acceptance scenarios. `update` stages the inactive slot, switches the real installed `default_entry` to slot B, keeps it after a healthy boot and restores slot A on rollback, with the config checked on disk at every step, and confirms that staging with an invalid `default_entry: 7` configuration fails closed without activation and removes the staged file; `boot-switch` boots a disk-only OVMF ESP through the slot A kernel, stage switch, slot B kernel (`[BOOT] Kernel image: /boot/limine/nova-kernel-b`, `[BOOT] Boot slot: B`), healthy and idle slot B, then candidate failure, rollback restoring `default_entry: 1` and an idle slot A boot with user data preserved; `recovery` repairs corrupt metadata and syncs the boot entry to slot A (`[RECOVERY] boot-entry default=A`); `install` wrote and verified 40 payload files including the generated A/B configuration and slot B kernel copy, booted the installed disk through the slot A kernel, completed first-run setup with persisted account and settings and skipped setup on the second boot. The other runtime scenarios (`logging`, `ui`, `usb`, `window`, `audio`, `network`, `disk-nexe`) were not re-run for this change set; their last pass was on candidate `b2afb121638e6de3ad7c8bc3a7392f2db0600bd4a1f26efee9939ce6f523ef1c` (21,483,520 bytes, 2026-12-20 earlier record). Except for the documented installer ISO boot memory-only status 23 fallback (it has no writable volume until the target is formatted), run logs have no `[RUNTIME-LOG] persistence failed` or `failed component=` markers. Earlier 2026-12-17 baseline results for `606de54` and the `74a722a` eight-scenario record remain historical. |
 | CI-verified | **PASS (at `6acd7ba`)** — GitHub Actions run `50651989010` passed all six jobs: consolidated QEMU boot validation on Windows and Linux, host checks on Ubuntu, macOS and Windows, and the blocking FreeBSD tooling check. The workflow uses the `NOVA_DEV_SIGNING_KEY` secret for the development signing key. Earlier runs `50558720001` (`74a722a`), `50557330125` (`8a5c550`), `50201312949` (`4f60b4c`) and `49893573628` (`1e72a6b`) are historical. From 2026-12-18 the FreeBSD VM tooling check is a blocking required job, so a clean run requires all six jobs to pass and contains no advisory exception. |
 | Physically hardware-tested | **NOT RUN** — all hardware checklist items remain open. |
 | Pre-desktop input/session update (2026-12-18) | **PASS (local QEMU/OVMF, dirty-tree candidate)** — normal boot verifies startup overlay, real input status, neutral session, no automatic Terminal, seven ordered PS/2 pointer events (movement, left/right buttons, reverse movement, wheel), Ctrl+Alt+T explicit Terminal launch, all Terminal checks, Ctrl+Alt+Q close and return to a second neutral session. `PS2-MOUSE.md` and the testing notes below describe the checks. This does not cover the rest of the pre-desktop plan. |
-| Deliberately deferred / still missing at runtime | A real Limine boot-entry or kernel switch for updates, a separate recovery boot mode, package install/remove/rollback transactions, account login/session gating and elevation, accessibility service/TTS/scaling/localization, IPv6 runtime support, AHCI/NVMe drivers, selectable installation profiles, production/development key separation and revocation enforcement, physical hardware validation, audible physical playback, GPU acceleration, SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write and the desktop shell. |
+| Deliberately deferred / still missing at runtime | A separately bootable recovery environment, automatic fallback for a candidate kernel that fails before the update service runs (Limine has no boot-attempt counter or fallback entry), package install/remove/rollback transactions, account login/session gating and elevation, accessibility service/TTS/scaling/localization, IPv6 runtime support, AHCI/NVMe drivers, selectable installation profiles, production/development key separation and revocation enforcement, physical hardware validation, audible physical playback, GPU acceleration, SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write and the desktop shell. |
 
 Markdown lint runs after documentation changes are staged.
 
@@ -93,28 +93,65 @@ The required serial markers live in `core/boot_markers.json`. Both the Python
 harness and its platform launchers use that file, and `nova verify` checks the
 manifest.
 
-The runtime acceptance scenarios (`logging`, `ui`, `update`, `recovery`, `usb`,
-`window`, `audio`, `network`, `install`, `disk-nexe`) live in
-`core/runtime_acceptance.py` and run against one candidate ISO in QEMU/OVMF.
-They use QEMU user-mode networking; the network DNS check needs a working host
-resolver, and IPv6 is not implemented at runtime. Run logs are checked for
-`[RUNTIME-LOG] persistence failed` and `failed component=` markers, and any
-match fails the scenario. The installer ISO boot is the only boot with no
-mounted writable system volume; it may report the runtime-log service's
-`memory-only mode` fallback with `status 23`, and no other persistence failure
-is allowed.
+The runtime acceptance scenarios (`logging`, `ui`, `update`, `recovery`,
+`boot-switch`, `usb`, `window`, `audio`, `network`, `install`, `disk-nexe`)
+live in `core/runtime_acceptance.py` and run against one candidate ISO in
+QEMU/OVMF. They use QEMU user-mode networking; the network DNS check needs a
+working host resolver, and IPv6 is not implemented at runtime. Run logs are
+checked for `[RUNTIME-LOG] persistence failed` and `failed component=`
+markers, and any match fails the scenario. The installer ISO boot is the only
+boot with no mounted writable system volume; it may report the runtime-log
+service's `memory-only mode` fallback with `status 23`, and no other
+persistence failure is allowed.
 
 The `install` scenario boots the ISO with a 64 MiB FAT32 source disk and a
 blank 1,220 MiB target disk on the legacy ATA channel, drives the native
 installer by keyboard through target selection and typed `INSTALL`
-confirmation, waits for the 39-file write and read-back verification, checks
-the installed GPT/ESP from the host, then boots the installed target disk
-alone under OVMF. It completes first-run setup by keyboard, checks the
-persisted `/system/setup-complete`, `/system/settings.bin` and
-`/system/accounts.bin`, confirms `setup.nexe` and the Help application load
-from the installed disk through the signed disk-backed path, and confirms a
-second boot skips setup. The full write and verification take about 23 minutes
-under software emulation.
+confirmation, waits for the 40-file write and read-back verification,
+including the generated two-entry A/B Limine configuration and slot B kernel
+copy, checks the installed GPT/ESP from the host (including the generated
+configuration and kernel copies), then boots the installed target disk alone
+under OVMF through the slot A kernel. It completes first-run setup by
+keyboard, checks the persisted `/system/setup-complete`, `/system/settings.bin`
+and `/system/accounts.bin`, confirms `setup.nexe` and the Help application
+load from the installed disk through the signed disk-backed path, and
+confirms a second boot skips setup. The full write and verification take about
+45 minutes under software emulation because both kernel copies (about
+14.4 MiB each) are written through emulated ATA PIO; the scenario waits up to
+75 minutes.
+
+The `boot-switch` scenario builds a disk-only GPT/EFI-system FAT32 ESP image
+with the real kernel as both `/boot/limine/nova-kernel` and
+`/boot/limine/nova-kernel-b`, the generated A/B configuration selecting slot
+A, user data and an update request, then boots it alone under OVMF. It checks:
+stage switches `default_entry` to `2` and logs `[UPDATE] boot-entry default=B`;
+the next boot loads `/boot/limine/nova-kernel-b`, logs `[BOOT] Kernel image:
+/boot/limine/nova-kernel-b` and `[BOOT] Boot slot: B`, records the boot
+attempt, marks the candidate healthy and keeps slot B across an idle reboot.
+A second image adds `candidate_fail=1`: after candidate failure, the rollback
+boot logs `[UPDATE] boot-entry default=A` and `[UPDATE] rolled-back active=A
+failed=B`, and the next boot loads `/boot/limine/nova-kernel` with `[BOOT]
+Boot slot: A` and `[UPDATE] idle active=A`. Disk checks confirm the exact
+default-entry byte in `/boot/limine/limine.conf` after every boot and that
+`/users/notes.txt` is preserved throughout. The `update` scenario also checks
+that the config switches to B on staging, stays B on healthy and failed
+candidate boots, returns to A on rollback, and remains A on rollback-idle and
+interrupted-staging boots; the `recovery` scenario starts with a B-selected
+configuration and confirms recovery repairs metadata and writes
+`[RECOVERY] boot-entry default=A`.
+
+The `boot-switch` and `update` scenarios prove service-level switching and
+rollback. Limine 12.11.3 has no boot-attempt counter or fallback entry, so a
+candidate kernel that fails before the update service runs needs the boot menu
+or recovery to select the previous entry. Both installed kernel files are
+copies of the source ISO kernel, and update bundles stage only files under
+`/slots/<slot>` (bounded to 8 files and a 16 KiB pool), so kernel-image
+delivery through updates is not implemented yet. Slot-preferred `.nexe` lookup
+under `/slots/<slot>` is implemented in the kernel but not yet exercised by a
+runtime scenario (the smallest signed application exceeds the bundle limit).
+Recovery entry sync is exercised by the `recover` path; `restore-previous` and
+`repair-boot` share the same helper but are not separately exercised by a
+runtime scenario.
 
 The `disk-nexe` scenario places the signed Help `.nexe` on a disposable FAT32
 disk and confirms the kernel verifies and runs it from the disk path. It then

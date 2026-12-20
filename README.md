@@ -238,15 +238,20 @@ request, the installer, Terminal, the two-window test or the pre-desktop
 applications; ordinary applications reach files and services only through
 bounded IPC requests. System services cover runtime logging, accounts,
 settings, device management, networking, HDA audio, display composition and
-window management, package inventory, update staging and recovery requests;
-native applications are Terminal, Files, Settings, System Monitor, Package
-Manager and Help. PS/2 keyboard/mouse and xHCI USB HID input are supported. It
-is not usable yet as a general-purpose OS: there is no kernel VFS or kernel
-file syscall interface, no package install/remove/rollback transactions, no
-real A/B boot switch, no separate recovery environment, no account login or
-session gating, no accessibility service or TTS, no GPU acceleration and no
-desktop shell. The installer supports only legacy-IDE ATA disks. Physical
-hardware is untested.
+window management, package inventory, A/B update staging and boot-entry
+switching, and recovery requests; native applications are Terminal, Files,
+Settings, System Monitor, Package Manager and Help. PS/2 keyboard/mouse and
+xHCI USB HID input are supported. Installed systems use two Limine entries and
+two separate kernel files on the ESP (installed as copies of the current
+kernel; updates cannot replace a kernel image yet), and the kernel reports
+the booted slot from the Limine executable-file request. It is not usable yet
+as a general-purpose OS: there is no kernel VFS or kernel file syscall
+interface, no package install/remove/rollback transactions, no separate
+recovery environment, no account login or session gating, no accessibility
+service or TTS, no GPU acceleration and no desktop shell. Limine has no
+boot-attempt counter, so a candidate kernel that fails before the update
+service runs needs the boot menu or recovery to select the previous slot. The installer
+supports only legacy-IDE ATA disks. Physical hardware is untested.
 
 The detailed capability table, evidence and limits are in
 [PROJECT-STATUS.md](PROJECT-STATUS.md).

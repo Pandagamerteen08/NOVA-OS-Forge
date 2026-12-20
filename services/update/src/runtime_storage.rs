@@ -17,6 +17,10 @@ use crate::common::{
     storage_remove, storage_write_file,
 };
 use nova_updates::Slot;
+use nova_updates::bootentry::{
+    BOOT_CONFIG_PATH, BootEntryError, MAX_BOOT_CONFIG_BYTES, default_entry_slot,
+    set_default_entry,
+};
 use nova_updates::storage::{BOOT_METADATA_BYTES, SlotStorage, SlotStorageError};
 
 /// Persistent boot metadata path on the writable NOVA volume.
@@ -138,6 +142,76 @@ pub fn write_file_bounded(endpoint: u64, volume: u32, path: &str, data: &[u8]) -
     }
     ensure_parent_dirs(endpoint, volume, path);
     storage_write_file(endpoint, volume, path, data)
+}
+
+/// Failure syncing the installed Limine A/B boot entry through storage.
+///
+/// The shared update and recovery services use this result so the boot entry
+/// policy stays identical in both paths.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BootEntrySyncError {
+    /// No Limine configuration exists on the writable volume.
+    Missing,
+    /// The configuration is not a valid two-entry A/B layout.
+    Config(BootEntryError),
+    /// Storage transport or read-back verification failed.
+    Storage,
+}
+
+impl BootEntrySyncError {
+    /// Short diagnostic text.
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::Missing => "boot configuration is missing",
+            Self::Config(error) => error.description(),
+            Self::Storage => "boot configuration storage failed",
+        }
+    }
+}
+
+/// Ensures the writable volume's Limine configuration selects `slot`.
+///
+/// Reads the complete two-entry configuration, validates it, rewrites only
+/// the `default_entry` digit when needed, flushes and verifies the written
+/// bytes. Returns `Ok(true)` when the file changed and `Ok(false)` when it
+/// already selected `slot`. A present but invalid configuration fails closed.
+pub fn ensure_boot_entry(
+    endpoint: u64,
+    volume: u32,
+    slot: Slot,
+) -> Result<bool, BootEntrySyncError> {
+    let mut current = [0u8; MAX_BOOT_CONFIG_BYTES];
+    let length = match read_file_exact(endpoint, volume, BOOT_CONFIG_PATH, &mut current) {
+        Ok(length) => length,
+        Err(nova_syscall::STATUS_NOT_FOUND) => return Err(BootEntrySyncError::Missing),
+        Err(_) => return Err(BootEntrySyncError::Storage),
+    };
+    let selected =
+        default_entry_slot(&current[..length]).map_err(BootEntrySyncError::Config)?;
+    if selected == slot {
+        return Ok(false);
+    }
+    let mut next = [0u8; MAX_BOOT_CONFIG_BYTES];
+    let next_length = set_default_entry(&current[..length], slot, &mut next)
+        .map_err(BootEntrySyncError::Config)?;
+    if write_file_bounded(endpoint, volume, BOOT_CONFIG_PATH, &next[..next_length]).is_err() {
+        return Err(BootEntrySyncError::Storage);
+    }
+    if storage_flush(endpoint).is_err() {
+        return Err(BootEntrySyncError::Storage);
+    }
+    let mut verify = [0u8; MAX_BOOT_CONFIG_BYTES];
+    let verify_length = match read_file_exact(endpoint, volume, BOOT_CONFIG_PATH, &mut verify) {
+        Ok(length) => length,
+        Err(_) => return Err(BootEntrySyncError::Storage),
+    };
+    if verify_length != next_length || verify[..verify_length] != next[..next_length] {
+        return Err(BootEntrySyncError::Storage);
+    }
+    if default_entry_slot(&verify[..verify_length]).map_err(BootEntrySyncError::Config)? != slot {
+        return Err(BootEntrySyncError::Storage);
+    }
+    Ok(true)
 }
 
 /// Adapter implementing the approved A/B slot storage contract over IPC.

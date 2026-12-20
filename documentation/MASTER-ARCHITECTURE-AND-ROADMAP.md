@@ -220,14 +220,18 @@ polling syscalls and a software cursor are implemented and QEMU-tested. A
 ring-3 display service provides window surfaces, software composition, focus
 and input routing for a two-window test and six pre-desktop applications.
 Runtime services cover logging, accounts, settings, device management,
-VirtIO-net IPv4 networking, Intel HDA audio, package inventory, update
-staging and recovery requests. The storage probe is an isolated diagnostic
-test, not a production-boot process. Application runtimes, libraries and a
-broad application-language ecosystem remain product-layer work. Pre-desktop
-gaps include a general driver model, kernel VFS/application file syscalls,
-disk-backed signed executable loading, AHCI/NVMe drivers, package
-transactions, a real A/B boot switch, a separate recovery environment, login
-session gating, an accessibility service, a desktop shell and SMP. The bounded
+VirtIO-net IPv4 networking, Intel HDA audio, package inventory, A/B update
+staging with Limine boot-entry switching and recovery requests. Installed
+systems get a generated two-entry Limine A/B configuration on the ESP with
+separate slot A and slot B kernel files; the update service switches the
+default entry and restores it on rollback, while Limine itself has no
+boot-attempt counter or fallback entry. The storage probe is an isolated
+diagnostic test, not a production-boot process. Application runtimes, libraries
+and a broad application-language ecosystem remain product-layer work.
+Pre-desktop gaps include a general driver model, kernel VFS/application file
+syscalls, AHCI/NVMe drivers, package transactions, a separately bootable
+recovery environment, login session gating, an accessibility service, a
+desktop shell and SMP. The bounded
 Phase 3 device-resource work is complete.
 
 Storage capacity must use decimal SI labels for decimal quantities and IEC
@@ -265,10 +269,11 @@ package the eventual installer as a native `.nexe` executable. A bootable ISO
 is not a `.nexe` executable and does not satisfy this direction by itself. A
 ring-3 installer service (`services/installer`, with `crates/installer`) and
 an embedded signed `installer.nexe` container exist; the supervisor launches
-the installer when the target disk has no mounted volumes. QEMU runs reach
-source/target detection and confirmation, but the full write, verified
-completion and installed-disk boot are not yet verified. There is no AHCI or
-NVMe driver; installation targets ATA PIO disks only.
+the installer when the target disk has no mounted volumes. QEMU runs verify the full keyboard-driven write (40 payload
+files including the generated A/B Limine configuration and slot B kernel),
+read-back verification, installed-disk boot through the slot A kernel, and
+first-run setup persistence. There is no AHCI or NVMe driver; installation
+targets ATA PIO disks only.
 
 ## 10. System phases
 
@@ -282,7 +287,7 @@ NVMe driver; installation targets ATA PIO disks only.
 | 5     | Display abstraction, compositor and GPU                   | Software compositor/window manager and two-window test; no shell, no GPU             |
 | 6     | Desktop environment                                       | Planned; desktop shell locked until pre-desktop review                               |
 | 7     | Applications and SDK                                      | Partial: Terminal, Files, Settings, System Monitor, Package Manager, Help, setup     |
-| 8     | Installer, updates and recovery                           | Partial: installer, setup, update staging, recovery; no boot switch                  |
+| 8     | Installer, updates and recovery                           | Partial: installer, setup, A/B entry switch and service-level rollback, recovery     |
 | 9     | Additional architectures                                  | Deferred                                                                             |
 | 10    | Foreign application compatibility                         | Deferred                                                                             |
 

@@ -36,6 +36,79 @@ pub const BOOTLOADER_INFO_REQUEST_ID: [u64; 4] = [
     0x2794_26fc_f5f5_9740,
 ];
 
+/// Limine executable-file request identifier.
+///
+/// The protocol keeps the historical kernel-file identifier for this request;
+/// the response names the file Limine loaded as the kernel.
+pub const EXECUTABLE_FILE_REQUEST_ID: [u64; 4] = [
+    COMMON_MAGIC[0],
+    COMMON_MAGIC[1],
+    0xad97_e90e_83f1_ed67,
+    0x31eb_5d1c_5ff2_3b69,
+];
+
+/// Limine UUID value used in file metadata.
+#[repr(C)]
+pub struct LimineUuid {
+    pub a: u32,
+    pub b: u16,
+    pub c: u16,
+    pub d: [u8; 8],
+}
+
+/// Limine file description returned for the loaded executable.
+///
+/// Only `path` is read by NOVA; the remaining fields keep the protocol layout
+/// exact so the pointer offsets are correct.
+#[repr(C)]
+pub struct ExecutableFile {
+    pub revision: u64,
+    pub address: *mut c_void,
+    pub size: u64,
+    pub path: *const u8,
+    pub cmdline: *const u8,
+    pub media_type: u32,
+    pub unused: u32,
+    pub tftp_ipv4: [u8; 4],
+    pub tftp_port: u32,
+    pub partition_index: u32,
+    pub mbr_disk_id: u32,
+    pub gpt_disk_uuid: LimineUuid,
+    pub gpt_part_uuid: LimineUuid,
+    pub part_uuid: LimineUuid,
+}
+
+/// Executable-file response.
+#[repr(C)]
+pub struct ExecutableFileResponse {
+    pub revision: u64,
+    pub kernel_file: *const ExecutableFile,
+}
+
+/// Executable-file request.
+#[repr(C)]
+pub struct ExecutableFileRequest {
+    pub id: [u64; 4],
+    pub revision: u64,
+    pub response: *mut ExecutableFileResponse,
+}
+
+impl ExecutableFileRequest {
+    pub const fn new() -> Self {
+        Self {
+            id: EXECUTABLE_FILE_REQUEST_ID,
+            revision: 0,
+            response: core::ptr::null_mut(),
+        }
+    }
+}
+
+impl Default for ExecutableFileRequest {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Framebuffer request identifier.
 pub const FRAMEBUFFER_REQUEST_ID: [u64; 4] = [
     COMMON_MAGIC[0],
