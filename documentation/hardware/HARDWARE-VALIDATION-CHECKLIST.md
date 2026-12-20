@@ -250,6 +250,173 @@ a result against an unrecorded binary.
 - Expected evidence: boot/run ledger, per-run pass/fail, minimum/maximum
   preemption counts, frame-count stability and any failing serial log.
 
+## Before any physical test
+
+These prerequisites are part of the test, not optional preparation. Stop and
+ask the owner before changing Secure Boot, TPM, storage-controller mode,
+virtualization settings or firmware passwords; before writing any disk; and
+before any deliberate NMI, double-fault or machine-check test.
+
+1. Use a representative UEFI x86-64 machine that the owner permits for USB or
+   optical boot, firmware changes and serial capture. Record that it is a
+   disposable or explicitly approved test system.
+2. Get permission to write the NOVA ISO to a USB device or optical disc. Confirm
+   the exact device path before writing; a wrong device destroys data.
+3. Provide a COM1 serial connection or firmware serial-over-LAN path that can
+   capture the full boot at **38400 baud, 8 data bits, no parity, one stop bit
+   (38400 8N1)**. The kernel initializes COM1 to that setting.
+4. Provide a PS/2 keyboard, or an adapter that presents an i8042-compatible
+   keyboard. A USB-only keyboard cannot satisfy P6 with the current input path.
+5. For P8 and P9, provide a disposable legacy IDE/ATA-compatible test disk or
+   adapter and permission to overwrite it. AHCI-only systems are blocked for the
+   current block-test kernel.
+6. Use a clean, identified commit. The candidate must have a passing seven-test
+   sequential QEMU suite and a passing GitHub Actions run before physical
+   testing. Record `source_commit`, `source_dirty: false`, size and SHA-256 from
+   `build/testing/nova-os-uefi-candidate.json` and the matching `.sha256` file.
+   Do not copy hashes from old reports.
+
+### Identify and verify the exact artifact
+
+Run these commands in the repository root and record the exact output:
+
+```sh
+sha256sum build/testing/nova-os-uefi-candidate.iso
+(cd build/testing && sha256sum -c nova-os-uefi-candidate.iso.sha256)
+cat build/testing/nova-os-uefi-candidate.json
+```
+
+On Windows PowerShell:
+
+```powershell
+Get-FileHash -Algorithm SHA256 build/testing/nova-os-uefi-candidate.iso
+Get-Content build/testing/nova-os-uefi-candidate.iso.sha256
+Get-Content build/testing/nova-os-uefi-candidate.json
+```
+
+Record the ISO path and size, the SHA-256 and checksum-file match, the manifest
+`source_commit` and `source_dirty: false`, the Git commit, the CI run ID and the
+seven-test QEMU result. Copy the ISO to a read-only test directory or record a
+second hash after copying to the USB or disc image. The tested media must match
+that hash. Do not test an ISO whose manifest, checksum, size and hash disagree.
+Do not use the known-good ISO as a substitute; it is preserved for rollback.
+
+### Prepare boot media and serial capture
+
+- **Linux USB:** identify the device with `lsblk`, confirm the model and size
+  with the owner, unmount every partition, then write the ISO in raw mode.
+  Example only:
+  `sudo dd if=build/testing/nova-os-uefi-candidate.iso of=/dev/sdX bs=4M status=progress conv=fsync`.
+  Replace `/dev/sdX` with the confirmed device and nothing else.
+- **Windows USB:** use Rufus or equivalent in **DD image mode**, GPT/UEFI
+  target, and verify the selected device with the owner. Do not use file-copy
+  mode.
+- **Optical:** burn the ISO as a bootable image and verify the media readback.
+- **IPMI virtual media:** acceptable only when it boots the real target machine
+  and the real firmware/device path is exercised; record that method explicitly.
+  It is not a QEMU result, but it is also not a test of a physical USB port or
+  optical drive.
+- **Serial capture:** capture the entire session from power-on to the final
+  halt or failure. Keep raw logs outside tracked paths, then record each log
+  name, size and SHA-256. Linux example with a USB serial adapter:
+
+  ```sh
+  stty -F /dev/ttyUSB0 38400 cs8 -cstopb -parenb raw
+  cat /dev/ttyUSB0 | tee physical-YYYYMMDD-runNN.log
+  ```
+
+  Use the actual adapter path. On Windows, use PuTTY or Tera Term on the COM
+  port at 38400 8N1 with session logging enabled, or `mode COM1 BAUD=38400
+  PARITY=n DATA=8 STOP=1` before opening the logger. For IPMI serial-over-LAN,
+  start the vendor console with logging enabled and record the console type.
+  Before booting NOVA, confirm the serial path shows firmware output or a test
+  character. No serial output is a capture failure until the cable, port,
+  firmware console redirection and 38400 8N1 setting are checked.
+- **Firmware baseline:** record firmware vendor, version, date, boot mode
+  (UEFI vs CSM), Secure Boot state, TPM state, fast boot, virtualization/IOMMU
+  setting, SATA mode and USB legacy setting. Use these starting rules:
+  UEFI boot only and disable CSM/legacy boot where possible; disable Secure
+  Boot only with owner approval (the current ISO is not signed, so a Secure Boot
+  failure is a documented support boundary); disable fast boot and firmware
+  boot logos if they interfere with serial or framebuffer capture; leave the
+  storage controller in its normal mode unless P8/P9 needs legacy IDE/ATA and
+  record the mode; record whether VT-d/IOMMU or memory encryption is enabled;
+  and start serial logging before the first boot attempt.
+
+## Evidence record template
+
+Copy this header into a report for each machine and boot run. Keep raw logs
+outside tracked paths and include their names, sizes and SHA-256 hashes.
+
+| Field | Value |
+| --- | --- |
+| Test ID and date/time | `HW-YYYYMMDD-NN`, local time and UTC offset |
+| Tester and owner approval | Name, role and recorded approval reference |
+| Machine | Vendor, model, board revision, serial/label |
+| CPU | Vendor, family/model/stepping, logical CPUs, feature notes |
+| Firmware | Vendor, version, date, UEFI/CSM, Secure Boot, TPM, fast boot |
+| Firmware settings changed | Setting, old value, new value, approval |
+| Memory | Installed size/channels and Limine usable total |
+| Storage under test | Model, interface, firmware, capacity, mode (IDE/AHCI) |
+| Input | PS/2 keyboard/controller and connector path |
+| Display | Connector, monitor, resolution, GPU/firmware path |
+| ISO path, size, SHA-256 | Exact candidate values and checksum match |
+| Manifest source commit | `source_commit`, `source_dirty: false`, CI run |
+| Boot media | USB device/optical/IPMI, write method and readback hash |
+| Boot entry and loaded path | Menu label and Limine kernel path |
+| Serial capture | Device/IPMI path, 38400 8N1, log filename, log SHA-256 |
+| Result | PASS, FAIL, BLOCKED or NOT RUN, with exact failing stage |
+| Evidence summary | Marker lines, counts, photos, before/after media hashes |
+
+Per-test result table:
+
+| Item | Result | Evidence location | Notes or failing stage |
+| --- | --- | --- | --- |
+| P1 UEFI/Limine/early boot | NOT RUN | | |
+| P2 CPU/paging | NOT RUN | | |
+| P3 descriptors/exceptions | NOT RUN | | |
+| P4 memory/frames/heap | NOT RUN | | |
+| P5 APIC/timer/IRQ | NOT RUN | | |
+| P6 PS/2 keyboard | NOT RUN | | |
+| P7 pointer/input boundary | NOT RUN | | |
+| P8 ATA PIO | NOT RUN | | |
+| P9 GPT/FAT media | NOT RUN | | |
+| P10 framebuffer | NOT RUN | | |
+| P11 halt/power | NOT RUN | | |
+| P12 stress/soak | NOT RUN | | |
+
+Use **PASS** only for a completed test with the required hardware, artifact
+and log evidence. Use **FAIL** when the kernel or test behaved incorrectly.
+Use **BLOCKED** when firmware, hardware capability, missing media, Secure Boot
+or an unsupported controller prevents the test. Use **NOT RUN** when the test
+was not attempted. Never turn a QEMU result into a physical PASS.
+
+## Failure triage
+
+Record the last serial line and the stage name before diagnosing:
+
+| Symptom | First checks | Classification |
+| --- | --- | --- |
+| No serial output | Cable, COM1 port, 38400 8N1, UEFI console redirection, power | Capture/firmware issue until verified |
+| Firmware rejects the ISO | UEFI/CSM mode, Secure Boot, USB write mode, media integrity | Firmware/media blocked; recheck hash |
+| Limine fails to auto-boot the single `NOVA OS` entry | Fast boot/logo, firmware media, `timeout: 0` config, serial setting | Bootloader/firmware issue |
+| `[CPU] Long mode is required` | Firmware bitness/CPU mode | Unsupported platform |
+| LA57 rejection or `CR4.PCIDE` without INVPCID refusal | CPUID/CR4 values, paging mode | Documented fail-closed boundary |
+| Missing PAT, FXSR/SSE or required paging feature | Exact feature line | Unsupported CPU or feature-policy review |
+| Memory-map or HHDM validation failure | Firmware map, region count, address width | Firmware/platform failure; preserve log |
+| Frame bitmap capacity failure | Usable memory/regions against 64 GiB/64-region limits | Known capacity limit |
+| APIC/timeout failure | MADT, local APIC ID, overrides, interrupt mode | Platform restriction or kernel defect; preserve log |
+| PS/2 timeout or skip | i8042 presence, USB-only keyboard, key timing | NOT RUN if skipped; FAIL if wrong sequence |
+| ATA probe/read failure | Legacy IDE channel, AHCI mode, drive select, media | BLOCKED for AHCI-only; FAIL for wrong data |
+| FAT/GPT corruption rejection | Fixture hash, geometry, expected corruption | PASS only if rejection matches the intended test |
+| Framebuffer error | Firmware linear framebuffer/format | Unsupported/failed platform |
+| Unexpected reset/interrupt storm | Watchdog, firmware reset, IRQ registry counts | Kernel/platform defect; preserve log |
+
+Do not change kernel expectations to make a failing physical result pass. Send
+any defect back through code review, host tests, QEMU, CI and a new clean
+candidate build. Never edit the known-good ISO or promote a candidate during
+triage.
+
 ## Completion and reporting rules
 
 - Keep each failed or blocked item explicit. Do not mark an item pass from QEMU,
@@ -259,5 +426,17 @@ a result against an unrecorded binary.
 - Any fix discovered on physical hardware returns through the normal review,
   test, QEMU, CI and artifact-promotion process; the known-good ISO is never
   replaced by an unverified candidate.
+- Physical validation is complete for a declared scope only when the owner has
+  approved the test-machine list, every required P1 to P12 result is recorded
+  with its artifact and log hash, and no critical or high kernel findings
+  remain. Until then, keep the status **Physical-hardware validation
+  outstanding** and do not claim physical-hardware support, release readiness
+  or general-purpose OS completion.
+- The owner must approve the machine, firmware changes, media write target and
+  disposable ATA disk; provide the serial adapter or IPMI console; decide
+  whether Secure Boot signing, USB-HID input, AHCI, an IOMMU policy or a
+  physical-machine procurement is required before the next milestone; and
+  approve any promotion separately after all software, QEMU, CI and physical
+  evidence is complete.
 - The software-side status and remaining scope are recorded in
   [KERNEL-V1-READINESS](../reports/KERNEL-V1-READINESS.md).

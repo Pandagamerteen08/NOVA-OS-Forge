@@ -380,6 +380,7 @@ preemption counts vary per run.
 
 K4.10 record: [USER-MODE](../usermode/USER-MODE.md).
 K4.13 record: [SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md).
-K4 close-out: [K4-COMPLETION-REPORT](../reports/K4-COMPLETION-REPORT.md).
+K4 close-out: historical record removed from current documentation by owner
+decision on 2026-12-20; it remains in Git history.
 
 [Back to top](#user-process-model-k411-to-k415)

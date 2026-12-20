@@ -19,9 +19,10 @@ bench = false
 # boot never runs this code.
 exception-test = []
 
-# Enables the read-only ATA PIO block test. Only this test build probes the
-# primary ATA channel; a normal boot never touches ATA registers.
-block-test = ["dep:nova-storage", "dep:nova-filesystem"]
+# Enables the read-only ATA PIO block test. Only this test build runs the
+# kernel block/FAT self-test; signed service launches use the same ATA and
+# FAT layers for the disk-backed `.nexe` loader.
+block-test = []
 
 # Enables the controlled page-fault test. The kernel reads one canonical
 # address that the active tree does not map. A normal boot never faults.
@@ -44,11 +45,11 @@ nova-irq = { path = "../crates/irq" }
 nova-input = { path = "../crates/input" }
 nova-logging = { path = "../crates/logging" }
 nova-memory = { path = "../crates/memory" }
-nova-filesystem = { path = "../crates/filesystem", optional = true }
+nova-filesystem = { path = "../crates/filesystem" }
 nova-formats = { path = "../crates/formats" }
 nova-sched = { path = "../crates/sched" }
 nova-security = { path = "../crates/security" }
-nova-storage = { path = "../crates/storage", optional = true }
+nova-storage = { path = "../crates/storage" }
 nova-syscall = { path = "../crates/syscall" }
 nova-time = { path = "../crates/time" }
 sha2 = { version = "0.10.9", default-features = false, features = ["force-soft"] }

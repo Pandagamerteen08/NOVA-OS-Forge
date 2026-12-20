@@ -88,7 +88,7 @@ keeps them. A removed document is not current guidance.
 | [filesystems/FAT-PATH-RESOLUTION](filesystems/FAT-PATH-RESOLUTION.md) | Read-only absolute FAT path resolution, UTF-16 comparison policy, early-stop lookup, bounds, errors, tests, QEMU fixtures and limits |
 | [filesystems/FAT-MOUNT](filesystems/FAT-MOUNT.md) | Read-only FAT mount boundary, generation-checked file handles, reads, errors, tests and block-test entry evidence |
 | [hardware/HARDWARE](hardware/HARDWARE.md) | Hardware matrix, development machine and driver order |
-| [hardware/HARDWARE-VALIDATION-CHECKLIST](hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Required physical-hardware validation beyond QEMU |
+| [hardware/HARDWARE-VALIDATION-CHECKLIST](hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Required physical-hardware validation beyond QEMU, with prerequisites, media/serial procedure, evidence template and failure triage |
 | [desktop/DESKTOP](desktop/DESKTOP.md) | Desktop layers, components, applications and packaging |
 | [terminal/TERMINAL-DESIGN](terminal/TERMINAL-DESIGN.md) | Native Terminal design, owner-approved decisions, prerequisites, architecture and staged plan |
 | [terminal/TERMINAL-IMPLEMENTATION](terminal/TERMINAL-IMPLEMENTATION.md) | Implemented Terminal architecture, ABI `0x0410`, ten commands (including `system`, `memory`, `processes` and `uptime`), registry, input/display services, font, build, QEMU tests and limits |
@@ -141,12 +141,9 @@ programming languages.
 | [reports/KERNEL-COMPLETION-CRITERIA](reports/KERNEL-COMPLETION-CRITERIA.md) | Kernel foundation capability inventory, boundary and criteria |
 | [reports/KERNEL-ARCHITECTURE-SCOPE](reports/KERNEL-ARCHITECTURE-SCOPE.md) | Approved uniprocessor foundation scope, deferred features and scope direction |
 | [reports/EVIDENCE-INDEX](reports/EVIDENCE-INDEX.md) | Genuine QEMU/OVMF framebuffer captures (boot and Terminal), conceptual diagrams, validation provenance and historical notes |
-| [reports/KERNEL-HARDWARE-VALIDATION-PLAN](reports/KERNEL-HARDWARE-VALIDATION-PLAN.md) | Owner-assisted physical-hardware validation procedure |
 | [reports/KERNEL-V1-READINESS](reports/KERNEL-V1-READINESS.md) | Kernel v1 target, subsystem inventory, evidence, gaps and conclusion |
-| [reports/K4-COMPLETION-REPORT](reports/K4-COMPLETION-REPORT.md) | Historical K4.12 to K4.15 completion, evidence, limits and next milestone at close-out |
 | [reports/PHASE-3-CLOSEOUT](reports/PHASE-3-CLOSEOUT.md) | Phase 3 review findings, evidence and limits |
 | [reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT](reports/LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT.md) | Linker, build, K4 and graphics validation evidence |
-| [reports/CI-REPAIR-REPORT](reports/CI-REPAIR-REPORT.md) | The six failing CI checks, the root causes, the fixes, the regression guards and the GitHub language rules |
 | [reports/ASSET-MEDIA-ORGANIZATION-REPORT](reports/ASSET-MEDIA-ORGANIZATION-REPORT.md) | Historical asset/media pass and current visual-only provenance |
 
 ## Licensing
@@ -184,6 +181,10 @@ state, or planned far-future work in too much detail:
 - The nonvisual `media/evidence/` tree and all placeholder-only directory trees.
   `media/` is visual-only; genuine screenshots and diagrams remain, while
   historical records stay in Git history and CI.
+- `CI-REPAIR-REPORT.md` and `K4-COMPLETION-REPORT.md` (owner decision,
+  2026-12-20). `KERNEL-HARDWARE-VALIDATION-PLAN.md` was merged into the active
+  [hardware validation checklist](hardware/HARDWARE-VALIDATION-CHECKLIST.md) and
+  removed (owner decision, 2026-12-20). Git history keeps all three.
 
 Git history keeps every removed file. Do not restore one as current guidance
 without a review.

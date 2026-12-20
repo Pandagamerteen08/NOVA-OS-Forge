@@ -71,7 +71,7 @@ pub trait StreamSource {
 /// chunks do not reopen and revalidate the full cluster chain each time.
 pub struct FatStreamSource<'a, D: BlockDevice> {
     mount: ReadOnlyFatMount<&'a mut D>,
-    handles: [Option<SourceHandle>; 24],
+    current: Option<SourceHandle>,
 }
 
 #[derive(Clone, Copy)]
@@ -104,22 +104,39 @@ impl<'a, D: BlockDevice> FatStreamSource<'a, D> {
             ReadOnlyFatMount::new(view).map_err(|_| StreamError)?;
         Ok(Self {
             mount,
-            handles: [None; 24],
+            current: None,
         })
     }
 
+    /// Returns the open handle for `path`, closing the previous source file
+    /// before opening a different one.
+    ///
+    /// The read-only mount has a bounded handle table smaller than the number
+    /// of payload files in an installation, and the streaming engine consumes
+    /// one source file at a time. Keeping exactly one cached handle keeps the
+    /// source bounded without changing the mount contract.
     fn handle_for(&mut self, path: &str) -> Result<SourceHandle, StreamError> {
         let bytes = path.as_bytes();
         if bytes.is_empty() || bytes.len() > 128 {
             return Err(StreamError);
         }
-        for slot in self.handles.iter().flatten() {
-            if slot.path_len == bytes.len() && &slot.path[..slot.path_len] == bytes {
-                return Ok(*slot);
-            }
+        if let Some(slot) = self.current
+            && slot.path_len == bytes.len()
+            && &slot.path[..slot.path_len] == bytes
+        {
+            return Ok(slot);
+        }
+        if let Some(previous) = self.current.take() {
+            let _ = self.mount.close(previous.handle);
         }
         let handle = self.mount.open_path(path).map_err(|_| StreamError)?;
-        let size = self.mount.file_size(handle).map_err(|_| StreamError)?;
+        let size = match self.mount.file_size(handle) {
+            Ok(size) => size,
+            Err(_) => {
+                let _ = self.mount.close(handle);
+                return Err(StreamError);
+            }
+        };
         let mut stored = [0u8; 128];
         stored[..bytes.len()].copy_from_slice(bytes);
         let record = SourceHandle {
@@ -128,13 +145,8 @@ impl<'a, D: BlockDevice> FatStreamSource<'a, D> {
             handle,
             size,
         };
-        for slot in self.handles.iter_mut() {
-            if slot.is_none() {
-                *slot = Some(record);
-                return Ok(record);
-            }
-        }
-        Err(StreamError)
+        self.current = Some(record);
+        Ok(record)
     }
 
     /// Returns the declared size of one source file.
@@ -1102,5 +1114,31 @@ mod tests {
         assert!(saw_setup);
         assert!(saw_app);
         assert!(saw_package);
+    }
+
+    #[test]
+    fn fat_stream_source_reuses_one_handle_across_many_files() {
+        let entries: [(&str, &[u8]); 12] = [
+            ("/system/a.nexe", b"payload-a"),
+            ("/system/b.nexe", b"payload-b"),
+            ("/system/c.nexe", b"payload-c"),
+            ("/system/d.nexe", b"payload-d"),
+            ("/system/e.nexe", b"payload-e"),
+            ("/system/f.nexe", b"payload-f"),
+            ("/system/g.nexe", b"payload-g"),
+            ("/system/h.nexe", b"payload-h"),
+            ("/system/i.nexe", b"payload-i"),
+            ("/system/j.nexe", b"payload-j"),
+            ("/system/k.nexe", b"payload-k"),
+            ("/system/l.nexe", b"payload-l"),
+        ];
+        let mut source = source_disk(&entries);
+        let mut stream = FatStreamSource::open(&mut source).unwrap();
+        let mut out = [0u8; 32];
+        for &(name, payload) in entries.iter() {
+            assert_eq!(stream.file_size(name).unwrap(), payload.len() as u64);
+            let count = stream.read_at(name, 0, &mut out).unwrap();
+            assert_eq!(&out[..count], payload);
+        }
     }
 }

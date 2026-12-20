@@ -1,7 +1,7 @@
 # NOVA OS Project Decisions
 
 **Status:** Active decision record.
-**Last updated:** 2026-12-19
+**Last updated:** 2026-12-20
 
 This is the record of settled direction. A decision is not deleted when it
 changes; it becomes `superseded` and points to its replacement. Anything not
@@ -293,5 +293,7 @@ changed.
 | --- | --- | --- |
 | D-116 | Application runtime logging uses live files at `/system/runtime-logs/<component>/runtime.log` on the writable NOVA system volume, mirrored for inspection into the in-repository `runtime-logs/` tree; development logs stay under `D:\Nova OS logs`; no runtime or sample logs are packaged in the ISO. Levels are Error, Warning, Info (default) and Debug. Each active file is capped at 128 KiB; a component rotates its existing file to `runtime.log.1` when it first logs in a service run, retaining at most three previous files in total. Settings changes verbosity, persists it in the settings snapshot and mirrors it to `/system/runtime-log-level`. Logging failures and rotation failures must not crash the OS. | accepted (owner interview, 2026-12-18) |
 | D-117 | The production ISO layout is `/startup.nexe`, `/system/setup.nexe`, `/system/installer.nexe`, `/system/apps/<app-id>.nexe` and `/system/packages/<app-id>.npkg`. All built-in utilities are mandatory. Only signed `.nexe`/`.npkg` artifacts are packaged; PE or plain `.exe` payloads are not used. | accepted (owner interview, 2026-12-18) |
+| D-118 | Report cleanup (owner decision, 2026-12-20): keep `ASSET-MEDIA-ORGANIZATION-REPORT.md`, `EVIDENCE-INDEX.md`, `KERNEL-ARCHITECTURE-SCOPE.md`, `KERNEL-COMPLETION-CRITERIA.md` and `KERNEL-COMPLETION-REPORT.md`; remove `CI-REPAIR-REPORT.md` and `K4-COMPLETION-REPORT.md`; merge the unique procedures of `KERNEL-HARDWARE-VALIDATION-PLAN.md` into the active hardware validation checklist and remove the old plan. `KERNEL-V1-READINESS.md`, `LINKER-BUILD-K4-GRAPHICS-VALIDATION-REPORT.md` and `PHASE-3-CLOSEOUT.md` still need individual owner decisions. | accepted (owner decision, 2026-12-20) |
+| D-119 | JavaScript and TypeScript documentation stays separate. Do not combine the two documents or consolidate their language classifications. Update either document individually only to correct outdated or inaccurate information, and preserve its existing organization unless a specific correction requires a change. The earlier consolidation suggestion is withdrawn. | accepted (owner decision, 2026-12-20) |
 
 [Back to top](#nova-os-project-decisions)

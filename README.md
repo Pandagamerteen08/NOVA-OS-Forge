@@ -8,19 +8,21 @@ NOVA OS is an experimental x86-64 operating system written in Rust. It boots
 through UEFI and Limine, runs preemptive concurrent ring-3 processes, has
 per-process capability handles and synchronous copy-through IPC, and reaches
 storage, input, networking, audio and graphics through trusted ring-3 services.
-On a normal boot the kernel verifies embedded signed `.nexe` containers, starts
-a supervisor, startup overlay, writable FAT32 storage service, service manager
+On a normal boot the kernel verifies signed `.nexe` containers (embedded, or
+disk-backed from the installed FAT32 volume when present), starts a
+supervisor, startup overlay, writable FAT32 storage service, service manager
 and neutral session, and runs first-run setup when the setup marker is absent.
 Terminal is never launched automatically: Ctrl+Alt+T requests it, and the
 neutral session can open the native Files, Settings, System Monitor, Package
 Manager, Help and two-window test applications through the display service's
 software compositor and window manager. QEMU/OVMF runtime checks cover
-first-run setup persistence, writable runtime logging, Settings and Accounts
-persistence, HDA audio initialization (startup chime off by default), xHCI USB
-keyboard and mouse input with re-attach, the two-window graphics test, and a
-VirtIO-net self-test covering DHCP, ARP, ICMP, DNS, UDP and TCP. The full
-installer write path and installed-disk boot are not yet verified.
-It is not yet a general-purpose OS.
+native installer write and verification followed by installed-disk boot,
+keyboard-driven first-run setup and account/settings persistence, signed
+embedded and disk-backed `.nexe` verification, writable runtime logging,
+Settings and Accounts persistence, HDA audio initialization (startup chime off
+by default), xHCI USB keyboard and mouse input with re-attach, the two-window
+graphics test, and a VirtIO-net self-test covering DHCP, ARP, ICMP, DNS, UDP
+and TCP. It is not yet a general-purpose OS.
 
 UEFI + Limine · capability handles and IPC · writable FAT32 storage service · PS/2 input and USB HID enumeration · pre-1.0
 
@@ -240,11 +242,11 @@ window management, package inventory, update staging and recovery requests;
 native applications are Terminal, Files, Settings, System Monitor, Package
 Manager and Help. PS/2 keyboard/mouse and xHCI USB HID input are supported. It
 is not usable yet as a general-purpose OS: there is no kernel VFS or kernel
-file syscall interface, no disk-backed signed `.nexe` loader, no verified
-end-to-end installer or installed-disk boot, no package install/remove/
-rollback transactions, no real A/B boot switch, no separate recovery
-environment, no account login or session gating, no accessibility service or
-TTS, no GPU acceleration and no desktop shell. Physical hardware is untested.
+file syscall interface, no package install/remove/rollback transactions, no
+real A/B boot switch, no separate recovery environment, no account login or
+session gating, no accessibility service or TTS, no GPU acceleration and no
+desktop shell. The installer supports only legacy-IDE ATA disks. Physical
+hardware is untested.
 
 The detailed capability table, evidence and limits are in
 [PROJECT-STATUS.md](PROJECT-STATUS.md).
@@ -327,20 +329,23 @@ The detailed capability table, evidence and limits are in
   a normal boot rather than a separate recovery environment; `package` serves
   package inventory and history and rejects install, remove, update and
   rollback with `STATUS_NOT_SUPPORTED`.
-- The kernel verifies embedded signed `.nexe` containers against the embedded
+- The kernel verifies signed `.nexe` containers against the embedded
   development trust root (Ed25519 key, purpose, metadata and payload hash) and
   spawns startup, the six applications and the window test from verified
-  payloads; the boot self-test reports accepted and rejected (tampered,
-  missing, truncated, invalid-purpose) cases. Disk-backed loading from the
-  installed system, production/development key separation, revocation
-  enforcement and `.ndrv`/`.nlib`/`.npkg` loaders are not implemented yet.
+  payloads. The boot self-test reports accepted and rejected (tampered,
+  missing, truncated, invalid-purpose) cases. For setup, installer and the six
+  applications, the kernel first tries the signed file on the installed FAT32
+  volume; an absent file uses the embedded signed copy, while a present but
+  tampered or malformed file is rejected without fallback. Production/development
+  key separation, revocation enforcement and `.ndrv`/`.nlib`/`.npkg` loaders
+  are not implemented yet.
 - The QEMU boot suite defines seven sequential tests: `normal`, `storage_probe`,
   `exception`, `page_fault`, `block`, `driver` and `dma`. The production ISO
   has one auto-booting `NOVA OS` entry and the normal kernel only; diagnostic
   images are built temporarily outside the repository and removed. Runtime
   acceptance (`core/runtime_acceptance.py`) runs the `logging`, `ui`, `update`,
-  `recovery`, `usb`, `window`, `audio` and `network` scenarios against one
-  candidate ISO. The six-job GitHub Actions workflow defines the required
+  `recovery`, `usb`, `window`, `audio`, `network`, `install` and `disk-nexe`
+  scenarios against one candidate ISO. The six-job GitHub Actions workflow defines the required
   validation. The current testing ISO, checksum, manifest, validation record
   and acceptance evidence are the files under `build/testing/`; read those
   files for the latest source commit, SHA-256 and results. Earlier candidate
@@ -401,10 +406,13 @@ and availability flags. It is not a runtime capture.*
   flush, close). A normal boot with no disk reports the real no-device state
   and continues; the storage probe runs only in its isolated diagnostic test.
   There is no kernel VFS, kernel file syscall interface, general permission
-  model, disk-backed `.nexe` loading, filesystem repair or FAT copy
-  comparison. NovaFS remains a bounded 16 MiB host-tested model with a 128 KiB
-  file limit. AHCI and NVMe drivers are not implemented; storage is ATA PIO
-  only, and physical-disk power-loss behaviour is not validated.
+  model, filesystem repair or FAT copy comparison. NovaFS is a bounded format
+  with a 128 KiB per-file slot limit; formatting, streaming writes and
+  read-back verification run on the installed SystemA, SystemB, Recovery and
+  Data partitions in the `install` scenario, but there is no runtime NovaFS
+  namespace service and crash consistency is not validated. AHCI and NVMe
+  drivers are not implemented; storage is ATA PIO only, and physical-disk
+  power-loss behaviour is not validated.
 - QEMU and OVMF only; physical hardware has not been validated. One processor,
   no SMP, no IOMMU confinement, no KPTI, no demand paging, no copy-on-write,
   no signals and no threads. Kernel mappings are present in every user address
@@ -428,15 +436,16 @@ and availability flags. It is not a runtime capture.*
   application socket API are not wired to the runtime service. Audio is Intel
   HDA PCM16 48 kHz stereo playback verified in QEMU; audible output, capture,
   persistent volume settings and per-application mixing are not validated.
-- Embedded signed `.nexe` containers use one embedded development trust root;
-  disk-backed signed loading, production/development key separation,
-  revocation enforcement, Secure Boot/TPM/IOMMU reporting and enforcement are
-  not implemented. The installer reaches source/target detection and
-  confirmation in QEMU, but a full write, verified completion and
-  installed-disk boot are not verified. Package install, remove, update and
-  rollback return `STATUS_NOT_SUPPORTED`; updates stage files and metadata
-  without switching the boot entry; recovery runs as a normal-boot service;
-  there is no account login or session gating.
+- Signed `.nexe` containers use one embedded development trust root;
+  production/development key separation, revocation enforcement, Secure
+  Boot/TPM/IOMMU reporting and enforcement are not implemented. The installer
+  writes and verifies the five partitions and the installed disk boots under
+  OVMF, but it supports only legacy-IDE ATA (target primary master, source
+  primary slave), has no AHCI/NVMe support and has no selectable installation
+  profile. Package install, remove, update and rollback return
+  `STATUS_NOT_SUPPORTED`; updates stage files and metadata without switching
+  the boot entry; recovery runs as a normal-boot service; there is no account
+  login or session gating.
 - The kernel logging core is wired to a COM1 sink at boot; existing boot
   diagnostics still call the serial helpers directly. No stable ABI or
   production release exists. The project is pre-1.0 and experimental.

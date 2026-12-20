@@ -355,6 +355,186 @@ pub fn run_embedded_nexe_self_test() {
     }
 }
 
+/// Outcome of a disk-backed signed `.nexe` lookup.
+#[cfg_attr(not(nova_signed_nexe), allow(dead_code))]
+#[derive(Clone, Copy)]
+pub enum DiskNexeOutcome {
+    /// No readable signed container exists on the primary ATA disk.
+    Absent,
+    /// A candidate was found but failed a size, read or verification check.
+    Rejected(i32),
+    /// A verified signed container payload is ready to load.
+    Loaded(&'static [u8]),
+}
+
+#[cfg_attr(not(nova_signed_nexe), allow(dead_code))]
+struct AtaDisk {
+    geometry: nova_storage::Geometry,
+}
+
+#[cfg_attr(not(nova_signed_nexe), allow(dead_code))]
+impl nova_storage::BlockDevice for AtaDisk {
+    type Error = ();
+
+    fn geometry(&self) -> nova_storage::Geometry {
+        self.geometry
+    }
+
+    fn read_block(&mut self, lba: u64, buffer: &mut [u8]) -> Result<(), Self::Error> {
+        if buffer.len() != 512 {
+            return Err(());
+        }
+        crate::drivers::ata::read_blocks_for(crate::drivers::ata::ATA_MASTER, lba, 1, buffer)
+            .map_err(|_| ())
+    }
+}
+
+/// Reads one signed container from the first FAT32 GPT partition of the
+/// primary ATA master into `out`.
+///
+/// Returns `Ok(None)` when there is no readable FAT partition or the path is
+/// absent, so the caller can use its embedded signed copy. A path that is
+/// present but has an invalid size or fails to read is an error and never
+/// falls back.
+#[cfg_attr(not(nova_signed_nexe), allow(dead_code))]
+fn read_disk_container(path: &str, out: &mut [u8]) -> Result<Option<usize>, &'static str> {
+    let Ok(info) = crate::drivers::ata::block_info_for(crate::drivers::ata::ATA_MASTER) else {
+        return Ok(None);
+    };
+    let Ok(geometry) =
+        nova_storage::Geometry::new(info.block_size as usize, info.block_count, 1, 1)
+    else {
+        return Err("disk geometry is invalid");
+    };
+    let mut disk = AtaDisk { geometry };
+    let mut partitions = nova_storage::gpt::PartitionList::new();
+    {
+        let mut reader = nova_storage::BlockReader::new(&mut disk);
+        if nova_storage::gpt::parse(&mut reader, &mut partitions).is_err() {
+            return Ok(None);
+        }
+    }
+    let count = partitions.len();
+    for index in 0..count {
+        let Some(entry) = partitions.get(index) else {
+            continue;
+        };
+        let Ok(view) = nova_storage::partition::PartitionView::new(&mut disk, entry) else {
+            continue;
+        };
+        let Ok(mut mount) = nova_filesystem::fat::ReadOnlyFatMount::new(view) else {
+            continue;
+        };
+        let Ok(handle) = mount.open_path(path) else {
+            continue;
+        };
+        let size = match mount.file_size(handle) {
+            Ok(size) => size,
+            Err(_) => {
+                let _ = mount.close(handle);
+                return Err("disk container metadata is invalid");
+            }
+        };
+        if size == 0 || size > out.len() as u64 {
+            let _ = mount.close(handle);
+            return Err("disk container size is invalid");
+        }
+        let length = size as usize;
+        let mut offset = 0usize;
+        while offset < length {
+            match mount.read(handle, &mut out[offset..length]) {
+                Ok(0) => {
+                    let _ = mount.close(handle);
+                    return Err("disk container read ended early");
+                }
+                Ok(count) => offset += count,
+                Err(_) => {
+                    let _ = mount.close(handle);
+                    return Err("disk container read failed");
+                }
+            }
+        }
+        let _ = mount.close(handle);
+        return Ok(Some(length));
+    }
+    Ok(None)
+}
+
+#[cfg_attr(not(nova_signed_nexe), allow(dead_code))]
+fn log_disk_nexe(name: &'static str, path: &str, verdict: &str, detail: &str) {
+    // Safety: the serial console is the kernel diagnostic sink; this runs on
+    // the single service-start path with interrupts disabled.
+    unsafe {
+        crate::serial::write_string("[NEXE] ");
+        crate::serial::write_string(verdict);
+        crate::serial::write_string(" disk-backed signed ");
+        crate::serial::write_string(name);
+        crate::serial::write_string(" from ");
+        crate::serial::write_string(path);
+        if !detail.is_empty() {
+            crate::serial::write_string(": ");
+            crate::serial::write_string(detail);
+        }
+        crate::serial::write_line(".");
+    }
+}
+
+/// Loads, verifies and returns the payload of a signed `.nexe` stored on the
+/// installed system volume.
+///
+/// The container uses the same embedded development trust root, purpose,
+/// SHA-256 and Ed25519 checks as the embedded path. Verification is fail
+/// closed: a present but tampered or malformed file is rejected and never
+/// falls back to another copy.
+#[cfg_attr(not(nova_signed_nexe), allow(dead_code))]
+pub fn load_disk_backed(path: &str, purpose: u32, name: &'static str) -> DiskNexeOutcome {
+    let pointer = core::ptr::addr_of_mut!(NEXE_CONTAINER).cast::<u8>();
+    let result = {
+        // Safety: single-core service-start path with interrupts disabled and
+        // a static buffer with one owner. The read writes at most the buffer
+        // length and is finished before the immutable verification slice is
+        // created below.
+        let buffer = unsafe { core::slice::from_raw_parts_mut(pointer, MAX_NEXE_CONTAINER_BYTES) };
+        read_disk_container(path, buffer)
+    };
+    match result {
+        Ok(None) => DiskNexeOutcome::Absent,
+        Ok(Some(length)) => {
+            let Ok(trust) = dev_trust_store() else {
+                log_disk_nexe(name, path, "Rejected", "embedded trust root is invalid");
+                return DiskNexeOutcome::Rejected(STATUS_PERMISSION);
+            };
+            // Safety: the read above finished and the static buffer is not
+            // mutated again until the verified payload has been loaded into
+            // the new process synchronously in this single-core kernel.
+            let bytes = unsafe { core::slice::from_raw_parts(pointer, length) };
+            match verify_container(
+                bytes,
+                ContainerKind::Nexe,
+                &trust,
+                purpose,
+                VerifyOptions {
+                    now: 0,
+                    allow_dev_unsigned: false,
+                },
+            ) {
+                Ok(verified) => {
+                    log_disk_nexe(name, path, "Verified", "");
+                    DiskNexeOutcome::Loaded(verified.payload)
+                }
+                Err(error) => {
+                    log_disk_nexe(name, path, "Rejected", error.description());
+                    DiskNexeOutcome::Rejected(verification_error_status(error))
+                }
+            }
+        }
+        Err(reason) => {
+            log_disk_nexe(name, path, "Rejected", reason);
+            DiskNexeOutcome::Rejected(STATUS_INVALID_ARGUMENT)
+        }
+    }
+}
+
 /// Handles `SYS_NEXE_SPAWN`.
 ///
 /// The complete signed container is copied from the caller, verified in ring

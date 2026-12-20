@@ -1283,6 +1283,9 @@ pub extern "C" fn _start() -> ! {
         Ok(report) => report,
         Err(error) => {
             let reason = describe_error(&error);
+            log_text("[INSTALLER] error: ");
+            log_text(reason);
+            log_text("\n");
             let _ = present_screen(
                 summary_title,
                 &summary_lines,

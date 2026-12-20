@@ -94,11 +94,32 @@ harness and its platform launchers use that file, and `nova verify` checks the
 manifest.
 
 The runtime acceptance scenarios (`logging`, `ui`, `update`, `recovery`, `usb`,
-`window`, `audio`, `network`) live in `core/runtime_acceptance.py` and run
-against one candidate ISO in QEMU/OVMF. They use QEMU user-mode networking; the
-network DNS check needs a working host resolver, and IPv6 is not implemented
-at runtime. Run logs are checked for `[RUNTIME-LOG] persistence failed` and
-`failed component=` markers, and any match fails the scenario.
+`window`, `audio`, `network`, `install`, `disk-nexe`) live in
+`core/runtime_acceptance.py` and run against one candidate ISO in QEMU/OVMF.
+They use QEMU user-mode networking; the network DNS check needs a working host
+resolver, and IPv6 is not implemented at runtime. Run logs are checked for
+`[RUNTIME-LOG] persistence failed` and `failed component=` markers, and any
+match fails the scenario. The installer ISO boot is the only boot with no
+mounted writable system volume; it may report the runtime-log service's
+`memory-only mode` fallback with `status 23`, and no other persistence failure
+is allowed.
+
+The `install` scenario boots the ISO with a 64 MiB FAT32 source disk and a
+blank 1,220 MiB target disk on the legacy ATA channel, drives the native
+installer by keyboard through target selection and typed `INSTALL`
+confirmation, waits for the 39-file write and read-back verification, checks
+the installed GPT/ESP from the host, then boots the installed target disk
+alone under OVMF. It completes first-run setup by keyboard, checks the
+persisted `/system/setup-complete`, `/system/settings.bin` and
+`/system/accounts.bin`, confirms `setup.nexe` and the Help application load
+from the installed disk through the signed disk-backed path, and confirms a
+second boot skips setup. The full write and verification take about 23 minutes
+under software emulation.
+
+The `disk-nexe` scenario places the signed Help `.nexe` on a disposable FAT32
+disk and confirms the kernel verifies and runs it from the disk path. It then
+places a tampered copy at the same path and confirms the kernel rejects it,
+never launches it and never falls back to the embedded copy.
 
 ### Normal production entry
 

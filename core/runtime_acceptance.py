@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -391,7 +392,7 @@ def _type_text(monitor, text: str) -> None:
 
 
 class QemuRun:
-    def __init__(self, iso: Path, disk: Path | None, work: Path, *, machine: str = "q35",
+    def __init__(self, iso: Path | None, disk: Path | None, work: Path, *, machine: str = "q35",
                  extra_args=None, display: str = "none") -> None:
         self.iso = iso
         self.disk = disk
@@ -413,10 +414,26 @@ class QemuRun:
         self.err = None
 
     def start(self) -> None:
-        command = test_boot._command(
-            self.qemu, self.iso, self.serial, self.variables, self.display,
-            False, self.machine, self.disk,
-        )
+        if self.iso is None:
+            # Installed-disk boot: OVMF starts from the attached fixed disk
+            # with no ISO or optical device present.
+            command = [
+                str(self.qemu), "-accel", "tcg,tb-size=128", "-m", "512",
+                "-machine", self.machine, "-cpu", "qemu64,+rdrand,+rdseed",
+                "-serial", "file:" + self.serial.as_posix(),
+                "-nic", "none", "-no-reboot",
+                "-drive", "if=pflash,format=raw,unit=0,readonly=on,file="
+                + p.OVMF_CODE.as_posix(),
+                "-drive", "if=pflash,format=raw,unit=1,file=" + self.variables.as_posix(),
+                "-boot", "order=c", "-monitor", "stdio",
+            ]
+            if self.display:
+                command.extend(["-display", self.display])
+        else:
+            command = test_boot._command(
+                self.qemu, self.iso, self.serial, self.variables, self.display,
+                False, self.machine, self.disk,
+            )
         command.extend(self.extra_args)
         self.out = open(self.stdout_path, "w", encoding="utf-8")
         self.err = open(self.stderr_path, "w", encoding="utf-8")
@@ -618,12 +635,23 @@ def _wait_count(qemu, needle: str, count: int, timeout: float, label: str) -> st
     return text
 
 
-def _check_runtime_log_failures(text: str, label: str) -> None:
+def _check_runtime_log_failures(text: str, label: str, allow_memory_only: bool = False) -> None:
     """Fail when the trusted logging service reports a dropped record.
 
     A dropped record means a real persistence write failed even when the
     remaining log checks happen to pass. Treat that as a scenario failure.
+    Only an installer ISO boot, where no writable system volume exists until
+    the installer formats the target, may report the memory-only fallback.
     """
+    if allow_memory_only and "[RUNTIME-LOG] storage unavailable; memory-only mode" in text:
+        allowed = (
+            "[RUNTIME-LOG] self-log persistence failed status 23",
+            "[RUNTIME-LOG] persistence failed status 23 (record dropped; service continues)",
+        )
+        text = "\n".join(
+            line for line in text.splitlines()
+            if not any(line.strip() == marker for marker in allowed)
+        )
     markers = ("[RUNTIME-LOG] persistence failed", "failed component=")
     if any(marker in text for marker in markers):
         lines = [
@@ -635,8 +663,9 @@ def _check_runtime_log_failures(text: str, label: str) -> None:
         )
 
 
-def _write_serial(report: Path | None, name: str, text: str) -> None:
-    _check_runtime_log_failures(text, name)
+def _write_serial(report: Path | None, name: str, text: str,
+                  allow_memory_only: bool = False) -> None:
+    _check_runtime_log_failures(text, name, allow_memory_only)
     if report is not None:
         report.mkdir(parents=True, exist_ok=True)
         (report / name).write_text(text, encoding="utf-8", errors="replace")
@@ -1173,6 +1202,307 @@ def scenario_recovery(iso: Path, work: Path, report: Path | None) -> dict:
         "corrupt_metadata_repaired": "PASS",
         "user_data_preserved": "PASS",
         "next_boot_healthy": "PASS",
+        "ok": True,
+    }
+
+
+def _extract_install_payload(iso: Path, work: Path) -> dict[str, bytes]:
+    """Extract the boot files and signed /system payloads from the ISO."""
+    payload_dir = work / "install-payload"
+    if payload_dir.exists():
+        shutil.rmtree(payload_dir)
+    payload_dir.mkdir(parents=True)
+    xorriso = p.find_xorriso()
+    if not xorriso:
+        raise AcceptanceError("xorriso was not found")
+    command = [str(xorriso), "-osirrox", "on", "-indev", iso.as_posix()]
+    for path in ("/EFI", "/boot", "/system"):
+        command.extend(["-extract", path,
+                        "install-payload/" + path.lstrip("/")])
+    result = subprocess.run(command, capture_output=True, text=True, cwd=str(work))
+    if result.returncode != 0:
+        raise AcceptanceError("ISO payload extraction failed: " + result.stderr[-400:])
+    files: dict[str, bytes] = {}
+    for rel in ("EFI/BOOT/BOOTX64.EFI", "boot/limine/limine.conf",
+                "boot/limine/nova-kernel"):
+        source = payload_dir / rel
+        if not source.is_file():
+            raise AcceptanceError("ISO payload is missing " + rel)
+        files["/" + rel] = source.read_bytes()
+    system_root = payload_dir / "system"
+    for path in sorted(system_root.rglob("*")):
+        if path.is_file():
+            rel = path.relative_to(payload_dir).as_posix()
+            files["/" + rel] = path.read_bytes()
+    if len(files) < 4 or not any(name.startswith("/system/") for name in files):
+        raise AcceptanceError("ISO payload contains no /system files")
+    return files
+
+
+def _sparse_raw_disk(path: Path, size_bytes: int) -> None:
+    with open(path, "wb") as handle:
+        handle.truncate(size_bytes)
+
+
+def scenario_install(iso: Path, work: Path, report: Path | None) -> dict:
+    """Install to a disposable disk, boot the installed disk, run setup.
+
+    1. Build a source payload disk from the ISO's boot files and /system
+       payloads, plus a blank 1,220 MiB target disk.
+    2. Boot the ISO with both disks on the legacy ATA channel, complete the
+       installer with keyboard input, and stop after it reports completion.
+    3. Verify the installed GPT/ESP files from the host.
+    4. Boot the target disk alone under OVMF, confirm the signed setup spawn,
+       complete first-run setup with keyboard input, and verify the neutral
+       session plus persisted account and settings files.
+    5. Boot the installed disk again and confirm setup is skipped.
+    """
+    payload = _extract_install_payload(iso, work)
+    payload_bytes = sum(len(data) for data in payload.values())
+    if payload_bytes > 48 * 1024 * 1024:
+        raise AcceptanceError("ISO install payload exceeds the 64 MiB source fixture")
+    source_disk = work / "install-source.img"
+    build_fat32_disk(source_disk, 64 * 1024 * 1024, payload, label="NOVA SRC")
+    target_disk = work / "install-target.img"
+    target_size = 1220 * 1024 * 1024
+    _sparse_raw_disk(target_disk, target_size)
+    try:
+        # Phase 1: boot the ISO and drive the native installer.
+        qemu = QemuRun(
+            iso, None, work, machine="pc",
+            extra_args=[
+                "-drive", "file=" + target_disk.as_posix()
+                + ",format=raw,if=ide,index=0,media=disk",
+                "-drive", "file=" + source_disk.as_posix()
+                + ",format=raw,if=ide,index=1,media=disk",
+            ],
+        )
+        qemu.start()
+        try:
+            text = qemu.wait(["[INSTALLER] layout validated"], 180.0)
+            _require(text, ["[INSTALLER] layout validated",
+                            "[INSTALLER] catalog target count=1 index=1 bus=ATA role=primary-master",
+                            "[INSTALLER] catalog source count=1 index=1 bus=ATA role=primary-slave"],
+                     "installer launch")
+            if "[INSTALLER] REFUSED" in text:
+                raise AcceptanceError("installer refused the disk pair: " + text[-600:])
+            _key(qemu.monitor, "1")
+            text = qemu.wait(["[INSTALLER] target selected"], 30.0)
+            _require(text, ["[INSTALLER] target selected"], "installer target selection")
+            _type_text(qemu.monitor, "install")
+            _key(qemu.monitor, "ret")
+            text = qemu.wait(["[INSTALLER] confirmed: typed INSTALL"], 30.0)
+            _require(text, ["[INSTALLER] confirmed: typed INSTALL"], "installer confirmation")
+            # Full five-partition install plus read-back verification performs
+            # roughly 200,000 sector operations through emulated ATA PIO.
+            text = qemu.wait(["[INSTALLER] write completed", "[INSTALLER] verified"], 1800.0)
+            _require(text, ["[INSTALLER] write completed", "[INSTALLER] verified",
+                            "[INSTALLER] boot files installed"], "installer write")
+            if "[INSTALLER] FAILED" in text:
+                raise AcceptanceError("installer failed: " + text[-800:])
+            _key(qemu.monitor, "ret")
+            text = qemu.wait(["[INSTALLER] complete; reboot required",
+                              "[SVC] Installer completed successfully"], 30.0)
+            _require(text, ["[INSTALLER] complete; reboot required",
+                            "[SVC] Installer completed successfully"], "installer completion")
+            time.sleep(0.5)
+            text = qemu.text()
+        finally:
+            qemu.stop()
+        _write_serial(report, "install-installer.log", text, allow_memory_only=True)
+
+        # Phase 2: verify the installed disk image from the host.
+        volumes = runtime_logs.find_volumes(target_disk)
+        if len(volumes) != 1:
+            raise AcceptanceError(
+                "installed target should expose one FAT32 ESP, found %d" % len(volumes)
+            )
+        esp = volumes[0]
+        _disk_expect(target_disk, esp, "/system/install-state", b"complete\n",
+                     "installed disk")
+        for rel in ("/EFI/BOOT/BOOTX64.EFI", "/boot/limine/limine.conf",
+                    "/boot/limine/nova-kernel", "/system/setup.nexe",
+                    "/system/apps/org.nova.terminal.nexe"):
+            actual = _disk_read(target_disk, esp, rel)
+            if actual != payload[rel]:
+                raise AcceptanceError(
+                    "installed disk content mismatch for " + rel
+                    + ": got %s bytes, expected %d"
+                    % (None if actual is None else len(actual), len(payload[rel]))
+                )
+        # Phase 3: boot the installed disk only and complete first-run setup.
+        disk_args = [
+            "-drive", "file=" + target_disk.as_posix()
+            + ",format=raw,if=ide,index=0,media=disk",
+        ]
+        qemu = QemuRun(None, None, work, machine="pc", extra_args=disk_args)
+        qemu.start()
+        try:
+            text = qemu.wait(["[SETUP] started"], 180.0)
+            _require(text, ["[NEXE] Verified disk-backed signed setup.nexe from /system/setup.nexe.",
+                            "[NEXE] Spawned PID", "[SETUP] started"],
+                     "installed-disk setup launch")
+            _key(qemu.monitor, "ret")
+            text = qemu.wait(["[SETUP] step account"], 30.0)
+            _require(text, ["[SETUP] step account"], "setup welcome")
+            _type_text(qemu.monitor, "owner")
+            _key(qemu.monitor, "tab")
+            _type_text(qemu.monitor, "owner")
+            _key(qemu.monitor, "tab")
+            _type_text(qemu.monitor, "novapass1")
+            _key(qemu.monitor, "ret")
+            text = qemu.wait(["[SETUP] step region"], 30.0)
+            _require(text, ["[SETUP] step region"], "setup account step")
+            for marker in ("[SETUP] step display", "[SETUP] step privacy",
+                           "[SETUP] step audio", "[SETUP] step review"):
+                _key(qemu.monitor, "ret")
+                text = qemu.wait([marker], 30.0)
+                _require(text, [marker], "setup " + marker)
+            _key(qemu.monitor, "ret")
+            text = qemu.wait(["[SETUP] complete"], 240.0)
+            _require(text, ["[SETUP] applying configuration", "[SETUP] complete",
+                            "[SETUP] creating owner account", "[SETUP] persisting settings",
+                            "[SETUP] writing completion marker"], "setup apply")
+            if "[SETUP] FAILED" in text:
+                raise AcceptanceError("setup failed: " + text[-800:])
+            text = qemu.wait(["[SESSION] Neutral session ready"], 180.0)
+            _require(text, ["[SESSION] Neutral session ready"], "setup to session")
+            time.sleep(0.8)
+            text = qemu.text()
+        finally:
+            qemu.stop()
+        _write_serial(report, "install-first-run.log", text)
+        _disk_expect(target_disk, esp, "/system/setup-complete", b"complete\n",
+                     "first-run setup")
+        settings = _disk_read(target_disk, esp, "/system/settings.bin")
+        if not settings:
+            raise AcceptanceError("first-run setup did not persist /system/settings.bin")
+        accounts = _disk_read(target_disk, esp, "/system/accounts.bin")
+        if not accounts:
+            raise AcceptanceError("first-run setup did not persist /system/accounts.bin")
+
+        # Phase 4: boot the installed disk again; setup must be skipped.
+        qemu = QemuRun(None, None, work, machine="pc", extra_args=disk_args)
+        qemu.start()
+        try:
+            text = qemu.wait(["[SVC] First-run setup marker present; normal boot.",
+                              "[SESSION] Neutral session ready"], 180.0)
+            _require(text, ["[SVC] First-run setup marker present; normal boot.",
+                            "[SESSION] Neutral session ready"], "installed second boot")
+            if "[SETUP] started" in text:
+                raise AcceptanceError("setup ran again after setup-complete marker")
+            # Launch one application from the installed disk and confirm the
+            # kernel verified the disk-backed signed .nexe, not the embedded copy.
+            _send(qemu, "sendkey ctrl-alt-h 50")
+            text = qemu.wait(["[HELP] Window mapped and first frame committed."], 60.0)
+            _require(text, ["[NEXE] Verified disk-backed signed help.nexe from /system/apps/org.nova.help.nexe.",
+                            "[HELP] Window mapped and first frame committed."],
+                     "installed-disk application launch")
+            _key(qemu.monitor, "esc")
+            text = qemu.wait(["[HELP] Help closed by keyboard."], 30.0)
+            _require(text, ["[HELP] Help closed by keyboard."], "installed-disk application close")
+            text = _wait_count(
+                qemu, "[SESSION] Neutral session ready", 2, 40.0,
+                "installed-disk return to neutral session",
+            )
+            time.sleep(0.5)
+            text = qemu.text()
+        finally:
+            qemu.stop()
+        _write_serial(report, "install-second-boot.log", text)
+        _disk_expect(target_disk, esp, "/system/setup-complete", b"complete\n",
+                     "installed second boot")
+    finally:
+        source_disk.unlink(missing_ok=True)
+        target_disk.unlink(missing_ok=True)
+    return {
+        "scenario": "install",
+        "installer_completed": "PASS",
+        "installed_disk_verified": "PASS",
+        "installed_disk_boot": "PASS",
+        "signed_setup_spawn": "PASS",
+        "disk_backed_setup": "PASS",
+        "disk_backed_application": "PASS",
+        "first_run_setup_complete": "PASS",
+        "account_persisted": "PASS",
+        "settings_persisted": "PASS",
+        "second_boot_skips_setup": "PASS",
+        "ok": True,
+    }
+
+
+def scenario_disk_nexe(iso: Path, work: Path, report: Path | None) -> dict:
+    """Signed disk-backed .nexe: real launch and tampered-file rejection.
+
+    1. Put the signed Help container on a disposable FAT32 disk and confirm
+       the kernel verifies and launches it from the disk path.
+    2. Put a tampered copy at the same path and confirm the kernel rejects it,
+       the application does not start and the embedded copy is not used.
+    """
+    payload = _extract_install_payload(iso, work)
+    help_bytes = payload.get("/system/apps/org.nova.help.nexe")
+    if not help_bytes:
+        raise AcceptanceError("ISO does not contain /system/apps/org.nova.help.nexe")
+    marker = "[NEXE] Verified disk-backed signed help.nexe from /system/apps/org.nova.help.nexe."
+    good = work / "disk-nexe-good.img"
+    build_fat32_disk(good, 34 * 1024 * 1024, {
+        "/system/setup-complete": b"1\n",
+        "/system/apps/org.nova.help.nexe": help_bytes,
+        "/users/notes.txt": USER_DATA,
+    })
+    qemu = QemuRun(iso, good, work)
+    qemu.start()
+    try:
+        _await_session(qemu, 120.0, "disk-nexe valid boot")
+        _send(qemu, "sendkey ctrl-alt-h 50")
+        text = qemu.wait(["[HELP] Window mapped and first frame committed."], 60.0)
+        _require(text, [marker, "[HELP] Window mapped and first frame committed."],
+                 "disk-backed valid launch")
+        _key(qemu.monitor, "esc")
+        text = qemu.wait(["[HELP] Help closed by keyboard."], 30.0)
+        _require(text, ["[HELP] Help closed by keyboard."], "disk-backed valid close")
+        _wait_count(qemu, "[SESSION] Neutral session ready", 2, 40.0,
+                    "disk-backed return to neutral session")
+        time.sleep(0.5)
+        text = qemu.text()
+    finally:
+        qemu.stop()
+    _write_serial(report, "disk-nexe-valid.log", text)
+
+    corrupt = bytearray(help_bytes)
+    corrupt[len(corrupt) // 2] ^= 0x5A
+    bad = work / "disk-nexe-tampered.img"
+    build_fat32_disk(bad, 34 * 1024 * 1024, {
+        "/system/setup-complete": b"1\n",
+        "/system/apps/org.nova.help.nexe": bytes(corrupt),
+        "/users/notes.txt": USER_DATA,
+    })
+    qemu = QemuRun(iso, bad, work)
+    qemu.start()
+    try:
+        _await_session(qemu, 120.0, "disk-nexe tampered boot")
+        _send(qemu, "sendkey ctrl-alt-h 50")
+        text = qemu.wait(["[SVC] Application launch failed; returning to neutral session."], 60.0)
+        _require(text, ["[NEXE] Rejected disk-backed signed help.nexe from /system/apps/org.nova.help.nexe",
+                        "[SVC] Application launch failed; returning to neutral session."],
+                 "disk-backed tampered rejection")
+        if "[HELP] Window mapped" in text:
+            raise AcceptanceError("tampered disk-backed executable was launched")
+        if "[NEXE] Verified signed help.nexe container." in text:
+            raise AcceptanceError("tampered disk-backed executable fell back to the embedded copy")
+        _wait_count(qemu, "[SESSION] Neutral session ready", 2, 40.0,
+                    "disk-backed tampered return to neutral session")
+        time.sleep(0.5)
+        text = qemu.text()
+    finally:
+        qemu.stop()
+    _write_serial(report, "disk-nexe-tampered.log", text)
+    return {
+        "scenario": "disk-nexe",
+        "disk_backed_launch": "PASS",
+        "disk_backed_close": "PASS",
+        "tampered_rejected": "PASS",
+        "tampered_no_fallback": "PASS",
         "ok": True,
     }
 
@@ -1720,6 +2050,8 @@ def main(argv=None) -> int:
             "ui": scenario_ui,
             "update": scenario_update,
             "recovery": scenario_recovery,
+            "install": scenario_install,
+            "disk-nexe": scenario_disk_nexe,
             "usb": scenario_usb,
             "window": scenario_window,
             "audio": scenario_audio,

@@ -929,8 +929,10 @@ A workspace member or directory is not evidence that a subsystem is implemented.
 ## K4 close-out
 
 K4.12, K4.13, K4.14 and K4.15 are complete and QEMU-verified on 2026-12-12.
-K4 is formally complete. The detailed record is
-[documentation/reports/K4-COMPLETION-REPORT.md](documentation/reports/K4-COMPLETION-REPORT.md).
+K4 is formally complete. The historical close-out record was removed from the
+current documentation by owner decision on 2026-12-20 and remains in Git
+history; current kernel status is in
+[documentation/reports/KERNEL-COMPLETION-REPORT.md](documentation/reports/KERNEL-COMPLETION-REPORT.md).
 
 Current validation:
 

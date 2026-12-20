@@ -418,59 +418,76 @@ fn spawn_error_status(error: crate::user_sched::SpawnError) -> i32 {
 fn verified_image(service_id: u32, raw: &'static [u8]) -> Result<&'static [u8], i32> {
     #[cfg(nova_signed_nexe)]
     {
-        let (container, purpose, name) = match service_id {
+        let (container, purpose, name, disk_path) = match service_id {
             SERVICE_ID_STARTUP => (
                 crate::service_images::STARTUP_NEXE,
                 NEXE_PURPOSE_SYSTEM,
                 "startup.nexe",
+                None,
             ),
             SERVICE_ID_SETUP => (
                 crate::service_images::SETUP_NEXE,
                 NEXE_PURPOSE_SYSTEM,
                 "setup.nexe",
+                Some("/system/setup.nexe"),
             ),
             SERVICE_ID_INSTALLER => (
                 crate::service_images::INSTALLER_NEXE,
                 NEXE_PURPOSE_SYSTEM,
                 "installer.nexe",
+                Some("/system/installer.nexe"),
             ),
             SERVICE_ID_TERMINAL => (
                 crate::service_images::TERMINAL_NEXE,
                 NEXE_PURPOSE_APP,
                 "terminal.nexe",
+                Some("/system/apps/org.nova.terminal.nexe"),
             ),
             SERVICE_ID_FILES => (
                 crate::service_images::FILES_NEXE,
                 NEXE_PURPOSE_APP,
                 "files.nexe",
+                Some("/system/apps/org.nova.files.nexe"),
             ),
             SERVICE_ID_SETTINGS_APP => (
                 crate::service_images::SETTINGS_NEXE,
                 NEXE_PURPOSE_APP,
                 "settings.nexe",
+                Some("/system/apps/org.nova.settings.nexe"),
             ),
             SERVICE_ID_SYSTEM_MONITOR => (
                 crate::service_images::SYSTEM_MONITOR_NEXE,
                 NEXE_PURPOSE_APP,
                 "system-monitor.nexe",
+                Some("/system/apps/org.nova.system-monitor.nexe"),
             ),
             SERVICE_ID_PACKAGE_MANAGER => (
                 crate::service_images::PACKAGE_MANAGER_NEXE,
                 NEXE_PURPOSE_APP,
                 "package-manager.nexe",
+                Some("/system/apps/org.nova.package-manager.nexe"),
             ),
             SERVICE_ID_HELP => (
                 crate::service_images::HELP_NEXE,
                 NEXE_PURPOSE_APP,
                 "help.nexe",
+                Some("/system/apps/org.nova.help.nexe"),
             ),
             SERVICE_ID_WINDOW_TEST => (
                 crate::service_images::WINDOW_TEST_NEXE,
                 NEXE_PURPOSE_APP,
                 "window-test.nexe",
+                None,
             ),
             _ => return Ok(raw),
         };
+        if let Some(path) = disk_path {
+            match crate::nexe::load_disk_backed(path, purpose, name) {
+                crate::nexe::DiskNexeOutcome::Loaded(payload) => return Ok(payload),
+                crate::nexe::DiskNexeOutcome::Rejected(status) => return Err(status),
+                crate::nexe::DiskNexeOutcome::Absent => {}
+            }
+        }
         crate::nexe::verify_signed_embedded(container, purpose, name)
     }
     #[cfg(not(nova_signed_nexe))]

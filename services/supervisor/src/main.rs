@@ -1153,7 +1153,16 @@ pub extern "C" fn _start() -> ! {
                 log_text(".\n");
                 let (app_pid, _) = match start_service(service_id, registry_endpoint) {
                     Ok(pair) => pair,
-                    Err(message) => fail(message, 5),
+                    Err(message) => {
+                        log_text("[SVC] Application launch failed: ");
+                        log_text(message);
+                        log_text("\n");
+                        let _ = registry_stop_service(registry_endpoint, SERVICE_ID_DISPLAY);
+                        log_text(
+                            "[SVC] Application launch failed; returning to neutral session.\n",
+                        );
+                        continue;
+                    }
                 };
                 log_line_number("[SVC] Supervisor started application PID ", app_pid, ".\n");
                 supervisor_log(log_endpoint, "supervisor", 2, "Application launch requested by neutral session");

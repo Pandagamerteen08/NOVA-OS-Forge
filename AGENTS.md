@@ -152,8 +152,8 @@ disposable disks, and the temporary images are removed after the run. The
 launchers `sh scripts/unix/nova.sh <command>` and
 `scripts/windows/nova.ps1 <command>` run the same shared tooling. The
 runtime acceptance scenarios live in `core/runtime_acceptance.py` (`logging`,
-`ui`, `update`, `recovery`, `usb`, `window`, `audio`, `network`) and run against
-one candidate ISO. Do not weaken markers, harness assertions, CI jobs or
+`ui`, `update`, `recovery`, `usb`, `window`, `audio`, `network`, `install`) and
+run against one candidate ISO. Do not weaken markers, harness assertions, CI jobs or
 feature coverage to get a pass.
 
 For documentation-only changes:
