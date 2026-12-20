@@ -8,7 +8,8 @@ the candidate ISO built for this change set: `logging`, `ui`, `update`
 (normal-boot service only), `usb`, `window`, `audio`, `network` (IPv4 only),
 `install` and `disk-nexe`. The `install` scenario drives the native installer
 by keyboard through target selection and typed `INSTALL`, writes and verifies
-39 payload files across GPT, ESP, SystemA, SystemB, Recovery and Data, boots
+39 payload files on the ESP, SystemA and SystemB, writes the GPT and formats ESP,
+Recovery and Data, boots
 the installed disk alone under OVMF, completes first-run setup (account
 creation and persisted settings) and confirms a second boot skips setup. The
 kernel now verifies and launches signed `.nexe` containers from the installed

@@ -1,7 +1,7 @@
 # NOVA OS Language and Toolchain Plan
 
 **Status:** Working language policy and staged adoption plan
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-20
 
 ## 1. Purpose
 
@@ -180,6 +180,17 @@ immediate kernel milestone sequence. None of them has a compiler, runtime,
 build integration or implementation in the repository today. Adding a language
 must not imply rewriting the kernel in it: the kernel, system APIs, user-space
 runtime and applications are separate layers.
+
+### 6.1 Separate related project: Lumel
+
+[Lumel](https://github.com/Next-Step-Studios-Official/Lumel) is a separate
+programming-language project under active development. The NOVA OS owner
+develops it with AI assistance in a separate project conversation. Lumel is
+not part of NOVA OS and is not NOVA Terminal's built-in command language.
+NOVA OS has no Lumel compiler, runtime, build dependency or integration today,
+and none should be assumed. Future NOVA OS compatibility or integration may be
+evaluated after the Lumel project is sufficiently mature; the NOVA OS team
+should revisit compatibility at that point.
 
 ## 7. Graphics and shader languages
 
