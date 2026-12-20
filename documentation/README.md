@@ -39,6 +39,7 @@ keeps them. A removed document is not current guidance.
 | ISO reproducibility findings | [ISO-REPRODUCIBILITY](development/ISO-REPRODUCIBILITY.md) |
 | Optional development-container evaluation | [DEV-CONTAINER-EVALUATION](development/DEV-CONTAINER-EVALUATION.md) |
 | Enforced repository rules | [REPOSITORY-AND-ENGINEERING-STANDARDS](development/REPOSITORY-AND-ENGINEERING-STANDARDS.md) |
+| Approved pre-desktop scope, decisions and completion requirements | [PRE-DESKTOP-MILESTONE-PLAN](development/PRE-DESKTOP-MILESTONE-PLAN.md) |
 | Settled decisions and open questions | [NOVA-OS-PROJECT-DECISIONS](development/NOVA-OS-PROJECT-DECISIONS.md) |
 | Language roles and toolchain policy | [LANGUAGE-AND-TOOLCHAIN-PLAN](development/LANGUAGE-AND-TOOLCHAIN-PLAN.md) |
 | Language index: status, roles and upgrade criteria | [languages/README](languages/README.md) |
@@ -60,7 +61,7 @@ keeps them. A removed document is not current guidance.
 | [acpi/ACPI-TABLES](acpi/ACPI-TABLES.md) | Validated FADT, MCFG and DSDT support and the AML boundary |
 | [hardware/PCI-ECAM](hardware/PCI-ECAM.md) | PCI Express ECAM address math, bus-window mapping and QEMU reads |
 | [hardware/PCI-RESOURCES](hardware/PCI-RESOURCES.md) | BAR decoding, controlled sizing, resource claims and limits |
-| [hardware/DEVICE-DRIVERS](hardware/DEVICE-DRIVERS.md) | Driver matching, MSI, constrained DMA, read-only ATA PIO and keyboard self-test evidence |
+| [hardware/DEVICE-DRIVERS](hardware/DEVICE-DRIVERS.md) | Driver matching, MSI, constrained DMA, ATA PIO and input driver evidence |
 | [input/PS2-KEYBOARD](input/PS2-KEYBOARD.md) | i8042 initialization, IRQ1 routing, scan-code decoding, bounded queue and persistent keyboard service |
 | [input/PS2-MOUSE](input/PS2-MOUSE.md) | PS/2 auxiliary-port packet decoding, IRQ12 routing, pointer ownership, neutral-session cursor and explicit Terminal handoff |
 | [logging/KERNEL-LOGGING](logging/KERNEL-LOGGING.md) | Log levels, filter, bounded inline buffer and COM1 kernel sink |
@@ -70,7 +71,7 @@ keeps them. A removed document is not current guidance.
 | [scheduling/CONTEXT-SWITCH](scheduling/CONTEXT-SWITCH.md) | Kernel context switch, first frame and two-task test |
 | [scheduling/PREEMPTION](scheduling/PREEMPTION.md) | Timer-driven preemption and the two-task test |
 | [scheduling/CONCURRENT-USER-PREEMPTION](scheduling/CONCURRENT-USER-PREEMPTION.md) | Concurrent ring-3 processes, timer frame switching, exit/fault paths and limits |
-| [syscalls/SYSCALL-ENTRY](syscalls/SYSCALL-ENTRY.md) | `int 0x80` gate, ABI `0x0410` (calls 0-29), call table, versioned records, pointer rules, validation and boot/malformed checks |
+| [syscalls/SYSCALL-ENTRY](syscalls/SYSCALL-ENTRY.md) | `int 0x80` gate, ABI `0x0410` (calls 0-47), call table, versioned records, pointer rules, validation and boot/malformed checks |
 | [usermode/USER-MODE](usermode/USER-MODE.md) | Ring-3 segments, user pages, entry and exit |
 | [processes/PROCESS-MODEL](processes/PROCESS-MODEL.md) | ELF64 loading, process lifecycle, address spaces, isolation and reclamation |
 | [interrupts/PAT-APIC-MMIO](interrupts/PAT-APIC-MMIO.md) | PAT/UC mapping, APIC virtual windows and controller register reads |

@@ -1,7 +1,7 @@
 # NOVA OS Master Architecture and Roadmap
 
 **Status:** Canonical architecture direction
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-19
 
 This document defines NOVA OS architecture and long-term direction. `ROADMAP.md` owns detailed subsystem status, dependencies, risks, tests and exit criteria. `PROJECT-STATUS.md` is the concise implementation snapshot.
 
@@ -20,7 +20,7 @@ NOVA does not claim universal hardware compatibility. Support is reported per de
 
 ## 2. Current implementation boundary
 
-The repository baseline contains a Rust `no_std` kernel that boots through Limine, emits serial diagnostics, validates memory discovery responses, initializes the framebuffer, runs the supported self-tests, starts a ring-3 supervisor, startup overlay, read-only storage service and neutral session. Terminal is not launched automatically; Ctrl+Alt+T requests explicit Terminal launch and Ctrl+Alt+Q closes it and returns to the neutral session. The neutral session draws a software cursor from real PS/2 mouse events. Controlled test entries finish and halt. The graphics, boot-protocol and memory crates contain working code. Other workspace members must be assessed individually and may be scaffolds.
+The repository baseline contains a Rust `no_std` kernel that boots through Limine, emits serial diagnostics, validates memory discovery responses, initializes the framebuffer and runs the supported self-tests. The normal entry verifies embedded signed `.nexe` containers and starts a ring-3 supervisor, startup overlay, storage service, service manager and neutral session; the supervisor runs first-run setup when the setup marker is absent and launches the installer when the target disk has no mounted volumes. Terminal is not launched automatically; Ctrl+Alt+T requests explicit Terminal launch and Ctrl+Alt+Q closes it and returns to the neutral session. A ring-3 display service provides window surfaces, software composition, focus and input routing for a two-window test and the Files, Settings, System Monitor, Package Manager and Help applications. Runtime services cover logging, accounts, settings, device management, IPv4 networking, HDA audio, package inventory, update staging and recovery requests. Controlled test entries finish and halt. Some workspace crates are real implementations and some remain scaffolds; assess each individually.
 
 K1 memory discovery is not memory management. NOVA now owns a 4 KiB physical frame allocator, which is implemented, unit-tested and QEMU-verified.
 
@@ -32,21 +32,23 @@ documented kernel layout and runs a bootstrap heap. Limine's tables stay
 allocated and unchanged.
 
 NOVA has a minimal driver registry, one QEMU device demonstration, a
-read-only block-device foundation, a read-only GPT parser, a bounded read-only
-partition view and a read-only FAT12/FAT16/FAT32 stack with a validated mount
-boundary and bounded file handles exercised by the block test on all three
-variants. Ordinary boot now also includes the read-only ATA transport behind a
-kernel-granted block capability held only by a trusted ring-3 storage service;
-ordinary applications use a versioned read-only storage-service IPC protocol
-and never receive block handles. A minimal ring-3 supervisor starts the
-startup overlay and storage service and the existing Terminal using explicit
-kernel-granted capabilities; it queries the real storage state and never
-launches the storage probe, which is an isolated diagnostic test with a
-disposable disk. The kernel also has a host-tested PS/2 keyboard
-core with a kernel i8042 driver for IRQ1, a bounded logging core wired to a
-COM1 boot diagnostic channel and an interrupt-safe locked bootstrap heap. It
-has no general driver model, IOMMU, kernel VFS, writable storage stack, network
-stack, SMP or desktop environment.
+block-device foundation, a GPT parser, a bounded partition view and a
+FAT12/FAT16/FAT32 stack with a validated mount boundary and bounded file
+handles exercised by the block test on all three variants. The kernel owns the
+ATA PIO transport (primary master and slave, reads, writes and cache flush)
+behind kernel-granted block capabilities held only by a trusted ring-3 storage
+service; ordinary applications use a versioned storage-service IPC protocol and
+never receive block handles. The runtime system volume is writable FAT32, used
+for runtime logs, settings, accounts, the package database and the setup
+marker. A ring-3 supervisor starts the startup overlay and storage service,
+queries the real storage state, runs the service manager and first-run setup
+when needed and never launches the storage probe, which is an isolated
+diagnostic test with a disposable disk. The kernel also has PS/2 keyboard and
+mouse drivers, an xHCI USB HID driver, a bounded logging core wired to a COM1
+boot diagnostic channel and an interrupt-safe locked bootstrap heap. QEMU-verified
+runtime drivers cover ATA PIO, PS/2 input, xHCI USB HID, Intel HDA audio,
+VirtIO-net and the framebuffer. It has no general driver model, IOMMU, kernel
+VFS, AHCI/NVMe driver, disk-backed executable loader, SMP or desktop shell.
 
 GDT, TSS and IDT are implemented, activated, and validated by reading the live
 processor state back. A controlled `UD2` test produces a real invalid-opcode
@@ -83,14 +85,17 @@ yield/wait paths are contained as user faults. Bounded `SYS_SPAWN`, `SYS_WAIT`,
 parent exit or fault reaps descendants and failed cleanup is queued and retried.
 There is no SMP, KPTI, demand paging, copy-on-write, signal, thread API, general
 process service, filesystem-backed ELF loader, kernel file syscall or POSIX
-environment. ABI `0x0410` now also has additive calls 17-27 for per-process
+environment. ABI `0x0410` defines additive calls 17-47: per-process
 generation-tagged handles, explicit object types/rights, bounded synchronous
-copy-through IPC (Option A), read-only block access and trusted-service start;
+copy-through IPC (Option A), block read/write/flush, trusted-service start,
+input polling, graphics shared surfaces, power actions, in-memory verified
+`.nexe` spawn, kernel audio and network device access, device inventory,
+nonblocking child reaping, embedded asset reads and hardware random bytes;
 legacy calls 0-16, fixed layouts and the four-entry process snapshot are
 unchanged. The kernel stays mapped, supervisor-only, in every user address
-space.
+space. See [syscalls/SYSCALL-ENTRY.md](syscalls/SYSCALL-ENTRY.md).
 
-PCI discovery through the legacy configuration mechanism, PCI Express ECAM configuration reads, and BAR decoding/sizing/resource claims are implemented and QEMU-verified. ACPI RSDP, XSDT, MADT and the FADT/MCFG/DSDT foundation are implemented and QEMU-verified. A minimal driver registry, one mapped `edu` BAR, one MSI route, a constrained 4 KiB DMA transfer and a read-only ATA PIO path are QEMU-verified. A general driver model, IOMMU isolation and the ACPI namespace are not implemented.
+PCI discovery through the legacy configuration mechanism, PCI Express ECAM configuration reads, and BAR decoding/sizing/resource claims are implemented and QEMU-verified. ACPI RSDP, XSDT, MADT and the FADT/MCFG/DSDT foundation are implemented and QEMU-verified. A minimal driver registry, one mapped `edu` BAR, one MSI route, a constrained 4 KiB DMA transfer, an ATA PIO path with read/write/flush, PS/2 keyboard and mouse, xHCI USB HID, Intel HDA audio, VirtIO-net and the device-manager inventory are QEMU-verified. A general driver model, IOMMU isolation and the ACPI namespace are not implemented.
 
 ## 3. Language and toolchain policy
 
@@ -127,7 +132,7 @@ The current boot path is:
 5. The kernel initializes the physical frame allocator from the memory map.
 6. The kernel enumerates PCI devices.
 7. The kernel renders through the firmware framebuffer.
-8. The kernel runs the enabled boot self-tests; the normal entry starts the supervisor, startup overlay, storage service and neutral session (with explicit Ctrl+Alt+T Terminal launch and Ctrl+Alt+Q close), while controlled test entries complete and halt.
+8. The kernel runs the enabled boot self-tests and verifies the embedded signed `.nexe` containers; the normal entry starts the supervisor, startup overlay, storage service, service manager, first-run setup when needed and the neutral session (with explicit Ctrl+Alt+T Terminal launch and Ctrl+Alt+Q close), while controlled test entries complete and halt.
 
 The CPU ownership sequence is being developed:
 
@@ -197,26 +202,33 @@ GPU implementation depends on memory management, PCI discovery, resource ownersh
 
 ## 9. Storage, services and user space
 
-Storage work begins with safe block-device abstractions and disposable disk images. Read-only GPT validation, a bounded read-only partition view, FAT12/FAT16/FAT32 metadata/table/directory/file/path layers and a validated read-only FAT mount boundary with bounded file handles are complete and exercised through emulated ATA. The approved hybrid architecture is now implemented for read-only ordinary-boot access: the kernel owns the read-only ATA transport, geometry/bounds checks and block capability enforcement; a trusted ring-3 storage service owns GPT/FAT parsing, mounts, path normalization, namespace and file/directory handles; ordinary applications use the versioned storage-service IPC protocol and never receive raw block handles. There is no kernel VFS, writable filesystem, kernel file syscall or filesystem-backed ELF loader yet. A partition entry and a `FatVolume` are parser-produced and cannot be forged, so validated storage objects are type-level guarantees rather than comments. Power-loss and corruption behaviour must be tested before real-disk writes are considered.
+Storage work begins with safe block-device abstractions and disposable disk images. GPT validation, a bounded partition view, FAT12/FAT16/FAT32 metadata/table/directory/file/path layers and a validated FAT mount boundary with bounded file handles are implemented in `nova-storage` and `nova-filesystem` and exercised through emulated ATA. The approved hybrid architecture is implemented: the kernel owns the ATA PIO transport (primary master and slave, reads, writes and cache flush), geometry/bounds checks and block capability enforcement; a trusted ring-3 storage service owns GPT/FAT parsing, mounts, path normalization and file/directory handles; ordinary applications use the versioned storage-service IPC protocol and never receive raw block handles. The runtime system volume is writable FAT32 and holds runtime logs, settings, accounts, the package database and the setup marker. There is no kernel VFS, general kernel file syscall, NovaFS runtime filesystem or disk-backed `.nexe` loader. Physical-disk power-loss and corruption behaviour is not validated.
 
 Processes, user mode, syscalls, scheduling, enforcement, ELF loading and a
 bounded two-process preemptive user scheduler now exist as a tested foundation.
 Per-process generation-tagged handles, explicit object types and rights,
 bounded synchronous copy-through IPC (Option A), one-shot reply handles,
 timeout/cancellation/peer-death handling and deterministic teardown cleanup are
-implemented and QEMU-tested. A minimal ring-3 supervisor starts the startup
-overlay and trusted storage service, queries real storage state (including
-no device), waits for the overlay to exit cleanly and then starts the neutral session with
-explicit kernel-granted capabilities. Terminal is started only when the session
+implemented and QEMU-tested. A ring-3 supervisor starts the startup overlay
+and trusted storage service, queries real storage state (including no device),
+waits for the overlay to exit cleanly, starts the service manager and
+first-run setup when needed and then starts the neutral session with explicit
+kernel-granted capabilities. Terminal is started only when the session
 requests it with Ctrl+Alt+T and exits status `42`; Ctrl+Alt+Q returns to the
-neutral session. PS/2 mouse input, a bounded pointer queue, `SYS_INPUT_POLL`/
-`SYS_INPUT_STATUS` and a software cursor are implemented and QEMU-tested. The
-storage probe is an isolated diagnostic test, not a production-boot process. Application runtimes,
-libraries and a broad application-language ecosystem remain product-layer
-work. Kernel-side gaps include a general driver model, kernel VFS/application
-file syscalls, writable storage, disk-backed executable loading, networking,
-audio playback/HDA service, USB HID/xHCI, a general device manager, a desktop input router, compositor/windowing and SMP. The bounded Phase
-3 device-resource work is complete.
+neutral session. PS/2 and xHCI USB HID input, a bounded pointer queue, input
+polling syscalls and a software cursor are implemented and QEMU-tested. A
+ring-3 display service provides window surfaces, software composition, focus
+and input routing for a two-window test and six pre-desktop applications.
+Runtime services cover logging, accounts, settings, device management,
+VirtIO-net IPv4 networking, Intel HDA audio, package inventory, update
+staging and recovery requests. The storage probe is an isolated diagnostic
+test, not a production-boot process. Application runtimes, libraries and a
+broad application-language ecosystem remain product-layer work. Pre-desktop
+gaps include a general driver model, kernel VFS/application file syscalls,
+disk-backed signed executable loading, AHCI/NVMe drivers, package
+transactions, a real A/B boot switch, a separate recovery environment, login
+session gating, an accessibility service, a desktop shell and SMP. The bounded
+Phase 3 device-resource work is complete.
 
 Storage capacity must use decimal SI labels for decimal quantities and IEC
 labels for binary quantities, and must distinguish physical, partition,
@@ -225,7 +237,7 @@ filesystem, reserved, used and available space. The policy is recorded in
 validator and partition view in `nova-storage` are complete and QEMU-verified
 through the ATA PIO backend. GPT enumeration is transactional into
 caller-owned bounded storage, and a transport error is never reported as a
-malformed table. A validated read-only FAT mount boundary and file-handle layer exist in `nova-filesystem`; the storage service exposes read-only volume, mount, directory, stat, open, read and close operations over bounded IPC records. A general kernel VFS, kernel file syscalls and all writes do not exist yet.
+malformed table. A validated FAT mount boundary and file-handle layer exist in `nova-filesystem`; the storage service exposes volume, mount, directory, stat, open, read, write, flush and close operations over bounded IPC records, with the writable FAT32 runtime volume on the ATA system disk. A general kernel VFS and kernel file syscalls do not exist yet.
 
 The first user-facing application is the NOVA-native Terminal: a full-screen
 ring-3 process with its own command language, registry, ten built-in commands
@@ -233,41 +245,46 @@ ring-3 process with its own command language, registry, ten built-in commands
 `0x0410`), kernel-owned surface/present display boundary, persistent keyboard
 service and Ctrl+Alt+T focus shortcut. It is implemented, host-tested and
 QEMU/OVMF-verified; `date`, `reboot` and `shutdown` remain future work. On the
-normal entry the minimal ring-3 supervisor starts the startup overlay and
-storage service, reports real storage state (including no device), waits for
-the overlay to exit cleanly, then starts the neutral session. Terminal is never
-automatic: Ctrl+Alt+T requests it, Ctrl+Alt+Q closes it and returns to the
-session. The storage probe runs only in an isolated diagnostic test. See
-[terminal/TERMINAL-IMPLEMENTATION.md](terminal/TERMINAL-IMPLEMENTATION.md)
+normal entry the ring-3 supervisor starts the startup overlay, storage service
+and service manager, reports real storage state (including no device), runs
+first-run setup when the setup marker is absent and then starts the neutral
+session. Terminal is never automatic: Ctrl+Alt+T requests it, Ctrl+Alt+Q closes
+it and returns to the session. The same session can request the two-window
+test, Files, Settings, System Monitor, Package Manager or Help through the
+display service. The storage probe runs only in an isolated diagnostic test.
+See [terminal/TERMINAL-IMPLEMENTATION.md](terminal/TERMINAL-IMPLEMENTATION.md)
 and [terminal/TERMINAL-DESIGN.md](terminal/TERMINAL-DESIGN.md). Kernel code
 provides mechanisms only, never ordinary terminal command logic.
 
-### Installer direction (approved, not implemented)
+### Installer direction (approved, partially implemented)
 
 The approved installer architecture is Option 2: develop the installer
 environment inside a native NOVA environment using an existing supported
 loading mechanism, implement installer logic as a shared Rust component, and
 package the eventual installer as a native `.nexe` executable. A bootable ISO
-is not a `.nexe` executable and does not satisfy this direction by itself. The
-installer is not implemented in this milestone; `.nexe` remains a provisional
-format proposal (Q-003 in
-[development/NOVA-OS-PROJECT-DECISIONS.md](development/NOVA-OS-PROJECT-DECISIONS.md)).
+is not a `.nexe` executable and does not satisfy this direction by itself. A
+ring-3 installer service (`services/installer`, with `crates/installer`) and
+an embedded signed `installer.nexe` container exist; the supervisor launches
+the installer when the target disk has no mounted volumes. QEMU runs reach
+source/target detection and confirmation, but the full write, verified
+completion and installed-disk boot are not yet verified. There is no AHCI or
+NVMe driver; installation targets ATA PIO disks only.
 
 ## 10. System phases
 
-| Phase | Scope                                                     | Direction                                                                          |
-| ----- | --------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| 0     | Workspace and development foundation                      | Baseline complete                                                                  |
-| 1     | First boot and framebuffer                                | Baseline complete                                                                  |
-| 2     | CPU foundations, memory management, exceptions/interrupts | Complete through K4; maintenance continues                                         |
-| 3     | ACPI, PCI, device resources and drivers                   | Complete in QEMU through D3.6; general driver model and ACPI namespace remain      |
-| 4     | Storage and core services                                 | Read-only ATA capability, ring-3 storage service and IPC verified; VFS deferred    |
-| 5     | Display abstraction, compositor and GPU                   | Framebuffer only today                                                             |
-| 6     | Desktop environment                                       | Planned                                                                            |
-| 7     | Applications and SDK                                      | Planned                                                                            |
-| 8     | Installer, updates and recovery                           | Planned                                                                            |
-| 9     | Additional architectures                                  | Deferred                                                                           |
-| 10    | Foreign application compatibility                         | Deferred                                                                           |
+| Phase | Scope                                                     | Direction                                                                            |
+| ----- | --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 0     | Workspace and development foundation                      | Baseline complete                                                                    |
+| 1     | First boot and framebuffer                                | Baseline complete                                                                    |
+| 2     | CPU foundations, memory management, exceptions/interrupts | Complete through K4; maintenance continues                                           |
+| 3     | ACPI, PCI, device resources and drivers                   | Complete in QEMU through D3.6; general driver model and ACPI namespace remain        |
+| 4     | Storage and core services                                 | Writable FAT32 runtime volume verified; VFS/disk-backed loader pending               |
+| 5     | Display abstraction, compositor and GPU                   | Software compositor/window manager and two-window test; no shell, no GPU             |
+| 6     | Desktop environment                                       | Planned; desktop shell locked until pre-desktop review                               |
+| 7     | Applications and SDK                                      | Partial: Terminal, Files, Settings, System Monitor, Package Manager, Help, setup     |
+| 8     | Installer, updates and recovery                           | Partial: installer, setup, update staging, recovery; no boot switch                  |
+| 9     | Additional architectures                                  | Deferred                                                                             |
+| 10    | Foreign application compatibility                         | Deferred                                                                             |
 
 ## 11. Engineering and verification rules
 
@@ -297,7 +314,7 @@ format proposal (Q-003 in
 - `memory/KERNEL-VIRTUAL-LAYOUT.md`: virtual layout, protection, heap and corrected memory budget.
 - `syscalls/SYSCALL-ENTRY.md`: ABI `0x0410` calls, records, pointer rules and error policy.
 - `security/SECURITY-BASELINE.md`: implemented security controls and limits.
-- `storage/STORAGE-ARCHITECTURE.md`: read-only storage stack and ring-3 storage service boundary.
+- `storage/STORAGE-ARCHITECTURE.md`: storage stack and ring-3 storage service boundary.
 - `scheduling/CONCURRENT-USER-PREEMPTION.md`: timer-preempted ring-3 test path.
 - `boot/BOOT-PLAN.md`: boot workflow.
 - `development/LANGUAGE-AND-TOOLCHAIN-PLAN.md`: language policy and toolchain stages.

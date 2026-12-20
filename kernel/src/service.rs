@@ -58,6 +58,19 @@ fn check_header(request: &nova_syscall::RecordHeader) -> Result<(), i32> {
     Ok(())
 }
 
+/// Reports an ATA transport failure on the serial diagnostic stream before
+/// the syscall maps it to `STATUS_IO`. The reason text is static and bounded.
+fn log_ata_failure(operation: &str, reason: &str) {
+    // Safety: the serial console is the kernel diagnostic sink and the
+    // syscall path is single-threaded with interrupts disabled.
+    unsafe {
+        crate::serial::write_string("[BLK-IO] block ");
+        crate::serial::write_string(operation);
+        crate::serial::write_string(" failed: ");
+        crate::serial::write_line(reason);
+    }
+}
+
 fn write_response<T: Copy>(pid: u64, address: u64, value: &T) -> u64 {
     let Some(space) = crate::process::space(pid) else {
         return nova_syscall::ERROR_STATE;
@@ -199,7 +212,10 @@ pub fn syscall_block_read(pid: u64, req: &BlockReadRequest, resp_ptr: u64) -> u6
         let scratch = unsafe { &mut *core::ptr::addr_of_mut!(BLOCK_READ_SCRATCH) };
         let buffer = &mut scratch[..length];
 
-        ata::read_blocks_for(drive, req.lba, req.count, buffer).map_err(|_| STATUS_IO)?;
+        ata::read_blocks_for(drive, req.lba, req.count, buffer).map_err(|reason| {
+            log_ata_failure("read", reason);
+            STATUS_IO
+        })?;
 
         space
             .copy_to_user(req.buffer_ptr, buffer)
@@ -270,7 +286,10 @@ pub fn syscall_block_write(pid: u64, req: &BlockWriteRequest, resp_ptr: u64) -> 
         space
             .copy_from_user(req.buffer_ptr, buffer)
             .map_err(|_| STATUS_FAULT)?;
-        ata::write_blocks_for(drive, req.lba, req.count, buffer).map_err(|_| STATUS_IO)?;
+        ata::write_blocks_for(drive, req.lba, req.count, buffer).map_err(|reason| {
+            log_ata_failure("write", reason);
+            STATUS_IO
+        })?;
         Ok(())
     })() {
         Ok(()) => STATUS_OK,
@@ -297,7 +316,10 @@ pub fn syscall_block_flush(pid: u64, req: &BlockFlushRequest, resp_ptr: u64) -> 
         )
         .map_err(capability::error_status)?;
         let drive = block_drive(capability.object_id).ok_or(STATUS_STATE)?;
-        ata::flush_cache_for(drive).map_err(|_| STATUS_IO)?;
+        ata::flush_cache_for(drive).map_err(|reason| {
+            log_ata_failure("flush", reason);
+            STATUS_IO
+        })?;
         Ok(())
     })() {
         Ok(()) => STATUS_OK,

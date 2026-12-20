@@ -398,6 +398,15 @@ fn format_record(sequence: u32, level: u8, component: &str, message: &str) -> Op
     Some(length)
 }
 
+/// Reports which append step failed, with the bounded component name.
+fn report_stage_failure(stage: &str, component: &str, status: i32) {
+    log_text("[RUNTIME-LOG] " );
+    log_text(stage);
+    log_text(" failed component=");
+    log_text(component);
+    log_number(" status ", status as u64, "\n");
+}
+
 /// Appends one formatted record. Rotates the active file live when needed.
 fn append_line(index: usize, component: &str, line_len: usize) -> Result<(), i32> {
     if !unsafe { STORAGE_READY } {
@@ -424,13 +433,17 @@ fn append_line(index: usize, component: &str, line_len: usize) -> Result<(), i32
                 handle = value_handle;
                 size = value_size;
             }
-            Err(status) => return Err(status),
+            Err(status) => {
+                report_stage_failure("open", component, status);
+                return Err(status);
+            }
         }
         if size + line_len as u64 <= ACTIVE_LOG_LIMIT as u64 {
             break;
         }
         let _ = storage_close(endpoint, handle);
         if rotated {
+            report_stage_failure("rotate", component, STATUS_IO);
             return Err(STATUS_IO);
         }
         rotate_component(component);
@@ -446,11 +459,24 @@ fn append_line(index: usize, component: &str, line_len: usize) -> Result<(), i32
     let close_result = storage_close(endpoint, handle);
     match write_result {
         Ok(written) if written as usize == line_len => {}
-        Ok(_) => return Err(STATUS_IO),
-        Err(status) => return Err(status),
+        Ok(written) => {
+            report_stage_failure("short-write", component, STATUS_IO);
+            log_number("[RUNTIME-LOG] wrote bytes ", written as u64, "\n");
+            return Err(STATUS_IO);
+        }
+        Err(status) => {
+            report_stage_failure("write", component, status);
+            return Err(status);
+        }
     }
-    flush_result?;
-    close_result?;
+    if let Err(status) = flush_result {
+        report_stage_failure("flush", component, status);
+        return Err(status);
+    }
+    if let Err(status) = close_result {
+        report_stage_failure("close", component, status);
+        return Err(status);
+    }
     unsafe {
         RECORDS_WRITTEN = RECORDS_WRITTEN.wrapping_add(1);
     }

@@ -1,7 +1,7 @@
 # NOVA OS Repository Structure
 
 **Status:** Active owner-approved layout for the pre-desktop milestone.
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-19
 **Owner decisions applied:** R-01/D-109 move map; the trusted services,
 Terminal and test probes moved in one dedicated tested commit. New source trees
 are created only with their first real implementation; no empty placeholder
@@ -12,13 +12,13 @@ directories or `.gitkeep` files are added.
 | Path | Tracked content | State |
 | --- | --- | --- |
 | `kernel/` | Freestanding `no_std` x86-64 kernel, architecture code, drivers, scheduler, syscall and IPC mechanisms, embedded image references, linker script and test kernel features. | Implemented, host-tested and QEMU-tested |
-| `crates/` | Host-testable `no_std` shared libraries, including the implemented audio core (`nova-audio`: WAV, mixer, policy and synthetic HDA model, with no hardware playback) and startup policy core (`nova-startup`); scaffolds remain for unimplemented subsystems. | Mixed: real libraries and scaffolds |
-| `services/` | Trusted ring-3 service source: `supervisor/` and `storage/` (embedded by `kernel/build.rs`). Future services appear here with real source. | Implemented baseline; new services land with real code |
-| `applications/` | Native end-user application source: `terminal/` including its linker script. | Implemented, QEMU-tested |
-| `tests/` | Cross-component probes and integration fixtures: `probes/storage-probe/` and `probes/terminal-security/`. | Implemented probes; new probes land with real code |
+| `crates/` | 35 host-testable shared libraries: implemented protocol and policy cores (filesystem, storage, networking, audio, formats, packages, updates, recovery, installer, setup, accounts, settings, service-manager, compositor, terminal, UI, startup) and some remaining scaffolds. | Mixed: real libraries and scaffolds |
+| `services/` | Trusted ring-3 service sources: `supervisor`, `storage`, `service-manager`, `runtime-log`, `settings`, `accounts`, `device-manager`, `network`, `audio`, `display`, `package`, `update`, `recovery`, `installer`, `setup`, `session` (built into the kernel image by `kernel/build.rs`). | Implemented; QEMU/OVMF runtime scenarios cover the main services |
+| `applications/` | Native application sources: `terminal`, `files`, `settings`, `system-monitor`, `package-manager`, `help` and the shared `pre-desktop-common.rs`. | Implemented; QEMU/OVMF runtime scenarios cover the pre-desktop apps |
+| `tests/` | Cross-component probes and integration fixtures: `probes/storage-probe`, `probes/storage-write-probe`, `probes/nexe-probe`, `probes/terminal-security` and `apps/window-test`. | Implemented probes and test app |
 | `startup/` | Dedicated native startup application source (`main.rs`, bounded protocol and linker script) plus the `crates/startup` policy core. | Implemented, QEMU-tested in normal boot |
-| `userland/` | Shared ring-3 client libraries such as `userland/libs/ui/`. | Planned; created with the first real library |
-| `devtools/` | Rust host format, signing and package tools. | Planned; created with the first real tool |
+| `userland/` | Shared ring-3 client libraries: `userland/libs/ui/`. | Implemented client library |
+| `devtools/` | Rust host tools (format/signing/packaging and asset helpers). | Implemented |
 | `core/` | Shared Python 3 standard-library host tooling: build, boot tests, verification, links, media, badges, capture, CI helpers and tests. | Implemented |
 | `scripts/` | Thin platform launchers in `unix/` and `windows/` delegating to `core/cli.py`. | Implemented |
 | `boot/limine/` | Limine configuration. | Implemented |
@@ -73,9 +73,11 @@ devtools/core ->  artifact formats and host tooling only
   tools belong in `devtools/`; shared project tooling stays in `core/`.
 - `media/` is visual-only. Runtime assets belong in `assets/`, never in
   `media/`.
-- Until the signed `.nexe` disk-loading pipeline is integrated, `kernel/build.rs`
-  compiles the embedded baseline service, Terminal and probe ELFs through the
-  existing validated loader path. Later phases replace embedded system
+- `kernel/build.rs` compiles and embeds the service, application and probe
+  ELFs through the validated loader path. The production ISO also embeds signed
+  `.nexe` and `.npkg` containers that the kernel verifies at boot against the
+  embedded development trust root. Loading signed `.nexe` executables from the
+  installed system is not implemented yet; later phases replace embedded system
   components with signed payloads from the active NOVA filesystem slot while
   preserving the existing ABI and tests.
 

@@ -187,6 +187,12 @@ pub enum UnsupportedReason {
     UsbNetworkDeferred,
     /// USB controllers below xHCI are deferred unless separately validated.
     LegacyUsbControllerDeferred,
+    /// AHCI controllers are detected, but NOVA has no AHCI driver yet.
+    AhciUnsupported,
+    /// NVMe controllers are detected, but NOVA has no NVMe driver yet.
+    NvmeUnsupported,
+    /// Other mass-storage controllers have no validated driver.
+    MassStorageUnsupported,
     /// Device has no validated driver and was not recognised.
     UnknownDevice,
 }
@@ -328,6 +334,7 @@ pub fn validate_inherited_bars(device: &Device) -> Result<[Option<Resource>; 6],
 /// Maps an unsupported PCI function to its deferred scope reason.
 pub fn classify_unsupported_pci(identity: &PciIdentity) -> Option<UnsupportedReason> {
     match identity.class_code {
+        0x01 => classify_unsupported_mass_storage(identity),
         0x03 => Some(UnsupportedReason::VendorGpuAccelerationDeferred),
         0x0d => Some(UnsupportedReason::WifiDeferred),
         0x0e if identity.subclass == 0x01 => Some(UnsupportedReason::BluetoothDeferred),
@@ -336,6 +343,23 @@ pub fn classify_unsupported_pci(identity: &PciIdentity) -> Option<UnsupportedRea
         }
         _ => None,
     }
+}
+
+/// Classifies a PCI mass-storage controller (base class 0x01).
+///
+/// NOVA has no AHCI, NVMe or other mass-storage driver. The only supported
+/// mass-storage controller is a legacy-compatible IDE controller (subclass
+/// 0x01 with the primary channel not in native mode); the built-in ATA PIO
+/// driver reaches it through the legacy primary-channel port range.
+fn classify_unsupported_mass_storage(identity: &PciIdentity) -> Option<UnsupportedReason> {
+    if identity.subclass == 0x01 && identity.prog_if & 0x01 == 0 {
+        return None;
+    }
+    Some(match identity.subclass {
+        0x06 => UnsupportedReason::AhciUnsupported,
+        0x08 => UnsupportedReason::NvmeUnsupported,
+        _ => UnsupportedReason::MassStorageUnsupported,
+    })
 }
 
 #[cfg(test)]
@@ -546,7 +570,31 @@ mod tests {
         ahci.class_code = 0x01;
         ahci.subclass = 0x06;
         ahci.prog_if = 0x01;
-        assert_eq!(classify_unsupported_pci(&ahci), None);
+        assert_eq!(
+            classify_unsupported_pci(&ahci),
+            Some(UnsupportedReason::AhciUnsupported)
+        );
+        let mut nvme = identity();
+        nvme.class_code = 0x01;
+        nvme.subclass = 0x08;
+        nvme.prog_if = 0x02;
+        assert_eq!(
+            classify_unsupported_pci(&nvme),
+            Some(UnsupportedReason::NvmeUnsupported)
+        );
+        let mut native_ide = identity();
+        native_ide.class_code = 0x01;
+        native_ide.subclass = 0x01;
+        native_ide.prog_if = 0x81;
+        assert_eq!(
+            classify_unsupported_pci(&native_ide),
+            Some(UnsupportedReason::MassStorageUnsupported)
+        );
+        let mut legacy_ide = identity();
+        legacy_ide.class_code = 0x01;
+        legacy_ide.subclass = 0x01;
+        legacy_ide.prog_if = 0x80;
+        assert_eq!(classify_unsupported_pci(&legacy_ide), None);
     }
 
     #[test]

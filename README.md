@@ -6,16 +6,20 @@
 
 NOVA OS is an experimental x86-64 operating system written in Rust. It boots
 through UEFI and Limine, runs preemptive concurrent ring-3 processes, has
-per-process capability handles and synchronous copy-through IPC, exposes a
-writable FAT32 stack through a trusted ring-3 storage service, starts a native
-ring-3 startup overlay and neutral session, and includes a native full-screen
-ring-3 Terminal with its own NOVA command language, ten native commands, a
-PS/2 mouse cursor and a Ctrl+Alt+T launch shortcut. Terminal is never launched
-automatically. QEMU/OVMF runtime checks also cover first-run setup persistence,
-Files, Settings, System Monitor, Package Manager, Help, writable Settings and
-Accounts persistence, DHCP/ARP/ICMP networking and xHCI USB keyboard and mouse
-enumeration. HDA audio initialization still fails, so audio stays unavailable
-and the startup chime stays off. The installer runtime is not yet verified.
+per-process capability handles and synchronous copy-through IPC, and reaches
+storage, input, networking, audio and graphics through trusted ring-3 services.
+On a normal boot the kernel verifies embedded signed `.nexe` containers, starts
+a supervisor, startup overlay, writable FAT32 storage service, service manager
+and neutral session, and runs first-run setup when the setup marker is absent.
+Terminal is never launched automatically: Ctrl+Alt+T requests it, and the
+neutral session can open the native Files, Settings, System Monitor, Package
+Manager, Help and two-window test applications through the display service's
+software compositor and window manager. QEMU/OVMF runtime checks cover
+first-run setup persistence, writable runtime logging, Settings and Accounts
+persistence, HDA audio initialization (startup chime off by default), xHCI USB
+keyboard and mouse input with re-attach, the two-window graphics test, and a
+VirtIO-net self-test covering DHCP, ARP, ICMP, DNS, UDP and TCP. The full
+installer write path and installed-disk boot are not yet verified.
 It is not yet a general-purpose OS.
 
 UEFI + Limine · capability handles and IPC · writable FAT32 storage service · PS/2 input and USB HID enumeration · pre-1.0
@@ -68,7 +72,7 @@ separately visible.
 [![NOVA OS architecture: x86-64](assets/badges/static/platform-architecture.svg)](#current-target)
 [![NOVA OS boot: UEFI and Limine](assets/badges/static/boot-uefi-limine.svg)](#current-boot-method)
 [![NOVA OS kernel: Rust no_std](assets/badges/static/kernel-rust.svg)](documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md)
-[![NOVA OS storage: read-only ATA and FAT](assets/badges/static/storage-read-only.svg)](documentation/storage/STORAGE-ARCHITECTURE.md)
+[![NOVA OS storage: writable ATA and FAT](assets/badges/static/storage-read-only.svg)](documentation/storage/STORAGE-ARCHITECTURE.md)
 [![NOVA OS filesystem: FAT12, FAT16 and FAT32](assets/badges/static/filesystem-fat.svg)](documentation/filesystems/FAT-DIRECTORIES.md)
 [![NOVA Terminal: 10 native commands](assets/badges/static/terminal-native.svg)](documentation/terminal/TERMINAL-IMPLEMENTATION.md)
 [![NOVA OS security: validated syscall boundary](assets/badges/static/security-boundary.svg)](documentation/syscalls/SYSCALL-ENTRY.md)
@@ -194,10 +198,16 @@ No other architecture is supported. RISC-V is not a current project plan. See
 1. UEFI firmware starts the Limine bootloader.
 2. Limine auto-boots the single production entry `NOVA OS` (`timeout: 0`,
    `default_entry: 1`) without a menu wait and loads `/boot/limine/nova-kernel`.
-3. The kernel initializes the platform, starts the ring-3 supervisor, startup
-   overlay and storage service, then shows the neutral pre-desktop session.
-   Terminal is not launched automatically; Ctrl+Alt+T requests explicit
-   launch, and Ctrl+Alt+Q closes Terminal and returns to the neutral session.
+3. The kernel runs its self-tests, verifies the embedded signed `.nexe`
+   containers and starts the ring-3 supervisor. The supervisor starts the
+   startup overlay and storage service; the service manager then starts the
+   optional services (logging, device manager, settings, accounts, package,
+   audio, network, update and recovery). The supervisor launches the installer
+   when the target disk has no mounted volumes, runs first-run setup when the
+   setup marker is absent, and otherwise shows the neutral pre-desktop
+   session. Terminal is not launched automatically; Ctrl+Alt+T requests
+   explicit launch, and Ctrl+Alt+Q closes Terminal and returns to the neutral
+   session.
 
 Limine is a separate bootloader. It is not part of the NOVA kernel. The
 production ISO contains only that normal entry and kernel. The storage-probe,
@@ -215,23 +225,26 @@ Linux and Unix systems. It is not based on Windows, Linux or Unix, and it does
 not claim compatibility with them.
 
 The kernel owns its page tables, runs isolated ELF64 test processes in ring 3,
-and preempts two independent user processes from the local APIC timer. Its
-read-only storage path runs from ATA through GPT, a bounded partition view,
-FAT12/FAT16/FAT32 validation, tables, directories, files, absolute paths and a
-validated mount boundary with bounded file handles. On ordinary boot the kernel
-grants a read-only block capability only to a trusted ring-3 storage service.
-A minimal ring-3 supervisor starts the startup overlay, the storage service,
-the neutral session and, only on request, the Terminal; it queries the storage
-service over IPC and reports the real state (including no device) without
-blocking startup. The storage probe runs only in an isolated diagnostic test
-with a disposable disk. Ordinary applications reach files only through bounded
-IPC requests. NOVA OS also has PS/2 keyboard and PS/2 mouse drivers, a software
-pointer cursor in the neutral session, a host-tested audio/network policy core,
-and a bounded kernel logging sink. It is not usable yet: there is no kernel
-VFS, kernel file syscall interface, disk-backed ELF loader, writable storage,
-network service, audio playback path, GPU acceleration, compositor, window
-manager, installer, recovery environment, application suite or desktop shell.
-USB HID, wired networking and HDA audio remain unimplemented at runtime.
+and preempts independent user processes from the local APIC timer. Storage is
+reached through a trusted ring-3 storage service over bounded IPC: the runtime
+stack is ATA PIO with a writable FAT32 system volume for runtime logs,
+settings, accounts and the package database, while GPT, FAT12/FAT16/FAT32
+validation and read-only mounts remain available for read-only media and
+diagnostics. The ring-3 supervisor starts the startup overlay, storage service,
+service manager, first-run setup when needed, the neutral session and, on
+request, the installer, Terminal, the two-window test or the pre-desktop
+applications; ordinary applications reach files and services only through
+bounded IPC requests. System services cover runtime logging, accounts,
+settings, device management, networking, HDA audio, display composition and
+window management, package inventory, update staging and recovery requests;
+native applications are Terminal, Files, Settings, System Monitor, Package
+Manager and Help. PS/2 keyboard/mouse and xHCI USB HID input are supported. It
+is not usable yet as a general-purpose OS: there is no kernel VFS or kernel
+file syscall interface, no disk-backed signed `.nexe` loader, no verified
+end-to-end installer or installed-disk boot, no package install/remove/
+rollback transactions, no real A/B boot switch, no separate recovery
+environment, no account login or session gating, no accessibility service or
+TTS, no GPU acceleration and no desktop shell. Physical hardware is untested.
 
 The detailed capability table, evidence and limits are in
 [PROJECT-STATUS.md](PROJECT-STATUS.md).
@@ -252,59 +265,86 @@ The detailed capability table, evidence and limits are in
   task while other tasks and a dedicated idle loop run, and the keyboard IRQ
   wakes only the exact blocked owner.
 - Enumerates PCI and PCI Express ECAM devices; has one QEMU `edu` driver with MSI
-  and constrained DMA, a read-only ATA PIO path used by the block-test entry and
-  by the trusted storage service on ordinary boot, a PS/2 keyboard driver over
-  i8042 IRQ1 with a bounded key queue, and a kernel logging sink at boot.
+  and constrained DMA, an ATA PIO path with primary master and slave support, a
+  PS/2 keyboard driver over i8042 IRQ1 with a bounded key queue, a PS/2 mouse
+  driver on IRQ12, an xHCI USB HID driver for boot keyboards and mice, and a
+  kernel logging sink at boot.
 - Validates GPT, exposes one bounded partition view, and validates
   FAT12/FAT16/FAT32 metadata, allocation-table entries, bounded cluster chains,
   directory entries with short 8.3 names and validated long filenames, file
-  contents and absolute paths. A   read-only mount with a fixed table of eight
-  generation-checked file handles is exercised by the block-test entry. On
-  ordinary boot the trusted ring-3 storage service owns GPT/FAT mounts, path
-  normalization and file/directory handles and serves versioned read-only IPC
-  requests; ordinary applications never receive block handles. The production
-  supervisor queries the service's real volume state (including no device,
-  volumes or unavailable) and never launches the test probe. All storage paths
-  are read-only.
-- ABI `0x0410` adds calls 17-27 for per-process generation-tagged handles,
-  explicit object types and rights, bounded synchronous copy-through IPC
-  (Option A), one-shot reply handles, timeout/cancellation/peer-death handling,
-  read-only block access and trusted-service start. Calls 0-16 and the
-  four-entry process snapshot are unchanged. A minimal ring-3 supervisor starts
-  the   native startup overlay, the trusted storage service and the neutral
-  session with explicit kernel-granted capabilities. The production supervisor
-  never launches the storage probe; that probe is an isolated diagnostic test.
+  contents and absolute paths. The trusted ring-3 storage service owns GPT/FAT
+  parsing, mounts, path normalization and file/directory handles and serves
+  versioned bounded IPC requests; ordinary applications never receive block
+  handles. On ordinary boot it mounts the writable FAT32 system volume and
+  persists runtime logs, settings, accounts, the package database and the
+  setup-complete marker there. The production supervisor queries the service's
+  real volume state (including no device, volumes or unavailable) and never
+  launches the test probe; the storage probe is an isolated diagnostic test.
+- ABI `0x0410` defines calls 0-47: the original process, console, surface,
+  keyboard and information calls; per-process generation-tagged handles with
+  explicit object types and rights; bounded synchronous copy-through IPC
+  (Option A); read-only and writable block access; trusted-service start; PS/2
+  and USB input polling records; graphics shared surfaces; power actions;
+  in-memory verified `.nexe` spawn; kernel audio and network device access;
+  device inventory; nonblocking child reaping; embedded asset reads; and
+  hardware random bytes. Calls 0-16 and their fixed layouts remain unchanged.
+  See [SYSCALL-ENTRY](documentation/syscalls/SYSCALL-ENTRY.md).
 - The supervisor never launches Terminal automatically. Ctrl+Alt+T makes the
   neutral session exit with status `42`; the supervisor then launches the
   single Terminal. Ctrl+Alt+Q closes Terminal cleanly and the supervisor starts
   a fresh neutral session. Terminal failure also returns to the session and
-  does not stop the supervisor or kernel.
+  does not stop the supervisor or kernel. The ring-3 service manager starts
+  the optional services in a fixed order, tracks their processes, reports
+  failures and can stop the display service; the supervisor launches the
+  installer when the target disk has no volumes, runs first-run setup when the
+  setup marker is absent, restarts the neutral session after an application
+  exits, and launches the two-window test or the Files, Settings, System
+  Monitor, Package Manager and Help applications on request.
 - PS/2 input: the i8042 keyboard service keeps IRQ1 active for ordered events,
   and the PS/2 mouse service uses IRQ12 plus IntelliMouse wheel reporting.
   `SYS_INPUT_POLL` (28) and `SYS_INPUT_STATUS` (29) extend ABI `0x0410` with
   versioned pointer/keyboard records and real input readiness. The neutral
   session draws a software cursor from real pointer events; QEMU injection
-  verifies movement, left/right buttons and wheel. There is no USB HID, device
-  manager, hotplug, multi-client input routing or compositor yet. See
-  [documentation/input/PS2-MOUSE.md](documentation/input/PS2-MOUSE.md).
-- The QEMU suite defines seven sequential tests: `normal`, `storage_probe`,
+  verifies movement, left/right buttons and wheel. See
+  [documentation/input/PS2-MOUSE.md](documentation/input/PS2-MOUSE.md). The
+  display service is the ring-3 software compositor and window manager: it
+  owns the framebuffer surface, composites isolated client window surfaces,
+  tracks focus and routes keyboard and pointer input to the focused window. The
+  `window` acceptance scenario exercises the two-window test, and the `usb`
+  scenario exercises xHCI keyboard/mouse input, disconnect and re-attach. There
+  is no desktop shell, taskbar, launcher, panel or workspace UI, and no
+  screen-reader or accessibility service; repeated multi-display and hotplug
+  stress is not verified.
+- Runtime services: `runtime-log` writes JSON-line records to
+  `/system/runtime-logs/<component>/runtime.log` with rotation and level
+  control; `network` runs a VirtIO-net self-test covering DHCPv4, ARP, ICMPv4,
+  a DNS lookup against the DHCP-provided server and UDP/TCP echo exchanges
+  (IPv4 only at runtime; IPv6/NDP/SLAAC, mDNS and interface profiles are
+  library-only); `audio` drives Intel HDA PCM16 48 kHz stereo output in QEMU
+  with the startup chime off by default and opt-in; `update` stages bundle
+  files with SHA-256 checks and boot-attempt metadata without switching the
+  Limine boot entry; `recovery` consumes a `/system/recovery/request` marker on
+  a normal boot rather than a separate recovery environment; `package` serves
+  package inventory and history and rejects install, remove, update and
+  rollback with `STATUS_NOT_SUPPORTED`.
+- The kernel verifies embedded signed `.nexe` containers against the embedded
+  development trust root (Ed25519 key, purpose, metadata and payload hash) and
+  spawns startup, the six applications and the window test from verified
+  payloads; the boot self-test reports accepted and rejected (tampered,
+  missing, truncated, invalid-purpose) cases. Disk-backed loading from the
+  installed system, production/development key separation, revocation
+  enforcement and `.ndrv`/`.nlib`/`.npkg` loaders are not implemented yet.
+- The QEMU boot suite defines seven sequential tests: `normal`, `storage_probe`,
   `exception`, `page_fault`, `block`, `driver` and `dma`. The production ISO
   has one auto-booting `NOVA OS` entry and the normal kernel only; diagnostic
-  images are built temporarily outside the repository and removed. The
-  six-job GitHub Actions workflow defines the required validation. The clean
-  candidate built from commit `606de54701898a11af4f5f0883afc753a04b5429`
-  (`source_dirty: false`, 10,110,976 bytes, SHA-256
-  `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`) passed all
-  seven QEMU tests; local checks and candidate details are recorded in
-  [PROJECT-STATUS.md](PROJECT-STATUS.md) and
-  [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). CI results for the
-  pushed commit are checked in GitHub Actions. The current testing ISO,
-  checksum, manifest and validation record are the files under
-  `build/testing/`; read those files for the latest clean rebuild's source
-  commit, SHA-256 and seven-test result. Earlier candidate passes (including
-  the historical clean candidate from `2080ca0`) remain historical records. Implementation commit `1e72a6b` passed GitHub Actions
-  run `49893573628`; later commits have their own tracked runs. Physical
-  hardware has not been tested.
+  images are built temporarily outside the repository and removed. Runtime
+  acceptance (`core/runtime_acceptance.py`) runs the `logging`, `ui`, `update`,
+  `recovery`, `usb`, `window`, `audio` and `network` scenarios against one
+  candidate ISO. The six-job GitHub Actions workflow defines the required
+  validation. The current testing ISO, checksum, manifest, validation record
+  and acceptance evidence are the files under `build/testing/`; read those
+  files for the latest source commit, SHA-256 and results. Earlier candidate
+  passes remain historical records. Physical hardware has not been tested.
 
 [Back to top](#nova-os)
 
@@ -355,49 +395,51 @@ and availability flags. It is not a runtime capture.*
 
 ## Known limitations
 
-- The read-only FAT stack is exercised by the block-test entry and exposed on
-  ordinary boot through the trusted ring-3 storage service's bounded IPC
-  protocol (volumes, mounts, directories, stat, open, read, close). A normal
-  boot with no disk reports the real no-device state and continues; the
-  storage probe runs only in its isolated diagnostic test. There is no kernel
-  VFS, kernel file syscall interface, writable filesystem, general permission
-  model or disk-backed ELF loading. The service has a bounded directory cache;
-  mount reads still skip from offset zero on each call, so I/O grows with the
-  offset.
-- No writable storage, formatting, repair or FAT copy comparison. The ATA path is
-  read-only.
-- QEMU and OVMF only; physical hardware has not been validated.
-- One processor, one ATA primary master and no SMP, IOMMU or general driver
-  model. Kernel mappings are present in every user address space (no KPTI).
-- Per-task x87/SSE state is saved and restored with eager `FXSAVE`/
+- The runtime writable filesystem is FAT32 on the ATA PIO system disk, reached
+  only through the trusted ring-3 storage service's bounded IPC protocol
+  (volumes, mounts, directories, stat, open, read, write, create, remove,
+  flush, close). A normal boot with no disk reports the real no-device state
+  and continues; the storage probe runs only in its isolated diagnostic test.
+  There is no kernel VFS, kernel file syscall interface, general permission
+  model, disk-backed `.nexe` loading, filesystem repair or FAT copy
+  comparison. NovaFS remains a bounded 16 MiB host-tested model with a 128 KiB
+  file limit. AHCI and NVMe drivers are not implemented; storage is ATA PIO
+  only, and physical-disk power-loss behaviour is not validated.
+- QEMU and OVMF only; physical hardware has not been validated. One processor,
+  no SMP, no IOMMU confinement, no KPTI, no demand paging, no copy-on-write,
+  no signals and no threads. Kernel mappings are present in every user address
+  space. Per-task x87/SSE state is saved and restored with eager `FXSAVE`/
   `FXRSTOR`, and the QEMU concurrent test checks XMM0, x87 control word and
-  MXCSR isolation. Bounded `SYS_SPAWN`, `SYS_WAIT`, `SYS_YIELD` and
-  `SYS_GETPPID` process lifecycle calls exist. There is no demand paging,
-  copy-on-write, signals, threads, general file syscall interface or POSIX
-  environment. The approved uniprocessor reference scope and deferred advanced
-  features are in the [architecture scope report](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md).
+  MXCSR isolation. The approved uniprocessor reference scope and deferred
+  advanced features are in the [architecture scope report](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md).
   The classification for that scope is **Kernel foundation complete for the
   approved uniprocessor reference scope, physical hardware validation
   outstanding** (see [the completion report](documentation/reports/KERNEL-COMPLETION-REPORT.md)).
-- Input is limited to PS/2 devices over i8042: a keyboard using scan-code set 1
-  with no layout translation and a mouse using IRQ12 with three buttons and
-  IntelliMouse wheel decoding when reported. Both run as persistent kernel
-  services with bounded queues and single-owner checks. An empty keyboard queue
-  blocks the Terminal task with a fixed wait descriptor; the keyboard IRQ
-  queues the event and wakes only the exact owner, and resume context
-  revalidates ownership, address space and the user range before copying and
-  popping the event. Other ready tasks and the dedicated idle loop run while
-  the Terminal waits. The neutral session polls keyboard and pointer input,
-  draws a software cursor and requests Terminal explicitly; it is not a desktop
-  shell. There is no USB/HID or xHCI, general device manager, pointer routing to
-  applications, compositor, window manager, network driver/service, audio HDA
-  driver/service or GPU driver. The networking and audio crates are host-tested
-  policy/protocol cores only; the startup overlay and packaged startup WAV
-  exist, but network connectivity and audible playback are not implemented or
-  validated.
+- Input is limited to PS/2 keyboard/mouse over i8042 and USB HID boot keyboard/
+  mouse over xHCI; there is no general input-device class driver, keyboard
+  layout translation or input-method engine. The display foundation has one
+  primary firmware framebuffer mode, no GPU acceleration, no runtime mode
+  setting and no screen-reader service; the semantic accessibility tree is
+  window-level only. There is no desktop shell, taskbar, launcher, panel or
+  workspace UI.
+- Networking at runtime is IPv4 only: VirtIO-net with DHCPv4, ARP, ICMPv4, DNS
+  lookup and UDP/TCP echo self-tests against QEMU user-mode networking. IPv6,
+  NDP, router advertisements/SLAAC, mDNS, static profiles and a general
+  application socket API are not wired to the runtime service. Audio is Intel
+  HDA PCM16 48 kHz stereo playback verified in QEMU; audible output, capture,
+  persistent volume settings and per-application mixing are not validated.
+- Embedded signed `.nexe` containers use one embedded development trust root;
+  disk-backed signed loading, production/development key separation,
+  revocation enforcement, Secure Boot/TPM/IOMMU reporting and enforcement are
+  not implemented. The installer reaches source/target detection and
+  confirmation in QEMU, but a full write, verified completion and
+  installed-disk boot are not verified. Package install, remove, update and
+  rollback return `STATUS_NOT_SUPPORTED`; updates stage files and metadata
+  without switching the boot entry; recovery runs as a normal-boot service;
+  there is no account login or session gating.
 - The kernel logging core is wired to a COM1 sink at boot; existing boot
-  diagnostics still call the serial helpers directly. No installer, release or
-  stable ABI exists. The project is pre-1.0 and experimental.
+  diagnostics still call the serial helpers directly. No stable ABI or
+  production release exists. The project is pre-1.0 and experimental.
 
 See [PROJECT-STATUS.md](PROJECT-STATUS.md) and the [roadmap](ROADMAP.md) for the
 full limits and planned work.
@@ -424,7 +466,7 @@ are:
 | [ISO-REPRODUCIBILITY](documentation/development/ISO-REPRODUCIBILITY.md) | Observed ISO build variance and the fixed-date experiment |
 | [EVIDENCE-LABELS](documentation/development/EVIDENCE-LABELS.md) | Implemented, host-tested, QEMU-tested, CI-verified, hardware-tested and release-ready |
 | [DEV-CONTAINER-EVALUATION](documentation/development/DEV-CONTAINER-EVALUATION.md) | Proposal and open questions for an optional Linux development container |
-| [STORAGE-ARCHITECTURE](documentation/storage/STORAGE-ARCHITECTURE.md) | The read-only storage layers and trust boundaries |
+| [STORAGE-ARCHITECTURE](documentation/storage/STORAGE-ARCHITECTURE.md) | Storage layers, trust boundaries and runtime volumes |
 | [FAT-TABLE-AND-CHAINS](documentation/filesystems/FAT-TABLE-AND-CHAINS.md) | The read-only FAT table and cluster-chain milestone |
 | [FAT-DIRECTORIES](documentation/filesystems/FAT-DIRECTORIES.md) | The read-only short-entry root and subdirectory milestone |
 | [FAT-FILE-READING](documentation/filesystems/FAT-FILE-READING.md) | The read-only FAT12/FAT16/FAT32 file-content streaming milestone |
@@ -499,8 +541,11 @@ tools/            Limine, OVMF and tool provenance
 core/             Shared Python host tooling
 scripts/          Platform launchers in unix/ and windows/
 documentation/    Current technical documents
-services/         Trusted ring-3 services (supervisor, storage)
-applications/     Native end-user applications (Terminal)
+services/         Trusted ring-3 services (supervisor, storage, service-manager, network, audio, display, ...)
+applications/     Native applications (terminal, files, settings, system-monitor, package-manager, help)
+startup/          Native startup overlay application
+userland/         Shared ring-3 client libraries (UI helpers)
+devtools/         Host-side format, signing and packaging tools
 tests/            Cross-component probes and integration test sources
 assets/branding/  NOVA mark and brand notes; excluded from the ISO
 assets/badges/    Custom NOVA badge SVGs (static and generated); excluded from the ISO

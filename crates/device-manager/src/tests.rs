@@ -1,14 +1,14 @@
 use super::*;
 use crate::pci::{BarKind, PciAddress, PciIdentity, ResourceKind};
 
-fn ahci_identity() -> PciIdentity {
+fn ata_identity() -> PciIdentity {
     PciIdentity {
         vendor: 0x8086,
-        device: 0x2922,
+        device: 0x7010,
         class_code: 0x01,
-        subclass: 0x06,
-        prog_if: 0x01,
-        revision: 0x02,
+        subclass: 0x01,
+        prog_if: 0x80,
+        revision: 0x00,
     }
 }
 
@@ -23,7 +23,7 @@ fn hda_identity() -> PciIdentity {
     }
 }
 
-fn ahci_device(id: u32, base: u64, irq: u32) -> Device {
+fn ata_device(id: u32, base: u64, irq: u32) -> Device {
     let mut bars = [None; 6];
     bars[0] = Some(BarResource {
         index: 0,
@@ -35,9 +35,9 @@ fn ahci_device(id: u32, base: u64, irq: u32) -> Device {
     });
     Device::pci(
         DeviceId(id),
-        "AHCI controller",
+        "ATA PIO IDE controller",
         PciAddress::new(0, 1, 0).unwrap(),
-        ahci_identity(),
+        ata_identity(),
         bars,
         Some(irq),
     )
@@ -75,13 +75,13 @@ fn manager(register_catalog: bool, safe_mode: bool) -> DeviceManager {
 fn binding_claims_inherited_resources_and_unbind_releases_them() {
     let mut manager = manager(true, false);
     manager
-        .register_device(ahci_device(1, 0xfe00_0000, 5))
+        .register_device(ata_device(1, 0xfe00_0000, 5))
         .unwrap();
     let driver = manager.bind(DeviceId(1)).unwrap();
-    assert_eq!(driver.id, DRIVER_AHCI);
+    assert_eq!(driver.id, DRIVER_ATA_PIO);
     let device = manager.devices.get(DeviceId(1)).unwrap();
     assert_eq!(device.state, DeviceState::Bound);
-    assert_eq!(device.bound_driver, Some(DRIVER_AHCI));
+    assert_eq!(device.bound_driver, Some(DRIVER_ATA_PIO));
     assert_eq!(manager.resources.len(), 2);
     assert!(
         manager
@@ -101,19 +101,19 @@ fn binding_claims_inherited_resources_and_unbind_releases_them() {
         DeviceState::Detected
     );
     assert_eq!(manager.unbind(DeviceId(1)), Err(ManagerError::BadState));
-    assert_eq!(manager.bind(DeviceId(1)).unwrap().id, DRIVER_AHCI);
+    assert_eq!(manager.bind(DeviceId(1)).unwrap().id, DRIVER_ATA_PIO);
 }
 
 #[test]
 fn resource_conflicts_roll_back_all_claims_and_fail_the_device() {
     let mut manager = manager(true, false);
     manager
-        .register_device(ahci_device(1, 0xfe00_0000, 5))
+        .register_device(ata_device(1, 0xfe00_0000, 5))
         .unwrap();
     manager
-        .register_device(ahci_device(2, 0xfe00_0000, 6))
+        .register_device(ata_device(2, 0xfe00_0000, 6))
         .unwrap();
-    assert_eq!(manager.bind(DeviceId(1)).unwrap().id, DRIVER_AHCI);
+    assert_eq!(manager.bind(DeviceId(1)).unwrap().id, DRIVER_ATA_PIO);
 
     let before = manager.resources.len();
     assert_eq!(
@@ -133,7 +133,7 @@ fn resource_conflicts_roll_back_all_claims_and_fail_the_device() {
 #[test]
 fn unassigned_and_unmarked_bars_fail_without_reassignment() {
     let mut manager = manager(true, false);
-    manager.register_device(ahci_device(1, 0, 5)).unwrap();
+    manager.register_device(ata_device(1, 0, 5)).unwrap();
     assert_eq!(
         manager.bind(DeviceId(1)),
         Err(ManagerError::InvalidResource(ResourceError::UnassignedBar))
@@ -144,7 +144,7 @@ fn unassigned_and_unmarked_bars_fail_without_reassignment() {
     );
     assert_eq!(manager.resources.len(), 0);
 
-    let mut unmarked = ahci_device(2, 0xfe00_0000, 6);
+    let mut unmarked = ata_device(2, 0xfe00_0000, 6);
     unmarked.bars[0].as_mut().unwrap().firmware_assigned = false;
     manager.register_device(unmarked).unwrap();
     assert_eq!(
@@ -186,7 +186,7 @@ fn optional_failure_is_contained_and_can_be_reprobed() {
 fn boot_critical_failure_requests_recovery() {
     let mut manager = manager(true, false);
     manager
-        .register_device(ahci_device(1, 0xfe00_0000, 5))
+        .register_device(ata_device(1, 0xfe00_0000, 5))
         .unwrap();
     manager.bind(DeviceId(1)).unwrap();
     assert_eq!(
@@ -198,7 +198,7 @@ fn boot_critical_failure_requests_recovery() {
     assert_eq!(device.failure, Some(DeviceFailure::DriverFault));
     assert_eq!(manager.resources.len(), 0);
     assert_eq!(manager.reprobe(DeviceId(1)), Ok(()));
-    assert_eq!(manager.bind(DeviceId(1)).unwrap().id, DRIVER_AHCI);
+    assert_eq!(manager.bind(DeviceId(1)).unwrap().id, DRIVER_ATA_PIO);
 }
 
 #[test]

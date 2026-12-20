@@ -139,8 +139,30 @@ const FAT32_PARTITION_INDEX: u32 = 4;
 #[cfg(feature = "block-test")]
 static mut PARTITIONS: PartitionList = PartitionList::new();
 
-/// Timeout in timestamp-counter cycles.
-const TIMEOUT_CYCLES: u64 = 2_000_000_000;
+/// Fallback command timeout when the TSC rate is not calibrated.
+const FALLBACK_TIMEOUT_CYCLES: u64 = 2_000_000_000;
+
+/// Bounded timeout for an ATA PIO read or write command, in seconds.
+const IO_TIMEOUT_SECONDS: u64 = 10;
+
+/// Bounded timeout for an ATA CACHE FLUSH command, in seconds. A host-side
+/// disk flush can stall for over a second on a busy system, so the flush
+/// limit is larger than the ordinary data-transfer limit.
+const FLUSH_TIMEOUT_SECONDS: u64 = 15;
+
+/// Bounded timeout for the IDENTIFY command during device probing, in seconds.
+const IDENTIFY_TIMEOUT_SECONDS: u64 = 5;
+
+/// Converts a wall-clock bound into timestamp-counter cycles using the
+/// calibrated TSC rate. Uses the fixed fallback when calibration is absent.
+fn timeout_cycles(seconds: u64) -> u64 {
+    let hz = interrupts::tsc_frequency_hz();
+    if hz == 0 {
+        FALLBACK_TIMEOUT_CYCLES
+    } else {
+        hz.saturating_mul(seconds)
+    }
+}
 
 /// One probed ATA disk.
 #[derive(Clone, Copy)]
@@ -343,7 +365,7 @@ pub fn flush_cache() -> Result<(), &'static str> {
 #[allow(dead_code)]
 pub fn flush_cache_for(drive: u8) -> Result<(), &'static str> {
     let disk = cached_disk(drive)?;
-    wait_until_ready()?;
+    wait_until_ready(timeout_cycles(IO_TIMEOUT_SECONDS))?;
 
     unsafe {
         outb(IO_BASE + REG_DRIVE, drive_head(disk.drive, 0));
@@ -354,7 +376,7 @@ pub fn flush_cache_for(drive: u8) -> Result<(), &'static str> {
     }
     io_delay();
 
-    let status = wait_until_ready()?;
+    let status = wait_until_ready(timeout_cycles(FLUSH_TIMEOUT_SECONDS))?;
     if status & (STATUS_ERR | STATUS_DF) != 0 {
         return Err("the CACHE FLUSH command failed");
     }
@@ -2437,7 +2459,7 @@ fn probe(drive: u8) -> Result<Disk, &'static str> {
     }
     io_delay();
 
-    let status = wait_until_ready()?;
+    let status = wait_until_ready(timeout_cycles(IDENTIFY_TIMEOUT_SECONDS))?;
 
     if status == 0 {
         return Err(if drive == ATA_MASTER {
@@ -2464,7 +2486,7 @@ fn probe(drive: u8) -> Result<Disk, &'static str> {
     }
     io_delay();
 
-    let status = wait_until_ready()?;
+    let status = wait_until_ready(timeout_cycles(IDENTIFY_TIMEOUT_SECONDS))?;
 
     if status & STATUS_ERR != 0 {
         return Err("the IDENTIFY command failed");
@@ -2555,7 +2577,8 @@ fn read_sectors(disk: &Disk, lba: u64, count: usize, out: &mut [u8]) -> Result<(
         return Err("the block buffer length does not match the request");
     }
 
-    wait_until_ready()?;
+    let io_timeout = timeout_cycles(IO_TIMEOUT_SECONDS);
+    wait_until_ready(io_timeout)?;
     unsafe {
         outb(
             IO_BASE + REG_DRIVE,
@@ -2573,7 +2596,7 @@ fn read_sectors(disk: &Disk, lba: u64, count: usize, out: &mut [u8]) -> Result<(
     io_delay();
 
     for sector in 0..count {
-        let status = wait_until_drq()?;
+        let status = wait_until_drq(io_timeout)?;
         if status & STATUS_ERR != 0 {
             #[cfg(feature = "block-test")]
             {
@@ -2601,7 +2624,7 @@ fn read_sectors(disk: &Disk, lba: u64, count: usize, out: &mut [u8]) -> Result<(
         io_delay();
     }
 
-    let status = wait_until_ready()?;
+    let status = wait_until_ready(io_timeout)?;
     if status & STATUS_ERR != 0 {
         return Err("the READ SECTOR command failed");
     }
@@ -2624,7 +2647,8 @@ fn write_sectors(disk: &Disk, lba: u64, count: usize, data: &[u8]) -> Result<(),
         return Err("the block buffer length does not match the request");
     }
 
-    wait_until_ready()?;
+    let io_timeout = timeout_cycles(IO_TIMEOUT_SECONDS);
+    wait_until_ready(io_timeout)?;
     unsafe {
         outb(
             IO_BASE + REG_DRIVE,
@@ -2642,7 +2666,7 @@ fn write_sectors(disk: &Disk, lba: u64, count: usize, data: &[u8]) -> Result<(),
     io_delay();
 
     for sector in 0..count {
-        let status = wait_until_drq()?;
+        let status = wait_until_drq(io_timeout)?;
         if status & STATUS_ERR != 0 {
             return Err("the WRITE SECTOR command failed");
         }
@@ -2663,7 +2687,7 @@ fn write_sectors(disk: &Disk, lba: u64, count: usize, data: &[u8]) -> Result<(),
         io_delay();
     }
 
-    let status = wait_until_ready()?;
+    let status = wait_until_ready(io_timeout)?;
     if status & (STATUS_ERR | STATUS_DF) != 0 {
         return Err("the WRITE SECTOR command did not complete");
     }
@@ -2671,7 +2695,7 @@ fn write_sectors(disk: &Disk, lba: u64, count: usize, data: &[u8]) -> Result<(),
 }
 
 /// Waits until BSY is clear and DRQ is set, returning the status byte.
-fn wait_until_drq() -> Result<u8, &'static str> {
+fn wait_until_drq(limit_cycles: u64) -> Result<u8, &'static str> {
     let start = interrupts::read_tsc();
 
     loop {
@@ -2687,7 +2711,7 @@ fn wait_until_drq() -> Result<u8, &'static str> {
             return Ok(status);
         }
 
-        if interrupts::read_tsc().wrapping_sub(start) > TIMEOUT_CYCLES {
+        if interrupts::read_tsc().wrapping_sub(start) > limit_cycles {
             return Err("the ATA command timed out");
         }
 
@@ -2696,7 +2720,7 @@ fn wait_until_drq() -> Result<u8, &'static str> {
 }
 
 /// Waits until BSY is clear and returns the last status byte.
-fn wait_until_ready() -> Result<u8, &'static str> {
+fn wait_until_ready(limit_cycles: u64) -> Result<u8, &'static str> {
     let start = interrupts::read_tsc();
 
     loop {
@@ -2710,7 +2734,7 @@ fn wait_until_ready() -> Result<u8, &'static str> {
             return Ok(status);
         }
 
-        if interrupts::read_tsc().wrapping_sub(start) > TIMEOUT_CYCLES {
+        if interrupts::read_tsc().wrapping_sub(start) > limit_cycles {
             return Err("the ATA command timed out");
         }
 

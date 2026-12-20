@@ -136,7 +136,7 @@ FreeBSD Rust build or QEMU boot.
 | `assets/badges/static/platform-architecture.svg` | ARCHITECTURE / x86-64 | Platform | README current target | `#current-target` |
 | `assets/badges/static/boot-uefi-limine.svg` | BOOT / UEFI + Limine | Platform | README current boot method | `#current-boot-method` |
 | `assets/badges/static/kernel-rust.svg` | KERNEL / Rust no_std | Platform | Language and toolchain plan | `documentation/development/LANGUAGE-AND-TOOLCHAIN-PLAN.md` |
-| `assets/badges/static/storage-read-only.svg` | STORAGE / Read-only ATA + FAT | Capability | Storage architecture | `documentation/storage/STORAGE-ARCHITECTURE.md` |
+| `assets/badges/static/storage-read-only.svg` | STORAGE / Writable ATA + FAT | Capability | Storage architecture | `documentation/storage/STORAGE-ARCHITECTURE.md` |
 | `assets/badges/static/filesystem-fat.svg` | FILESYSTEM / FAT12 / FAT16 / FAT32 | Capability | FAT directories documentation | `documentation/filesystems/FAT-DIRECTORIES.md` |
 | `assets/badges/static/terminal-native.svg` | TERMINAL / 10 native commands | Capability | Terminal implementation documentation | `documentation/terminal/TERMINAL-IMPLEMENTATION.md` |
 | `assets/badges/static/security-boundary.svg` | SECURITY / Validated syscall boundary | Capability | Syscall entry documentation | `documentation/syscalls/SYSCALL-ENTRY.md` |

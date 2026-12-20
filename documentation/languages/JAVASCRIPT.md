@@ -29,7 +29,7 @@ integration and licence review.
 
 There is no JavaScript build integration or package manifest. Cargo and the
 shared Python tooling build the current repository. `.gitattributes` recognizes
-JavaScript extensions (`.js`, `.mjs`, `.cjs`) only for classification.
+JavaScript extensions (`.js`, `.jsx`, `.mjs`, `.cjs`) only for classification.
 
 ## Runtime requirements
 

@@ -18,9 +18,10 @@ use core::panic::PanicInfo;
 use core::slice;
 
 use nova_networking::{
-    Ipv4Addr, MacAddr,
+    DNS_TYPE_A, DnsMessage, DnsName, DnsRecordData, Ipv4Addr, MacAddr,
     arp::{ARP_PACKET_LEN, ArpCache, ArpPacket},
     dhcp::{DHCP_MIN_MESSAGE_LEN, DhcpClient, DhcpEvent, DhcpLease},
+    dns::build_query,
     ethernet::{ETHERNET_HEADER_LEN, EtherType, EthernetFrame},
     ipv4::{
         IPV4_FLAG_DONT_FRAGMENT, IPV4_PROTOCOL_ICMP, IPV4_PROTOCOL_TCP, IPV4_PROTOCOL_UDP,
@@ -55,6 +56,9 @@ const UDP_TEST_PORT: u16 = 4445;
 const UDP_LOCAL_PORT: u16 = 49152;
 const TCP_TEST_PORT: u16 = 4444;
 const TCP_LOCAL_PORT: u16 = 49153;
+const DNS_TEST_PORT: u16 = 53;
+const DNS_LOCAL_PORT: u16 = 49154;
+const DNS_TEST_NAME: &str = "example.com";
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -841,6 +845,84 @@ fn udp_echo_test(state: &mut NetState, destination: Ipv4Addr, destination_mac: M
     }
 }
 
+fn dns_lookup_test(state: &mut NetState, server: Ipv4Addr, server_mac: MacAddr) -> bool {
+    let Ok(name) = DnsName::parse(DNS_TEST_NAME) else {
+        return false;
+    };
+    let query_id = 0x4E56u16 ^ state.tx_id;
+    let mut query = [0u8; 512];
+    let Ok(query_len) = build_query(query_id, name, DNS_TYPE_A, &mut query) else {
+        log_text("[NET] DNS warning: query build failed\n");
+        return false;
+    };
+    if !send_udp_frame(
+        state,
+        server_mac,
+        state.ip,
+        server,
+        DNS_LOCAL_PORT,
+        DNS_TEST_PORT,
+        &query[..query_len],
+    ) {
+        log_text("[NET] DNS warning: query transmit failed\n");
+        return false;
+    }
+    let mut deadline = Deadline::new(3000);
+    loop {
+        if let Some(frame) = poll_rx() {
+            state.rx_frames = state.rx_frames.saturating_add(1);
+            let outcome = (|| -> Option<Option<Ipv4Addr>> {
+                let eth = valid_ethernet_for_us(state, frame)?;
+                if eth.ether_type != EtherType::Ipv4 {
+                    return None;
+                }
+                let ip = Ipv4Packet::parse_unfragmented(eth.payload).ok()?;
+                if ip.protocol != IPV4_PROTOCOL_UDP || ip.source != server {
+                    return None;
+                }
+                let udp = UdpDatagram::parse(ip.payload).ok()?;
+                if udp.source_port != DNS_TEST_PORT || udp.destination_port != DNS_LOCAL_PORT {
+                    return None;
+                }
+                if !udp.verify_ipv4_checksum(ip.source, ip.destination) {
+                    return None;
+                }
+                let message = DnsMessage::parse(udp.payload).ok()?;
+                if message.header.id != query_id || !message.header.is_response() {
+                    return None;
+                }
+                let mut address = None;
+                for record in &message.answers[..usize::from(message.answer_count)] {
+                    if let DnsRecordData::A(value) = record.data {
+                        address = Some(value);
+                        break;
+                    }
+                }
+                Some(address)
+            })();
+            if let Some(address) = outcome {
+                if let Some(address) = address {
+                    let mut line = Line::new();
+                    line.push(b"[NET] DNS resolved ");
+                    line.push(DNS_TEST_NAME.as_bytes());
+                    line.push(b"=");
+                    line.ip(address);
+                    line.push(b"\n");
+                    line.finish();
+                    return true;
+                }
+                log_text("[NET] DNS warning: response had no address\n");
+                return false;
+            }
+        }
+        if deadline.expired() {
+            log_text("[NET] DNS warning: no response\n");
+            return false;
+        }
+        yield_now();
+    }
+}
+
 fn send_tcp_transmission(
     state: &mut NetState,
     destination: Ipv4Addr,
@@ -1199,6 +1281,16 @@ pub extern "C" fn _start() -> ! {
             line.push(b"\n");
             line.finish();
             let _ = icmp_ping(&mut state, gateway, gateway_mac);
+            let dns_server = if lease.dns_count > 0 && !lease.dns[0].is_unspecified() {
+                lease.dns[0]
+            } else {
+                gateway
+            };
+            if let Some(dns_mac) = arp_resolve(&mut state, dns_server) {
+                let _ = dns_lookup_test(&mut state, dns_server, dns_mac);
+            } else {
+                log_text("[NET] DNS warning: DNS host did not answer ARP\n");
+            }
             let _ = udp_echo_test(&mut state, gateway, gateway_mac);
             let _ = tcp_echo_test(&mut state, gateway, gateway_mac);
         } else {

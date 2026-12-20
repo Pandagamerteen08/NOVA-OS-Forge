@@ -12,6 +12,29 @@ date is not used as a cumulative release history.
 NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
 usable general-purpose OS. Physical-hardware verification is outstanding.
 
+### Runtime reliability, protocol and accuracy fixes (2026-12-19)
+
+- Fixed intermittent runtime-log persistence failures (`STATUS_IO`, status 18).
+  ATA command waits now use bounded time-based limits from the calibrated TSC
+  instead of one fixed ~0.65 s cycle count: IDENTIFY 5 s, PIO read/write 10 s,
+  CACHE FLUSH 15 s (2e9 cycles fallback when uncalibrated). A slow host cache
+  flush no longer times out and drops a log record; the UI acceptance scenario
+  passes with no dropped record.
+- Hardened runtime acceptance: any scenario whose serial log reports
+  `[RUNTIME-LOG] persistence failed` or a failed runtime-log write now fails.
+  The network scenario starts independent UDP and TCP echo peers on the host
+  loopback that QEMU user networking exposes as 10.0.2.2, and requires the
+  guest's UDP and TCP echo round trips plus a DNS lookup against the
+  DHCP-provided server to succeed. The result is no longer marked partial;
+  IPv6/NDP/SLAAC remains library-only and is recorded as unverified.
+- Corrected device inventory accuracy: the device catalog and kernel device
+  list no longer claim AHCI or NVMe drivers that do not exist; ATA PIO remains
+  the only implemented storage driver and AHCI/NVMe devices are reported as
+  detected but unsupported. Kernel driver IDs now align with the catalog IDs.
+- Updated the syscall reference for ABI `0x0410` calls 0-47 (calls 30-47 were
+  previously undocumented), including record layouts, error statuses and
+  permissions, without changing existing call numbers, layouts or versioning.
+
 ### Pre-desktop runtime acceptance on the signed candidate (2026-12-19)
 
 - Added live ring-3 application runtime logging: `services/runtime-log` writes

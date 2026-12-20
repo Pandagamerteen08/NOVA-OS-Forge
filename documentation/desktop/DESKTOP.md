@@ -1,13 +1,16 @@
 # NOVA OS Desktop and Applications
 
-**Status:** Proposal for desktop/application layers. No desktop shell, window
-manager, compositor or pointer router exists. A neutral pre-desktop session
-screen and one native user-space application, Terminal, exist as full-screen
-ring-3 processes. Terminal is not launched automatically; Ctrl+Alt+T requests
-it from the neutral session and Ctrl+Alt+Q closes it. See
-[TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md) and
-[PS2-MOUSE](../input/PS2-MOUSE.md).
-**Last reviewed:** 2026-12-18
+**Status:** Proposal for desktop/application layers. The pre-desktop foundation
+exists: a neutral session, a ring-3 display service with software compositor,
+window management, focus and input routing, a two-window graphics test and the
+pre-desktop applications (Terminal, Files, Settings, System Monitor, Package
+Manager, Help). No desktop shell, taskbar, launcher, panel or workspace UI
+exists. Terminal is not launched automatically; Ctrl+Alt+T requests it from
+the neutral session and Ctrl+Alt+Q closes it. See
+[TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md),
+[PS2-MOUSE](../input/PS2-MOUSE.md) and
+[PRE-DESKTOP-MILESTONE-PLAN](../development/PRE-DESKTOP-MILESTONE-PLAN.md).
+**Last reviewed:** 2026-12-19
 
 This page merges the former desktop architecture, desktop components and
 application architecture documents. It describes the intended user
@@ -16,44 +19,50 @@ final branding, themes or application names.
 
 ## 1. What exists today
 
-- A firmware framebuffer that `nova-graphics` can draw into.
-- Verified drawing primitives and a 5x7 text font.
-- One 1024x768 display reported by the firmware.
+- A firmware framebuffer that `nova-graphics` can draw into, verified drawing
+  primitives and a 5x7 text font on one 1024x768 display.
 - Kernel process/user-mode foundations: per-process address spaces, validated
-  ELF64 loading, ring-3 execution, seventeen syscalls (`0x0410`), containment of
-  user faults and a bounded two-process timer-preemptive test. ABI `0x0410`
-  provides the bounded kernel-owned surface/present interface, ordered keyboard
-  event delivery and four read-only aggregate queries for system identity,
-  memory, process records and uptime (calls 13-16).
-- A persistent PS/2 keyboard service that keeps i8042/IRQ1 active after the
-  boot self-test and delivers ordered modifier-aware events through a bounded
-  queue. The neutral session polls keyboard and pointer input with
-  `SYS_INPUT_POLL` and requests Terminal on Ctrl+Alt+T; Terminal handles
-  Ctrl+Alt+Q to exit cleanly. When the keyboard queue is empty, `SYS_KEY_READ`
-  parks the Terminal task in a `Blocked` `KeyboardInput` wait; the scheduler
-  runs other ready tasks or the dedicated idle loop, and the keyboard IRQ wakes
-  only the exact blocked owner.
-- A PS/2 mouse service on i8042 IRQ12 with IntelliMouse wheel decoding, a
-  bounded pointer queue, single-owner enforcement and a software pointer cursor
-  in the neutral session. QEMU tests movement, both buttons and wheel. There
-  is no USB HID/xHCI, device manager, desktop input router, compositor or
-  window manager.
+  ELF64 loading, ring-3 execution, ABI `0x0410` (calls 0-47), containment of
+  user faults and a timer-preemptive user scheduler with per-task x87/SSE state.
+- Signed embedded `.nexe` verification at boot against the embedded development
+  trust root; startup, the applications and the window test are spawned from
+  verified payloads. Loading a signed `.nexe` from the installed system is not
+  implemented yet.
+- PS/2 keyboard and mouse services over i8042 IRQ1/IRQ12 with bounded queues,
+  modifier-aware key events and pointer polling syscalls, plus an xHCI USB HID
+  driver for boot keyboards and mice. The `usb` acceptance scenario exercises
+  keyboard and pointer input, disconnect and re-attach. There is no keyboard
+  layout translation or input-method engine.
+- A ring-3 display service that owns the framebuffer surface and input queues,
+  maps bounded client graphics shared surfaces, composites windows, presents
+  damaged rectangles and routes keyboard and pointer input to the focused
+  window. A two-window test application exercises window creation, focus,
+  controls, text input, timer updates and clean close; the `window` acceptance
+  scenario verifies it.
 - A neutral pre-desktop session screen with the NOVA mark, live uptime, real
   input status and shortcut help; it contains no taskbar, dock, launcher, panel,
-  window or workspace UI and is not a desktop shell.
-- One native full-screen ring-3 Terminal process with its own NOVA command
-  language and ten built-in commands (`about`, `clear`, `echo`, `help`,
-  `history`, `memory`, `processes`, `system`, `uptime`, `version`).
-- A read-only FAT mount/file-handle layer verified in the block-test build and
-  exposed by the trusted ring-3 storage service; there is no writable storage,
-  VFS or application file syscall.
+  window or workspace UI and is not a desktop shell. It requests Terminal on
+  Ctrl+Alt+T and can open the two-window test, Files, Settings, System Monitor,
+  Package Manager and Help through the display service.
+- Six native pre-desktop applications: Terminal (full-screen ring-3 process
+  with its own NOVA command language and ten built-in commands), Files,
+  Settings, System Monitor, Package Manager and Help. First-run setup and the
+  installer are ring-3 services with embedded signed containers; recovery is a
+  ring-3 service. The installer's full write path and installed-disk boot are
+  not yet verified, and package install/remove/update/rollback transactions are
+  not implemented (Package Manager lists packages and history).
+- A writable FAT32 runtime system volume through the trusted ring-3 storage
+  service for runtime logs, settings, accounts and the package database,
+  alongside the read-only GPT/FAT stack. There is no kernel VFS or application
+  file syscall.
 
-There is no window manager, compositor, display abstraction, shell or
-application runtime. Everything below is planned except the neutral session,
-the single full-screen Terminal and their kernel mechanisms. The desktop
-architecture interview has not begun; the desktop shell is explicitly out of
-scope until the approved pre-desktop work is complete and the owner approves
-its architecture.
+There is no desktop shell, taskbar, launcher, panel, workspace UI, GPU
+acceleration, runtime display-mode switching, accessibility screen-reader
+service or TTS engine. Everything in the shell and desktop sections below is
+planned except the compositor, windowing, session and applications listed
+above. The desktop architecture interview has not begun; the desktop shell is
+explicitly out of scope until the approved pre-desktop work is complete and
+the owner approves its architecture.
 
 ![Conceptual Terminal architecture diagram](../../media/diagrams/architecture/terminal-architecture.svg)
 
@@ -61,7 +70,7 @@ its architecture.
 
 ![Neutral pre-desktop session screenshot under QEMU/OVMF](../../media/screenshots/session/neutral-session.png)
 
-*Genuine QEMU/OVMF framebuffer capture of the neutral pre-desktop session with the software cursor and shortcut help. It is not a desktop shell or compositor. Terminal is shown only after an explicit Ctrl+Alt+T request.*
+*Genuine QEMU/OVMF framebuffer capture of the neutral pre-desktop session with the software cursor and shortcut help. It is not a desktop shell. Terminal is shown only after an explicit Ctrl+Alt+T request.*
 
 ## 2. Layering
 

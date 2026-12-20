@@ -2,9 +2,9 @@
 
 **Status:** Approved reference scope for the kernel-foundation completion pass.
 **Date:** 2026-12-16.
-**Owner scope direction:** Keep the recommended uniprocessor reference scope
-and defer the advanced features below. Changes beyond this scope still require
-a new owner decision.
+**Owner scope direction:** The owner approved the uniprocessor reference scope
+and deferred the advanced features below. Changes beyond this scope still
+require a new owner decision.
 **Scope:** Advanced kernel features that are not required to finish the ordinary
 kernel foundation.
 
@@ -20,30 +20,33 @@ prior blocking memory and lifecycle findings have fixes and tests. This pass
 records the uniprocessor reference scope as approved and leaves the advanced
 features below deferred.
 
-## 1. Recommended initial platform scope
+## 1. Approved initial platform scope
 
 The current implementation is a uniprocessor x86-64 kernel. It runs one active
 user task per process, loads static `ET_EXEC` images eagerly into bounded
 address spaces, gives each process a fixed 16 KiB stack, and uses a bitmap
 frame allocator with unique frame ownership and no reference counts. Storage is
-a read-only ATA PIO LBA28 path compiled for the block test, with a read-only FAT
-mount boundary. The only DMA path is the trusted QEMU `edu` test device. There
-is no IOMMU, VFS, writable filesystem, disk-backed ELF loader, signal model,
-kernel-thread API or SMP support.
+an ATA PIO LBA28 path behind the trusted ring-3 storage service: the runtime
+system volume is writable FAT32, and the read-only GPT, partition and FAT stack
+remains available. NovaFS is a bounded 16 MiB host-tested model with a 128 KiB
+file limit. The only DMA path is the trusted QEMU `edu` test device. There is
+no IOMMU, general VFS, disk-backed ELF loader, signal model, kernel-thread API
+or SMP support.
 
-**Recommendation:** keep this narrow profile for the initial foundation:
+**Approved scope:** keep this narrow profile for the initial foundation:
 
 - one bootstrap processor;
 - one user task per process;
 - eager, bounded in-memory ELF loading;
 - a fixed non-growable user stack;
-- read-only storage with no application file ABI;
+- a trusted ring-3 storage service over bounded IPC (writable FAT32 runtime
+  volume; no kernel VFS or disk-backed executable loader);
 - trusted test-only DMA;
 - no KPTI, IOMMU, demand paging, copy-on-write, signals or kernel threads.
 
-This is a scope recommendation, not an owner approval. The owner should approve
-or change it explicitly before it is treated as a platform commitment. The
-current architecture direction is recorded in
+The owner approved this scope as the platform commitment for the pre-desktop
+milestone; changes beyond it need a new owner decision. The current
+architecture direction is recorded in
 [MASTER-ARCHITECTURE-AND-ROADMAP.md](../MASTER-ARCHITECTURE-AND-ROADMAP.md),
 the process model in
 [PROCESS-MODEL.md](../processes/PROCESS-MODEL.md), the storage boundary in

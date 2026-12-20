@@ -1,10 +1,46 @@
 # NOVA OS Roadmap
 
 **Status:** Active development roadmap
-**Last reviewed:** 2026-12-18
+**Last reviewed:** 2026-12-19
 **Historical implementation baseline:** `2080ca0e45302996b35405928d58b90e018296da` (scheduler blocking/sleeping milestone and MSI destination APIC fix; earlier implementation commit `1e72a6b3ad258b57d6fd98bedd7813b558563260` passed all six GitHub Actions jobs in run `49893573628`). Earlier baselines `226c515` (run `49840335323`) and `7be787a` (run `49870248564`) remain historical records. The historical clean candidate ISO built from `2080ca0` (23,678,976 bytes, SHA-256 `f2d3b1f3d0ee37dc9586ffa6d93249f4dae244ab714b97dd885c4337869ce719`) passed the then-defined six-entry QEMU suite on 2026-12-16 and remains unpromoted; the known-good ISOs are unchanged. The stabilization change is committed at `606de54701898a11af4f5f0883afc753a04b5429`; its clean candidate ISO (10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`, `source_dirty: false`) uses a single production `NOVA OS` entry and passed the seven-test sequential suite; see the stabilization section below and [PROJECT-STATUS.md](PROJECT-STATUS.md). Earlier closeout and milestone CI runs below are historical records for their own commits. The native Terminal is implemented as a full-screen ring-3 process with ten built-in commands, ABI `0x0410`, a kernel-owned bounded surface/present boundary and persistent keyboard service; since 2026-12-18 it is **not** automatic: normal boot shows the neutral session, Ctrl+Alt+T requests Terminal, Ctrl+Alt+Q closes it and returns to the session, and PS/2 mouse input plus a software cursor are QEMU/OVMF-verified (see [PS2-MOUSE](documentation/input/PS2-MOUSE.md) and [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md)). Scrollback paging, tabs, desktop integration, `date`, `reboot`, `shutdown` and external command loading are not implemented. See [KERNEL-V1-READINESS](documentation/reports/KERNEL-V1-READINESS.md), [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) and [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md). K4 and Phase 3 are complete and QEMU-verified. Phase 4 items 1 to 4 (read-only block devices, read-only GPT validation, the bounded partition view and the storage trust-boundary hardening) are complete, host-tested, QEMU-verified and CI-verified at `5de02ce` / run `49174625686`. FAT12, FAT16 and FAT32 metadata validation is CI-verified at `b4c73bc` / run `49385055055`. Read-only FAT table and cluster-chain validation is CI-verified at `8a33bae` / run `49395599140`. Short-name directory enumeration is CI-verified at `880e0f8` / run `49422208704`; its evidence commit `7c5ad51` passed run `49423303395`. Long-filename reconstruction is CI-verified at `c0f2969` / run `49432990430`. Directory name metadata validation is CI-verified at `442c70b` / run `49443455012`. Read-only FAT table and chain, directory, long-name, file-reading and path-resolution layers are all hosted at the milestones below; path resolution passed CI at `c7b9e1d` / run `49450221718`.
 
 This document owns detailed subsystem status, dependencies, risks, tests and exit criteria. The architecture and long-term operating model are in `documentation/MASTER-ARCHITECTURE-AND-ROADMAP.md`.
+
+## Pre-desktop runtime integration status (2026-12-19)
+
+The approved pre-desktop stack is now implemented to varying degrees and
+tracked by runtime acceptance (`core/runtime_acceptance.py`: `logging`, `ui`,
+`update`, `recovery`, `usb`, `window`, `audio`, `network`), which runs all
+scenarios against one candidate ISO.
+
+- Implemented and QEMU/OVMF-verified: writable FAT32 runtime storage and
+  runtime logging; first-run setup persistence; Settings, Accounts and package
+  database persistence; embedded signed `.nexe` boot verification; PS/2 input
+  and xHCI USB HID input with disconnect/re-attach; ring-3 display service with
+  software compositor, window manager, focus and input routing (two-window
+  test); pre-desktop applications (Terminal, Files, Settings, System Monitor,
+  Package Manager, Help); Intel HDA PCM16 playback (startup chime off by
+  default); VirtIO-net IPv4 self-test covering DHCPv4, ARP, ICMPv4, DNS lookup
+  and UDP/TCP echo against independent host loopback peers.
+- Implemented, partially verified or library-only: service manager (fixed-order
+  startup, child tracking, failure reporting, display stop; no manifest
+  dependency graph, health checks or restart/backoff yet); package service
+  (inventory and history only; install/remove/update/rollback return
+  `STATUS_NOT_SUPPORTED`); update service (file staging with SHA-256 and
+  boot-attempt metadata; no Limine entry switch or boot rollback); recovery
+  service (normal-boot `/system/recovery/request` handling; no separate
+  recovery environment); installer (reaches source/target detection and
+  confirmation; full write, verified completion and installed-disk boot not
+  verified); accounts (Argon2id verifiers; no login/session gating); IPv6, NDP,
+  SLAAC, mDNS, interface profiles and static configuration are library-only;
+  audio capture, persistent volume and per-app mixing are not wired; the
+  semantic accessibility tree is window-level only with no screen-reader
+  service or TTS.
+- Not implemented: disk-backed signed `.nexe` loading, AHCI/NVMe drivers,
+  production/development key separation and revocation enforcement, Secure
+  Boot/TPM/IOMMU reporting and enforcement, keyboard layouts and IME, broader
+  localization, GPU acceleration, the desktop shell (taskbar, launcher, panels,
+  workspaces), and physical-hardware validation.
 
 ## Pre-desktop input and neutral session baseline (2026-12-18)
 
@@ -24,13 +60,10 @@ buttons, reverse movement, wheel, the cursor, no automatic Terminal, explicit
 Terminal launch, Terminal close and a returned neutral session. Genuine
 capture: `media/screenshots/session/neutral-session.png`.
 
-**This is not the complete pre-desktop milestone.** The approved work in
-[PRE-DESKTOP-MILESTONE-PLAN](documentation/development/PRE-DESKTOP-MILESTONE-PLAN.md)
-for USB HID/xHCI, device management, wired networking, HDA audio, writable
-storage, signed disk-backed `.nexe` loading, service manager, settings,
-accounts, installer, first-run setup, updates, recovery, compositor/windowing,
-the graphical test application, pre-desktop applications, accessibility and
-localization is still missing at runtime. The desktop shell has not been
+**This is not the complete pre-desktop milestone.** Since this baseline the
+runtime stack listed under
+[Pre-desktop runtime integration status (2026-12-19)](#pre-desktop-runtime-integration-status-2026-12-19)
+has been added; its open gaps are listed there. The desktop shell has not been
 started and the desktop architecture interview has not begun.
 
 ## Stabilization: single production boot entry, isolated diagnostics and startup optimization (2026-12-17)
@@ -122,19 +155,19 @@ desktop milestone, and only after ACPI plus a permission boundary `date`,
 
 ## Phase overview
 
-| Phase | Scope                                                         | Status                                                               |
-| ----- | ------------------------------------------------------------- | -------------------------------------------------------------------- |
-| 0     | Workspace, scripts, tracked boot inputs                       | Verified baseline                                                    |
-| 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline                                                    |
-| 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues                           |
-| 3     | ACPI, PCI, device resources and drivers                       | Complete through D3.6; QEMU-verified; no physical hardware           |
-| 4     | Storage, filesystems and core services                        | Read-only storage and FAT mount complete; VFS/writes pending         |
-| 5     | Display abstraction, compositor and GPU architecture          | Partial: framebuffer and session surface; no compositor              |
-| 6     | Desktop environment                                           | Planned; desktop interview not started                               |
-| 7     | Applications, SDK and user-space runtimes                     | Partial: startup, neutral session, Terminal, storage service         |
-| 8     | Installer, updates and recovery                               | Planned                                                              |
-| 9     | Additional CPU architectures                                  | Deferred                                                             |
-| 10    | Foreign application compatibility                             | Deferred                                                             |
+| Phase | Scope                                                         | Status                                                                               |
+| ----- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 0     | Workspace, scripts, tracked boot inputs                       | Verified baseline                                                                    |
+| 1     | Limine, UEFI, QEMU, serial, framebuffer                       | Verified baseline                                                                    |
+| 2     | CPU foundations, memory management, exceptions and interrupts | Complete through K4; maintenance continues                                           |
+| 3     | ACPI, PCI, device resources and drivers                       | Complete through D3.6; QEMU-verified; no physical hardware                           |
+| 4     | Storage, filesystems and core services                        | Writable FAT32 runtime volume verified; VFS/disk-backed loader pending               |
+| 5     | Display abstraction, compositor and GPU architecture          | Software compositor/window manager and two-window test; no shell, no GPU             |
+| 6     | Desktop environment                                           | Planned; desktop shell locked until pre-desktop review                               |
+| 7     | Applications, SDK and user-space runtimes                     | Partial: apps and setup exist; SDK not started                                       |
+| 8     | Installer, updates and recovery                               | Partial: installer, setup, update staging, recovery requests; boot switch pending    |
+| 9     | Additional CPU architectures                                  | Deferred                                                                             |
+| 10    | Foreign application compatibility                             | Deferred                                                                             |
 
 ## Kernel v1 integration and current foundation work
 

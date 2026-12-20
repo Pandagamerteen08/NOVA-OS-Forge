@@ -67,7 +67,21 @@ const HDA_WINDOW_BASE: u64 = HW_WINDOW_BASE;
 const XHCI_WINDOW_BASE: u64 = HW_WINDOW_BASE + 0x0000_0001_0000_0000;
 const NET_WINDOW_BASE: u64 = HW_WINDOW_BASE + 0x0000_0002_0000_0000;
 const VIRTIO_WINDOW_BASE: u64 = HW_WINDOW_BASE + 0x0000_0003_0000_0000;
-const VIRTIO_DRIVER_ID: u32 = 5;
+/// Driver identifiers used by `SYS_DEVICE_LIST` and `SYS_NET_INFO`. They match
+/// the built-in catalog in `crates/device-manager/src/catalog.rs`. Only
+/// drivers with a real kernel implementation have an identifier here; AHCI and
+/// NVMe have no driver and are reported as unsupported (identifier 0).
+const ATA_PIO_DRIVER_ID: u32 = 1;
+const XHCI_DRIVER_ID: u32 = 6;
+const HDA_DRIVER_ID: u32 = 10;
+const VIRTIO_DRIVER_ID: u32 = 11;
+const E1000E_DRIVER_ID: u32 = 12;
+
+/// `SYS_DEVICE_LIST` device states.
+const DEVICE_STATE_DETECTED: u32 = 0;
+const DEVICE_STATE_READY: u32 = 1;
+const DEVICE_STATE_FAILED: u32 = 2;
+const DEVICE_STATE_UNSUPPORTED: u32 = 3;
 const VIRTIO_RX_BUFFERS: usize = 8;
 const VIRTIO_RX_BUFFER_BYTES: usize = 2048;
 const VIRTIO_QUEUE_SIZE: u16 = 16;
@@ -2098,7 +2112,7 @@ fn init_e1000e_network(
                 let state = &mut *net_state();
                 state.ready = true;
                 state.status_code = 0;
-                state.driver = 6;
+                state.driver = E1000E_DRIVER_ID;
                 state.link_up = controller.link() == LinkState::Up;
                 state.mtu = 1500;
                 state.mac = controller.mac().0;
@@ -2130,7 +2144,7 @@ fn init_e1000e_network(
                 let state = &mut *net_state();
                 state.ready = false;
                 state.status_code = 2;
-                state.driver = 6;
+                state.driver = E1000E_DRIVER_ID;
             }
             false
         }
@@ -2688,55 +2702,85 @@ pub fn syscall_net_rx(pid: u64, req: &NetRxRequest, resp_ptr: u64) -> u64 {
     write_response(pid, resp_ptr, &response)
 }
 
+/// Maps a PCI function to its `SYS_DEVICE_LIST` `(state, driver_id)` pair.
+///
+/// Driver identifiers match the built-in catalog in
+/// `crates/device-manager/src/catalog.rs`; a device never reports a driver
+/// that has no implementation. AHCI, NVMe and other mass-storage controllers
+/// are reported as unsupported instead of being attributed to the ATA PIO
+/// driver, which only serves legacy-compatible IDE controllers.
 fn driver_state_for(device: &PciDevice) -> (u32, u32) {
-    let recognized = matches!(
-        (device.vendor_id, device.device_id),
-        (0x1af4, 0x1000 | 0x1041) | (0x8086, 0x10d3)
-    ) || (device.vendor_id == 0x8086 && device.device_id == 0x293e)
-        || (device.class_code == 0x0c && device.subclass == 0x03)
-        || (device.vendor_id == 0x1234 && device.device_id == 0x11e8);
-    if device.vendor_id == 0x1234 && device.device_id == 0x11e8 {
-        return (1, 7);
-    }
     if device.class_code == 0x01 {
-        return (1, 1);
+        // Only a legacy-compatible IDE controller (subclass 0x01, primary
+        // channel not in native mode) is served by the built-in ATA PIO
+        // driver through the legacy primary-channel port range.
+        if device.subclass == 0x01 && device.programming_interface & 0x01 == 0 {
+            return (DEVICE_STATE_READY, ATA_PIO_DRIVER_ID);
+        }
+        return (DEVICE_STATE_UNSUPPORTED, 0);
     }
     if device.vendor_id == 0x8086 && device.device_id == 0x293e {
         // Safety: single-core syscall path.
         let ready = unsafe { (*hda_state()).ready };
-        return (if ready { 1 } else { 2 }, 4);
+        return (
+            if ready {
+                DEVICE_STATE_READY
+            } else {
+                DEVICE_STATE_FAILED
+            },
+            HDA_DRIVER_ID,
+        );
     }
     if device.vendor_id == 0x8086 && device.device_id == 0x10d3 {
         // Safety: single-core syscall path.
         let ready = unsafe { (*net_state()).ready };
-        return (if ready { 1 } else { 2 }, 6);
+        return (
+            if ready {
+                DEVICE_STATE_READY
+            } else {
+                DEVICE_STATE_FAILED
+            },
+            E1000E_DRIVER_ID,
+        );
     }
     if device.vendor_id == 0x1af4 && matches!(device.device_id, 0x1000 | 0x1041) {
         // Safety: single-core syscall path.
         let state = unsafe { &*net_state() };
         if state.driver == VIRTIO_DRIVER_ID {
-            return (if state.ready { 1 } else { 2 }, VIRTIO_DRIVER_ID);
+            return (
+                if state.ready {
+                    DEVICE_STATE_READY
+                } else {
+                    DEVICE_STATE_FAILED
+                },
+                VIRTIO_DRIVER_ID,
+            );
         }
-        return (2, VIRTIO_DRIVER_ID);
+        return (DEVICE_STATE_FAILED, VIRTIO_DRIVER_ID);
     }
     if device.class_code == 0x0c && device.subclass == 0x03 {
-        // Safety: single-core syscall path.
-        let state = unsafe { &*xhci_state() };
-        if state.bound {
-            return (if state.ready { 1 } else { 2 }, 3);
+        if device.programming_interface == 0x30 {
+            // Safety: single-core syscall path.
+            let state = unsafe { &*xhci_state() };
+            if state.bound {
+                return (
+                    if state.ready {
+                        DEVICE_STATE_READY
+                    } else {
+                        DEVICE_STATE_FAILED
+                    },
+                    XHCI_DRIVER_ID,
+                );
+            }
+            return (DEVICE_STATE_FAILED, XHCI_DRIVER_ID);
         }
-        return (3, 3);
-    }
-    if device.class_code == 0x06 || device.class_code == 0x04 {
-        return (0, 0);
-    }
-    if recognized {
-        return (0, 0);
+        // EHCI/UHCI/OHCI controllers have no validated driver.
+        return (DEVICE_STATE_UNSUPPORTED, 0);
     }
     if matches!(device.class_code, 0x02 | 0x03 | 0x0d | 0x0e) {
-        return (3, 0);
+        return (DEVICE_STATE_UNSUPPORTED, 0);
     }
-    (0, 0)
+    (DEVICE_STATE_DETECTED, 0)
 }
 
 /// Handles `SYS_DEVICE_LIST`.

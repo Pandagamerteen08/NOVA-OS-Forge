@@ -16,10 +16,12 @@ import argparse
 import hashlib
 import json
 import os
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import binascii
 from pathlib import Path
@@ -516,6 +518,7 @@ def scenario_logging(iso: Path, work: Path, report: Path | None) -> dict:
             text = qemu.text()
         finally:
             qemu.stop()
+        _check_runtime_log_failures(text, "runtime-log run %d" % (run + 1))
         if report is not None:
             report.mkdir(parents=True, exist_ok=True)
             (report / ("runtime-log-boot%d.log" % (run + 1))).write_text(
@@ -615,7 +618,25 @@ def _wait_count(qemu, needle: str, count: int, timeout: float, label: str) -> st
     return text
 
 
+def _check_runtime_log_failures(text: str, label: str) -> None:
+    """Fail when the trusted logging service reports a dropped record.
+
+    A dropped record means a real persistence write failed even when the
+    remaining log checks happen to pass. Treat that as a scenario failure.
+    """
+    markers = ("[RUNTIME-LOG] persistence failed", "failed component=")
+    if any(marker in text for marker in markers):
+        lines = [
+            line for line in text.splitlines()
+            if "[RUNTIME-LOG]" in line and "failed" in line
+        ]
+        raise AcceptanceError(
+            label + ": runtime log persistence failure: " + repr(lines[:5])
+        )
+
+
 def _write_serial(report: Path | None, name: str, text: str) -> None:
+    _check_runtime_log_failures(text, name)
     if report is not None:
         report.mkdir(parents=True, exist_ok=True)
         (report / name).write_text(text, encoding="utf-8", errors="replace")
@@ -1479,8 +1500,101 @@ def scenario_audio(iso: Path, work: Path, report: Path | None) -> dict:
     }
 
 
+class _HostEchoPeers:
+    """Loopback UDP and TCP echo peers for the QEMU user-network gateway.
+
+    QEMU forwards guest traffic addressed to 10.0.2.2 to the host loopback
+    interface, so binding these two ports on 127.0.0.1 gives the network
+    service real echo endpoints for its UDP and TCP self-tests.
+    """
+
+    UDP_PORT = 4445
+    TCP_PORT = 4444
+
+    def __init__(self) -> None:
+        self.stop_event = threading.Event()
+        self.udp_echoes = 0
+        self.tcp_echoes = 0
+        self.errors: list[str] = []
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            self.udp.bind(("127.0.0.1", self.UDP_PORT))
+            self.udp.settimeout(0.2)
+            self.tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self.tcp.bind(("127.0.0.1", self.TCP_PORT))
+            self.tcp.listen(4)
+            self.tcp.settimeout(0.2)
+        except OSError:
+            self.close()
+            raise
+        self.threads = [
+            threading.Thread(target=self._udp_loop, daemon=True),
+            threading.Thread(target=self._tcp_loop, daemon=True),
+        ]
+
+    def start(self) -> "_HostEchoPeers":
+        for thread in self.threads:
+            thread.start()
+        return self
+
+    def close(self) -> None:
+        self.stop_event.set()
+        for thread in getattr(self, "threads", []):
+            thread.join(timeout=2.0)
+        for sock in (self.udp, self.tcp):
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+    def _udp_loop(self) -> None:
+        while not self.stop_event.is_set():
+            try:
+                data, address = self.udp.recvfrom(2048)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                self.udp.sendto(data, address)
+                self.udp_echoes += 1
+            except OSError as error:
+                self.errors.append("udp echo: " + str(error))
+
+    def _tcp_loop(self) -> None:
+        while not self.stop_event.is_set():
+            try:
+                connection, _address = self.tcp.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(
+                target=self._tcp_echo, args=(connection,), daemon=True
+            ).start()
+
+    def _tcp_echo(self, connection: socket.socket) -> None:
+        with connection:
+            connection.settimeout(3.0)
+            try:
+                while not self.stop_event.is_set():
+                    data = connection.recv(2048)
+                    if not data:
+                        break
+                    connection.sendall(data)
+                    self.tcp_echoes += 1
+            except OSError as error:
+                if not self.stop_event.is_set():
+                    self.errors.append("tcp echo: " + str(error))
+
+
 def scenario_network(iso: Path, work: Path, report: Path | None) -> dict:
-    """VirtIO-net runtime: link, DHCP lease, ARP and ICMP against QEMU user net."""
+    """VirtIO-net runtime: link, DHCP, ARP, ICMP, UDP and TCP echo.
+
+    The UDP and TCP echo self-tests must both succeed against independent
+    host echo peers. A missing echo is a failure, not a partial pass.
+    """
     disk = work / "network.img"
     build_fat32_disk(
         disk,
@@ -1491,48 +1605,59 @@ def scenario_network(iso: Path, work: Path, report: Path | None) -> dict:
         "-netdev", "user,id=novanet",
         "-device", "virtio-net-pci,netdev=novanet,mac=52:54:00:12:34:56",
     ]
-    qemu = QemuRun(iso, disk, work, extra_args=args)
-    qemu.start()
+    peers = _HostEchoPeers().start()
     try:
-        needles = [
-            "[NET] Ready mac=",
-            "[NET] DHCP lease=",
-            "[NET] ARP gateway=",
-            "[NET] ICMP reply from ",
-            "[NET] Self-test loop complete; serving status.",
-            "[SESSION] Neutral session ready",
-        ]
-        text = qemu.wait(needles, 150.0)
-        if any(needle not in text for needle in needles):
-            _require(text + "\n" + qemu.diagnostics(), needles, "network boot")
-        time.sleep(0.8)
-        text = qemu.text()
-        _write_serial(report, "network.log", text)
+        qemu = QemuRun(iso, disk, work, extra_args=args)
+        qemu.start()
+        try:
+            needles = [
+                "[NET] Ready mac=",
+                "[NET] DHCP lease=",
+                "[NET] ARP gateway=",
+                "[NET] ICMP reply from ",
+                "[NET] DNS resolved ",
+                "[NET] UDP echo received",
+                "[NET] TCP echo matched",
+                "[NET] Self-test loop complete; serving status.",
+                "[SESSION] Neutral session ready",
+            ]
+            text = qemu.wait(needles, 180.0)
+            if any(needle not in text for needle in needles):
+                _require(text + "\n" + qemu.diagnostics(), needles, "network boot")
+            time.sleep(0.8)
+            text = qemu.text()
+            _write_serial(report, "network.log", text)
+        finally:
+            qemu.stop()
     finally:
-        qemu.stop()
+        peers.close()
     disk.unlink(missing_ok=True)
     lines = text.splitlines()
     dhcp = [line for line in lines if "[NET] DHCP lease=" in line][0]
     icmp = [line for line in lines if "[NET] ICMP reply from " in line][0]
-    udp = [line for line in lines if "[NET] UDP " in line]
-    tcp = [line for line in lines if "[NET] TCP " in line]
+    warnings = [line for line in lines if "[NET]" in line and "warning" in line.lower()]
     udp_received = "[NET] UDP echo received" in text
     tcp_matched = "[NET] TCP echo matched" in text
-    partial = not (udp_received and tcp_matched)
+    dns_resolved = [line for line in lines if "[NET] DNS resolved " in line]
+    if not dns_resolved:
+        raise AcceptanceError("network DNS lookup did not resolve via the DHCP DNS server")
+    if not (udp_received and tcp_matched) or not (peers.udp_echoes and peers.tcp_echoes):
+        raise AcceptanceError(
+            "network UDP/TCP echo self-tests failed: udp=%s tcp=%s "
+            "host_udp_echoes=%d host_tcp_echoes=%d errors=%r warnings=%r"
+            % (udp_received, tcp_matched, peers.udp_echoes, peers.tcp_echoes,
+               peers.errors, warnings)
+        )
     return {
         "scenario": "network",
         "dhcp": dhcp,
         "icmp": icmp,
-        "udp_echo": "received" if udp_received else "not verified",
-        "tcp_echo": "matched" if tcp_matched else "not verified",
-        "udp_result": udp[:2],
-        "tcp_result": tcp[:2],
-        "partial": partial,
-        "partial_reason": (
-            "UDP/TCP echo self-tests did not both complete under QEMU user-mode networking"
-            if partial
-            else ""
-        ),
+        "udp_echo": "received",
+        "tcp_echo": "matched",
+        "host_udp_echoes": peers.udp_echoes,
+        "host_tcp_echoes": peers.tcp_echoes,
+        "dns": dns_resolved[0],
+        "ipv6": "not implemented at runtime (library only)",
         "qemu_args": args,
         "ok": True,
     }

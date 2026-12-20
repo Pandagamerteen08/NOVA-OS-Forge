@@ -36,6 +36,7 @@ const USERLAND_LIBRARIES: &[&str] = &[
     "nova-audio",
     "nova-updates",
     "nova-recovery",
+    "nova-service-manager",
 ];
 
 fn main() {
@@ -81,6 +82,7 @@ fn main() {
         root.join("crates/audio"),
         root.join("crates/updates"),
         root.join("crates/recovery"),
+        root.join("crates/service-manager"),
     ] {
         println!("cargo:rerun-if-changed={}", path.display());
     }
@@ -117,6 +119,7 @@ fn main() {
     let audio_rlib = out.join("libnova_audio.rlib");
     let updates_rlib = out.join("libnova_updates.rlib");
     let recovery_rlib = out.join("libnova_recovery.rlib");
+    let service_manager_rlib = out.join("libnova_service_manager.rlib");
 
     let remap = format!("--remap-path-prefix={}=/nova", root.display());
     build_rlib(
@@ -290,7 +293,7 @@ fn main() {
         &out,
         &root.join("services/service-manager/linker.ld"),
         &syscall_rlib,
-        &[],
+        &[("nova_service_manager", service_manager_rlib.as_path())],
         "service_manager.elf",
         "nova_service_manager",
         root.join("services/service-manager/src/main.rs"),

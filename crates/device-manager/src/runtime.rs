@@ -352,18 +352,18 @@ mod tests {
     use super::*;
     use crate::pci::{BarKind, BarResource, PciAddress, PciIdentity};
 
-    fn ahci_identity() -> PciIdentity {
+    fn ata_identity() -> PciIdentity {
         PciIdentity {
             vendor: 0x8086,
-            device: 0x2922,
+            device: 0x7010,
             class_code: 0x01,
-            subclass: 0x06,
-            prog_if: 0x01,
-            revision: 0x02,
+            subclass: 0x01,
+            prog_if: 0x80,
+            revision: 0x00,
         }
     }
 
-    fn ahci_device(id: u32, base: u64, irq: u32) -> Device {
+    fn ata_device(id: u32, base: u64, irq: u32) -> Device {
         let mut bars = [None; 6];
         bars[0] = Some(BarResource {
             index: 0,
@@ -375,9 +375,9 @@ mod tests {
         });
         Device::pci(
             DeviceId(id),
-            "AHCI controller",
+            "ATA PIO IDE controller",
             PciAddress::new(0, 1, 0).unwrap(),
-            ahci_identity(),
+            ata_identity(),
             bars,
             Some(irq),
         )
@@ -405,11 +405,11 @@ mod tests {
     fn runtime_registers_classifies_and_binds() {
         let mut runtime = RuntimeDeviceManager::with_builtin_drivers(false, false).unwrap();
         runtime
-            .register_device(ahci_device(1, 0xfe00_0000, 5))
+            .register_device(ata_device(1, 0xfe00_0000, 5))
             .unwrap();
         assert_eq!(runtime.event_count(), 1);
         let driver = runtime.bind(DeviceId(1)).unwrap();
-        assert_eq!(driver.id, crate::DRIVER_AHCI);
+        assert_eq!(driver.id, crate::DRIVER_ATA_PIO);
         let counts = runtime.counts();
         assert_eq!(counts.total, 1);
         assert_eq!(counts.bound, 1);
@@ -417,7 +417,10 @@ mod tests {
         assert_eq!(runtime.bind_successes(), 1);
         assert_eq!(runtime.event(0).unwrap().kind, AuditKind::Registered);
         assert_eq!(runtime.event(1).unwrap().kind, AuditKind::Bound);
-        assert_eq!(runtime.event(1).unwrap().driver, Some(crate::DRIVER_AHCI));
+        assert_eq!(
+            runtime.event(1).unwrap().driver,
+            Some(crate::DRIVER_ATA_PIO)
+        );
         assert!(runtime.event(2).is_none());
     }
 
@@ -440,7 +443,7 @@ mod tests {
     fn runtime_fault_unbind_and_reprobe_are_audited() {
         let mut runtime = RuntimeDeviceManager::with_builtin_drivers(false, false).unwrap();
         runtime
-            .register_device(ahci_device(1, 0xfe00_0000, 5))
+            .register_device(ata_device(1, 0xfe00_0000, 5))
             .unwrap();
         runtime.bind(DeviceId(1)).unwrap();
         let action = runtime

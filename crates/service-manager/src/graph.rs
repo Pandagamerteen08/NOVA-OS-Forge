@@ -1,6 +1,8 @@
 //! Dependency graph, deterministic startup plan and bootstrap definitions.
 
-use crate::ids::{Capability, ServiceClass, ServiceDefinition, ServiceId, ServiceOrigin, Version};
+use crate::ids::{
+    Capability, ServiceClass, ServiceDefinition, ServiceId, ServiceOrigin, Version, trigger,
+};
 use crate::manifest::validate_definition;
 use crate::{MAX_SERVICES, MAX_STAGE_SERVICES, MAX_STAGES, ServiceError};
 
@@ -611,6 +613,73 @@ pub fn default_optional_manifests() -> [&'static str; 6] {
     ]
 }
 
+/// Runtime-managed optional boot services in the approved cold-boot order.
+///
+/// The ring-3 service manager starts these services in this order and only
+/// after their declared dependencies are ready. Display is not in this list:
+/// it is started on demand by the first registry request.
+pub const RUNTIME_BOOT_ORDER: [&str; 9] = [
+    "org.nova.logging",
+    "org.nova.device-manager",
+    "org.nova.settings",
+    "org.nova.accounts",
+    "org.nova.packages",
+    "org.nova.audio",
+    "org.nova.network",
+    "org.nova.update",
+    "org.nova.recovery",
+];
+
+/// Runtime-managed on-demand services excluded from the boot plan.
+pub const RUNTIME_ON_DEMAND_SERVICES: [&str; 1] = ["org.nova.display"];
+
+/// Dependency edges `(dependent, dependency)` among runtime-managed services.
+const RUNTIME_DEPENDENCIES: [(&str, &str); 2] = [
+    ("org.nova.audio", "org.nova.device-manager"),
+    ("org.nova.network", "org.nova.device-manager"),
+];
+
+/// Builds the validated graph for services launched by the ring-3 service
+/// manager. Boot services are optional (a failure degrades but never blocks
+/// the session); display is on-demand only.
+pub fn runtime_service_graph() -> Result<ServiceGraph, ServiceError> {
+    let mut graph = ServiceGraph::new();
+    let one = Version::new(1, 0, 0);
+    for id in RUNTIME_BOOT_ORDER {
+        let mut def = definition(
+            id,
+            one,
+            ServiceClass::OptionalSystem,
+            ServiceOrigin::Builtin,
+        )?;
+        def.triggers = trigger::BOOT | trigger::ON_DEMAND;
+        def.autostart = true;
+        for (dependent, dependency) in RUNTIME_DEPENDENCIES {
+            if dependent == id {
+                add_requires(&mut def, &[dependency])?;
+            }
+        }
+        graph.register(def)?;
+    }
+    for id in RUNTIME_ON_DEMAND_SERVICES {
+        let mut def = definition(
+            id,
+            one,
+            ServiceClass::OptionalSystem,
+            ServiceOrigin::Builtin,
+        )?;
+        def.triggers = trigger::ON_DEMAND | trigger::DEVICE;
+        def.autostart = false;
+        for (dependent, dependency) in RUNTIME_DEPENDENCIES {
+            if dependent == id {
+                add_requires(&mut def, &[dependency])?;
+            }
+        }
+        graph.register(def)?;
+    }
+    Ok(graph)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -865,6 +934,46 @@ mod tests {
                 ServiceId::parse("org.nova.base").unwrap()
             ]
         );
+    }
+
+    #[test]
+    fn runtime_service_graph_matches_boot_policy_order() {
+        let graph = runtime_service_graph().expect("runtime graph");
+        assert_eq!(
+            graph.len(),
+            RUNTIME_BOOT_ORDER.len() + RUNTIME_ON_DEMAND_SERVICES.len()
+        );
+        graph.validate().expect("valid runtime graph");
+        let plan = graph.startup_plan().expect("runtime plan");
+        let mut planned = std::vec::Vec::new();
+        for stage in plan.iter() {
+            for id in stage.iter() {
+                planned.push(id);
+            }
+        }
+        assert!(!planned.is_empty());
+        for id in RUNTIME_BOOT_ORDER {
+            let service = ServiceId::parse(id).unwrap();
+            assert_eq!(planned.iter().filter(|item| **item == service).count(), 1);
+        }
+        let display = ServiceId::parse("org.nova.display").unwrap();
+        assert!(!planned.contains(&display));
+        let display_def = graph.get(&display).expect("display definition");
+        assert!(!display_def.is_boot_service());
+        for (dependent, dependency) in RUNTIME_DEPENDENCIES {
+            let dependent_pos = RUNTIME_BOOT_ORDER
+                .iter()
+                .position(|id| *id == dependent)
+                .unwrap();
+            let dependency_pos = RUNTIME_BOOT_ORDER
+                .iter()
+                .position(|id| *id == dependency)
+                .unwrap();
+            assert!(dependency_pos < dependent_pos);
+        }
+        let pos = |id: &str| planned.iter().position(|item| item.as_str() == id).unwrap();
+        assert!(pos("org.nova.device-manager") < pos("org.nova.audio"));
+        assert!(pos("org.nova.device-manager") < pos("org.nova.network"));
     }
 
     #[test]

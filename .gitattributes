@@ -156,7 +156,10 @@ boot/limine/limine.conf linguist-language=INI linguist-detectable=false
 *.wast text eol=lf linguist-language=WebAssembly
 # Host automation and user-space application languages.
 *.py text eol=lf linguist-language=Python
+# JavaScript and JSX UI source both classify as JavaScript; TypeScript and TSX
+# classify as TypeScript. The extensions stay individually classified.
 *.js text eol=lf linguist-language=JavaScript
+*.jsx text eol=lf linguist-language=JavaScript
 *.mjs text eol=lf linguist-language=JavaScript
 *.cjs text eol=lf linguist-language=JavaScript
 *.ts text eol=lf linguist-language=TypeScript

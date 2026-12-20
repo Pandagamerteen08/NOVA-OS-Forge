@@ -1,7 +1,7 @@
 # NOVA OS Repository and Engineering Standards
 
 **Status:** Active repository standards. This document defines how the repository is organized and how work is accepted.
-**Last updated:** 2026-12-16
+**Last updated:** 2026-12-19
 
 Where this document and a script disagree, the script is the enforced rule and
 this document is the description. Fix whichever is wrong; do not let them
@@ -16,12 +16,15 @@ diverge.
 | Path | Purpose | State |
 | --- | --- | --- |
 | `kernel/` | Kernel library and executable, linker script | Real |
-| `crates/` | Reusable Rust subsystems | 23 workspace members; several with working code, the rest scaffolds |
-| `assets/` | Branding, custom badges, fonts and future real runtime assets | Branding, custom badge SVGs (`static/` and `generated/`) and the Spleen font are real; no empty asset category placeholders remain |
-| `media/` | Project screenshots, videos and conceptual diagrams (visual media only) | Four genuine QEMU screenshots, six conceptual diagrams and `media/README.md`; no logs, evidence files or empty placeholders |
-| `services/` | Trusted ring-3 service sources | `supervisor/` and `storage/` (embedded in the kernel at build time) |
-| `applications/` | Native end-user application sources | `terminal/` (embedded in the kernel at build time) |
-| `tests/` | Cross-component probes and integration test sources | `probes/storage-probe/` and `probes/terminal-security/` (embedded in the kernel at build time) |
+| `crates/` | Reusable Rust subsystems | 35 workspace crates; implemented policy/protocol libraries and some remaining scaffolds |
+| `assets/` | Branding, custom badges, fonts and real runtime assets | Branding, custom badge SVGs (`static/` and `generated/`), the Spleen font, the startup WAV and the trust metadata are real; no empty asset category placeholders remain |
+| `media/` | Project screenshots, videos and conceptual diagrams (visual media only) | Genuine QEMU screenshots, conceptual diagrams and `media/README.md`; no logs, evidence files or empty placeholders |
+| `services/` | Trusted ring-3 service sources | 16 service trees (`supervisor`, `storage`, `service-manager`, `runtime-log`, `settings`, `accounts`, `device-manager`, `network`, `audio`, `display`, `package`, `update`, `recovery`, `installer`, `setup`, `session`) built into the kernel image |
+| `applications/` | Native end-user application sources | `terminal`, `files`, `settings`, `system-monitor`, `package-manager`, `help` and shared `pre-desktop-common.rs` |
+| `tests/` | Cross-component probes and integration test sources | `probes/{storage-probe,storage-write-probe,nexe-probe,terminal-security}` and `apps/window-test` |
+| `startup/` | Native startup overlay application source | Embedded in the kernel at build time |
+| `userland/` | Shared ring-3 client libraries | `libs/ui/` |
+| `devtools/` | Host-side format, signing, packaging and asset tools | Real Rust host tool crate |
 | `boot/limine/` | Bootloader configuration | Real |
 | `tools/` | Protected Limine and OVMF payloads and notes | Protected; no empty category placeholders |
 | `core/` | Shared Python host tooling used by both platform folders | Real |

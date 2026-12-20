@@ -488,6 +488,39 @@ pub fn uptime_seconds() -> Option<u64> {
     }
 }
 
+/// Reads monotonic milliseconds (whole seconds plus subsecond millis) when the
+/// kernel time source is available. Used for bounded lifecycle timers.
+pub fn uptime_millis() -> Option<u64> {
+    let mut uptime = UptimeInfo {
+        available: 0,
+        reserved0: 0,
+        seconds: 0,
+        subsecond_millis: 0,
+        reserved1: 0,
+        tsc_hz: 0,
+        reserved2: 0,
+    };
+    let result = unsafe {
+        syscall4(
+            SYS_UPTIME_INFO,
+            &mut uptime as *mut UptimeInfo as u64,
+            UPTIME_INFO_BYTES,
+            0,
+            0,
+        )
+    };
+    if result == 0 && uptime.available != 0 {
+        Some(
+            uptime
+                .seconds
+                .saturating_mul(1000)
+                .saturating_add(u64::from(uptime.subsecond_millis)),
+        )
+    } else {
+        None
+    }
+}
+
 /// Fills `out` (at most 256 bytes) from real kernel-provided randomness.
 pub fn random_bytes(out: &mut [u8]) -> Result<(), i32> {
     if out.is_empty() || out.len() > 256 {

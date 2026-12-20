@@ -379,6 +379,15 @@ pub fn unsupported_reason_text(reason: UnsupportedReason) -> &'static str {
         UnsupportedReason::LegacyUsbControllerDeferred => {
             "Legacy USB controllers below xHCI are deferred."
         }
+        UnsupportedReason::AhciUnsupported => {
+            "AHCI controller detected; NOVA has no AHCI driver yet."
+        }
+        UnsupportedReason::NvmeUnsupported => {
+            "NVMe controller detected; NOVA has no NVMe driver yet."
+        }
+        UnsupportedReason::MassStorageUnsupported => {
+            "No validated driver is available for this mass-storage controller."
+        }
         UnsupportedReason::UnknownDevice => "No validated driver is available for this device.",
     }
 }

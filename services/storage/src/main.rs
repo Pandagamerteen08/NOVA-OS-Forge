@@ -307,9 +307,15 @@ impl KernelBlockDevice {
             )
         };
         if is_error(result) {
+            log_text("[STORAGE] block read syscall error\n");
             return Err(STATUS_IO);
         }
         if response.header.status != STATUS_OK {
+            log_line_number(
+                "[STORAGE] block read status ",
+                response.header.status as u64,
+                "\n",
+            );
             return Err(response.header.status);
         }
         Ok(())
@@ -355,9 +361,15 @@ impl KernelBlockDevice {
             )
         };
         if is_error(result) {
+            log_text("[STORAGE] block write syscall error\n");
             return Err(STATUS_IO);
         }
         if response.header.status != STATUS_OK {
+            log_line_number(
+                "[STORAGE] block write status ",
+                response.header.status as u64,
+                "\n",
+            );
             return Err(response.header.status);
         }
         Ok(())
@@ -382,9 +394,15 @@ impl KernelBlockDevice {
             )
         };
         if is_error(result) {
+            log_text("[STORAGE] block flush syscall error\n");
             return Err(STATUS_IO);
         }
         if response.header.status != STATUS_OK {
+            log_line_number(
+                "[STORAGE] block flush status ",
+                response.header.status as u64,
+                "\n",
+            );
             return Err(response.header.status);
         }
         Ok(())
@@ -1064,13 +1082,34 @@ fn map_mount_error(error: MountError<i32>) -> i32 {
 
 fn map_fat_write<E>(error: FatWriteError<E>) -> i32 {
     match error {
-        FatWriteError::Device { .. }
-        | FatWriteError::InvalidBpb
-        | FatWriteError::Corrupt
-        | FatWriteError::CorruptChain
-        | FatWriteError::NoSpace
-        | FatWriteError::TooManyEntries
-        | FatWriteError::AliasExhausted => STATUS_IO,
+        FatWriteError::Device { .. } => {
+            log_text("[STORAGE] FAT device error\n");
+            STATUS_IO
+        }
+        FatWriteError::InvalidBpb => {
+            log_text("[STORAGE] FAT invalid BPB\n");
+            STATUS_IO
+        }
+        FatWriteError::Corrupt => {
+            log_text("[STORAGE] FAT corrupt metadata\n");
+            STATUS_IO
+        }
+        FatWriteError::CorruptChain => {
+            log_text("[STORAGE] FAT corrupt cluster chain\n");
+            STATUS_IO
+        }
+        FatWriteError::NoSpace => {
+            log_text("[STORAGE] FAT volume full\n");
+            STATUS_IO
+        }
+        FatWriteError::TooManyEntries => {
+            log_text("[STORAGE] FAT too many entries\n");
+            STATUS_IO
+        }
+        FatWriteError::AliasExhausted => {
+            log_text("[STORAGE] FAT alias exhausted\n");
+            STATUS_IO
+        }
         FatWriteError::UnsupportedBlockSize { .. }
         | FatWriteError::DeviceTooSmall
         | FatWriteError::NotFat32

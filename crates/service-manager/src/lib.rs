@@ -104,8 +104,9 @@ pub enum ServiceError {
 
 pub use broker::{BrokeredEndpoint, CapabilityBroker, CapabilityGrant, MAX_BROKER_SERVICES};
 pub use graph::{
-    CRITICAL_SERVICE_IDS, ServiceGraph, StartupPlan, StartupStage, builtin_critical_graph,
-    default_optional_manifests,
+    CRITICAL_SERVICE_IDS, RUNTIME_BOOT_ORDER, RUNTIME_ON_DEMAND_SERVICES, ServiceGraph,
+    StartupPlan, StartupStage, builtin_critical_graph, default_optional_manifests,
+    runtime_service_graph,
 };
 pub use ids::{
     Capability, CapabilityList, InstanceMode, MAX_CAPABILITIES, MAX_DEPENDENCIES,

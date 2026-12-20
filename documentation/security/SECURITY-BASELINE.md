@@ -105,39 +105,45 @@ processes. They are not a certification and do not cover general applications.
 - The kernel heap is accessed only through an interrupt-safe atomic guard and a
   closure-scoped mutable reference; no `&'static mut` escapes. Duplicate
   initialization is rejected. See [KERNEL-HEAP.md](../memory/KERNEL-HEAP.md).
-- **Per-process capabilities and handles:** each process has a fixed 32-slot
+- **Per-process capabilities and handles:** each process has a fixed 64-slot
   generation-tagged handle table (`kernel/src/capability.rs`, policy in
   `crates/security`). Raw handles encode `(generation << 16) | (slot + 1)`, so
-  zero is invalid and reused slots have new generations. Object types are
-  endpoint, one-shot reply, read-only block device and service control, each
-  with an explicit allowed-rights mask. Every operation validates liveness,
-  generation, type and rights. Closing invalidates the handle, reuse advances
-  the generation, and stale handles return `STATUS_STALE_HANDLE`. Only
-  endpoints are transferable; `duplicate_subset` intersects rights and never
-  grants more authority. Block-device, reply and service-control objects cannot
-  be transferred by user processes. Process teardown clears the table and then
-  releases the process's IPC state; both paths are idempotent.
+  zero is invalid and reused slots have new generations. The seven object types
+  are endpoint, one-shot reply, block device, service control, shared surface,
+  audio device and network device; each has an explicit allowed-rights mask
+  (14 rights bits). Every operation validates liveness, generation, type and
+  rights. Closing invalidates the handle, reuse advances the generation, and
+  stale handles return `STATUS_STALE_HANDLE`. Only endpoints and bounded shared
+  surfaces are transferable; `duplicate_subset` intersects rights and never
+  grants more authority. Block-device, reply, service-control, audio-device
+  and network-device objects cannot be transferred by user processes. Process
+  teardown clears the table and then releases the process's IPC state; both
+  paths are idempotent.
 - **Synchronous copy-through IPC (Option A):** endpoints support one pending
   sender and one pending receiver with no persistent kernel payload buffer.
-  Payloads are capped at 512 bytes and handle-transfer lists at four
+  Payloads are capped at 8192 bytes and handle-transfer lists at four
   descriptors. Complete source and destination ranges are validated before any
   copy; `AddressSpace::copy_from_space` copies directly through the HHDM and a
   failed check exposes no partial payload or handle transfer. One-shot reply
   handles connect one call to one reply. Timeout, cancellation, close, peer
   death and process teardown consume pending state exactly once and wake the
   matching task; stale or invalid handles and unauthorized operations fail
-  with distinct statuses. The endpoint and reply tables are bounded at eight
-  entries each. General shared memory and asynchronous queues are not
-  implemented.
-- **Hybrid read-only storage boundary:** the kernel owns the read-only ATA PIO
-  transport, geometry/LBA/bounds validation and a single bounded 4 KiB
-  scratch buffer. Only the kernel-granted trusted storage service receives a
-  read-only block capability (`BLOCK_READ | BLOCK_INFO`); ordinary applications
-  receive endpoint capabilities only and cannot bypass the service. The
-  trusted ring-3 storage service owns GPT discovery, FAT validation/mounts,
+  with distinct statuses. The endpoint and reply tables are bounded at 32
+  entries each. Bounded shared-memory surface objects exist only for graphics
+  and are validated by the display service; general shared memory and
+  asynchronous queues are not implemented.
+- **Hybrid storage boundary:** the kernel owns the ATA PIO transport
+  (read/write/flush with geometry/LBA/bounds validation and bounded 4 KiB
+  scratch buffers) and grants block capabilities only through the trusted
+  service-start path. The kernel-granted trusted storage service receives
+  `BLOCK_READ | BLOCK_INFO | BLOCK_WRITE` for the primary disk and owns GPT
+  discovery, FAT validation, writable FAT32 mounts on the system volume,
   path normalization, the namespace and generation-tagged file/directory
-  handle tables. It is read-only, has no write path and allocates no heap; its
-  static tables live in its ELF image pages. Production boot never launches
+  handle tables. The installer receives a writable primary block handle and a
+  read-only secondary source block handle. FAT12/16 mounts stay read-only and
+  writes to read-only mounts are rejected. Ordinary applications receive
+  endpoint capabilities only and cannot bypass the service. The storage
+  service allocates no heap; its static tables live in its ELF image pages. Production boot never launches
   the storage probe: the supervisor queries `STORAGE_OP_VOLUMES` once and
   reports the real state (volumes, no device, or unavailable) without blocking
   startup. The probe itself is isolated in the `storage_probe` diagnostic test

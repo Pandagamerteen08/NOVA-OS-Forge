@@ -1,4 +1,8 @@
 //! Validated QEMU driver descriptors and deferred-device classifications.
+//!
+//! Only drivers with a real implementation in the kernel or driver layer are
+//! registered in [`VALIDATED_DRIVERS`]. Storage controllers without a driver
+//! (AHCI, NVMe and other mass-storage classes) are reported as unsupported.
 
 use crate::driver::{
     Criticality, DriverCapabilities, DriverClass, DriverDescriptor, DriverId, HardwareMatch,
@@ -9,9 +13,13 @@ use crate::{DeviceManager, ManagerError};
 
 /// Built-in ATA PIO storage driver identifier.
 pub const DRIVER_ATA_PIO: DriverId = DriverId(1);
-/// Built-in AHCI storage driver identifier.
+/// Reserved identifier for a future AHCI driver. NOVA has no AHCI driver, so
+/// this identifier is not registered in [`VALIDATED_DRIVERS`] and AHCI
+/// controllers are classified as unsupported.
 pub const DRIVER_AHCI: DriverId = DriverId(2);
-/// Built-in NVMe storage driver identifier.
+/// Reserved identifier for a future NVMe driver. NOVA has no NVMe driver, so
+/// this identifier is not registered in [`VALIDATED_DRIVERS`] and NVMe
+/// controllers are classified as unsupported.
 pub const DRIVER_NVME: DriverId = DriverId(3);
 /// Built-in PS/2 keyboard driver identifier.
 pub const DRIVER_PS2_KEYBOARD: DriverId = DriverId(4);
@@ -51,22 +59,6 @@ const ATA_MATCHES: &[HardwareMatch] = &[HardwareMatch::Pci(PciMatch {
     class_code: Some(0x01),
     subclass: Some(0x01),
     prog_if: Some(0x80),
-})];
-
-const AHCI_MATCHES: &[HardwareMatch] = &[HardwareMatch::Pci(PciMatch {
-    vendor: None,
-    device: None,
-    class_code: Some(0x01),
-    subclass: Some(0x06),
-    prog_if: Some(0x01),
-})];
-
-const NVME_MATCHES: &[HardwareMatch] = &[HardwareMatch::Pci(PciMatch {
-    vendor: None,
-    device: None,
-    class_code: Some(0x01),
-    subclass: Some(0x08),
-    prog_if: Some(0x02),
 })];
 
 const PS2_KEYBOARD_MATCHES: &[HardwareMatch] = &[HardwareMatch::Platform("ps2-keyboard")];
@@ -118,8 +110,10 @@ const E1000E_MATCHES: &[HardwareMatch] = &[HardwareMatch::Pci(PciMatch {
 })];
 
 /// Validated QEMU-profile driver descriptors shipped as built-ins for this
-/// milestone. Package signing metadata is present on every descriptor; the
-/// format parser/verifier lives in the native format and trust layer.
+/// milestone. Every descriptor corresponds to an implemented driver; planned
+/// drivers without code (AHCI, NVMe) are deliberately absent. Package signing
+/// metadata is present on every descriptor; the format parser/verifier lives
+/// in the native format and trust layer.
 pub const VALIDATED_DRIVERS: &[DriverDescriptor] = &[
     DriverDescriptor {
         id: DRIVER_ATA_PIO,
@@ -137,42 +131,6 @@ pub const VALIDATED_DRIVERS: &[DriverDescriptor] = &[
         experimental: false,
         builtin: true,
         priority: 100,
-        trust_domain: "builtin",
-    },
-    DriverDescriptor {
-        id: DRIVER_AHCI,
-        package_id: "org.nova.driver.ahci",
-        name: "AHCI SATA storage",
-        version: PackageVersion {
-            major: 1,
-            minor: 0,
-            patch: 0,
-        },
-        matches: AHCI_MATCHES,
-        capabilities: ACCESS_DMA_IRQ_MMIO,
-        class: DriverClass::Storage,
-        criticality: Criticality::BootCritical,
-        experimental: false,
-        builtin: true,
-        priority: 90,
-        trust_domain: "builtin",
-    },
-    DriverDescriptor {
-        id: DRIVER_NVME,
-        package_id: "org.nova.driver.nvme",
-        name: "NVMe storage",
-        version: PackageVersion {
-            major: 1,
-            minor: 0,
-            patch: 0,
-        },
-        matches: NVME_MATCHES,
-        capabilities: ACCESS_DMA_IRQ_MMIO,
-        class: DriverClass::Storage,
-        criticality: Criticality::BootCritical,
-        experimental: false,
-        builtin: true,
-        priority: 90,
         trust_domain: "builtin",
     },
     DriverDescriptor {
@@ -380,6 +338,22 @@ mod tests {
             assert!(registry.register(*descriptor).is_ok());
         }
         assert_eq!(registry.len(), VALIDATED_DRIVERS.len());
+        // Only ATA PIO exists as a storage driver. AHCI and NVMe identifiers
+        // are reserved and must stay out of the validated catalog until a
+        // real driver implementation lands.
+        let mut storage_count = 0usize;
+        for descriptor in VALIDATED_DRIVERS {
+            if descriptor.class == DriverClass::Storage {
+                assert_eq!(descriptor.id, DRIVER_ATA_PIO);
+                storage_count += 1;
+            }
+        }
+        assert_eq!(storage_count, 1);
+        assert!(
+            VALIDATED_DRIVERS
+                .iter()
+                .all(|descriptor| descriptor.id != DRIVER_AHCI && descriptor.id != DRIVER_NVME)
+        );
         let ids = [
             DRIVER_ATA_PIO,
             DRIVER_AHCI,
@@ -453,8 +427,31 @@ mod tests {
             }
             registry
         };
-        let nvme = Device::pci(
+        let ata = Device::pci(
             DeviceId(1),
+            "ATA PIO IDE",
+            PciAddress::new(0, 1, 1).unwrap(),
+            PciIdentity {
+                vendor: 0x8086,
+                device: 0x7010,
+                class_code: 0x01,
+                subclass: 0x01,
+                prog_if: 0x80,
+                revision: 0,
+            },
+            [None; 6],
+            Some(14),
+        );
+        assert_eq!(
+            registry.select(&ata, false, false).unwrap().id,
+            DRIVER_ATA_PIO
+        );
+        assert_eq!(
+            registry.select(&ata, true, false).unwrap().id,
+            DRIVER_ATA_PIO
+        );
+        let nvme = Device::pci(
+            DeviceId(7),
             "NVMe",
             PciAddress::new(0, 4, 0).unwrap(),
             PciIdentity {
@@ -468,9 +465,37 @@ mod tests {
             [None; 6],
             Some(5),
         );
+        // No NVMe driver exists: no registered descriptor may match it.
         assert_eq!(
-            registry.select(&nvme, false, false).unwrap().id,
-            DRIVER_NVME
+            registry.select(&nvme, false, false),
+            Err(SelectionError::NoMatch)
+        );
+        assert_eq!(
+            classify_unsupported_pci(nvme.pci.as_ref().unwrap()),
+            Some(UnsupportedReason::NvmeUnsupported)
+        );
+        let ahci = Device::pci(
+            DeviceId(8),
+            "AHCI",
+            PciAddress::new(0, 31, 2).unwrap(),
+            PciIdentity {
+                vendor: 0x8086,
+                device: 0x2922,
+                class_code: 0x01,
+                subclass: 0x06,
+                prog_if: 0x01,
+                revision: 0x02,
+            },
+            [None; 6],
+            Some(19),
+        );
+        assert_eq!(
+            registry.select(&ahci, false, false),
+            Err(SelectionError::NoMatch)
+        );
+        assert_eq!(
+            classify_unsupported_pci(ahci.pci.as_ref().unwrap()),
+            Some(UnsupportedReason::AhciUnsupported)
         );
         let hda = Device::pci(
             DeviceId(2),
@@ -506,7 +531,6 @@ mod tests {
             registry.select(&usb_kbd, true, false),
             Err(SelectionError::FilteredByPolicy)
         );
-        assert_eq!(registry.select(&nvme, true, false).unwrap().id, DRIVER_NVME);
         let network = Device::pci(
             DeviceId(5),
             "e1000e",
@@ -545,5 +569,75 @@ mod tests {
             registry.select(&virtio, false, false).unwrap().id,
             DRIVER_VIRTIO_NET
         );
+    }
+
+    #[test]
+    fn storage_controllers_without_a_driver_are_unregistered_and_unsupported() {
+        use crate::pci::PciAddress;
+        use crate::{Device, DeviceId, DeviceState, ManagerError};
+
+        let mut manager = DeviceManager::new(false, false);
+        register_validated_drivers(&mut manager).unwrap();
+        let ahci = Device::pci(
+            DeviceId(1),
+            "AHCI controller",
+            PciAddress::new(0, 31, 2).unwrap(),
+            PciIdentity {
+                vendor: 0x8086,
+                device: 0x2922,
+                class_code: 0x01,
+                subclass: 0x06,
+                prog_if: 0x01,
+                revision: 0x02,
+            },
+            [None; 6],
+            Some(19),
+        );
+        let nvme = Device::pci(
+            DeviceId(2),
+            "NVMe controller",
+            PciAddress::new(0, 4, 0).unwrap(),
+            PciIdentity {
+                vendor: 0x1b36,
+                device: 0x0010,
+                class_code: 0x01,
+                subclass: 0x08,
+                prog_if: 0x02,
+                revision: 0,
+            },
+            [None; 6],
+            Some(5),
+        );
+        manager.register_device(ahci).unwrap();
+        manager.register_device(nvme).unwrap();
+        assert_eq!(
+            manager.devices.get(DeviceId(1)).unwrap().state,
+            DeviceState::Unsupported
+        );
+        assert_eq!(
+            manager.devices.get(DeviceId(1)).unwrap().unsupported_reason,
+            Some(UnsupportedReason::AhciUnsupported)
+        );
+        assert_eq!(
+            manager.devices.get(DeviceId(2)).unwrap().state,
+            DeviceState::Unsupported
+        );
+        assert_eq!(
+            manager.devices.get(DeviceId(2)).unwrap().unsupported_reason,
+            Some(UnsupportedReason::NvmeUnsupported)
+        );
+        assert_eq!(
+            manager.bind(DeviceId(1)),
+            Err(ManagerError::Unsupported(
+                UnsupportedReason::AhciUnsupported
+            ))
+        );
+        assert_eq!(
+            manager.bind(DeviceId(2)),
+            Err(ManagerError::Unsupported(
+                UnsupportedReason::NvmeUnsupported
+            ))
+        );
+        assert!(manager.resources.is_empty());
     }
 }

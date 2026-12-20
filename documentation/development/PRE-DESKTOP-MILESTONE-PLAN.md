@@ -1,22 +1,30 @@
 # NOVA OS Pre-Desktop Milestone Plan and Decision Register
 
 **Status:** Approved by owner on 2026-12-17. Implementation proceeds in the
-approved dependency sequence. **Progress note (2026-12-19):** QEMU/OVMF
-runtime acceptance against the signed testing candidate passes `usb`, `window`,
-`ui`, `logging`, `recovery`, `audio`, metadata-only `update` file staging (not
-a real boot-entry switch) and partial `network` scenarios: USB HID
-keyboard/mouse delivery and re-attach, two-window compositor input routing and
-clean close, pre-desktop application launch/exit with per-component runtime
-logs, Settings verbosity persistence, four-boot log rotation/retention,
-update/rollback/interrupted-staging recovery, Intel HDA chime playback and
-VirtIO-net DHCP/ARP/ICMP (UDP/TCP echo not verified). Signed embedded `.nexe`
-verification and spawn tests pass in the boot self-test and clean-ISO logs show
-verified spawns for startup, the six applications and window-test (setup and
-installer spawns were not observed). Installer media write/completion and installed-disk
-boot, first-run setup/account creation on the signed runtime path, a disk-backed
-`.nexe` loader, full accessibility/localization, the desktop shell and physical
-hardware remain unfinished or **NOT VERIFIED**; the desktop interview has not
-begun because this milestone is not complete.
+approved dependency sequence. **Progress note (2026-12-19, superseding the
+earlier 2026-12-19 note):** the eight QEMU/OVMF runtime acceptance scenarios
+pass against the signed `.nexe` testing candidate built from this change set:
+`usb`, `window`, `ui`, `logging`, `recovery`, `audio`, metadata-only `update`
+file staging (not a real boot-entry switch) and `network` (VirtIO-net
+DHCP/ARP/ICMP, DNS resolution through the declared DNS server, UDP echo and
+TCP echo against independent host echo peers). The earlier `ui` failure was
+root-caused to an ATA CACHE FLUSH host stall that exceeded the kernel's fixed
+2e9-cycle timeout; ATA command timeouts are now time-based (IDENTIFY 5 s, PIO
+read/write 10 s, CACHE FLUSH 15 s) and the runtime-log service reports no
+dropped records in any scenario. The ring-3 service manager now starts its
+optional boot services from the validated dependency graph in
+`crates/service-manager` with bounded restart/backoff, and the device catalog
+and syscall documentation match the implemented code (ABI calls 0-47).
+Embedded signed `.nexe` verification and spawn tests pass in the boot
+self-test; disk-backed `.nexe` loading, installer media write/completion and
+installed-disk boot, first-run setup/account creation on the signed runtime
+path, package install/remove/rollback, a real A/B boot switch, a usable
+recovery environment, account login/session gating, accessibility service/TTS,
+runtime IPv6/NDP/SLAAC, AHCI/NVMe drivers, Secure Boot/TPM/IOMMU enforcement,
+physical hardware validation and the desktop shell remain unfinished or
+**NOT VERIFIED**. See [Section 8](#8-pre-desktop-completion-inventory-2026-12-19)
+for the requirement inventory. The milestone is not complete and desktop
+development has not begun.
 **Date:** 2026-12-17.
 **Baseline:** `c05cc8f3e9ab71d34cd3aeb95b2ec3af5b92b907` on `origin/main`
 (the automatic badge refresh after `80f7844`, the capability/IPC/read-only
@@ -528,5 +536,41 @@ claims; and the entire desktop environment are deferred. Networking/audio are
 validated only on the declared QEMU devices unless separately tested. TTS or
 complex shaping may be limited if no dependency passes review, under the
 approved fallback policy.
+
+## 8. Pre-desktop completion inventory (2026-12-19)
+
+Status labels: **Not implemented**, **Implemented, not verified**, **Verified
+in QEMU**, **Verified on physical hardware** (none yet; physical validation is
+deferred by R-07), **Deferred by approved decision**. QEMU evidence is never
+physical-hardware evidence. The current candidate identity and exact test
+results are recorded in [PROJECT-STATUS.md](../../PROJECT-STATUS.md).
+
+| Area | Requirement | Status | Implementing code and tests | Remaining gap / dependency |
+| --- | --- | --- | --- | --- |
+| A. Kernel and boot | Approved uniprocessor kernel scope: UEFI/Limine boot, CPU/GDT/TSS/IDT/exceptions, APIC/timers, memory, address spaces, scheduler, syscalls, IPC, capabilities, PCI/ACPI, diagnostics | Verified in QEMU | `kernel/src/**`, `crates/**`; `python core/cli.py boot-test --all` (7 entries); host/freestanding tests and Clippy | Physical hardware deferred (R-07); no SMP (approved deferral) |
+| B. Memory and processes | Allocator, isolation, mapping, teardown, generation handles, IPC timeout/cancel/peer death, limits | Verified in QEMU | `kernel/src/{memory,capability,ipc,scheduler,user_sched}.rs`, `crates/security`; boot and security self-tests, workspace tests | No new stress tests added in this pass |
+| C. Devices and drivers | PCI/ACPI, ATA PIO, PS/2, xHCI + USB HID, framebuffer, HDA, virtio-net, e1000e | Verified in QEMU | `kernel/src/drivers/**`, `kernel/src/hardware.rs`, `crates/device-manager`; acceptance `usb`, `audio`, `network`, `window`; catalog host tests | AHCI/NVMe drivers **Not implemented** (K-03 gap; catalog now reports unsupported); `.ndrv` loading **Not implemented**; physical validation deferred |
+| D. Storage and filesystems | Block abstraction, GPT, FAT32 writable system runtime, FAT12/16 read-only, user data, logs | Verified in QEMU | `kernel/src/drivers/ata.rs`, `services/storage/**`, `crates/filesystem`; acceptance `logging`, `ui`, `audio`, `update`, `recovery`; CPU-host tests | NovaFS at runtime **Implemented, not verified** (crate host tests only); crash-consistency/power-loss and FS repair **Not implemented**; encryption **Not implemented** |
+| E. Disk-backed executable loading | Signed `.nexe` from installed system, trust policy, dev/prod keys, revocation, `.nlib`/`.ndrv`/`.npkg` loading | Not implemented (embedded signed `.nexe` verification and spawn are verified in QEMU) | `kernel/src/nexe.rs`, `crates/signed-format`; boot self-test and clean-ISO spawn logs | Disk-backed loader, key rotation/revocation and production/development key separation are missing; ABI call 37 exists |
+| F. IPC and service communication | Bounded synchronous copy-through IPC, handle transfer, revocation, timeouts, cancellation, peer death | Verified in QEMU | `kernel/src/ipc.rs`, `kernel/src/capability.rs`, `crates/security`; host tests and boot self-tests | General shared memory and async queues remain not implemented by design |
+| G. Service manager | Dependency-ordered startup, health/liveness, restart/backoff, shutdown, manifests, capability assignment, resource limits | Implemented, not verified (runtime lifecycle); host policy tests verified | `crates/service-manager`, `services/service-manager`, `kernel/build.rs`; `cargo test -p nova-service-manager` (45 tests) | TOML manifests, capability broker enforcement, start timeouts, quotas and ordered shutdown **Not implemented**; runtime fault-injection not run |
+| H. Networking | Ethernet, ARP, IPv4, DHCPv4, ICMP, UDP, TCP, DNS, IPv6/NDP/SLAAC, mDNS, profiles, per-app API | Verified in QEMU for virtio-net DHCP/ARP/ICMP/UDP/TCP/DNS lookup; remainder **Not implemented** at runtime (library/host-tested only) | `services/network`, `crates/networking`; acceptance `network` with host UDP/TCP echo peers and DNS lookup | IPv6/NDP/SLAAC, mDNS, static/profile config and per-app socket API not wired to runtime; e1000e self-test not covered by acceptance |
+| I. Audio | HDA output, startup chime opt-in (off by default), mixer/volume | Verified in QEMU (HDA output and opt-in chime); volume/mixer host-tested | `kernel` HDA driver, `services/audio`, `crates/audio`; acceptance `audio` | Per-application streams, persistent volume settings and capture are **Not implemented**; audible physical output not verified |
+| J. Display and graphics foundation | Framebuffer, display service, software compositor, surfaces, window lifecycle, focus, input routing, two-window test | Verified in QEMU | `services/display`, `crates/graphics`, `crates/ui`, `tests/apps/window-test`; acceptance `window`, `ui` | Modes/scaling, compositor crash recovery, accessibility tree over IPC **Not implemented**; desktop shell out of scope |
+| K. Accounts and authentication | Local accounts, password hashing, sign-in, session lifecycle, admin elevation, lock/recovery | Not implemented (no runtime login/session gating); Argon2id/policy primitives host-tested | `services/accounts`, `crates/accounts` | Login UI, supervisor session handoff, elevation, lockout and recovery flows missing |
+| L. Installer | Native installer environment, target planning, ESP/system/data volumes, copy/verify, boot entry, installed-disk boot | Implemented, not verified (partial path; media write and installed-disk boot never verified) | `services/installer`, `crates/installer`, `kernel/src/service.rs`; installer host tests | No E2E QEMU install/reboot test; no AHCI/NVMe; no verified bootloader installation |
+| M. First-run setup | Welcome, language/region, keyboard, accessibility, account, privacy, network, hardware, apps, resume, persistence | Partially verified in QEMU (setup completion marker persistence); several required steps **Not implemented** | `services/setup`, `crates/setup`, `startup`; acceptance fixtures and prior setup run | Resume/interruption, locale, privacy, network config, required-vs-optional app selection and signed-runtime account creation missing; owner decision needed on profile contents |
+| N. Package management | `.npkg` metadata/signatures/dependencies, install/remove/update/rollback/history | Not implemented (UI lists packages; service returns `STATUS_NOT_SUPPORTED`) | `services/package`, `crates/package`, `applications/package-manager` | Real transactions, verification wiring, rollback, repositories and installed inventory missing |
+| O. Updates and recovery | A/B slots, signed updates, staging, boot switch, rollback, recovery environment, repair, backup, encryption recovery | Update staging state machine verified in QEMU (metadata/file staging only); real boot switch, recovery environment and repair **Not implemented** | `services/update`, `crates/updates`, `services/recovery`, `crates/recovery`; acceptance `update`, `recovery` | Bundle signature/ABI/downgrade checks, Limine entry switch, rollback boot, recovery partition/ISO, backup/restore, encryption recovery missing |
+| P. Settings and applications | Terminal (no auto-launch), Files, Settings, System Monitor, Package Manager, Help, Startup | Verified in QEMU for launch/close, runtime logs and Settings verbosity persistence; deeper app functions partial | `applications/**`, `services/settings`, `crates/settings`, `crates/ui`; acceptance `ui`, `window` | Advanced file operations, package actions and monitor detail not complete; Terminal remains NOVA-native |
+| Q. Accessibility and localization | Semantic tree, screen reader, TTS/fallback, scaling, contrast, keyboard-only, layouts, localization | Not implemented as a complete feature (window-level semantic data exists) | `crates/ui` semantic structures; host tests | Accessibility service, TTS, scaling/contrast validation, localization beyond English baseline missing; TTS/shaping/CJK fallbacks approved by N-02/N-03/R-07 |
+| R. Security | Capability enforcement, isolation, signing, package signing, key management, account security, encryption, audit, Secure Boot/TPM/IOMMU reporting | Verified in QEMU for capability/IPC isolation and embedded `.nexe` verification; remainder partial or **Not implemented** | `kernel/src/{capability,ipc,service,nexe}.rs`, `crates/security`, `crates/signed-format`; boot security tests | Secure Boot/TPM/IOMMU state reporting, encryption, package/update signing enforcement, production trust store and revocation missing (J-03/J-04 approved policy; TPM/IOMMU enforcement deferred) |
+
+Open owner decisions for this milestone are tracked in the owner interview: the
+reports-folder cleanup questions, JavaScript/TypeScript documentation
+consolidation, installation-profile contents, encryption-key setup placement
+(F-04 vs C-11), dual-boot default boot entry, and creating installation or
+recovery media from inside the installed system. File deletions and
+consolidations wait for explicit owner answers.
 
 [Back to top](#nova-os-pre-desktop-milestone-plan-and-decision-register)
