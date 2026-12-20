@@ -10,8 +10,8 @@
     "forks": 0,
     "last_commit": {
       "date": "2026-12-20",
-      "sha": "74a722ad6426148c3dde742c08e852d9fa995498",
-      "short": "74a722a"
+      "sha": "9ebe41284a89c272875f32461a7e0946356480ff",
+      "short": "9ebe412"
     },
     "license": "GPL-3.0",
     "open_issues": 0,
@@ -21,42 +21,42 @@
   "repository": "Pandagamerteen08/NOVA-OS-Forge",
   "schema": 1,
   "validation": {
-    "conclusion": "success",
-    "head_sha": "74a722ad6426148c3dde742c08e852d9fa995498",
+    "conclusion": null,
+    "head_sha": "9ebe41284a89c272875f32461a7e0946356480ff",
     "jobs": {
       "freebsd_advisory": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "FreeBSD tooling check",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (ubuntu-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_macos": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (macos-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (windows-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "qemu_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Linux)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "qemu_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Windows)",
-        "status": "completed"
+        "status": "in_progress"
       }
     },
-    "run_id": 50558720001,
-    "status": "completed",
+    "run_id": 50562356190,
+    "status": "in_progress",
     "workflow": "NOVA OS Validation"
   }
 }
