@@ -7,10 +7,16 @@ When a new meaningful update replaces this one, the older entry can be
 overwritten. Git commits, pull requests and tags keep the historical record; a
 date is not used as a cumulative release history.
 
-## Current state (2026-12-19)
+## Current state (2026-12-20)
 
 NOVA OS is an experimental, pre-1.0 x86-64 operating system. It is **not** a
 usable general-purpose OS. Physical-hardware verification is outstanding.
+
+### Final validation of the pre-desktop milestone fixes (2026-12-20)
+
+- The clean candidate ISO `0d1ef34d95bfb818d93a7ce7fbb541c4739028127ed42f0f073e9baa3f362068` (20,254,720 bytes) built from commit `74a722a` (`source_dirty: false`) passed the seven-test QEMU/OVMF boot suite and all eight runtime acceptance scenarios (`logging`, `ui`, `update`, `recovery`, `usb`, `window`, `audio`, `network`) on the same ISO, with the ISO hash unchanged before and after. The network scenario passes fully: DHCP, ARP, ICMP, UDP echo received, TCP echo matched against host echo peers, and DNS resolution of `example.com`. Run logs contain no `[RUNTIME-LOG] persistence failed` or `failed component=` markers.
+- The service manager starts nine boot services in validated dependency order (logs show `[SVC-MGR] policy graph validated services=10 boot=9` and a `started` record for each boot service); display starts on demand. The device catalog reports AHCI, NVMe and other mass-storage controllers as unsupported.
+- CI run `50558720001` for `74a722a` passed all six jobs, including Linux and Windows QEMU validation with the rotated development signing key secret. Local checks on the final tree: formatting, host and freestanding checks and Clippy, the four kernel-feature Clippy runs, 2,005 workspace tests, 11 devtools tests, 173 Python tooling tests, `nova verify`, `nova links`, badge check and Markdown lint.
 
 ### Runtime reliability, protocol and accuracy fixes (2026-12-19)
 
@@ -72,9 +78,10 @@ usable general-purpose OS. Physical-hardware verification is outstanding.
   spawn was not observed on the clean ISO.
 - Runtime acceptance (`core/runtime_acceptance.py`) runs `usb`, `window`,
   `ui`, `logging`, `recovery`, `audio`, `update` and `network` in QEMU/OVMF.
-  The network scenario is reported as partial: link, DHCP, ARP and ICMP pass,
-  while the UDP/TCP echo self-tests time out under QEMU user-mode networking.
-  Installer media write/completion, installed-disk boot, first-run setup and
+  On 2026-12-20 the network scenario passes fully (see the final validation
+  entry above), including UDP/TCP echo against host echo peers and DNS
+  resolution; IPv6 is not implemented at runtime. Installer media
+  write/completion, installed-disk boot, first-run setup and
   account creation were not re-verified on this signed runtime path. Physical
   hardware, audible playback and a disk-backed `.nexe` loader remain
   **NOT RUN** or unimplemented; see [PROJECT-STATUS.md](PROJECT-STATUS.md).

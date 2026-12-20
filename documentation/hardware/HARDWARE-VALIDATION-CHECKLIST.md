@@ -5,7 +5,7 @@ before claiming hardware support. QEMU/OVMF evidence is not a substitute for any
 item here. A checklist item is complete only when the recorded evidence includes
 the machine, firmware, ISO hash, exact boot entry and observable result.
 
-## Current status (2026-12-17)
+## Current status (2026-12-20)
 
 **Physical-hardware validation: NOT RUN.** No item P1 to P12 has been run or
 marked complete on physical hardware. QEMU/OVMF evidence does not prove
@@ -15,11 +15,11 @@ hardware support. The current software classification and evidence are in
 
 | Evidence category | Current state |
 | --- | --- |
-| Implemented and host-tested | **PASS** — 1,757 workspace tests across 70 test binaries, 161 Python tooling tests (138 at the 2026-12-17 migration baseline), formatting, host/freestanding checks, all four kernel-feature Clippy variants (including `storage-probe-test`), `nova verify`, `nova links`, badge check (32 badges) and Markdown lint (119 files); the historical 2026-12-16 record (1,214 workspace tests, 114 Python tests) is unchanged below in history. |
-| Implemented and QEMU-tested | **PASS (2026-12-17 migration baseline)** — the clean candidate ISO built from `606de54701898a11af4f5f0883afc753a04b5429` (`source_dirty: false`; 10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`) passed all seven sequential tests (`normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver`, `dma`). Normal proved the single `NOVA OS` entry, real no-device storage state, no probe/legacy ATA/storage markers, startup overlay handoff and Terminal checks; isolated `storage_probe` passed volumes=3 dirs=3 reads=10 negative=21. Historical six-entry pass for `2080ca0` remains a record of that commit. |
-| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. Historical baseline `226c515` passed earlier run `49840335323`. CI results for the pushed stabilization commit are checked in GitHub Actions after push. |
+| Implemented and host-tested | **PASS** — 2,005 workspace tests, 11 devtools tests (`cargo test --manifest-path devtools/Cargo.toml`, 11 passed on 2026-12-20), 173 Python tooling tests, formatting, host/freestanding checks, all four kernel-feature Clippy variants, `nova verify`, `nova links`, badge check and Markdown lint (124 files). Earlier records below remain historical. |
+| Implemented and QEMU-tested | **PASS** — the clean candidate ISO built from `74a722ad6426148c3dde742c08e852d9fa995498` (`source_dirty: false`; 20,254,720 bytes, SHA-256 `0d1ef34d95bfb818d93a7ce7fbb541c4739028127ed42f0f073e9baa3f362068`) passed all seven sequential tests (`normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver`, `dma`) and all eight runtime acceptance scenarios (`logging`, `ui`, `update`, `recovery`, `usb`, `window`, `audio`, `network`) on the same ISO. Network passes fully: DHCP, ICMP, UDP echo, TCP echo against host echo peers and DNS resolution of `example.com`; IPv6 is not implemented at runtime and DNS needs a working host resolver. Run logs have no runtime-log persistence failure markers. |
+| CI-verified | **PASS (at `74a722a`)** — GitHub Actions run `50558720001` passed all six jobs, including Linux and Windows QEMU validation with the rotated development signing key secret and the blocking FreeBSD tooling check. Earlier runs `50557330125` (`8a5c550`), `50201312949` (`4f60b4c`) and `49893573628` (`1e72a6b`) are historical. |
 | Physically hardware-tested | **NOT RUN** — every checklist item below is open. |
-| Deliberately deferred / not implemented at runtime | Networking driver/service, HDA audio driver/service, USB HID/xHCI, GPU acceleration, compositor/windowing and desktop shell, SMP, IOMMU, KPTI, demand paging/CoW, writable filesystems, general VFS/file syscalls, signed disk-backed ELF loading, installer/setup/updates/recovery, signals and threads. |
+| Deliberately deferred / not implemented at runtime | Signed disk-backed `.nexe` loading, first-run setup and account creation on the signed runtime path, installer media write and installed-disk boot, real A/B boot-entry or kernel switching, a separate recovery boot mode, IPv6 runtime support, GPU acceleration, desktop shell (taskbar, launcher, panels, workspaces), SMP, IOMMU, KPTI, demand paging/CoW, general VFS and kernel file syscalls, signals and threads. |
 
 ## Test record header
 

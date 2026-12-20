@@ -7,16 +7,16 @@ passing result means. A successful build is not proof of runtime correctness.
 A host test is not a QEMU boot, and a QEMU boot is not physical-hardware proof.
 State every check as **PASS**, **FAIL** or **NOT RUN**.
 
-## Current evidence status (2026-12-18)
+## Current evidence status (2026-12-20)
 
 | Category | Status |
 | --- | --- |
-| Host-tested | **PASS** — 1,757 workspace tests across 70 test binaries, 161 Python tooling tests (138 at the 2026-12-17 migration baseline), custom badge check (32 badges), formatting, host/freestanding and four kernel-feature Clippy configurations, `nova verify`, `nova links` and Markdown lint (119 files). The earlier 2026-12-16 scheduler-blocking record (1,214 workspace tests and 114 Python tooling tests) remains historical. |
-| QEMU-tested | **PASS (2026-12-17 migration baseline)** — the clean candidate ISO built from `606de54701898a11af4f5f0883afc753a04b5429` (`source_dirty: false`; 10,110,976 bytes, SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`) passed all seven sequential tests: `normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver` and `dma`. Normal proved single-entry auto-boot, real no-device storage state, zero storage-probe or legacy ATA/storage markers, startup overlay handoff and Terminal checks; isolated `storage_probe` passed volumes=3 dirs=3 reads=10 negative=21 on its disposable disk. Historical 2026-12-16 six-entry results for `2080ca0` remain records of that commit. |
-| CI-verified | **PASS (recorded at `1e72a6b`)** — GitHub Actions run `49893573628` passed all six jobs; later commits have their own tracked runs. The 2026-12-18 pipeline validation run `50201312949` on `4f60b4c` passed all six jobs, including the blocking FreeBSD tooling check; badge workflow run `50202126001` succeeded and recorded the snapshot in `assets/badges/data.json`. Earlier baseline `226c515` run `49840335323` is historical. CI for later commits is tracked in GitHub Actions for the exact commit SHA. From 2026-12-18 the FreeBSD VM tooling check is a blocking required job, so a clean run requires all six jobs to pass and contains no advisory exception. |
+| Host-tested | **PASS** — 2,005 workspace tests, 11 devtools tests (`cargo test --manifest-path devtools/Cargo.toml`, 11 passed on 2026-12-20), 173 Python tooling tests, custom badge check, formatting, host/freestanding and four kernel-feature Clippy configurations, `nova verify`, `nova links` and Markdown lint. The earlier 2026-12-18 record (1,757 workspace tests, 161 Python tooling tests) remains historical. |
+| QEMU-tested | **PASS** — the clean candidate ISO built from `74a722ad6426148c3dde742c08e852d9fa995498` (`source_dirty: false`; 20,254,720 bytes, SHA-256 `0d1ef34d95bfb818d93a7ce7fbb541c4739028127ed42f0f073e9baa3f362068`) passed all seven sequential boot tests (`normal`, `storage_probe`, `exception`, `page_fault`, `block`, `driver` and `dma`) and all eight runtime acceptance scenarios (`logging`, `ui`, `update`, `recovery`, `usb`, `window`, `audio` and `network`) on the same ISO, with the ISO hash unchanged before and after. Network now passes fully: DHCP lease, ICMP reply, UDP echo received, TCP echo matched against host echo peers, DNS resolution of `example.com`; IPv6 is not implemented at runtime and DNS depends on QEMU user-mode networking and a working host resolver. Run logs contain no `[RUNTIME-LOG] persistence failed` or `failed component=` markers, and service-manager logs show `[SVC-MGR] policy graph validated services=10 boot=9` with all boot services started. Earlier 2026-12-17 baseline results for `606de54` remain historical. |
+| CI-verified | **PASS (at `74a722a`)** — GitHub Actions run `50558720001` passed all six jobs, including Linux and Windows QEMU boot validation with the rotated development signing key secret and the blocking FreeBSD tooling check. Earlier runs `50557330125` (`8a5c550`), `50201312949` (`4f60b4c`) and `49893573628` (`1e72a6b`) are historical. From 2026-12-18 the FreeBSD VM tooling check is a blocking required job, so a clean run requires all six jobs to pass and contains no advisory exception. |
 | Physically hardware-tested | **NOT RUN** — all hardware checklist items remain open. |
 | Pre-desktop input/session update (2026-12-18) | **PASS (local QEMU/OVMF, dirty-tree candidate)** — normal boot verifies startup overlay, real input status, neutral session, no automatic Terminal, seven ordered PS/2 pointer events (movement, left/right buttons, reverse movement, wheel), Ctrl+Alt+T explicit Terminal launch, all Terminal checks, Ctrl+Alt+Q close and return to a second neutral session. `PS2-MOUSE.md` and the testing notes below describe the checks. This does not cover the rest of the pre-desktop plan. |
-| Deliberately deferred / still missing at runtime | USB HID/xHCI, general device management, wired networking driver/service, HDA audio driver/service, writable filesystems and storage service, general VFS/file syscalls, signed disk-backed `.nexe` loading, service manager, settings, accounts, installer, first-run setup, updates, recovery, compositor/windowing, graphical test application, pre-desktop applications, accessibility/localization, GPU acceleration, SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write and the desktop shell. |
+| Deliberately deferred / still missing at runtime | Signed disk-backed `.nexe` loading, first-run setup and account creation through the signed runtime path, installer media write and installed-disk boot, a real Limine boot-entry or kernel switch for updates, a separate recovery boot mode, IPv6 runtime support, physical hardware validation, audible physical playback, accessibility/localization, GPU acceleration, SMP, per-CPU state, kernel threads, signals, KPTI, IOMMU confinement, demand paging, copy-on-write and the desktop shell. |
 
 Markdown lint runs after documentation changes are staged.
 
@@ -92,6 +92,13 @@ Limine entries.
 The required serial markers live in `core/boot_markers.json`. Both the Python
 harness and its platform launchers use that file, and `nova verify` checks the
 manifest.
+
+The runtime acceptance scenarios (`logging`, `ui`, `update`, `recovery`, `usb`,
+`window`, `audio`, `network`) live in `core/runtime_acceptance.py` and run
+against one candidate ISO in QEMU/OVMF. They use QEMU user-mode networking; the
+network DNS check needs a working host resolver, and IPv6 is not implemented
+at runtime. Run logs are checked for `[RUNTIME-LOG] persistence failed` and
+`failed component=` markers, and any match fails the scenario.
 
 ### Normal production entry
 
@@ -260,9 +267,7 @@ revocation and re-blocking policy.
   for the stabilization report (see [BOOT-PLAN](../boot/BOOT-PLAN.md)); it is
   not yet an automated regression gate. QEMU TCG timings include kernel
   self-tests and are not physical hardware performance.
-- Audible startup chime playback is not tested because no production audio
-  playback service or HDA driver path exists; the packaged WAV is validated by
-  host audio-core tests only.
+- Audible chime playback on physical hardware is not tested. The `audio` runtime acceptance scenario verifies HDA readiness, the off-by-default chime behavior and QEMU playback (`frames=480000`) when `/system/startup-sound` is enabled.
 
 ## Storage test priorities
 
