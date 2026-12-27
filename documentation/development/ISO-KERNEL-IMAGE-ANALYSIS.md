@@ -51,7 +51,7 @@ contains `boot.catalog`.
 At that baseline there were **four Limine menu entries** and **six QEMU
 tests**. The normal kernel was used by the `normal`, `driver` and `dma` tests;
 driver and DMA add QEMU's `edu` device and are not separate kernel images. The
-current production ISO has one `NOVA OS` entry and seven sequential tests.
+current production ISO has one `NOVA OS` entry and eight sequential tests.
 
 ## Evidence for the current separate-image design
 
@@ -132,9 +132,9 @@ development ISO.
 ## Recommendation
 
 The owner subsequently approved the single-production-entry design on
-2026-12-17: the production ISO packages only the normal kernel, while the four
+2026-12-17: the production ISO packages only the normal kernel, while the five
 diagnostic features remain compile-time isolated and are exercised through
-temporary single-entry diagnostic images in the seven-test suite. The original
+temporary single-entry diagnostic images in the eight-test suite. The original
 recommendation below is retained as historical rationale.
 
 At the 2026-12-15 baseline, the recommendation was: **Keep the four separate kernel images for now.** Do not combine, remove,

@@ -58,6 +58,8 @@ pub enum CreateError {
     Verify(SpaceError),
     /// Loading failed and its process/space cleanup is retained for retry.
     Cleanup(SpaceError),
+    /// The process-principal record could not be created.
+    Principal,
 }
 
 impl CreateError {
@@ -69,6 +71,7 @@ impl CreateError {
             Self::Load(error) => error.description(),
             Self::Verify(error) => error.description(),
             Self::Cleanup(_) => "process cleanup failed and remains pending",
+            Self::Principal => "process principal creation failed",
         }
     }
 }
@@ -207,6 +210,21 @@ pub fn create_child_with_stack(
     parent_pid: u64,
     stack_pages: usize,
 ) -> Result<(ProcessHandle, LoadedProgram), CreateError> {
+    create_child_with_stack_and_trust(image, parent_pid, stack_pages, false)
+}
+
+/// Creates and loads one process with an explicit principal trust class.
+///
+/// Only the kernel service launcher passes `trusted_system = true`. Raw user
+/// spawns and kernel test roots derive their principal from the parent rule:
+/// root images and trusted services receive `System`; other children are
+/// unauthenticated or inherit a bound user parent.
+pub fn create_child_with_stack_and_trust(
+    image: &[u8],
+    parent_pid: u64,
+    stack_pages: usize,
+    trusted_system: bool,
+) -> Result<(ProcessHandle, LoadedProgram), CreateError> {
     if !retry_pending_cleanups() {
         return Err(CreateError::Cleanup(SpaceError::ReleaseFailed));
     }
@@ -214,6 +232,12 @@ pub fn create_child_with_stack(
     let handle = unsafe { (*table()).create_child(parent_pid) }.map_err(CreateError::Table)?;
     let slot = handle.slot;
     crate::capability::on_process_created(slot, handle.pid);
+    if crate::principal::on_process_created(slot, handle.pid, parent_pid, trusted_system).is_err() {
+        return match destroy_for_cleanup(handle.pid) {
+            Ok(()) => Err(CreateError::Principal),
+            Err(cleanup) => Err(CreateError::Cleanup(cleanup)),
+        };
+    }
 
     // Initialize the static slot in place before loading. Failure cleanup
     // then uses the same retryable teardown path as a normal process destroy,
@@ -326,6 +350,14 @@ pub fn exit_code(pid: u64) -> Option<u64> {
 /// Returns true when a loaded process is in ring 3.
 pub fn is_active() -> bool {
     active_pid() != 0
+}
+
+/// Returns the process-table slot for one live process record.
+pub fn slot_of_pid(pid: u64) -> Option<usize> {
+    if pid == 0 {
+        return None;
+    }
+    unsafe { (*table()).slot_of(pid) }
 }
 
 /// Returns the live address space of one process.
@@ -519,6 +551,7 @@ pub fn destroy(pid: u64) -> Result<(), SpaceError> {
     // The lifecycle record was checked above and the address space is gone, so
     // this removal is the final step and cannot fail for a live record.
     unsafe { (*table()).destroy(pid) }.map_err(|_| SpaceError::ReleaseFailed)?;
+    crate::principal::on_process_destroyed(slot);
     forget_pending_cleanup(pid);
 
     unsafe {

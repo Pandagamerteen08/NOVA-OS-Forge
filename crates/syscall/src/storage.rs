@@ -53,9 +53,139 @@ pub const STORAGE_OP_REMOVE: u32 = 16;
 pub const STORAGE_OP_RENAME: u32 = 17;
 /// Request opcode: flush writable mounts.
 pub const STORAGE_OP_FLUSH: u32 = 18;
+/// Request opcode: report the full mount record for one mounted volume.
+pub const STORAGE_OP_VOLUME_RECORD: u32 = 19;
+/// Request opcode: flush one mounted volume.
+pub const STORAGE_OP_FLUSH_VOLUME: u32 = 20;
+/// Request opcode: safely unmount one volume.
+pub const STORAGE_OP_UNMOUNT: u32 = 21;
+/// Request opcode: enumerate every discovered volume slot, including
+/// unmounted tombstones with their preserved identity and metadata.
+pub const STORAGE_OP_VOLUME_ENUMERATE: u32 = 22;
+/// Request opcode: paginated enumeration of every validated GPT partition
+/// with its discovery, format, validation, mount and refusal state.
+pub const STORAGE_OP_PARTITION_ENUMERATE: u32 = 23;
+/// Request opcode: paged directory enumeration with an opaque single-use
+/// continuation token.
+pub const STORAGE_OP_LIST_DIR_V2: u32 = 24;
+/// Request opcode: bounded storage-service memory and table measurements.
+pub const STORAGE_OP_STORAGE_STATS: u32 = 25;
+/// Request opcode: set or revoke one per-volume per-user mount grant.
+///
+/// Only the trusted `System` principal or an authenticated `Administrator`
+/// may change grants. An administrator still needs an explicit data grant to
+/// read or write user data.
+pub const STORAGE_OP_MOUNT_GRANT: u32 = 26;
+
+/// Mount-grant action: add or replace the grant for `uid`.
+pub const STORAGE_GRANT_ACTION_SET: u32 = 0;
+/// Mount-grant action: remove the grant for `uid`.
+pub const STORAGE_GRANT_ACTION_REVOKE: u32 = 1;
 
 /// Filesystem code for a bounded native NovaFS volume.
 pub const STORAGE_FS_NOVAFS: u32 = 4;
+
+/// Mount-mode code: no active mount (used only by volume enumeration for an
+/// unmounted tombstone).
+pub const STORAGE_MOUNT_NONE: u32 = 0;
+/// Mount-mode code: read-only (matches `nova_filesystem::volume::MountMode`).
+pub const STORAGE_MOUNT_READ_ONLY: u32 = 1;
+/// Mount-mode code: read/write (matches `nova_filesystem::volume::MountMode`).
+pub const STORAGE_MOUNT_READ_WRITE: u32 = 2;
+
+/// Encryption-state code: no encryption header or key slot.
+pub const STORAGE_ENCRYPTION_NONE: u32 = 0;
+/// Encryption-state code: encrypted and locked.
+pub const STORAGE_ENCRYPTION_LOCKED: u32 = 1;
+/// Encryption-state code: encrypted and unlocked.
+pub const STORAGE_ENCRYPTION_UNLOCKED: u32 = 2;
+
+/// Refusal code: no write refusal.
+pub const STORAGE_REFUSAL_NONE: u32 = 0;
+/// Refusal code: format has no runtime writer yet.
+pub const STORAGE_REFUSAL_WRITE_UNSUPPORTED: u32 = 1;
+/// Refusal code: volume is dirty.
+pub const STORAGE_REFUSAL_DIRTY: u32 = 2;
+/// Refusal code: volume is hibernated.
+pub const STORAGE_REFUSAL_HIBERNATED: u32 = 3;
+/// Refusal code: volume was left by Fast Startup.
+pub const STORAGE_REFUSAL_FAST_STARTUP: u32 = 4;
+/// Refusal code: pending log replay.
+pub const STORAGE_REFUSAL_PENDING_LOG_REPLAY: u32 = 5;
+/// Refusal code: unsupported feature.
+pub const STORAGE_REFUSAL_UNSUPPORTED_FEATURE: u32 = 6;
+/// Refusal code: read-only media or device.
+pub const STORAGE_REFUSAL_READ_ONLY_MEDIA: u32 = 7;
+/// Refusal code: damaged metadata.
+pub const STORAGE_REFUSAL_DAMAGED: u32 = 8;
+/// Refusal code: known but disabled format.
+pub const STORAGE_REFUSAL_UNSUPPORTED_FORMAT: u32 = 9;
+/// Refusal code: unrecognized format.
+pub const STORAGE_REFUSAL_UNRECOGNIZED: u32 = 10;
+/// Refusal code: mount grant required.
+pub const STORAGE_REFUSAL_NOT_GRANTED: u32 = 11;
+/// Refusal code: volume busy.
+pub const STORAGE_REFUSAL_BUSY: u32 = 12;
+/// Refusal code: volume unmounted.
+pub const STORAGE_REFUSAL_UNMOUNTED: u32 = 13;
+/// Refusal code: recognized filesystem metadata failed validation or mount.
+pub const STORAGE_REFUSAL_MOUNT_FAILED: u32 = 14;
+/// Refusal code: another partition already uses the same volume identity.
+pub const STORAGE_REFUSAL_DUPLICATE_ID: u32 = 15;
+/// Refusal code: no free volume slot remains in the service mount table.
+pub const STORAGE_REFUSAL_SLOT_LIMIT: u32 = 16;
+
+/// Partition state bit: the GPT entry was discovered and validated by the
+/// partition-table parser. Every returned partition has this bit.
+pub const STORAGE_PARTITION_DISCOVERED: u32 = 1 << 0;
+/// Partition state bit: the GPT partition table entry passed validation.
+pub const STORAGE_PARTITION_TABLE_VALIDATED: u32 = 1 << 1;
+/// Partition state bit: a known filesystem signature was detected. The
+/// signature is an untrusted hint and is reported in `detected_fs_type`.
+pub const STORAGE_PARTITION_SIGNATURE_DETECTED: u32 = 1 << 2;
+/// Partition state bit: the detected signature maps to a known format entry
+/// in the format registry.
+pub const STORAGE_PARTITION_FORMAT_RECOGNIZED: u32 = 1 << 3;
+/// Partition state bit: the recognized format is enabled for runtime use.
+pub const STORAGE_PARTITION_FORMAT_SUPPORTED: u32 = 1 << 4;
+/// Partition state bit: primary filesystem metadata parsed and validated.
+pub const STORAGE_PARTITION_METADATA_VALIDATED: u32 = 1 << 5;
+/// Partition state bit: the service has a volume mount grant for this volume.
+pub const STORAGE_PARTITION_MOUNT_PERMITTED: u32 = 1 << 6;
+/// Partition state bit: the volume is currently mounted read-only.
+pub const STORAGE_PARTITION_MOUNTED_RO: u32 = 1 << 7;
+/// Partition state bit: the volume is currently mounted read/write.
+pub const STORAGE_PARTITION_MOUNTED_RW: u32 = 1 << 8;
+/// Partition state bit: mount or metadata validation failed.
+pub const STORAGE_PARTITION_MOUNT_FAILED: u32 = 1 << 9;
+/// Partition state bit: mount was refused by service policy or a table limit.
+pub const STORAGE_PARTITION_MOUNT_REFUSED: u32 = 1 << 10;
+/// Partition state bit: another partition already uses the derived identity.
+pub const STORAGE_PARTITION_DUPLICATE_ID: u32 = 1 << 11;
+/// Partition state bit: the recognized format exists but is disabled.
+pub const STORAGE_PARTITION_FORMAT_DISABLED: u32 = 1 << 12;
+/// Value of `PartitionEnumEntry::volume_index` when no mount slot exists.
+pub const STORAGE_VOLUME_INDEX_NONE: u32 = 0xffff_ffff;
+/// Largest number of partition records in one page reply.
+pub const MAX_PARTITION_ENUM_ENTRIES: usize = 64;
+
+/// Capability bit: read access.
+pub const STORAGE_CAP_READ: u32 = 1 << 0;
+/// Capability bit: write access is mounted and granted.
+pub const STORAGE_CAP_WRITE: u32 = 1 << 1;
+/// Capability bit: flush is available.
+pub const STORAGE_CAP_FLUSH: u32 = 1 << 2;
+/// Capability bit: safe unmount is available.
+pub const STORAGE_CAP_UNMOUNT: u32 = 1 << 3;
+/// Capability bit: a formatting path exists for this role.
+pub const STORAGE_CAP_FORMAT: u32 = 1 << 4;
+/// Capability bit: label editing is granted.
+pub const STORAGE_CAP_LABEL_EDIT: u32 = 1 << 5;
+/// Capability bit: volume details are readable.
+pub const STORAGE_CAP_DETAILS: u32 = 1 << 6;
+
+/// Unmount flag: flush first, then invalidate open handles on that volume.
+pub const STORAGE_UNMOUNT_FLAG_FORCE: u32 = 1;
 
 /// Largest data chunk carried by one protocol-v2 read or write record.
 pub const MAX_STORAGE_DATA_CHUNK_BYTES: usize = 4096;
@@ -256,7 +386,8 @@ pub struct ListDirRequest {
     /// Zero-based entry offset to resume from.
     pub cookie: u32,
     /// Maximum entries requested; values above
-    /// [`MAX_DIR_ENTRIES_PER_REPLY`] are clamped by the service.
+    /// [`MAX_DIR_ENTRIES_PER_REPLY`] are clamped by the service; zero is
+    /// rejected with `STATUS_INVALID_ARGUMENT`.
     pub max_entries: u32,
 }
 
@@ -610,6 +741,361 @@ pub struct FlushRequest {
     pub header: StorageRequestHeader,
 }
 
+/// Mount-record request for one volume.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VolumeRecordRequest {
+    /// Common request header with [`STORAGE_OP_VOLUME_RECORD`].
+    pub header: StorageRequestHeader,
+    /// Zero-based volume index from [`VolumesReply`].
+    pub volume_index: u32,
+    /// Reserved, zero.
+    pub reserved: u32,
+}
+
+/// Full mount record for one mounted volume.
+///
+/// The fixed layout is 128 bytes with no implicit padding: header (16),
+/// volume ID (16), first LBA (8), block count (8), nine 32-bit fields (36),
+/// label bytes (36) and a trailing reserved 64-bit field (8).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VolumeRecordReply {
+    /// Common reply header.
+    pub header: StorageReplyHeader,
+    /// Stable 16-byte volume identifier, independent of label and order.
+    pub volume_id: [u8; 16],
+    /// First absolute device LBA of the partition.
+    pub first_lba: u64,
+    /// Partition length in logical blocks.
+    pub block_count: u64,
+    /// Zero-based GPT partition index.
+    pub partition_index: u32,
+    /// Filesystem code (`STORAGE_FS_*`).
+    pub fs_type: u32,
+    /// Filesystem format version reported by the enabled format handler.
+    pub fs_version: u32,
+    /// Mount mode (`STORAGE_MOUNT_*`).
+    pub mode: u32,
+    /// Highest mode granted in the volume mount grant table
+    /// (`STORAGE_MOUNT_*`, or zero when no grant exists).
+    pub grant_mode: u32,
+    /// Encryption state (`STORAGE_ENCRYPTION_*`).
+    pub encryption_state: u32,
+    /// Write refusal reason (`STORAGE_REFUSAL_*`).
+    pub refusal_reason: u32,
+    /// Capability bits (`STORAGE_CAP_*`).
+    pub capabilities: u32,
+    /// Number of valid bytes in [`Self::label`].
+    pub label_len: u32,
+    /// Volume label or partition name bytes, zero-padded after `label_len`.
+    pub label: [u8; 36],
+    /// Reserved, zero.
+    pub reserved: u64,
+}
+
+/// Per-volume flush request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FlushVolumeRequest {
+    /// Common request header with [`STORAGE_OP_FLUSH_VOLUME`].
+    pub header: StorageRequestHeader,
+    /// Zero-based volume index.
+    pub volume_index: u32,
+    /// Reserved, zero.
+    pub reserved: u32,
+}
+
+/// Safe unmount request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UnmountRequest {
+    /// Common request header with [`STORAGE_OP_UNMOUNT`].
+    pub header: StorageRequestHeader,
+    /// Zero-based volume index.
+    pub volume_index: u32,
+    /// Zero, or [`STORAGE_UNMOUNT_FLAG_FORCE`] to flush and then invalidate
+    /// open handles on this volume. Any other bit is rejected.
+    pub flags: u32,
+}
+
+/// Enumeration request for every discovered volume slot.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VolumeEnumerateRequest {
+    /// Common request header with [`STORAGE_OP_VOLUME_ENUMERATE`].
+    pub header: StorageRequestHeader,
+}
+
+/// One enumerated volume slot, mounted or unmounted.
+///
+/// The field layout is 96 bytes with no padding: 16-byte volume ID, two
+/// 64-bit geometry fields, six 32-bit fields, a 36-byte label and a 32-bit
+/// trailing reserved field. An unmounted tombstone keeps its volume ID,
+/// geometry, filesystem type and label, reports `mode = STORAGE_MOUNT_NONE`,
+/// `mounted = 0`, `refusal_reason = STORAGE_REFUSAL_UNMOUNTED` and zero
+/// capabilities.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VolumeEnumEntry {
+    /// Stable 16-byte volume identifier.
+    pub volume_id: [u8; 16],
+    /// First absolute device LBA of the partition.
+    pub first_lba: u64,
+    /// Partition length in logical blocks.
+    pub block_count: u64,
+    /// Zero-based GPT partition index.
+    pub partition_index: u32,
+    /// Filesystem code (`STORAGE_FS_*`).
+    pub fs_type: u32,
+    /// Mount mode (`STORAGE_MOUNT_*`, or `STORAGE_MOUNT_NONE` if unmounted).
+    pub mode: u32,
+    /// Refusal reason (`STORAGE_REFUSAL_*`).
+    pub refusal_reason: u32,
+    /// One when the volume is currently mounted, zero for a tombstone.
+    pub mounted: u32,
+    /// Number of valid bytes in [`Self::label`].
+    pub label_len: u32,
+    /// Volume label or partition name bytes, zero-padded after `label_len`.
+    pub label: [u8; 36],
+    /// Reserved, zero.
+    pub reserved: u32,
+}
+
+/// Enumeration reply for all volume slots.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VolumeEnumerateReply {
+    /// Common reply header.
+    pub header: StorageReplyHeader,
+    /// Number of valid entries in [`Self::entries`].
+    pub count: u32,
+    /// Reserved, zero.
+    pub reserved: u32,
+    /// Volume slots; entries after `count` are zero.
+    pub entries: [VolumeEnumEntry; MAX_STORAGE_VOLUMES],
+}
+
+/// Partition-state enumeration request.
+///
+/// `start_index` is the zero-based ordinal in the validated partition list.
+/// `max_entries` is clamped to [`MAX_PARTITION_ENUM_ENTRIES`]; zero returns no
+/// entries, reports the total count, and leaves `next_index` at `start_index`
+/// when `start_index < total` (or `total` when past the end).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PartitionEnumerateRequest {
+    /// Common request header with [`STORAGE_OP_PARTITION_ENUMERATE`].
+    pub header: StorageRequestHeader,
+    /// First partition ordinal to return.
+    pub start_index: u32,
+    /// Maximum entries requested.
+    pub max_entries: u32,
+}
+
+/// One discovered partition with distinct discovery, validation and mount
+/// state.
+///
+/// The field layout is 112 bytes with no padding: 16-byte derived volume ID,
+/// two 64-bit geometry fields, eight 32-bit fields, a 36-byte partition name,
+/// 4 bytes of alignment padding and a trailing 64-bit reserved field.
+/// `detected_fs_type` is an untrusted signature hint; `fs_type` is non-zero
+/// only after metadata validation. `volume_index` is the mount-slot index or
+/// [`STORAGE_VOLUME_INDEX_NONE`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PartitionEnumEntry {
+    /// Discovery-derived stable 16-byte volume identifier.
+    pub volume_id: [u8; 16],
+    /// First absolute device LBA.
+    pub first_lba: u64,
+    /// Partition length in logical blocks.
+    pub block_count: u64,
+    /// Original zero-based GPT partition index.
+    pub partition_index: u32,
+    /// Mount-slot index, or [`STORAGE_VOLUME_INDEX_NONE`].
+    pub volume_index: u32,
+    /// `STORAGE_PARTITION_*` state bits.
+    pub state_bits: u32,
+    /// Validated filesystem code, or zero before metadata validation.
+    pub fs_type: u32,
+    /// Untrusted signature-detection hint, or zero when no signature matched.
+    pub detected_fs_type: u32,
+    /// Current mount mode (`STORAGE_MOUNT_*`), or zero when not mounted.
+    pub mount_mode: u32,
+    /// Refusal or failure code (`STORAGE_REFUSAL_*`).
+    pub refusal_reason: u32,
+    /// Number of valid bytes in [`Self::label`].
+    pub label_len: u32,
+    /// Partition name bytes, zero-padded after `label_len`.
+    pub label: [u8; 36],
+    /// Reserved, zero.
+    pub reserved: u64,
+}
+
+/// Per-volume mount-grant mutation request.
+///
+/// The record is 40 bytes with no implicit padding: the 16-byte header and
+/// six 32-bit fields. `volume_index` names the live mount slot. `action` is
+/// [`STORAGE_GRANT_ACTION_SET`] or [`STORAGE_GRANT_ACTION_REVOKE`]. `uid` must
+/// be non-zero. For `SET`, `mode` is [`STORAGE_MOUNT_READ_ONLY`] or
+/// [`STORAGE_MOUNT_READ_WRITE`] and `can_edit_label` must be zero or one. For
+/// `REVOKE`, both must be zero. `reserved` must be zero.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MountGrantRequest {
+    /// Common request header with [`STORAGE_OP_MOUNT_GRANT`].
+    pub header: StorageRequestHeader,
+    /// Zero-based live volume index.
+    pub volume_index: u32,
+    /// Mutation action (`STORAGE_GRANT_ACTION_*`).
+    pub action: u32,
+    /// Local user identifier, non-zero.
+    pub uid: u32,
+    /// Requested mode for `SET` (`STORAGE_MOUNT_*`), zero for `REVOKE`.
+    pub mode: u32,
+    /// One to allow label editing, zero otherwise; zero for `REVOKE`.
+    pub can_edit_label: u32,
+    /// Reserved, must be zero.
+    pub reserved: u32,
+}
+
+impl PartitionEnumEntry {
+    /// Zero placeholder used for unused entries after `count`.
+    pub const EMPTY: Self = Self {
+        volume_id: [0; 16],
+        first_lba: 0,
+        block_count: 0,
+        partition_index: 0,
+        volume_index: 0,
+        state_bits: 0,
+        fs_type: 0,
+        detected_fs_type: 0,
+        mount_mode: 0,
+        refusal_reason: 0,
+        label_len: 0,
+        label: [0; 36],
+        reserved: 0,
+    };
+}
+
+/// Partition-state enumeration reply page.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PartitionEnumerateReply {
+    /// Common reply header.
+    pub header: StorageReplyHeader,
+    /// Total validated partition count.
+    pub total: u32,
+    /// Number of valid entries in [`Self::entries`].
+    pub count: u32,
+    /// Ordinal to pass as `start_index` for the next page.
+    pub next_index: u32,
+    /// Reserved, zero.
+    pub reserved: u32,
+    /// Returned partition records; entries after `count` are zero.
+    pub entries: [PartitionEnumEntry; MAX_PARTITION_ENUM_ENTRIES],
+}
+
+/// Paged directory-listing request with an opaque continuation token.
+///
+/// A zero `token` starts at the first entry. A non-zero token must match the
+/// single-use token issued by the previous reply for this same directory
+/// handle; an old, forged or foreign token returns `STATUS_STALE_CONTINUATION`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ListDirV2Request {
+    /// Common request header with [`STORAGE_OP_LIST_DIR_V2`].
+    pub header: StorageRequestHeader,
+    /// Directory handle from [`OpenDirReply`].
+    pub dir_handle: u64,
+    /// Zero to start, or the previous reply's `next_token`.
+    pub token: u64,
+    /// Maximum entries requested; values above 4 are clamped; zero is
+    /// rejected with `STATUS_INVALID_ARGUMENT`.
+    pub max_entries: u32,
+    /// Reserved, must be zero.
+    pub reserved: u32,
+}
+
+/// Paged directory-listing reply.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ListDirV2Reply {
+    /// Common reply header.
+    pub header: StorageReplyHeader,
+    /// Number of valid entries in [`Self::entries`].
+    pub count: u32,
+    /// One when more entries may follow, zero at the end of the directory.
+    pub has_more: u32,
+    /// Non-zero single-use token for the next page.
+    pub next_token: u64,
+    /// Returned entries; entries after `count` are zero. The `cookie` field
+    /// carries the low 32 bits of `next_token` for legacy clients.
+    pub entries: [DirEntry; MAX_DIR_ENTRIES_PER_REPLY],
+}
+
+/// Storage-service measurement request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StorageStatsRequest {
+    /// Common request header with [`STORAGE_OP_STORAGE_STATS`].
+    pub header: StorageRequestHeader,
+}
+
+/// Bounded storage-service resource measurements.
+///
+/// The field layout is 96 bytes with no padding: the 16-byte header and twenty
+/// 32-bit fields. Counters are updated on the single service task. The stack
+/// value is a sampled low-water measurement (lower bound), not a painted-stack
+/// exact maximum.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StorageStatsReply {
+    /// Common reply header.
+    pub header: StorageReplyHeader,
+    /// Configured service stack size in bytes.
+    pub stack_limit_bytes: u32,
+    /// Largest sampled stack use since service start in bytes.
+    pub stack_high_water_bytes: u32,
+    /// Accounted static table bytes.
+    pub static_table_budget_bytes: u32,
+    /// Static table budget limit in bytes.
+    pub static_table_limit_bytes: u32,
+    /// Directory cache bytes currently reserved (zero after streaming).
+    pub directory_cache_bytes: u32,
+    /// Directory cache byte limit.
+    pub directory_cache_limit_bytes: u32,
+    /// Peak directory cache entries used.
+    pub directory_cache_peak_entries: u32,
+    /// Peak directory cache bytes used.
+    pub directory_cache_peak_bytes: u32,
+    /// Request buffer bytes.
+    pub request_buffer_bytes: u32,
+    /// Largest fixed reply record size in bytes.
+    pub largest_reply_record_bytes: u32,
+    /// Open-file table limit.
+    pub open_file_limit: u32,
+    /// Peak live open-file slots.
+    pub open_file_peak: u32,
+    /// Open-directory table limit.
+    pub open_dir_limit: u32,
+    /// Peak live open-directory slots.
+    pub open_dir_peak: u32,
+    /// Volume slot limit.
+    pub volume_limit: u32,
+    /// Current volume slot count, including tombstones.
+    pub volume_count: u32,
+    /// Partition table capacity.
+    pub partition_limit: u32,
+    /// Validated partition count.
+    pub partition_count: u32,
+    /// Number of stack samples taken.
+    pub stack_samples: u32,
+    /// Reserved, zero.
+    pub reserved: u32,
+}
+
 /// Returns true when `opcode` is one of the defined storage operations.
 pub const fn is_known_opcode(opcode: u32) -> bool {
     matches!(
@@ -632,6 +1118,14 @@ pub const fn is_known_opcode(opcode: u32) -> bool {
             | STORAGE_OP_REMOVE
             | STORAGE_OP_RENAME
             | STORAGE_OP_FLUSH
+            | STORAGE_OP_VOLUME_RECORD
+            | STORAGE_OP_FLUSH_VOLUME
+            | STORAGE_OP_UNMOUNT
+            | STORAGE_OP_VOLUME_ENUMERATE
+            | STORAGE_OP_PARTITION_ENUMERATE
+            | STORAGE_OP_LIST_DIR_V2
+            | STORAGE_OP_STORAGE_STATS
+            | STORAGE_OP_MOUNT_GRANT
     )
 }
 
@@ -705,6 +1199,18 @@ mod tests {
             size_of::<RemoveRequest>(),
             size_of::<RenameRequest>(),
             size_of::<FlushRequest>(),
+            size_of::<VolumeRecordRequest>(),
+            size_of::<VolumeRecordReply>(),
+            size_of::<FlushVolumeRequest>(),
+            size_of::<UnmountRequest>(),
+            size_of::<VolumeEnumerateRequest>(),
+            size_of::<VolumeEnumerateReply>(),
+            size_of::<PartitionEnumerateRequest>(),
+            size_of::<PartitionEnumerateReply>(),
+            size_of::<ListDirV2Request>(),
+            size_of::<ListDirV2Reply>(),
+            size_of::<StorageStatsRequest>(),
+            size_of::<StorageStatsReply>(),
         ];
 
         for bytes in records {
@@ -750,6 +1256,97 @@ mod tests {
         assert_eq!(size_of::<RemoveRequest>(), 160);
         assert_eq!(size_of::<RenameRequest>(), 288);
         assert_eq!(size_of::<FlushRequest>(), 16);
+        assert_eq!(size_of::<VolumeRecordRequest>(), 24);
+        assert_eq!(size_of::<VolumeRecordReply>(), 128);
+        assert_eq!(size_of::<VolumeEnumerateRequest>(), 16);
+        assert_eq!(size_of::<VolumeEnumEntry>(), 96);
+        assert_eq!(size_of::<VolumeEnumerateReply>(), 16 + 8 + 5 * 96);
+        assert!(is_known_opcode(STORAGE_OP_VOLUME_RECORD));
+        assert!(is_known_opcode(STORAGE_OP_FLUSH_VOLUME));
+        assert!(is_known_opcode(STORAGE_OP_UNMOUNT));
+        assert!(is_known_opcode(STORAGE_OP_VOLUME_ENUMERATE));
+        assert!(is_known_opcode(STORAGE_OP_PARTITION_ENUMERATE));
+        assert!(is_known_opcode(STORAGE_OP_LIST_DIR_V2));
+        assert!(is_known_opcode(STORAGE_OP_STORAGE_STATS));
+        assert!(is_known_opcode(STORAGE_OP_MOUNT_GRANT));
+        assert_eq!(size_of::<MountGrantRequest>(), 40);
+        assert_eq!(STORAGE_GRANT_ACTION_SET, 0);
+        assert_eq!(STORAGE_GRANT_ACTION_REVOKE, 1);
+        assert!(!is_known_opcode(27));
+        assert_eq!(size_of::<PartitionEnumerateRequest>(), 24);
+        assert_eq!(size_of::<PartitionEnumEntry>(), 112);
+        assert_eq!(
+            size_of::<PartitionEnumerateReply>(),
+            16 + 16 + MAX_PARTITION_ENUM_ENTRIES * 112
+        );
+        assert_eq!(size_of::<ListDirV2Request>(), 40);
+        assert_eq!(
+            size_of::<ListDirV2Reply>(),
+            32 + MAX_DIR_ENTRIES_PER_REPLY * 88
+        );
+        assert_eq!(size_of::<StorageStatsRequest>(), 16);
+        assert_eq!(size_of::<StorageStatsReply>(), 96);
+        assert_eq!(STORAGE_REFUSAL_MOUNT_FAILED, 14);
+        assert_eq!(STORAGE_REFUSAL_DUPLICATE_ID, 15);
+        assert_eq!(STORAGE_REFUSAL_SLOT_LIMIT, 16);
+        assert_eq!(STORAGE_PARTITION_DISCOVERED, 1);
+        assert_eq!(STORAGE_PARTITION_FORMAT_DISABLED, 1 << 12);
+        assert_eq!(STORAGE_VOLUME_INDEX_NONE, 0xffff_ffff);
+        assert_eq!(MAX_PARTITION_ENUM_ENTRIES, 64);
+        assert_eq!(size_of::<FlushVolumeRequest>(), 24);
+        assert_eq!(size_of::<UnmountRequest>(), 24);
+        assert_eq!(STORAGE_MOUNT_READ_ONLY, 1);
+        assert_eq!(STORAGE_MOUNT_READ_WRITE, 2);
+        assert_eq!(STORAGE_REFUSAL_NONE, 0);
+        assert_eq!(STORAGE_REFUSAL_UNMOUNTED, 13);
+        assert_eq!(STORAGE_CAP_READ, 1);
+        assert_eq!(STORAGE_CAP_DETAILS, 1 << 6);
+        assert_eq!(STORAGE_UNMOUNT_FLAG_FORCE, 1);
+    }
+
+    #[test]
+    fn volume_record_offsets_match_the_fixed_layout() {
+        let reply = VolumeRecordReply {
+            header: StorageReplyHeader::new(1, STATUS_OK, 0),
+            volume_id: [0; 16],
+            first_lba: 0,
+            block_count: 0,
+            partition_index: 0,
+            fs_type: 0,
+            fs_version: 0,
+            mode: 0,
+            grant_mode: 0,
+            encryption_state: 0,
+            refusal_reason: 0,
+            capabilities: 0,
+            label_len: 0,
+            label: [0; 36],
+            reserved: 0,
+        };
+        let base = core::ptr::addr_of!(reply) as usize;
+        assert_eq!(core::ptr::addr_of!(reply.volume_id) as usize - base, 16);
+        assert_eq!(core::ptr::addr_of!(reply.first_lba) as usize - base, 32);
+        assert_eq!(core::ptr::addr_of!(reply.block_count) as usize - base, 40);
+        assert_eq!(
+            core::ptr::addr_of!(reply.partition_index) as usize - base,
+            48
+        );
+        assert_eq!(core::ptr::addr_of!(reply.fs_type) as usize - base, 52);
+        assert_eq!(core::ptr::addr_of!(reply.fs_version) as usize - base, 56);
+        assert_eq!(core::ptr::addr_of!(reply.mode) as usize - base, 60);
+        assert_eq!(core::ptr::addr_of!(reply.grant_mode) as usize - base, 64);
+        assert_eq!(
+            core::ptr::addr_of!(reply.encryption_state) as usize - base,
+            68
+        );
+        assert_eq!(
+            core::ptr::addr_of!(reply.refusal_reason) as usize - base,
+            72
+        );
+        assert_eq!(core::ptr::addr_of!(reply.capabilities) as usize - base, 76);
+        assert_eq!(core::ptr::addr_of!(reply.label_len) as usize - base, 80);
+        assert_eq!(core::ptr::addr_of!(reply.label) as usize - base, 84);
+        assert_eq!(core::ptr::addr_of!(reply.reserved) as usize - base, 120);
     }
 
     #[test]
@@ -792,6 +1389,14 @@ mod tests {
             STORAGE_OP_REMOVE,
             STORAGE_OP_RENAME,
             STORAGE_OP_FLUSH,
+            STORAGE_OP_VOLUME_RECORD,
+            STORAGE_OP_FLUSH_VOLUME,
+            STORAGE_OP_UNMOUNT,
+            STORAGE_OP_VOLUME_ENUMERATE,
+            STORAGE_OP_PARTITION_ENUMERATE,
+            STORAGE_OP_LIST_DIR_V2,
+            STORAGE_OP_STORAGE_STATS,
+            STORAGE_OP_MOUNT_GRANT,
         ];
 
         for (index, first) in opcodes.iter().enumerate() {

@@ -15,14 +15,17 @@ use nova_syscall::storage::{
     VolumesRequest,
 };
 use nova_syscall::{
-    ABI_RECORD_VERSION, ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID, ERROR_PERMISSION, ERROR_STATE,
-    HandleCloseRequest, HandleCloseResponse, HandleTransfer, IpcCallRequest, IpcCallResponse,
-    IpcReceiveRequest, IpcReceiveResponse, IpcReplyRequest, IpcReplyResponse, IpcSendRequest,
-    IpcSendResponse, MAX_IPC_PAYLOAD_BYTES, MAX_STORAGE_VOLUMES, MAX_TRANSFER_HANDLES,
-    RandomRequest, RandomResponse, RecordHeader, ResponseHeader, SYS_EXIT, SYS_GETPID,
-    SYS_HANDLE_CLOSE, SYS_IPC_CALL, SYS_IPC_RECEIVE, SYS_IPC_REPLY, SYS_IPC_SEND,
-    SYS_SERVICE_START, SYS_UPTIME_INFO, SYS_WAIT_TRY, SYS_WRITE, SYS_YIELD, ServiceStartRequest,
-    ServiceStartResponse, UPTIME_INFO_BYTES, UptimeInfo, WaitTryRequest, WaitTryResponse, is_error,
+    ABI_RECORD_VERSION, CallerIdentity, ERROR_ARGUMENT, ERROR_FAULT, ERROR_INVALID,
+    ERROR_PERMISSION, ERROR_STATE, HandleCloseRequest, HandleCloseResponse, HandleTransfer,
+    IdentityBindRequest, IdentityBindResponse, IdentityVerifyRequest, IdentityVerifyResponse,
+    IpcCallRequest, IpcCallResponse, IpcReceiveIdentityResponse, IpcReceiveRequest,
+    IpcReceiveResponse, IpcReplyRequest, IpcReplyResponse, IpcSendRequest, IpcSendResponse,
+    MAX_IPC_PAYLOAD_BYTES, MAX_STORAGE_VOLUMES, MAX_TRANSFER_HANDLES, PRINCIPAL_ROLE_NONE,
+    RandomRequest, RandomResponse, RecordHeader, ResponseHeader, SYS_EXIT, SYS_HANDLE_CLOSE,
+    SYS_IDENTITY_BIND, SYS_IDENTITY_VERIFY, SYS_IPC_CALL, SYS_IPC_RECEIVE,
+    SYS_IPC_RECEIVE_IDENTITY, SYS_IPC_REPLY, SYS_IPC_SEND, SYS_SERVICE_START, SYS_UPTIME_INFO,
+    SYS_WAIT_TRY, SYS_WRITE, SYS_YIELD, ServiceStartRequest, ServiceStartResponse,
+    UPTIME_INFO_BYTES, UptimeInfo, WaitTryRequest, WaitTryResponse, is_error,
 };
 
 /// IPC payload upper bound re-exported for service-local receive buffers.
@@ -266,6 +269,183 @@ pub fn ipc_receive_poll(
         return Err(response.header.status);
     }
     Ok(response)
+}
+
+/// Polls one endpoint and returns the kernel-captured sender identity.
+///
+/// This is the additive syscall-48 path used by services that must authorize
+/// requests from the kernel-provided principal rather than message fields.
+/// Error and timeout behavior mirrors [`ipc_receive_poll`].
+pub fn ipc_receive_identity_poll(
+    endpoint_handle: u64,
+    payload_ptr: *mut u8,
+    payload_capacity: u32,
+    timeout_ticks: u64,
+) -> Result<IpcReceiveIdentityResponse, i32> {
+    if endpoint_handle == 0 || payload_capacity as usize > MAX_IPC {
+        return Err(nova_syscall::STATUS_INVALID_ARGUMENT);
+    }
+    let request = IpcReceiveRequest {
+        header: RecordHeader::new(size_of::<IpcReceiveRequest>() as u32),
+        flags: 0,
+        reserved: 0,
+        endpoint_handle,
+        payload_ptr: payload_ptr as u64,
+        payload_len: payload_capacity,
+        reserved2: 0,
+        timeout_ticks,
+    };
+    let mut response = IpcReceiveIdentityResponse {
+        response: IpcReceiveResponse {
+            header: ResponseHeader::new(0),
+            reply_handle: 0,
+            sender_pid: 0,
+            payload_len: 0,
+            handle_count: 0,
+            installed_handles: [0; MAX_TRANSFER_HANDLES],
+        },
+        identity: CallerIdentity::EMPTY,
+    };
+    let result = unsafe {
+        syscall4(
+            SYS_IPC_RECEIVE_IDENTITY,
+            &request as *const IpcReceiveRequest as u64,
+            size_of::<IpcReceiveRequest>() as u64,
+            &mut response as *mut IpcReceiveIdentityResponse as u64,
+            size_of::<IpcReceiveIdentityResponse>() as u64,
+        )
+    };
+    if is_error(result) {
+        return Err(syscall_error_status(result));
+    }
+    if response.response.header.version != ABI_RECORD_VERSION {
+        return Err(nova_syscall::STATUS_INVALID_ARGUMENT);
+    }
+    if response.response.header.status != nova_syscall::STATUS_OK {
+        return Err(response.response.header.status);
+    }
+    Ok(response)
+}
+
+/// Binds or revokes an account principal for one live target process instance.
+///
+/// The kernel validates the authority capability, the target instance token
+/// and System-principal protection, and allocates the session generation.
+/// Revocation uses `target_role = PRINCIPAL_ROLE_NONE` with zero account
+/// fields and returns the target process to `Unauthenticated`.
+pub fn identity_bind(
+    authority_handle: u64,
+    target_pid: u64,
+    target_instance: u64,
+    role: u32,
+    account_id: u32,
+    uid: u32,
+    gid: u32,
+    session_id: u32,
+) -> Result<u64, i32> {
+    if authority_handle == 0 {
+        return Err(nova_syscall::STATUS_INVALID_ARGUMENT);
+    }
+    let request = IdentityBindRequest {
+        header: RecordHeader::new(size_of::<IdentityBindRequest>() as u32),
+        authority_handle,
+        target_pid,
+        target_instance,
+        target_role: role,
+        reserved0: 0,
+        account_id,
+        uid,
+        gid,
+        session_id,
+        reserved1: 0,
+        reserved2: 0,
+    };
+    let mut response = IdentityBindResponse {
+        header: ResponseHeader::new(0),
+        session_generation: 0,
+        reserved: 0,
+    };
+    let result = unsafe {
+        syscall4(
+            SYS_IDENTITY_BIND,
+            &request as *const IdentityBindRequest as u64,
+            size_of::<IdentityBindRequest>() as u64,
+            &mut response as *mut IdentityBindResponse as u64,
+            size_of::<IdentityBindResponse>() as u64,
+        )
+    };
+    if is_error(result) {
+        return Err(syscall_error_status(result));
+    }
+    if response.header.version != ABI_RECORD_VERSION {
+        return Err(nova_syscall::STATUS_INVALID_ARGUMENT);
+    }
+    if response.header.status != nova_syscall::STATUS_OK {
+        return Err(response.header.status);
+    }
+    Ok(response.session_generation)
+}
+
+/// Revokes one bound user principal back to `Unauthenticated`.
+pub fn identity_revoke(
+    authority_handle: u64,
+    target_pid: u64,
+    target_instance: u64,
+) -> Result<(), i32> {
+    identity_bind(
+        authority_handle,
+        target_pid,
+        target_instance,
+        PRINCIPAL_ROLE_NONE,
+        0,
+        0,
+        0,
+        0,
+    )
+    .map(|_| ())
+}
+
+/// Checks whether a known process instance is still the live principal owner.
+///
+/// Only trusted System services may call this check. `Ok(true)` means the
+/// same live process instance still holds a principal; `Ok(false)` means the
+/// process exited, was reaped or its PID now belongs to another instance.
+pub fn identity_verify(target_pid: u64, target_instance: u64) -> Result<bool, i32> {
+    if target_pid == 0 || target_instance == 0 {
+        return Err(nova_syscall::STATUS_INVALID_ARGUMENT);
+    }
+    let request = IdentityVerifyRequest {
+        header: RecordHeader::new(size_of::<IdentityVerifyRequest>() as u32),
+        target_pid,
+        target_instance,
+    };
+    let mut response = IdentityVerifyResponse {
+        header: ResponseHeader::new(0),
+        live: 0,
+        reserved: 0,
+    };
+    let result = unsafe {
+        syscall4(
+            SYS_IDENTITY_VERIFY,
+            &request as *const IdentityVerifyRequest as u64,
+            size_of::<IdentityVerifyRequest>() as u64,
+            &mut response as *mut IdentityVerifyResponse as u64,
+            size_of::<IdentityVerifyResponse>() as u64,
+        )
+    };
+    if is_error(result) {
+        return Err(syscall_error_status(result));
+    }
+    if response.header.version != ABI_RECORD_VERSION || response.reserved != 0 {
+        return Err(nova_syscall::STATUS_INVALID_ARGUMENT);
+    }
+    if response.header.status == nova_syscall::STATUS_OK {
+        Ok(response.live == 1)
+    } else if response.header.status == nova_syscall::STATUS_STALE_IDENTITY {
+        Ok(false)
+    } else {
+        Err(response.header.status)
+    }
 }
 
 /// Replies once to a pending synchronous call.

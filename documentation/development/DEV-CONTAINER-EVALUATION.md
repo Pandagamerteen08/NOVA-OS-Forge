@@ -44,7 +44,7 @@ The QEMU boot harness is headless: it passes `-display none`, captures serial
 output to a file, and drives the monitor through standard input. It does not
 enable KVM or request host acceleration. When no accelerator such as KVM is
 available, as on Linux CI or in an ordinary container, QEMU uses software
-emulation (TCG), which is adequate for the seven-test sequential suite but slower for
+emulation (TCG), which is adequate for the eight-test sequential suite but slower for
 interactive use. `nova vm` is different: it launches a graphical
 QEMU with no explicit display option, so it needs a working display server.
 A container should be treated as headless for boot tests unless display

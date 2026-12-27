@@ -20,9 +20,9 @@ Key modules:
 - `build.py` builds and validates the single-entry production ISO (`NOVA OS`,
   normal kernel, allowlisted runtime assets), builds temporary isolated
   diagnostic images and handles explicit known-good promotion.
-- `test_boot.py` runs the seven-test QEMU suite (`normal`, `storage_probe`,
-  `exception`, `page_fault`, `block`, `driver`, `dma`), reads
-  `boot_markers.json` and writes the validation record only after all seven
+- `test_boot.py` runs the eight-test QEMU suite (`normal`, `storage_probe`,
+  `storage_write`, `exception`, `page_fault`, `block`, `driver`, `dma`), reads
+  `boot_markers.json` and writes the validation record only after all eight
   tests pass.
 - `verify.py` runs repository structure, placeholder, reference, link, badge
   and media checks.

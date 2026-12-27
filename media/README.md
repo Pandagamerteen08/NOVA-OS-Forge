@@ -69,7 +69,7 @@ work from a provisional production candidate ISO built from a modified tree
 final clean candidate (10,110,976 bytes, SHA-256
 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`, source
 commit `606de54701898a11af4f5f0883afc753a04b5429`, `source_dirty: false`) passed
-all seven tests. The suite defines seven sequential tests; validation records
+all seven tests. The suite defines eight sequential tests; validation records
 are kept outside `media/`. All QEMU evidence below is **QEMU/OVMF evidence
 only**, not physical-hardware validation. The known-good ISO is unchanged at
 18,962,432 bytes, SHA-256

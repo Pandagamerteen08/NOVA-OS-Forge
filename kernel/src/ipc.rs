@@ -12,12 +12,13 @@ use core::mem::size_of;
 
 use nova_security::{Capability, Handle, ObjectType, Rights};
 use nova_syscall::{
-    ERROR_FAULT, HandleCloseRequest, HandleCloseResponse, HandleInfoRequest, HandleInfoResponse,
-    HandleTransfer, IpcCallRequest, IpcCallResponse, IpcCancelRequest, IpcCancelResponse,
-    IpcReceiveRequest, IpcReceiveResponse, IpcReplyRequest, IpcReplyResponse, IpcSendRequest,
-    IpcSendResponse, MAX_IPC_PAYLOAD_BYTES, MAX_TRANSFER_HANDLES, STATUS_BUSY, STATUS_CANCELED,
-    STATUS_FAULT, STATUS_INVALID_ARGUMENT, STATUS_INVALID_HANDLE, STATUS_OK, STATUS_PEER_DEAD,
-    STATUS_STALE_HANDLE, STATUS_STATE, STATUS_TABLE_FULL, STATUS_TIMEOUT,
+    CallerIdentity, ERROR_FAULT, HandleCloseRequest, HandleCloseResponse, HandleInfoRequest,
+    HandleInfoResponse, HandleTransfer, IpcCallRequest, IpcCallResponse, IpcCancelRequest,
+    IpcCancelResponse, IpcReceiveIdentityResponse, IpcReceiveRequest, IpcReceiveResponse,
+    IpcReplyRequest, IpcReplyResponse, IpcSendRequest, IpcSendResponse, MAX_IPC_PAYLOAD_BYTES,
+    MAX_TRANSFER_HANDLES, STATUS_BUSY, STATUS_CANCELED, STATUS_FAULT, STATUS_INVALID_ARGUMENT,
+    STATUS_INVALID_HANDLE, STATUS_OK, STATUS_PEER_DEAD, STATUS_STALE_HANDLE, STATUS_STATE,
+    STATUS_TABLE_FULL, STATUS_TIMEOUT,
 };
 
 use nova_sched::WaitDescriptor;
@@ -34,6 +35,8 @@ pub const MAX_REPLIES: usize = 32;
 #[derive(Clone, Copy)]
 struct SenderMsg {
     pid: u64,
+    /// Kernel-captured sender identity at the start of the send or call.
+    identity: CallerIdentity,
     payload_ptr: u64,
     payload_len: u32,
     transfers: [Option<Capability>; MAX_TRANSFER_HANDLES],
@@ -53,6 +56,8 @@ struct ReceiverMsg {
     payload_len: u32,
     resp_ptr: u64,
     deadline: u64,
+    /// True when the receiver called `SYS_IPC_RECEIVE_IDENTITY` (48).
+    wants_identity: bool,
 }
 
 /// One endpoint's bounded rendezvous state.
@@ -330,8 +335,14 @@ fn prepare_sender(
         *slot = Some(capability);
     }
 
+    let identity = crate::principal::identity_for_pid(pid).ok_or(STATUS_STATE)?;
+    if identity.validate().is_err() || identity.sender_pid != pid {
+        return Err(STATUS_STATE);
+    }
+
     Ok(SenderMsg {
         pid,
+        identity,
         payload_ptr,
         payload_len,
         transfers: validated,
@@ -351,6 +362,9 @@ fn prepare_sender(
 /// rolled back, so neither process observes a partial message. The receiver
 /// response record is written on success.
 fn deliver_message(sender: &SenderMsg, receiver: ReceiverMsg) -> Result<Option<u32>, i32> {
+    if sender.identity.validate().is_err() || sender.identity.sender_pid != sender.pid {
+        return Err(STATUS_STATE);
+    }
     let sender_space = crate::process::space(sender.pid).ok_or(STATUS_PEER_DEAD)?;
     let receiver_space = crate::process::space(receiver.pid).ok_or(STATUS_PEER_DEAD)?;
 
@@ -360,11 +374,12 @@ fn deliver_message(sender: &SenderMsg, receiver: ReceiverMsg) -> Result<Option<u
 
     validate_payload_read(sender.pid, sender.payload_ptr, sender.payload_len)?;
     validate_payload_write(receiver.pid, receiver.payload_ptr, sender.payload_len)?;
-    validate_payload_write(
-        receiver.pid,
-        receiver.resp_ptr,
-        size_of::<IpcReceiveResponse>() as u32,
-    )?;
+    let response_size = if receiver.wants_identity {
+        size_of::<IpcReceiveIdentityResponse>()
+    } else {
+        size_of::<IpcReceiveResponse>()
+    };
+    validate_payload_write(receiver.pid, receiver.resp_ptr, response_size as u32)?;
 
     let needed = sender.handle_count as usize + usize::from(sender.is_call);
     let free = capability::free_slots(receiver.pid).ok_or(STATUS_PEER_DEAD)?;
@@ -458,7 +473,17 @@ fn deliver_message(sender: &SenderMsg, receiver: ReceiverMsg) -> Result<Option<u
         installed_handles,
     };
 
-    if write_user(receiver.pid, receiver.resp_ptr, &response).is_err() {
+    let write_ok = if receiver.wants_identity {
+        let full = IpcReceiveIdentityResponse {
+            response,
+            identity: sender.identity,
+        };
+        write_user(receiver.pid, receiver.resp_ptr, &full).is_ok()
+    } else {
+        write_user(receiver.pid, receiver.resp_ptr, &response).is_ok()
+    };
+
+    if !write_ok {
         for slot in installed_caps[..installed_count].iter().flatten() {
             let _ = capability::remove(receiver.pid, slot.0);
         }
@@ -487,18 +512,44 @@ fn complete_sender_send(sender: &SenderMsg) -> bool {
     crate::user_sched::ipc_complete_task(sender.pid, 0)
 }
 
-/// Fails a blocked receiver's response after a delivery attempt fails.
-fn fail_blocked_receiver(receiver: ReceiverMsg, status: i32) {
-    let response = IpcReceiveResponse {
+fn empty_receive_response(status: i32) -> IpcReceiveResponse {
+    IpcReceiveResponse {
         header: nova_syscall::ResponseHeader::new(status),
         reply_handle: 0,
         sender_pid: 0,
         payload_len: 0,
         handle_count: 0,
         installed_handles: [0; MAX_TRANSFER_HANDLES],
-    };
+    }
+}
 
-    let result = match write_user(receiver.pid, receiver.resp_ptr, &response) {
+fn write_receive_result(
+    pid: u64,
+    resp_ptr: u64,
+    response: &IpcReceiveResponse,
+    wants_identity: bool,
+) -> Result<(), ()> {
+    if wants_identity {
+        let full = IpcReceiveIdentityResponse {
+            response: *response,
+            identity: CallerIdentity::EMPTY,
+        };
+        write_user(pid, resp_ptr, &full)
+    } else {
+        write_user(pid, resp_ptr, response)
+    }
+}
+
+/// Fails a blocked receiver's response after a delivery attempt fails.
+fn fail_blocked_receiver(receiver: ReceiverMsg, status: i32) {
+    let response = empty_receive_response(status);
+
+    let result = match write_receive_result(
+        receiver.pid,
+        receiver.resp_ptr,
+        &response,
+        receiver.wants_identity,
+    ) {
         Ok(()) => 0,
         Err(()) => ERROR_FAULT,
     };
@@ -773,18 +824,39 @@ pub fn syscall_call(pid: u64, frame: *mut u64, req: &IpcCallRequest, resp_ptr: u
     block_or_deliver_sender(pid, frame, req.endpoint_handle, sender, resp_ptr)
 }
 
-/// Handles `SYS_IPC_RECEIVE`.
+/// Handles `SYS_IPC_RECEIVE` (21): the legacy 64-byte response is unchanged.
 pub fn syscall_receive(pid: u64, frame: *mut u64, req: &IpcReceiveRequest, resp_ptr: u64) -> u64 {
+    syscall_receive_inner(pid, frame, req, resp_ptr, false)
+}
+
+/// Handles `SYS_IPC_RECEIVE_IDENTITY` (48): appends the kernel-captured
+/// sender identity to the unchanged 64-byte receive response prefix.
+pub fn syscall_receive_identity(
+    pid: u64,
+    frame: *mut u64,
+    req: &IpcReceiveRequest,
+    resp_ptr: u64,
+) -> u64 {
+    syscall_receive_inner(pid, frame, req, resp_ptr, true)
+}
+
+fn syscall_receive_inner(
+    pid: u64,
+    frame: *mut u64,
+    req: &IpcReceiveRequest,
+    resp_ptr: u64,
+    wants_identity: bool,
+) -> u64 {
     if let Err(status) = validate_common(req.flags, req.reserved) {
-        return finish_receive_error(pid, resp_ptr, status);
+        return finish_receive_error(pid, resp_ptr, status, wants_identity);
     }
 
     if req.reserved2 != 0 {
-        return finish_receive_error(pid, resp_ptr, STATUS_INVALID_ARGUMENT);
+        return finish_receive_error(pid, resp_ptr, STATUS_INVALID_ARGUMENT, wants_identity);
     }
 
     if req.payload_len as usize > MAX_IPC_PAYLOAD_BYTES {
-        return finish_receive_error(pid, resp_ptr, STATUS_INVALID_ARGUMENT);
+        return finish_receive_error(pid, resp_ptr, STATUS_INVALID_ARGUMENT, wants_identity);
     }
 
     let endpoint = match capability::require(
@@ -794,22 +866,32 @@ pub fn syscall_receive(pid: u64, frame: *mut u64, req: &IpcReceiveRequest, resp_
         Rights::RECEIVE,
     ) {
         Ok(endpoint) => endpoint,
-        Err(error) => return finish_receive_error(pid, resp_ptr, capability::error_status(error)),
+        Err(error) => {
+            return finish_receive_error(
+                pid,
+                resp_ptr,
+                capability::error_status(error),
+                wants_identity,
+            );
+        }
     };
 
     let endpoint_id = endpoint.object_id;
     let Some(index) = endpoint_index(endpoint_id) else {
-        return finish_receive_error(pid, resp_ptr, STATUS_INVALID_HANDLE);
+        return finish_receive_error(pid, resp_ptr, STATUS_INVALID_HANDLE, wants_identity);
     };
 
     if validate_payload_write(pid, req.payload_ptr, req.payload_len).is_err() {
-        return finish_receive_error(pid, resp_ptr, STATUS_FAULT);
+        return finish_receive_error(pid, resp_ptr, STATUS_FAULT, wants_identity);
     }
 
-    if let Err(status) =
-        validate_payload_write(pid, resp_ptr, size_of::<IpcReceiveResponse>() as u32)
-    {
-        return finish_receive_error(pid, resp_ptr, status);
+    let response_size = if wants_identity {
+        size_of::<IpcReceiveIdentityResponse>()
+    } else {
+        size_of::<IpcReceiveResponse>()
+    };
+    if let Err(status) = validate_payload_write(pid, resp_ptr, response_size as u32) {
+        return finish_receive_error(pid, resp_ptr, status, wants_identity);
     }
 
     let receiver = ReceiverMsg {
@@ -818,6 +900,7 @@ pub fn syscall_receive(pid: u64, frame: *mut u64, req: &IpcReceiveRequest, resp_
         payload_len: req.payload_len,
         resp_ptr,
         deadline: make_deadline(req.timeout_ticks),
+        wants_identity,
     };
 
     // Safety: single-core kernel path with interrupts disabled.
@@ -827,7 +910,7 @@ pub fn syscall_receive(pid: u64, frame: *mut u64, req: &IpcReceiveRequest, resp_
     };
 
     if !live {
-        return finish_receive_error(pid, resp_ptr, STATUS_INVALID_HANDLE);
+        return finish_receive_error(pid, resp_ptr, STATUS_INVALID_HANDLE, wants_identity);
     }
 
     if let Some(sender) = pending_sender {
@@ -837,7 +920,7 @@ pub fn syscall_receive(pid: u64, frame: *mut u64, req: &IpcReceiveRequest, resp_
                 if sender.is_call {
                     let Some(reply_id) = reply_id else {
                         fail_blocked_sender(&sender, STATUS_STATE);
-                        return finish_receive_error(pid, resp_ptr, STATUS_STATE);
+                        return finish_receive_error(pid, resp_ptr, STATUS_STATE, wants_identity);
                     };
                     if !crate::user_sched::ipc_transition_wait(
                         sender.pid,
@@ -847,23 +930,23 @@ pub fn syscall_receive(pid: u64, frame: *mut u64, req: &IpcReceiveRequest, resp_
                         },
                     ) {
                         fail_blocked_sender(&sender, STATUS_STATE);
-                        return finish_receive_error(pid, resp_ptr, STATUS_STATE);
+                        return finish_receive_error(pid, resp_ptr, STATUS_STATE, wants_identity);
                     }
                 } else if !complete_sender_send(&sender) {
-                    return finish_receive_error(pid, resp_ptr, STATUS_STATE);
+                    return finish_receive_error(pid, resp_ptr, STATUS_STATE, wants_identity);
                 }
 
                 return 0;
             }
             Err(status) => {
                 restore_pending_sender(endpoint_id, sender);
-                return finish_receive_error(pid, resp_ptr, status);
+                return finish_receive_error(pid, resp_ptr, status, wants_identity);
             }
         }
     }
 
     if receiver_slot_used {
-        return finish_receive_error(pid, resp_ptr, STATUS_BUSY);
+        return finish_receive_error(pid, resp_ptr, STATUS_BUSY, wants_identity);
     }
 
     // Safety: single-core kernel path with interrupts disabled.
@@ -881,16 +964,12 @@ pub fn syscall_receive(pid: u64, frame: *mut u64, req: &IpcReceiveRequest, resp_
     )
 }
 
-fn finish_receive_error(pid: u64, resp_ptr: u64, status: i32) -> u64 {
-    let response = IpcReceiveResponse {
-        header: nova_syscall::ResponseHeader::new(status),
-        reply_handle: 0,
-        sender_pid: 0,
-        payload_len: 0,
-        handle_count: 0,
-        installed_handles: [0; MAX_TRANSFER_HANDLES],
-    };
-    write_response(pid, resp_ptr, &response)
+fn finish_receive_error(pid: u64, resp_ptr: u64, status: i32, wants_identity: bool) -> u64 {
+    let response = empty_receive_response(status);
+    match write_receive_result(pid, resp_ptr, &response, wants_identity) {
+        Ok(()) => 0,
+        Err(()) => ERROR_FAULT,
+    }
 }
 
 fn finish_reply_response(pid: u64, resp_ptr: u64, status: i32, delivered: u32) -> u64 {
@@ -1254,15 +1333,13 @@ pub fn resume_wait(pid: u64, wait: WaitDescriptor) -> IpcWaitDecision {
                 let Some(receiver) = take_pending_receiver(endpoint_id) else {
                     return IpcWaitDecision::Quarantine;
                 };
-                let response = IpcReceiveResponse {
-                    header: nova_syscall::ResponseHeader::new(STATUS_TIMEOUT),
-                    reply_handle: 0,
-                    sender_pid: 0,
-                    payload_len: 0,
-                    handle_count: 0,
-                    installed_handles: [0; MAX_TRANSFER_HANDLES],
-                };
-                return match write_user(pid, receiver.resp_ptr, &response) {
+                let response = empty_receive_response(STATUS_TIMEOUT);
+                return match write_receive_result(
+                    pid,
+                    receiver.resp_ptr,
+                    &response,
+                    receiver.wants_identity,
+                ) {
                     Ok(()) => IpcWaitDecision::Complete(0),
                     Err(()) => IpcWaitDecision::Complete(ERROR_FAULT),
                 };

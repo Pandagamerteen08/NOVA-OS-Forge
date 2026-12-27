@@ -76,10 +76,11 @@ devtools/core ->  artifact formats and host tooling only
 - `kernel/build.rs` compiles and embeds the service, application and probe
   ELFs through the validated loader path. The production ISO also embeds signed
   `.nexe` and `.npkg` containers that the kernel verifies at boot against the
-  embedded development trust root. Loading signed `.nexe` executables from the
-  installed system is not implemented yet; later phases replace embedded system
-  components with signed payloads from the active NOVA filesystem slot while
-  preserving the existing ABI and tests.
+  embedded development trust root. The kernel also loads signed disk-backed
+  `.nexe` files for setup, the installer and the six applications from the
+  installed FAT32 volume (preferring `/slots/<slot>` when present) and keeps
+  embedded copies as fallback; replacing the remaining embedded services is
+  future work and must preserve the existing ABI and tests.
 
 ## 3. Documentation and verification rules
 

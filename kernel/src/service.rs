@@ -8,7 +8,7 @@
 use core::mem::size_of;
 
 use nova_security::{Capability, ObjectType, Rights};
-#[cfg(feature = "storage-probe-test")]
+#[cfg(any(feature = "storage-probe-test", feature = "storage-write-test"))]
 use nova_syscall::SERVICE_ID_STORAGE_PROBE;
 use nova_syscall::{
     BLOCK_DEVICE_ATA, BlockFlushRequest, BlockFlushResponse, BlockInfoRequest, BlockInfoResponse,
@@ -638,6 +638,18 @@ fn start_optional_service(
             return Err(status);
         }
     };
+    if service_id == SERVICE_ID_ACCOUNTS
+        && capability::install(
+            child_pid,
+            ObjectType::IdentityAuthority,
+            1,
+            Rights::IDENTITY_BIND,
+        )
+        .is_err()
+    {
+        cleanup_child_endpoint(child_pid, Some(endpoint_id));
+        return Err(STATUS_STATE);
+    }
     if service_id == SERVICE_ID_DISPLAY
         && (crate::display_service::grant_owner(child_pid).is_err()
             || crate::drivers::keyboard::set_input_owner(child_pid).is_err()
@@ -670,7 +682,7 @@ fn start_registry_client(
     stack_pages: usize,
 ) -> Result<u64, i32> {
     let arg = duplicate_endpoint_arg(pid, arg_handle, Rights::SEND.union(Rights::CALL))?;
-    let child_pid = crate::user_sched::spawn_service_with_stack(image, pid, stack_pages)
+    let child_pid = crate::user_sched::spawn_app_with_stack(image, pid, stack_pages)
         .map_err(spawn_error_status)?;
     if capability::install(child_pid, arg.object_type, arg.object_id, arg.rights).is_err() {
         cleanup_child_endpoint(child_pid, None);
@@ -709,11 +721,14 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     return Err(STATUS_INVALID_ARGUMENT);
                 }
 
-                // The trusted storage service owns nested GPT/FAT parsers that
-                // keep up to two 4 KiB sector buffers live on the stack, so it
-                // receives an explicit 32 KiB user stack (8 pages). Ordinary
-                // processes keep the 16 KiB default.
-                const STORAGE_SERVICE_STACK_PAGES: usize = 8;
+                // The trusted storage service owns nested GPT/FAT/NovaFS
+                // parsers that keep sector and CRC buffers live on the stack
+                // during writable mutations. Sampled stack high-water reached
+                // 51,600 B with a 16-page stack (13.9 KiB headroom), so it
+                // receives 20 pages (80 KiB) to keep about 30 KiB of margin
+                // against unsampled frames. Ordinary processes keep the
+                // 16 KiB default.
+                const STORAGE_SERVICE_STACK_PAGES: usize = 20;
                 let child_pid = crate::user_sched::spawn_service_with_stack(
                     crate::service_images::STORAGE_SERVICE_ELF,
                     pid,
@@ -897,7 +912,7 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
 
                 let image = verified_image(req.service_id, crate::terminal_image::TERMINAL_ELF)?;
                 let child_pid =
-                    crate::user_sched::spawn_service(image, pid).map_err(spawn_error_status)?;
+                    crate::user_sched::spawn_app(image, pid).map_err(spawn_error_status)?;
 
                 if capability::install(
                     child_pid,
@@ -1148,12 +1163,21 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
             // The storage probe is a development fixture. It exists only in
             // the isolated diagnostic kernel; normal kernels reject this
             // service ID and embed no probe ELF.
-            #[cfg(feature = "storage-probe-test")]
+            #[cfg(any(feature = "storage-probe-test", feature = "storage-write-test"))]
             SERVICE_ID_STORAGE_PROBE => {
+                // The writable diagnostic fixture also passes its storage
+                // endpoint as the argument when it starts the real accounts
+                // service, so it needs the transferable subset only in that
+                // diagnostic build. Production probe builds keep the
+                // non-transferable SEND/CALL handle.
+                #[cfg(feature = "storage-write-test")]
+                let requested_rights = Rights::SEND.union(Rights::CALL).union(Rights::TRANSFER);
+                #[cfg(not(feature = "storage-write-test"))]
+                let requested_rights = Rights::SEND.union(Rights::CALL);
                 let transferred = capability::duplicate_subset(
                     pid,
                     nova_security::Handle::from_raw(req.arg_handle),
-                    Rights::SEND.union(Rights::CALL),
+                    requested_rights,
                 )
                 .map_err(capability::error_status)?;
 
@@ -1161,18 +1185,53 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     return Err(STATUS_WRONG_TYPE);
                 }
 
-                let child_pid = crate::user_sched::spawn_service_with_stack(
-                    crate::service_images::STORAGE_PROBE_ELF,
-                    pid,
-                    32,
-                )
-                .map_err(spawn_error_status)?;
+                #[cfg(feature = "storage-write-test")]
+                let image = crate::service_images::STORAGE_WRITE_PROBE_ELF;
+                #[cfg(not(feature = "storage-write-test"))]
+                let image = crate::service_images::STORAGE_PROBE_ELF;
+                let child_pid = crate::user_sched::spawn_service_with_stack(image, pid, 32)
+                    .map_err(spawn_error_status)?;
 
                 if capability::install(
                     child_pid,
                     transferred.object_type,
                     transferred.object_id,
                     transferred.rights,
+                )
+                .is_err()
+                {
+                    let _ = crate::user_sched::terminate_unstarted_service(child_pid);
+                    return Err(STATUS_STATE);
+                }
+
+                // The writable identity fixture is the only probe that may
+                // bind user principals. It receives a non-transferable
+                // IdentityAuthority handle in slot 1 (0x0001_0002) for the
+                // runtime authorization tests. Production builds embed no
+                // probe.
+                #[cfg(feature = "storage-write-test")]
+                if capability::install(
+                    child_pid,
+                    ObjectType::IdentityAuthority,
+                    1,
+                    Rights::IDENTITY_BIND,
+                )
+                .is_err()
+                {
+                    let _ = crate::user_sched::terminate_unstarted_service(child_pid);
+                    return Err(STATUS_STATE);
+                }
+
+                // The writable diagnostic fixture also receives a test-only
+                // service-control capability so it can start the real accounts
+                // service and exercise its caller-authorization handlers in
+                // QEMU. Production builds embed no probe.
+                #[cfg(feature = "storage-write-test")]
+                if capability::install(
+                    child_pid,
+                    ObjectType::ServiceControl,
+                    1,
+                    Rights::SERVICE_START,
                 )
                 .is_err()
                 {

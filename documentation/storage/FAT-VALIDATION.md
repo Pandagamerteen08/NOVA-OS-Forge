@@ -7,8 +7,10 @@ enumerate a directory, access a file or mount the volume. The separate
 read-only table and chain layer is documented in
 [FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md). A read-only
 mount boundary with bounded file handles now exists above the validated layers;
-see [FAT-MOUNT](../filesystems/FAT-MOUNT.md). No write path exists.
-**Last reviewed:** 2026-12-15
+see [FAT-MOUNT](../filesystems/FAT-MOUNT.md). This validator layer has no write
+path; a separate bounded FAT32 writer exists in the storage service and is
+assessed for crash consistency in section 15 below.
+**Last reviewed:** 2026-12-22
 
 ## 1. Purpose and scope
 
@@ -78,7 +80,7 @@ They are conservative where the specifications allow latitude.
 | Hidden sectors | Read but ignored; no partition-relative assumption depends on them. |
 | Root entries | FAT12/FAT16: non-zero, and `RootEntCnt * 32` is a multiple of the sector size. FAT32: exactly zero. |
 | Total sectors | Exactly one of the 16-bit and 32-bit fields is non-zero. FAT32 requires the 16-bit field to be zero. |
-| FAT size | Exactly one of the 16-bit and 32-bit fields is non-zero. The 16-bit form means a FAT12/FAT16 layout; the 32-bit form means a FAT32 layout. |
+| FAT size | A non-zero 16-bit field selects a FAT12/FAT16 layout; bytes 36..51 are then extended boot parameters, not FAT32 fields. When the 16-bit field is zero, the 32-bit field must be non-zero and selects a FAT32 layout. |
 | FAT32 version | 0.0 only. |
 | FAT32 reserved bytes | BPB bytes 52 through 63 must be zero. |
 | Extended flags | Bits 4 through 6 and 8 through 15 are reserved and must be zero. |
@@ -108,19 +110,26 @@ It does not use unsafe pointer casts or assume aligned input.
 | `BPB_RootEntCnt` | 17 | 2 | FAT12/FAT16 root entries; zero on FAT32. |
 | `BPB_TotSec16` | 19 | 2 | One total-sector form. |
 | `BPB_Media` | 21 | 1 | `0xF0` or `0xF8..=0xFF`. |
-| `BPB_FATSz16` | 22 | 2 | FAT12/FAT16 FAT size in sectors. |
+| `BPB_FATSz16` | 22 | 2 | Non-zero selects a FAT12/FAT16 layout and gives its FAT size in sectors. |
 | `BPB_SecPerTrk` | 24 | 2 | Not interpreted. |
 | `BPB_NumHeads` | 26 | 2 | Not interpreted. |
 | `BPB_HiddSec` | 28 | 4 | Ignored. |
 | `BPB_TotSec32` | 32 | 4 | One total-sector form. |
-| `BPB_FATSz32` | 36 | 4 | FAT32 FAT size in sectors. |
+| `BPB_FATSz32` | 36 | 4 | FAT32 FAT size in sectors; read only when `BPB_FATSz16` is zero. |
 | `BPB_ExtFlags` | 40 | 2 | FAT32 mirroring and active-FAT selection. |
-| `BPB_FSVer` | 42 | 2 | Must be zero. |
+| `BPB_FSVer` | 42 | 2 | FAT32 only; must be zero. |
 | `BPB_RootClus` | 44 | 4 | FAT32 root-directory cluster. |
 | `BPB_FSInfo` | 48 | 2 | FAT32 FSInfo sector, or `0xFFFF` for absent. |
 | `BPB_BkBootSec` | 50 | 2 | FAT32 backup boot sector, `0` or `0xFFFF` for absent. |
 | Reserved bytes | 52 | 12 | FAT32 only; must all be zero. |
 | Boot signature | 510 | 2 | Must be `0x55AA`. |
+
+The FAT32 fields at offsets 36 through 51 are not interpreted for a
+FAT12/FAT16 layout. There bytes 36 through 61 hold the extended boot
+parameters: drive number (36), reserved byte (37), boot signature (38), volume
+serial (39..42), label (43..53) and filesystem type (54..61). The parser ignores
+these bytes for geometry; it reads the volume serial only for volume identity
+and only when the boot signature is `0x29`.
 
 The boot signature is checked before the BPB geometry. A BPB sector size that
 differs from the partition view is rejected with both values. It is never
@@ -194,7 +203,9 @@ For FAT12 and FAT16:
 - every FAT copy lies inside the reserved/FAT metadata region;
 - the FAT copies have enough entries for every calculated cluster;
 - the first data sector and the data-sector count stay inside the volume and
-  inside the partition.
+  inside the partition;
+- `BPB_FATSz16` is non-zero, so bytes 36 through 51 are not read as FAT32
+  geometry fields.
 
 The parser does not read the root directory or any directory entry.
 
@@ -297,7 +308,8 @@ that was read from a FAT.
   is `BootSector`, `FsInfo` or `BackupBootSector`;
 - boot signature, bytes-per-sector, sector-size mismatch, sectors-per-cluster,
   cluster-size, reserved-sector, FAT-count, root-entry and media errors;
-- zero or contradictory total-sector and FAT-size fields;
+- a zero FAT-size field for the selected layout, and zero or contradictory
+  total-sector fields;
 - FAT32 `TotSec16` non-zero;
 - variant/layout mismatch;
 - volume larger than the partition, metadata beyond the volume, empty data
@@ -362,6 +374,9 @@ The FAT tests cover:
   declared backup;
 - non-structural backup boot-sector differences;
 - every legal media descriptor;
+- FAT12 and FAT16 volumes with non-zero extended boot parameters at bytes
+  36..42, including a boot signature and a volume serial, that are not read as
+  FAT32 geometry;
 - a `compile_fail` doctest proving that `FatVolume` cannot be fabricated.
 
 ### Invalid fixtures
@@ -369,8 +384,8 @@ The FAT tests cover:
 The invalid fixtures cover every error class: missing boot signature, invalid
 or mismatched bytes per sector, zero or non-power-of-two sectors per cluster,
 oversized cluster, zero reserved sectors, zero or unsupported FAT count,
-invalid root entries, invalid media, zero/contradictory total sectors and FAT
-sizes, FAT32 `TotSec16`, three layout/variant mismatches, insufficient FAT
+invalid root entries, invalid media, zero FAT size, contradictory total sectors,
+FAT32 `TotSec16`, three layout/variant mismatches, insufficient FAT
 capacity, metadata beyond the volume, empty data region, arithmetic overflow,
 invalid FAT32 root cluster, unsupported version, reserved flag bits, invalid
 active FAT, non-zero reserved bytes, invalid FSInfo location, each FSInfo
@@ -454,6 +469,27 @@ harness reject those prefixes on ordinary boot. GitHub Actions run
 table-and-chain layer has its own evidence in
 [FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md).
 
+**FS-1 writable-storage update (2026-12-21):** The isolated `storage_write`
+QEMU diagnostic now exercises the writable FAT32 writer and bounded NovaFS
+mount through the ring-3 storage service on disposable 52 MiB GPT disks across
+three boots. Boot 1 streams 36,512 bytes to `/write.dat` on each volume in
+4 KiB chunks, verifies readback, checks busy/forced unmount behavior and
+tombstone enumeration, and leaves the disk changed; boot 2 verifies both files
+and identical volume IDs after reboot with an unchanged disk hash; the fault
+boot injects `flush_to_os` EIO errors with `blkdebug` and verifies failed
+flushes, global flush continuation, dirty forced-unmount refusal logs and
+retained mounts on both filesystems. The writable fixture also adds four
+non-slot partitions (unrecognized, disabled exFAT hint, corrupt FAT32
+mount-failure and corrupt-NovaFS damaged) and checks read-write/unmounted
+partition states, opcode-22 appends, legacy `LIST_DIR` pagination and
+`max_entries == 0` rejection. The read-only `storage_probe` reports
+`volumes=5 dirs=4 reads=10 negative=30` and
+`partitions=8 mounted=5 unrecognized=2 slot_limit=1` across its eight-partition
+fixture (five mounted read-only FAT volumes, two unrecognized and one FAT12
+slot-limit partition). The full QEMU suite has eight sequential tests. This metadata validation layer itself
+remains read-only with no write method; the separate writer lives in
+`nova-filesystem` and the trusted storage service.
+
 ## 14. Known limitations
 
 - This layer validates FAT12, FAT16 and FAT32 metadata only; not exFAT or any
@@ -462,8 +498,10 @@ table-and-chain layer has its own evidence in
   The separate filesystem layer now enumerates short directory entries.
 - The separate table layer validates entries and chains but does not mount or
   enumerate directories.
-- No FAT mirroring, repair, reconstruction, formatting or recovery.
-- No write support.
+- No FAT mirroring, repair, reconstruction, formatting or recovery in this
+  validator layer.
+- No write support in this validator layer; the separate FAT32 writer is
+  bounded and not journaled (see section 15).
 - No FAT32 FSInfo update and no backup boot-sector repair.
 - The free-cluster count is cached metadata only.
 - Root directory entries and their contents are not interpreted.
@@ -474,7 +512,37 @@ table-and-chain layer has its own evidence in
 - The FAT parser is compiled into the kernel only through the `block-test`
   feature.
 
-## 15. Next step
+## 15. Writable FAT32 crash-consistency assessment (2026-12-22)
+
+This validator remains read-only. The writable FAT32 implementation in
+`crates/filesystem/src/fat_write.rs` uses ordered data-then-directory writes,
+mirrored FAT cache flushing and explicit flushes, and the storage service keeps
+a dirty flag until a flush succeeds. FAT32 has no journal, so the guarantees
+are deliberately limited:
+
+- Every data and metadata mutation is a sequence of sector writes and flushes.
+  Host tests (`interrupted_mutations_remount_and_preserve_unrelated_fat32_data`)
+  fail each write call and each flush call for create, long-name create, mkdir,
+  extend, rewrite, truncate, rename, delete and flush, then mount a fresh
+  writer on the resulting device image. Every tested point remounts, preserves
+  the unrelated `/CANARY.TXT` contents and `/DIR` metadata, and lists the root.
+- Interruption inside an in-place update can leave metadata inconsistent on
+  disk: a stale directory size or cluster chain, freed clusters referenced by
+  an old directory entry after truncate, orphaned allocated clusters, or both
+  old and new names after a rename. NOVA does not auto-repair, clear flags or
+  format a discovered/mounted volume; it never silently modifies a volume during
+  discovery.
+- The storage service reports open/flush failures (`STATUS_IO`) and keeps the
+  mount dirty; forced unmount still flushes first and is refused while dirty.
+  A reboot after an interrupted operation relies on the bounded writer mount
+  accepting the volume; there is no FAT fsck/repair tool and no recovery claim
+  beyond the tested cases.
+- Tests use a host fault-injecting block device with sector-granular failures
+  and a QEMU `blkdebug` flush-failure boot. They do not simulate torn sectors,
+  media corruption, write reordering or power loss on physical hardware;
+  FAT32 must not be described as transactional or journaled.
+
+## 16. Next step
 
 The read-only table, chain, directory, long-name, file-content, path-resolution
 and mount/handle layers are complete; see
@@ -483,8 +551,14 @@ and mount/handle layers are complete; see
 [FAT-FILE-READING](../filesystems/FAT-FILE-READING.md),
 [FAT-PATH-RESOLUTION](../filesystems/FAT-PATH-RESOLUTION.md) and
 [FAT-MOUNT](../filesystems/FAT-MOUNT.md). The metadata layer itself still
-does not mount or access files. Next work is outside this layer: a VFS or
-application-facing read-only file interface and filesystem-backed ELF loading,
-still without adding a write path or mounting a view this validator rejected.
+does not mount or access files and remains read-only. Above it, the ring-3
+storage service now provides bounded writable FAT32 streaming, bounded NovaFS
+writes, stable volume IDs, mounted/unmounted volume enumeration and the FS-1
+flush/forced-unmount dirty-state policy; filesystem-backed signed `.nexe`
+loading is also implemented. The next filesystem phase is FS-2 (exFAT) after
+FS-1 acceptance; no foreign format is validated, parsed, mounted or written
+yet (some signatures are reported only as untrusted detection hints), and a
+future format must use a validated partition view and must never mount a
+volume this validator rejected.
 
 [Back to top](#read-only-fat12-fat16-and-fat32-validation)

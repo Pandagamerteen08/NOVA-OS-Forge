@@ -9,6 +9,7 @@ path = "src/lib.rs"
 
 [dependencies]
 nova-storage = { path = "../storage" }
+nova-syscall = { path = "../syscall" }
 
 [lints]
 workspace = true

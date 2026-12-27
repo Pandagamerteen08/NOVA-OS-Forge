@@ -15,47 +15,74 @@ use core::arch::asm;
 use core::mem::{MaybeUninit, size_of};
 use core::panic::PanicInfo;
 
+use nova_filesystem::authorization::{self, AuthorizationError, HandleAccessError};
+use nova_filesystem::discovery::{self, PartitionOutcome};
 use nova_filesystem::fat::directory::DirectorySlot;
 use nova_filesystem::fat::{
-    DirectorySummary, FileHandle, MountError, PathError, ReadOnlyFatMount, ResolvedPath,
+    DirectoryPage, FileHandle, MountError, PathError, ReadOnlyFatMount, ResolvedPath,
 };
-use nova_filesystem::fat_write::{FatWriteError, WritableFat32};
+use nova_filesystem::fat_write::{DirectoryListPage, FatWriteError, WritableFat32};
+use nova_filesystem::format_registry::{self, FormatId};
 use nova_filesystem::novafs::{
     Credentials, DirEntryInfo, EntryKind, FsError, MAX_DEVICE_BLOCKS, MAX_DIR_ENTRIES,
     MAX_FILE_BYTES, MountState, NovaFs,
 };
+use nova_filesystem::volume::{
+    DeviceIdentity, EncryptionState, GrantError, MountGrant, MountLifecycle, MountMode,
+    MountRecord, StorageErrorClass, VolumeIdRegistry, VolumeIdentity, VolumeIdentityInput,
+    VolumeRefusal,
+};
 use nova_storage::fat::FatVariant;
-use nova_storage::gpt::{self, PartitionEntry, PartitionList};
+use nova_storage::gpt::{self, MAX_PARTITIONS, PartitionEntry, PartitionList};
 use nova_storage::partition::PartitionView;
 use nova_storage::{BlockDevice, BlockReader, Geometry, WritableBlockDevice};
 use nova_syscall::storage::{
     CloseDirReply, CloseDirRequest, CloseFileReply, CloseFileRequest, CreateRequest, DirEntry,
-    FileOpReply, FlushRequest, ListDirReply, ListDirRequest, MAX_DIR_ENTRIES_PER_REPLY,
+    FileOpReply, FlushRequest, FlushVolumeRequest, ListDirReply, ListDirRequest, ListDirV2Reply,
+    ListDirV2Request, MAX_DIR_ENTRIES_PER_REPLY, MAX_PARTITION_ENUM_ENTRIES,
     MAX_STORAGE_DATA_CHUNK_BYTES, MAX_STORAGE_NAME_BYTES, MAX_STORAGE_PATH_BYTES,
-    MAX_STORAGE_READ_CHUNK_BYTES, MountInfoReply, MountInfoRequest, OpenDirReply, OpenDirRequest,
-    OpenFileReply, OpenFileRequest, OpenWriteReply, OpenWriteRequest, ReadBigReply, ReadBigRequest,
-    ReadFileReply, ReadFileRequest, RemoveRequest, RenameRequest, STORAGE_FS_NOVAFS,
-    STORAGE_OP_CLOSE, STORAGE_OP_CLOSE_DIR, STORAGE_OP_CREATE, STORAGE_OP_FLUSH,
-    STORAGE_OP_LIST_DIR, STORAGE_OP_MKDIR, STORAGE_OP_MOUNT_INFO, STORAGE_OP_OPEN,
-    STORAGE_OP_OPEN_DIR, STORAGE_OP_OPEN_WRITE, STORAGE_OP_READ, STORAGE_OP_READ_BIG,
-    STORAGE_OP_REMOVE, STORAGE_OP_RENAME, STORAGE_OP_STAT, STORAGE_OP_TRUNCATE, STORAGE_OP_VOLUMES,
-    STORAGE_OP_WRITE, StatReply, StatRequest, StorageReplyHeader, StorageRequestHeader,
-    TruncateFileReply, TruncateFileRequest, VolumeInfo, VolumesReply, VolumesRequest,
-    WriteFileReply, WriteFileRequest,
+    MAX_STORAGE_READ_CHUNK_BYTES, MountGrantRequest, MountInfoReply, MountInfoRequest,
+    OpenDirReply, OpenDirRequest, OpenFileReply, OpenFileRequest, OpenWriteReply, OpenWriteRequest,
+    PartitionEnumEntry, PartitionEnumerateReply, PartitionEnumerateRequest, ReadBigReply,
+    ReadBigRequest, ReadFileReply, ReadFileRequest, RemoveRequest, RenameRequest,
+    STORAGE_GRANT_ACTION_REVOKE, STORAGE_GRANT_ACTION_SET, STORAGE_MOUNT_READ_ONLY,
+    STORAGE_MOUNT_READ_WRITE, STORAGE_OP_CLOSE, STORAGE_OP_CLOSE_DIR, STORAGE_OP_CREATE,
+    STORAGE_OP_FLUSH, STORAGE_OP_FLUSH_VOLUME, STORAGE_OP_LIST_DIR, STORAGE_OP_LIST_DIR_V2,
+    STORAGE_OP_MKDIR, STORAGE_OP_MOUNT_GRANT, STORAGE_OP_MOUNT_INFO, STORAGE_OP_OPEN,
+    STORAGE_OP_OPEN_DIR, STORAGE_OP_OPEN_WRITE, STORAGE_OP_PARTITION_ENUMERATE, STORAGE_OP_READ,
+    STORAGE_OP_READ_BIG, STORAGE_OP_REMOVE, STORAGE_OP_RENAME, STORAGE_OP_STAT,
+    STORAGE_OP_STORAGE_STATS, STORAGE_OP_TRUNCATE, STORAGE_OP_UNMOUNT, STORAGE_OP_VOLUME_ENUMERATE,
+    STORAGE_OP_VOLUME_RECORD, STORAGE_OP_VOLUMES, STORAGE_OP_WRITE, STORAGE_PARTITION_DISCOVERED,
+    STORAGE_PARTITION_DUPLICATE_ID, STORAGE_PARTITION_FORMAT_DISABLED,
+    STORAGE_PARTITION_FORMAT_RECOGNIZED, STORAGE_PARTITION_FORMAT_SUPPORTED,
+    STORAGE_PARTITION_METADATA_VALIDATED, STORAGE_PARTITION_MOUNT_FAILED,
+    STORAGE_PARTITION_MOUNT_PERMITTED, STORAGE_PARTITION_MOUNT_REFUSED,
+    STORAGE_PARTITION_MOUNTED_RO, STORAGE_PARTITION_MOUNTED_RW,
+    STORAGE_PARTITION_SIGNATURE_DETECTED, STORAGE_PARTITION_TABLE_VALIDATED,
+    STORAGE_REFUSAL_DAMAGED, STORAGE_REFUSAL_DUPLICATE_ID, STORAGE_REFUSAL_MOUNT_FAILED,
+    STORAGE_REFUSAL_NONE, STORAGE_REFUSAL_SLOT_LIMIT, STORAGE_REFUSAL_UNMOUNTED,
+    STORAGE_REFUSAL_UNRECOGNIZED, STORAGE_REFUSAL_UNSUPPORTED_FORMAT,
+    STORAGE_UNMOUNT_FLAG_FORCE, STORAGE_VOLUME_INDEX_NONE, StatReply, StatRequest,
+    StorageReplyHeader, StorageRequestHeader, StorageStatsReply, StorageStatsRequest,
+    TruncateFileReply, TruncateFileRequest, UnmountRequest, VolumeEnumEntry, VolumeEnumerateReply,
+    VolumeEnumerateRequest, VolumeInfo, VolumeRecordReply, VolumeRecordRequest, VolumesReply,
+    VolumesRequest, WriteFileReply, WriteFileRequest,
 };
 use nova_syscall::{
     ABI_RECORD_VERSION, BlockFlushRequest, BlockFlushResponse, BlockInfoRequest, BlockInfoResponse,
-    BlockReadRequest, BlockReadResponse, BlockWriteRequest, BlockWriteResponse, HandleInfoRequest,
-    HandleInfoResponse, IpcCancelRequest, IpcCancelResponse, IpcReceiveRequest, IpcReceiveResponse,
+    BlockReadRequest, BlockReadResponse, BlockWriteRequest, BlockWriteResponse, CallerIdentity,
+    HandleInfoRequest, HandleInfoResponse, IdentityVerifyRequest, IdentityVerifyResponse,
+    IpcCancelRequest, IpcCancelResponse, IpcReceiveIdentityResponse, IpcReceiveRequest,
     IpcReplyRequest, IpcReplyResponse, MAX_IPC_PAYLOAD_BYTES, MAX_STORAGE_VOLUMES,
     OBJECT_TYPE_BLOCK_DEVICE, OBJECT_TYPE_ENDPOINT, RIGHT_BLOCK_INFO, RIGHT_BLOCK_READ,
-    RIGHT_BLOCK_WRITE, RIGHT_RECEIVE, RecordHeader, STATUS_INVALID_ARGUMENT, STATUS_INVALID_HANDLE,
-    STATUS_IO, STATUS_IS_DIRECTORY, STATUS_NAME_TOO_LONG, STATUS_NO_DEVICE, STATUS_NOT_DIRECTORY,
-    STATUS_NOT_FOUND, STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_PATH_INVALID, STATUS_PERMISSION,
-    STATUS_STALE_HANDLE, STATUS_STATE, STATUS_TABLE_FULL, STORAGE_FS_FAT12, STORAGE_FS_FAT16,
-    STORAGE_FS_FAT32, STORAGE_FS_UNKNOWN, SYS_BLOCK_FLUSH, SYS_BLOCK_INFO, SYS_BLOCK_READ,
-    SYS_BLOCK_WRITE, SYS_EXIT, SYS_HANDLE_INFO, SYS_IPC_CANCEL, SYS_IPC_RECEIVE, SYS_IPC_REPLY,
-    SYS_WRITE, is_error,
+    RIGHT_BLOCK_WRITE, RIGHT_RECEIVE, RecordHeader, ResponseHeader, STATUS_BUSY, STATUS_CANCELED,
+    STATUS_INVALID_ARGUMENT, STATUS_INVALID_HANDLE, STATUS_IO, STATUS_IS_DIRECTORY,
+    STATUS_NAME_TOO_LONG, STATUS_NO_DEVICE, STATUS_NOT_DIRECTORY, STATUS_NOT_FOUND,
+    STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_PATH_INVALID, STATUS_PERMISSION,
+    STATUS_STALE_CONTINUATION, STATUS_STALE_HANDLE, STATUS_STALE_IDENTITY, STATUS_STATE,
+    STATUS_TABLE_FULL, STATUS_TIMEOUT, STORAGE_FS_UNKNOWN, SYS_BLOCK_FLUSH, SYS_BLOCK_INFO,
+    SYS_BLOCK_READ, SYS_BLOCK_WRITE, SYS_EXIT, SYS_HANDLE_INFO, SYS_IDENTITY_VERIFY,
+    SYS_IPC_CANCEL, SYS_IPC_RECEIVE_IDENTITY, SYS_IPC_REPLY, SYS_WRITE, is_error,
 };
 
 const BLOCK_HANDLE: u64 = 0x0001_0001;
@@ -63,12 +90,55 @@ const ENDPOINT_HANDLE: u64 = 0x0001_0002;
 
 const MAX_OPEN_FILES: usize = 12;
 const MAX_OPEN_DIRS: usize = 8;
-const MAX_DIRECTORY_CACHE: usize = 64;
 const MAX_RECURSIVE_ENTRIES: usize = 16;
 const MAX_RECURSIVE_DEPTH: usize = 8;
 const MAX_BLOCK_SYSCALL_BYTES: usize = 4096;
+const MAX_PATH_COMPONENT_BYTES: usize = 64;
+const MAX_PATH_COMPONENTS: usize = 16;
+const MAX_PATH_BYTES_TOTAL: usize = 128;
+const STATIC_TABLE_BUDGET_LIMIT: usize = 64 * 1024;
+// Directory enumeration now streams directly into the bounded reply record.
+// There is no service-side directory cache; the page staging lives on the
+// stack inside one request handler.
+const DIRECTORY_CACHE_BYTES: usize = 0;
+const DIRECTORY_CACHE_BUDGET_LIMIT: usize = 0;
+// Raised from 16 to 20 pages after the 2026-12-22 storage_write measurement
+// sampled 51,600 B of stack use; 20 pages leave about 30 KiB of margin.
+const STORAGE_STACK_LIMIT_BYTES: usize = 20 * 4096;
+const LOOKUP_MAX_BYTES: usize = 4096;
 
-const SERVICE_CREDS: Credentials = Credentials::new(0, 0);
+/// Maps a validated caller identity to NovaFS credentials. UID 0 receives no
+/// NovaFS bypass; the System principal uses the trusted service identity.
+fn nova_credentials(identity: &CallerIdentity) -> Credentials {
+    if identity.principal_kind == nova_syscall::PRINCIPAL_KIND_SYSTEM {
+        Credentials::new(0, 0)
+    } else {
+        Credentials::new(identity.uid, identity.gid)
+    }
+}
+
+fn authorization_status(error: AuthorizationError) -> i32 {
+    let _ = error;
+    STATUS_PERMISSION
+}
+
+fn handle_access_status(error: HandleAccessError) -> i32 {
+    match error {
+        HandleAccessError::Foreign => STATUS_PERMISSION,
+        HandleAccessError::Stale => STATUS_STALE_HANDLE,
+    }
+}
+
+fn mount_mode_from_protocol(code: u32) -> Option<MountMode> {
+    match code {
+        STORAGE_MOUNT_READ_ONLY => Some(MountMode::ReadOnly),
+        STORAGE_MOUNT_READ_WRITE => Some(MountMode::ReadWrite),
+        _ => None,
+    }
+}
+
+const ATA_PRIMARY_DEVICE_ID: DeviceIdentity = DeviceIdentity::new(*b"nova-ata-primary");
+const NOVAFS_FORMAT_VERSION: u32 = 1;
 
 #[inline]
 unsafe fn syscall4(number: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
@@ -118,6 +188,65 @@ fn log_text(text: &str) {
 
 /// Writes one complete state line in a single bounded syscall so another
 /// service cannot interleave output inside a marker the harness checks.
+fn append_decimal(line: &mut [u8], length: &mut usize, value: u64) -> bool {
+    let mut digits = [0u8; 24];
+    let mut start = digits.len();
+    let mut current = value;
+
+    if current == 0 {
+        start -= 1;
+        digits[start] = b'0';
+    } else {
+        while current > 0 {
+            if start == 0 {
+                return false;
+            }
+            start -= 1;
+            digits[start] = b'0' + (current % 10) as u8;
+            current /= 10;
+        }
+    }
+
+    let number = &digits[start..];
+    if *length + number.len() > line.len() {
+        return false;
+    }
+    line[*length..*length + number.len()].copy_from_slice(number);
+    *length += number.len();
+    true
+}
+
+fn log_three_fields(prefix: &str, first: u64, middle: &str, second: i64) {
+    let mut line = [0u8; 128];
+    let prefix = prefix.as_bytes();
+    let middle = middle.as_bytes();
+    if prefix.len() > line.len() {
+        return;
+    }
+    line[..prefix.len()].copy_from_slice(prefix);
+    let mut length = prefix.len();
+    if !append_decimal(&mut line, &mut length, first) {
+        return;
+    }
+    if length + middle.len() > line.len() {
+        return;
+    }
+    line[length..length + middle.len()].copy_from_slice(middle);
+    length += middle.len();
+    let negative = second < 0;
+    if negative {
+        if length >= line.len() {
+            return;
+        }
+        line[length] = b'-';
+        length += 1;
+    }
+    if !append_decimal(&mut line, &mut length, second.unsigned_abs()) {
+        return;
+    }
+    write_bytes(&line[..length]);
+}
+
 fn log_line_number(prefix: &str, value: u64, suffix: &str) {
     let prefix = prefix.as_bytes();
     let suffix = suffix.as_bytes();
@@ -271,6 +400,7 @@ struct KernelBlockDevice {
 
 impl KernelBlockDevice {
     fn read_range(&self, lba: u64, buffer: &mut [u8]) -> Result<(), i32> {
+        stack_sample();
         let block_size = self.geometry.block_size();
         if buffer.len() > MAX_BLOCK_SYSCALL_BYTES
             || block_size == 0
@@ -322,6 +452,7 @@ impl KernelBlockDevice {
     }
 
     fn write_range(&self, lba: u64, buffer: &[u8]) -> Result<(), i32> {
+        stack_sample();
         if !self.writable {
             return Err(STATUS_NOT_SUPPORTED);
         }
@@ -376,6 +507,7 @@ impl KernelBlockDevice {
     }
 
     fn flush(&self) -> Result<(), i32> {
+        stack_sample();
         if !self.writable {
             return Ok(());
         }
@@ -604,9 +736,10 @@ enum VolumeFs {
 struct VolumeState {
     fs: VolumeFs,
     volume: VolumeInfo,
+    record: MountRecord,
+    lifecycle: MountLifecycle,
     block_size: u32,
     cluster_size_bytes: u32,
-    writable: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -627,6 +760,8 @@ struct OpenFileSlot {
     size: u64,
     path: [u8; MAX_STORAGE_PATH_BYTES],
     path_len: u32,
+    /// Full caller identity that opened this handle.
+    owner: CallerIdentity,
 }
 
 impl OpenFileSlot {
@@ -639,6 +774,7 @@ impl OpenFileSlot {
         size: 0,
         path: [0; MAX_STORAGE_PATH_BYTES],
         path_len: 0,
+        owner: CallerIdentity::EMPTY,
     };
 }
 
@@ -649,6 +785,12 @@ struct OpenDirSlot {
     volume: u32,
     path: [u8; MAX_STORAGE_PATH_BYTES],
     path_len: u32,
+    /// Backend cursor for the next page.
+    cursor: u64,
+    /// Single-use token expected from the next continuation request.
+    expected_token: u64,
+    /// Full caller identity that opened this directory handle.
+    owner: CallerIdentity,
 }
 
 impl OpenDirSlot {
@@ -658,23 +800,9 @@ impl OpenDirSlot {
         volume: 0,
         path: [0; MAX_STORAGE_PATH_BYTES],
         path_len: 0,
-    };
-}
-
-#[derive(Clone, Copy)]
-struct DirectoryCacheEntry {
-    name: [u8; MAX_STORAGE_NAME_BYTES],
-    name_len: u32,
-    is_dir: bool,
-    size: u64,
-}
-
-impl DirectoryCacheEntry {
-    const EMPTY: Self = Self {
-        name: [0; MAX_STORAGE_NAME_BYTES],
-        name_len: 0,
-        is_dir: false,
-        size: 0,
+        cursor: 0,
+        expected_token: 0,
+        owner: CallerIdentity::EMPTY,
     };
 }
 
@@ -684,13 +812,74 @@ struct AlignedBuffer([u8; MAX_IPC_PAYLOAD_BYTES]);
 static mut REQUEST_BUFFER: AlignedBuffer = AlignedBuffer([0; MAX_IPC_PAYLOAD_BYTES]);
 static mut MOUNTS: MaybeUninit<[Option<VolumeState>; MAX_STORAGE_VOLUMES]> = MaybeUninit::uninit();
 static mut PARTITIONS: PartitionList = PartitionList::new();
+static mut PARTITION_OUTCOMES: [PartitionOutcome; MAX_PARTITIONS] =
+    [PartitionOutcome::EMPTY; MAX_PARTITIONS];
 static mut DISCOVERY_STATUS: i32 = STATUS_NO_DEVICE;
+static mut PARTITION_COUNT: usize = 0;
 static mut VOLUME_COUNT: usize = 0;
 static mut SERVICE_CAN_WRITE: bool = false;
 static mut OPEN_FILES: [OpenFileSlot; MAX_OPEN_FILES] = [OpenFileSlot::EMPTY; MAX_OPEN_FILES];
 static mut OPEN_DIRS: [OpenDirSlot; MAX_OPEN_DIRS] = [OpenDirSlot::EMPTY; MAX_OPEN_DIRS];
-static mut DIRECTORY_CACHE: [DirectoryCacheEntry; MAX_DIRECTORY_CACHE] =
-    [DirectoryCacheEntry::EMPTY; MAX_DIRECTORY_CACHE];
+static mut TOMBSTONES: [Option<MountRecord>; MAX_STORAGE_VOLUMES] = [None; MAX_STORAGE_VOLUMES];
+static mut CONTINUATION_COUNTER: u64 = 0;
+static mut OPEN_FILE_PEAK: u32 = 0;
+static mut OPEN_DIR_PEAK: u32 = 0;
+static mut STACK_TOP_RSP: u64 = 0;
+static mut STACK_LOW_RSP: u64 = u64::MAX;
+static mut STACK_SAMPLES: u32 = 0;
+
+// Explicit static table budget. Directory listing streams through one bounded
+// reply record on the stack; there is no service-side directory cache.
+// Recursive remove uses bounded stack arrays (depth 8, 16 entries of at most
+// 64 bytes each).
+const OPEN_FILE_TABLE_BYTES: usize = size_of::<OpenFileSlot>() * MAX_OPEN_FILES;
+const OPEN_DIR_TABLE_BYTES: usize = size_of::<OpenDirSlot>() * MAX_OPEN_DIRS;
+const REQUEST_BUFFER_BYTES: usize = size_of::<AlignedBuffer>();
+const PARTITION_TABLE_BYTES: usize = size_of::<PartitionList>();
+const PARTITION_OUTCOME_BYTES: usize = size_of::<PartitionOutcome>() * MAX_PARTITIONS;
+const MOUNT_TABLE_BYTES: usize = size_of::<Option<VolumeState>>() * MAX_STORAGE_VOLUMES;
+const TOMBSTONE_TABLE_BYTES: usize = size_of::<Option<MountRecord>>() * MAX_STORAGE_VOLUMES;
+const STATIC_TABLE_BUDGET_BYTES: usize = DIRECTORY_CACHE_BYTES
+    + OPEN_FILE_TABLE_BYTES
+    + OPEN_DIR_TABLE_BYTES
+    + REQUEST_BUFFER_BYTES
+    + PARTITION_TABLE_BYTES
+    + PARTITION_OUTCOME_BYTES
+    + MOUNT_TABLE_BYTES
+    + TOMBSTONE_TABLE_BYTES;
+const LARGEST_REPLY_RECORD_BYTES: usize = size_of::<PartitionEnumerateReply>();
+
+const _: () = assert!(DIRECTORY_CACHE_BYTES <= DIRECTORY_CACHE_BUDGET_LIMIT);
+const _: () = assert!(STATIC_TABLE_BUDGET_BYTES <= STATIC_TABLE_BUDGET_LIMIT);
+const _: () = assert!(LARGEST_REPLY_RECORD_BYTES <= MAX_IPC_PAYLOAD_BYTES);
+const _: () = assert!(size_of::<ListDirV2Reply>() <= MAX_IPC_PAYLOAD_BYTES);
+// The host-testable discovery constants must match the protocol values.
+const _: () = assert!(discovery::PARTITION_DISCOVERED == STORAGE_PARTITION_DISCOVERED);
+const _: () = assert!(discovery::PARTITION_TABLE_VALIDATED == STORAGE_PARTITION_TABLE_VALIDATED);
+const _: () =
+    assert!(discovery::PARTITION_SIGNATURE_DETECTED == STORAGE_PARTITION_SIGNATURE_DETECTED);
+const _: () =
+    assert!(discovery::PARTITION_FORMAT_RECOGNIZED == STORAGE_PARTITION_FORMAT_RECOGNIZED);
+const _: () = assert!(discovery::PARTITION_FORMAT_SUPPORTED == STORAGE_PARTITION_FORMAT_SUPPORTED);
+const _: () =
+    assert!(discovery::PARTITION_METADATA_VALIDATED == STORAGE_PARTITION_METADATA_VALIDATED);
+const _: () = assert!(discovery::PARTITION_MOUNT_PERMITTED == STORAGE_PARTITION_MOUNT_PERMITTED);
+const _: () = assert!(discovery::PARTITION_MOUNTED_RO == STORAGE_PARTITION_MOUNTED_RO);
+const _: () = assert!(discovery::PARTITION_MOUNTED_RW == STORAGE_PARTITION_MOUNTED_RW);
+const _: () = assert!(discovery::PARTITION_MOUNT_FAILED == STORAGE_PARTITION_MOUNT_FAILED);
+const _: () = assert!(discovery::PARTITION_MOUNT_REFUSED == STORAGE_PARTITION_MOUNT_REFUSED);
+const _: () = assert!(discovery::PARTITION_DUPLICATE_ID == STORAGE_PARTITION_DUPLICATE_ID);
+const _: () = assert!(discovery::PARTITION_FORMAT_DISABLED == STORAGE_PARTITION_FORMAT_DISABLED);
+const _: () = assert!(discovery::REFUSAL_NONE == STORAGE_REFUSAL_NONE);
+const _: () = assert!(discovery::REFUSAL_DAMAGED == STORAGE_REFUSAL_DAMAGED);
+const _: () = assert!(discovery::REFUSAL_UNSUPPORTED_FORMAT == STORAGE_REFUSAL_UNSUPPORTED_FORMAT);
+const _: () = assert!(discovery::REFUSAL_UNRECOGNIZED == STORAGE_REFUSAL_UNRECOGNIZED);
+const _: () = assert!(discovery::REFUSAL_MOUNT_FAILED == STORAGE_REFUSAL_MOUNT_FAILED);
+const _: () = assert!(discovery::REFUSAL_DUPLICATE_ID == STORAGE_REFUSAL_DUPLICATE_ID);
+const _: () = assert!(discovery::REFUSAL_SLOT_LIMIT == STORAGE_REFUSAL_SLOT_LIMIT);
+const _: () = assert!(discovery::REFUSAL_UNMOUNTED == STORAGE_REFUSAL_UNMOUNTED);
+const _: () = assert!(discovery::VOLUME_INDEX_NONE == STORAGE_VOLUME_INDEX_NONE);
+const _: () = assert!(discovery::MAX_APPENDED_PARTITIONS == MAX_STORAGE_VOLUMES);
 
 fn mounts_ptr() -> *mut [Option<VolumeState>; MAX_STORAGE_VOLUMES] {
     core::ptr::addr_of_mut!(MOUNTS).cast::<[Option<VolumeState>; MAX_STORAGE_VOLUMES]>()
@@ -709,6 +898,77 @@ fn mounts_init() -> &'static mut [Option<VolumeState>; MAX_STORAGE_VOLUMES] {
         }
 
         &mut *pointer
+    }
+}
+
+/// Records the initial stack pointer as the high-water baseline.
+///
+/// Safety: called once at service entry before any request handler runs.
+#[inline(never)]
+fn stack_init() {
+    let rsp: u64;
+    // Safety: reading RSP has no side effects and does not access memory.
+    unsafe {
+        core::arch::asm!("mov {}, rsp", out(reg) rsp, options(nomem, nostack, preserves_flags));
+        STACK_TOP_RSP = rsp;
+        STACK_LOW_RSP = rsp;
+    }
+}
+
+/// Samples the current stack pointer and keeps the lowest observed value.
+///
+/// This is a sampled lower bound on stack use, not an exact painted-stack
+/// maximum. Call sites cover request dispatch, directory walks and every
+/// block transfer.
+#[inline(never)]
+fn stack_sample() {
+    let rsp: u64;
+    // Safety: reading RSP has no side effects and does not access memory.
+    unsafe {
+        core::arch::asm!("mov {}, rsp", out(reg) rsp, options(nomem, nostack, preserves_flags));
+        if rsp != 0 && rsp < STACK_LOW_RSP {
+            STACK_LOW_RSP = rsp;
+        }
+        STACK_SAMPLES = STACK_SAMPLES.saturating_add(1);
+    }
+}
+
+fn stack_high_water_bytes() -> u32 {
+    // Safety: stack samples are written only by the single service task.
+    unsafe {
+        let top = STACK_TOP_RSP;
+        let low = STACK_LOW_RSP;
+        if top > low {
+            (top - low).min(STORAGE_STACK_LIMIT_BYTES as u64) as u32
+        } else {
+            0
+        }
+    }
+}
+
+fn note_open_file_peak() {
+    // Safety: the handle table is static and single-task owned.
+    unsafe {
+        let live = (*core::ptr::addr_of!(OPEN_FILES))
+            .iter()
+            .filter(|slot| slot.live)
+            .count() as u32;
+        if live > OPEN_FILE_PEAK {
+            OPEN_FILE_PEAK = live;
+        }
+    }
+}
+
+fn note_open_dir_peak() {
+    // Safety: the directory table is static and single-task owned.
+    unsafe {
+        let live = (*core::ptr::addr_of!(OPEN_DIRS))
+            .iter()
+            .filter(|slot| slot.live)
+            .count() as u32;
+        if live > OPEN_DIR_PEAK {
+            OPEN_DIR_PEAK = live;
+        }
     }
 }
 
@@ -736,11 +996,80 @@ fn empty_volume() -> VolumeInfo {
 }
 
 fn fs_type(variant: FatVariant) -> u32 {
-    match variant {
-        FatVariant::Fat12 => STORAGE_FS_FAT12,
-        FatVariant::Fat16 => STORAGE_FS_FAT16,
-        FatVariant::Fat32 => STORAGE_FS_FAT32,
+    let id = match variant {
+        FatVariant::Fat12 => FormatId::Fat12,
+        FatVariant::Fat16 => FormatId::Fat16,
+        FatVariant::Fat32 => FormatId::Fat32,
+    };
+    id.code()
+}
+
+fn map_error_class(class: StorageErrorClass) -> i32 {
+    match class {
+        StorageErrorClass::NotSupported | StorageErrorClass::ReadOnly => STATUS_NOT_SUPPORTED,
+        StorageErrorClass::Dirty
+        | StorageErrorClass::Hibernated
+        | StorageErrorClass::Corrupt
+        | StorageErrorClass::Full
+        | StorageErrorClass::Io => STATUS_IO,
+        StorageErrorClass::Permission => STATUS_PERMISSION,
+        StorageErrorClass::Busy => STATUS_BUSY,
+        StorageErrorClass::Timeout => STATUS_TIMEOUT,
+        StorageErrorClass::Cancelled => STATUS_CANCELED,
+        StorageErrorClass::NotFound => STATUS_NOT_FOUND,
+        StorageErrorClass::Invalid => STATUS_INVALID_ARGUMENT,
+        StorageErrorClass::Unmounted => STATUS_NO_DEVICE,
     }
+}
+
+fn write_denial_status(state: &VolumeState, caller: &CallerIdentity) -> i32 {
+    // Authenticate first so an ungranted caller cannot distinguish a refused
+    // or read-only volume from a writable one through the denial status.
+    let grant = state.record.grant();
+    let subject = match authorization::resolve_subject(caller, caller.sender_pid) {
+        Ok(subject) => subject,
+        Err(_) => return STATUS_PERMISSION,
+    };
+    let writable_volume =
+        state.record.mode().allows_write() && !state.record.refusal().blocks_write();
+    match grant.allows(subject, MountMode::ReadWrite) {
+        Ok(()) => {}
+        // A subject that holds only a read grant on a volume that cannot
+        // accept writes gets the precise refusal or mode status below.
+        Err(StorageErrorClass::ReadOnly) if !writable_volume => {}
+        Err(_) => return STATUS_PERMISSION,
+    }
+    if let Some(class) = state.record.refusal().error_class() {
+        return map_error_class(class);
+    }
+    if !state.record.mode().allows_write() {
+        return STATUS_NOT_SUPPORTED;
+    }
+    match state.lifecycle.can_open(MountMode::ReadWrite) {
+        Ok(()) => STATUS_OK,
+        Err(class) => map_error_class(class),
+    }
+}
+
+fn ensure_volume_writable(state: &VolumeState, caller: &CallerIdentity) -> Result<(), i32> {
+    let status = write_denial_status(state, caller);
+    if status == STATUS_OK {
+        Ok(())
+    } else {
+        Err(status)
+    }
+}
+
+fn check_open_write_slot(
+    state: &VolumeState,
+    slot: &OpenFileSlot,
+    caller: &CallerIdentity,
+) -> Result<(), i32> {
+    ensure_volume_writable(state, caller)?;
+    if !slot.writable {
+        return Err(STATUS_PERMISSION);
+    }
+    Ok(())
 }
 
 fn validate_handle_grants() -> bool {
@@ -833,101 +1162,263 @@ fn block_device() -> Option<KernelBlockDevice> {
     })
 }
 
-fn mount_volume(
+fn derive_volume_identity(
+    entry: &PartitionEntry,
+    fs_type: u32,
+    filesystem_serial: u32,
+) -> VolumeIdentity {
+    let mut guid = [0u8; 16];
+    guid.copy_from_slice(entry.unique_guid().as_bytes());
+    VolumeIdentity::derive(VolumeIdentityInput {
+        partition_unique_guid: guid,
+        partition_index: entry.index(),
+        first_lba: entry.first_lba(),
+        block_count: entry.block_count(),
+        fs_type,
+        filesystem_serial,
+    })
+}
+
+fn build_mount_record(
+    entry: &PartitionEntry,
+    name: &[u8; 36],
+    name_len: usize,
+    fs_type: u32,
+    fs_version: u32,
+    filesystem_serial: u32,
+    mode: MountMode,
+    refusal: VolumeRefusal,
+) -> MountRecord {
+    let identity = derive_volume_identity(entry, fs_type, filesystem_serial);
+    let grant_mode = match mode {
+        MountMode::ReadWrite => MountMode::ReadWrite,
+        MountMode::ReadOnly => MountMode::ReadOnly,
+    };
+    let label_len = name_len.min(nova_filesystem::volume::MAX_VOLUME_LABEL_BYTES);
+    MountRecord::new(
+        identity,
+        ATA_PRIMARY_DEVICE_ID,
+        entry.index(),
+        entry.first_lba(),
+        entry.block_count(),
+        fs_type,
+        fs_version,
+        &name[..label_len],
+        mode,
+        MountGrant::system(grant_mode),
+        EncryptionState::None,
+        refusal,
+    )
+}
+
+fn partition_label(entry: &PartitionEntry) -> ([u8; 36], usize) {
+    let mut name = [0u8; 36];
+    let name_len = entry.name().to_utf8(&mut name[..35]).unwrap_or(0);
+    (name, name_len)
+}
+
+fn read_partition_prefix(
     block: KernelBlockDevice,
     entry: &PartitionEntry,
-    index: usize,
-) -> Option<VolumeState> {
-    if index >= MAX_STORAGE_VOLUMES {
-        return None;
+    buffer: &mut [u8; LOOKUP_MAX_BYTES],
+) -> Result<usize, i32> {
+    let block_size = block.geometry.block_size();
+    if block_size == 0 || block_size > LOOKUP_MAX_BYTES || LOOKUP_MAX_BYTES % block_size != 0 {
+        return Err(STATUS_INVALID_ARGUMENT);
     }
-    let mut name = [0u8; 36];
-    let _ = entry.name().to_utf8(&mut name[..35]);
-
-    // Try the existing read-only FAT parser first. It validates FAT12/16/32
-    // and gives the exact BPB metadata used for the volume record.
-    let view = PartitionView::new(block, entry).ok()?;
-    if let Ok(read_mount) = ReadOnlyFatMount::new(view) {
-        let variant = read_mount.volume().variant();
-        let mut volume = VolumeInfo {
-            partition_index: entry.index(),
-            fs_type: fs_type(variant),
-            first_lba: entry.first_lba(),
-            block_count: entry.block_count(),
-            writable: 0,
-            name,
-        };
-        let block_size = u32::from(read_mount.volume().bytes_per_sector());
-        let cluster_size_bytes = u32::try_from(read_mount.volume().cluster_size_bytes()).ok()?;
-        if variant == FatVariant::Fat32 && block.writable {
-            if let Some(partition) = PartitionDevice::from_entry(block, entry) {
-                if let Ok(writable_mount) = WritableFat32::mount(partition) {
-                    volume.writable = 1;
-                    return Some(VolumeState {
-                        fs: VolumeFs::FatWrite(writable_mount),
-                        volume,
-                        block_size,
-                        cluster_size_bytes,
-                        writable: true,
-                    });
-                }
-            }
-        }
-        let writable = false;
-        return Some(VolumeState {
-            fs: VolumeFs::FatRead(read_mount),
-            volume,
-            block_size,
-            cluster_size_bytes,
-            writable,
-        });
+    let wanted = LOOKUP_MAX_BYTES / block_size;
+    let total = (wanted as u64).min(entry.block_count());
+    if total == 0 {
+        return Err(STATUS_INVALID_ARGUMENT);
     }
+    let transfer = block.geometry.max_transfer_blocks().max(1) as u64;
+    let mut done = 0u64;
+    while done < total {
+        let step = (total - done).min(transfer);
+        let offset = (done as usize) * block_size;
+        let bytes = (step as usize) * block_size;
+        let lba = entry
+            .first_lba()
+            .checked_add(done)
+            .ok_or(STATUS_INVALID_ARGUMENT)?;
+        block.read_range(lba, &mut buffer[offset..offset + bytes])?;
+        done += step;
+    }
+    Ok((done as usize) * block_size)
+}
 
-    // Not FAT: attempt a bounded NovaFS mount on the first 16 MiB of the
-    // partition. Unformatted partitions are skipped.
-    let nova_device = NovaPartitionDevice::from_entry(block, entry)?;
-    match NovaFs::mount(nova_device) {
-        Ok(nova) => {
-            let writable = matches!(nova.state(), MountState::ReadWrite);
-            Some(VolumeState {
-                fs: VolumeFs::Nova(nova),
-                volume: VolumeInfo {
-                    partition_index: entry.index(),
-                    fs_type: STORAGE_FS_NOVAFS,
-                    first_lba: entry.first_lba(),
-                    block_count: entry.block_count(),
-                    writable: u32::from(writable),
-                    name,
-                },
-                block_size: 4096,
-                cluster_size_bytes: 4096,
-                writable,
-            })
-        }
-        Err(_) => None,
+fn detect_filesystem_signature(block: KernelBlockDevice, entry: &PartitionEntry) -> (u32, bool) {
+    let mut prefix = [0u8; LOOKUP_MAX_BYTES];
+    match read_partition_prefix(block, entry, &mut prefix) {
+        Ok(length) => (discovery::detect_signature(&prefix[..length]), true),
+        Err(_) => (0, false),
     }
 }
 
-#[inline(never)]
-fn try_mount_volume(block: KernelBlockDevice, entry: &PartitionEntry, index: usize) -> bool {
-    let Some(state) = mount_volume(block, entry, index) else {
-        return false;
-    };
-    // Safety: index is below the fixed mount capacity and the single service
-    // task owns the static mount array.
-    unsafe {
-        (&mut *mounts_ptr())[index] = Some(state);
+fn build_fat_state(
+    block: KernelBlockDevice,
+    entry: &PartitionEntry,
+    read_mount: ReadOnlyFatMount<KernelBlockDevice>,
+    name: [u8; 36],
+    name_len: usize,
+    variant: FatVariant,
+    fs_code: u32,
+    serial: u32,
+) -> Option<VolumeState> {
+    let block_size = u32::from(read_mount.volume().bytes_per_sector());
+    let cluster_size_bytes = u32::try_from(read_mount.volume().cluster_size_bytes()).ok()?;
+    let mut fat32_refusal = VolumeRefusal::UnsupportedFeature;
+    if variant == FatVariant::Fat32
+        && block.writable
+        && format_registry::descriptor_for(FormatId::Fat32).mounted_read_write()
+        && let Some(partition) = PartitionDevice::from_entry(block, entry)
+    {
+        match WritableFat32::mount(partition) {
+            Ok(writable_mount) => {
+                let record = build_mount_record(
+                    entry,
+                    &name,
+                    name_len,
+                    fs_code,
+                    0,
+                    serial,
+                    MountMode::ReadWrite,
+                    VolumeRefusal::None,
+                );
+                let volume = VolumeInfo {
+                    partition_index: entry.index(),
+                    fs_type: fs_code,
+                    first_lba: entry.first_lba(),
+                    block_count: entry.block_count(),
+                    writable: u32::from(record.allows_system_write()),
+                    name,
+                };
+                return Some(VolumeState {
+                    fs: VolumeFs::FatWrite(writable_mount),
+                    volume,
+                    record,
+                    lifecycle: MountLifecycle::mounted(MountMode::ReadWrite),
+                    block_size,
+                    cluster_size_bytes,
+                });
+            }
+            // A FAT32 volume that mounts read-only but fails the writer's
+            // mount checks stays read-only with an unsupported-feature
+            // refusal; the storage-probe FAT32 fixture exercises this path.
+            Err(_) => fat32_refusal = VolumeRefusal::UnsupportedFeature,
+        }
     }
-    true
+    let refusal = if variant != FatVariant::Fat32 {
+        VolumeRefusal::WriteUnsupported
+    } else if !block.writable {
+        VolumeRefusal::ReadOnlyMedia
+    } else if !format_registry::descriptor_for(FormatId::Fat32).mounted_read_write() {
+        VolumeRefusal::UnsupportedFeature
+    } else {
+        fat32_refusal
+    };
+    let record = build_mount_record(
+        entry,
+        &name,
+        name_len,
+        fs_code,
+        0,
+        serial,
+        MountMode::ReadOnly,
+        refusal,
+    );
+    let volume = VolumeInfo {
+        partition_index: entry.index(),
+        fs_type: fs_code,
+        first_lba: entry.first_lba(),
+        block_count: entry.block_count(),
+        writable: u32::from(record.allows_system_write()),
+        name,
+    };
+    Some(VolumeState {
+        fs: VolumeFs::FatRead(read_mount),
+        volume,
+        record,
+        lifecycle: MountLifecycle::mounted(MountMode::ReadOnly),
+        block_size,
+        cluster_size_bytes,
+    })
+}
+
+fn build_nova_state(
+    entry: &PartitionEntry,
+    nova: NovaFs<NovaPartitionDevice>,
+    name: [u8; 36],
+    name_len: usize,
+) -> Option<VolumeState> {
+    let nova_descriptor = format_registry::descriptor_for(FormatId::NovaFs);
+    if !nova_descriptor.enabled || nova.state() == MountState::ReadOnlyCorrupt {
+        return None;
+    }
+    let fs_code = FormatId::NovaFs.code();
+    let (mut mode, mut refusal) = match nova.state() {
+        MountState::ReadWrite => (MountMode::ReadWrite, VolumeRefusal::None),
+        MountState::ReadOnly => (MountMode::ReadOnly, VolumeRefusal::ReadOnlyMedia),
+        MountState::ReadOnlyCorrupt => return None,
+    };
+    if mode.allows_write() && !nova_descriptor.mounted_read_write() {
+        mode = MountMode::ReadOnly;
+        refusal = VolumeRefusal::UnsupportedFeature;
+    }
+    let record = build_mount_record(
+        entry,
+        &name,
+        name_len,
+        fs_code,
+        NOVAFS_FORMAT_VERSION,
+        0,
+        mode,
+        refusal,
+    );
+    let volume = VolumeInfo {
+        partition_index: entry.index(),
+        fs_type: fs_code,
+        first_lba: entry.first_lba(),
+        block_count: entry.block_count(),
+        writable: u32::from(record.allows_system_write()),
+        name,
+    };
+    Some(VolumeState {
+        fs: VolumeFs::Nova(nova),
+        volume,
+        record,
+        lifecycle: MountLifecycle::mounted(mode),
+        block_size: 4096,
+        cluster_size_bytes: 4096,
+    })
+}
+
+fn store_partition_outcome(index: usize, outcome: PartitionOutcome) {
+    if index >= MAX_PARTITIONS {
+        return;
+    }
+    // Safety: outcomes are static and written only by the single service task
+    // during discovery.
+    unsafe {
+        (*core::ptr::addr_of_mut!(PARTITION_OUTCOMES))[index] = outcome;
+    }
 }
 
 fn discover_volumes() {
     unsafe {
         DISCOVERY_STATUS = STATUS_NO_DEVICE;
         VOLUME_COUNT = 0;
+        PARTITION_COUNT = 0;
     }
 
     let _ = mounts_init();
+    // Safety: tombstones and outcomes are static and single-task owned.
+    unsafe {
+        TOMBSTONES = [None; MAX_STORAGE_VOLUMES];
+        for slot in 0..MAX_PARTITIONS {
+            (*core::ptr::addr_of_mut!(PARTITION_OUTCOMES))[slot] = PartitionOutcome::EMPTY;
+        }
+    }
 
     let Some(device) = block_device() else {
         log_text("[SVC] Storage service: no device.\n");
@@ -952,23 +1443,142 @@ fn discover_volumes() {
         return;
     }
 
+    let partition_total = partitions.len().min(MAX_PARTITIONS);
     let mut count = 0usize;
+    let mut registry = VolumeIdRegistry::<MAX_PARTITIONS>::new();
 
-    for index in 0..partitions.len() {
-        if count >= MAX_STORAGE_VOLUMES {
-            break;
-        }
-
-        let Some(entry) = partitions.get(index) else {
+    for index in 0..partition_total {
+        let Some(entry_ref) = partitions.get(index) else {
             continue;
         };
+        let entry = *entry_ref;
+        let (name, name_len) = partition_label(&entry);
+        let mut outcome = PartitionOutcome::discovered();
 
-        if try_mount_volume(device, entry, count) {
-            count += 1;
+        let (detected, read_ok) = detect_filesystem_signature(device, &entry);
+        outcome.apply_signature(detected);
+
+        if outcome.is_disabled() {
+            // Known but disabled format: report it honestly and never mount,
+            // format or modify it.
+            outcome.mark_disabled_format();
+            let identity = derive_volume_identity(&entry, detected, 0);
+            outcome.volume_id = identity.id().bytes();
+            if registry.insert(identity.id()).is_err() {
+                // Duplicate identity takes refusal precedence over disabled
+                // format for this defensive branch; no mount is created.
+                outcome.mark_duplicate();
+            }
+            store_partition_outcome(index, outcome);
+            continue;
         }
+
+        let mut mounted: Option<VolumeState> = None;
+        let mut metadata_validated = false;
+
+        if let Some(view) = PartitionView::new(device, &entry).ok()
+            && let Ok(read_mount) = ReadOnlyFatMount::new(view)
+        {
+            let variant = read_mount.volume().variant();
+            let code = fs_type(variant);
+            let serial = read_mount.volume().volume_serial();
+            if format_registry::is_enabled_code(code) {
+                metadata_validated = true;
+                outcome.mark_metadata_validated(code);
+                let identity = derive_volume_identity(&entry, code, serial);
+                outcome.volume_id = identity.id().bytes();
+                if registry.insert(identity.id()).is_err() {
+                    outcome.mark_duplicate();
+                    log_line_number(
+                        "[STORAGE] duplicate volume id rejected slot ",
+                        index as u64,
+                        "\n",
+                    );
+                } else if count >= MAX_STORAGE_VOLUMES {
+                    outcome.mark_slot_limit();
+                } else {
+                    mounted = build_fat_state(
+                        device, &entry, read_mount, name, name_len, variant, code, serial,
+                    );
+                    if mounted.is_none() {
+                        outcome.mark_mount_failed();
+                    }
+                }
+            }
+        }
+
+        if !metadata_validated
+            && format_registry::is_enabled(FormatId::NovaFs)
+            && let Some(nova_device) = NovaPartitionDevice::from_entry(device, &entry)
+            && let Ok(nova) = NovaFs::mount(nova_device)
+        {
+            let code = FormatId::NovaFs.code();
+            if nova.state() == MountState::ReadOnlyCorrupt {
+                // A read-only corrupt mount is unusable for reads and is not
+                // validated metadata or a permitted mount. Keep the partition
+                // visible as damaged and never repair it during discovery.
+                outcome.apply_signature(code);
+                let identity = derive_volume_identity(&entry, code, 0);
+                outcome.volume_id = identity.id().bytes();
+                if registry.insert(identity.id()).is_err() {
+                    // Duplicate identity takes refusal precedence; damaged
+                    // metadata remains unvalidated and never mount-permitted.
+                    outcome.mark_duplicate();
+                } else {
+                    outcome.mark_damaged();
+                }
+            } else {
+                metadata_validated = true;
+                outcome.mark_metadata_validated(code);
+                let identity = derive_volume_identity(&entry, code, 0);
+                outcome.volume_id = identity.id().bytes();
+                if registry.insert(identity.id()).is_err() {
+                    outcome.mark_duplicate();
+                    log_line_number(
+                        "[STORAGE] duplicate volume id rejected slot ",
+                        index as u64,
+                        "\n",
+                    );
+                } else if count >= MAX_STORAGE_VOLUMES {
+                    outcome.mark_slot_limit();
+                } else {
+                    mounted = build_nova_state(&entry, nova, name, name_len);
+                    if mounted.is_none() {
+                        outcome.mark_mount_failed();
+                    }
+                }
+            }
+        }
+
+        if let Some(state) = mounted {
+            outcome.attach_mount(
+                count as u32,
+                state.record.fs_type(),
+                state.record.refusal().code(),
+            );
+            // Safety: count is below the fixed mount capacity and the single
+            // service task owns the static mount array.
+            unsafe {
+                (&mut *mounts_ptr())[count] = Some(state);
+            }
+            count += 1;
+        } else {
+            outcome.finalize_unmounted(read_ok);
+            if outcome.volume_id == [0; 16] {
+                let hint = outcome.identity_hint(detected);
+                let identity = derive_volume_identity(&entry, hint, 0);
+                outcome.volume_id = identity.id().bytes();
+                if registry.insert(identity.id()).is_err() {
+                    outcome.state_bits |= STORAGE_PARTITION_DUPLICATE_ID;
+                }
+            }
+        }
+
+        store_partition_outcome(index, outcome);
     }
 
     unsafe {
+        PARTITION_COUNT = partition_total;
         VOLUME_COUNT = count;
         DISCOVERY_STATUS = STATUS_OK;
     }
@@ -981,7 +1591,7 @@ fn discover_volumes() {
 fn validate_path(raw: &[u8], length: u32) -> Result<([u8; MAX_STORAGE_PATH_BYTES], usize), i32> {
     let length = usize::try_from(length).map_err(|_| STATUS_INVALID_ARGUMENT)?;
 
-    if length == 0 || length > raw.len() || length > MAX_STORAGE_PATH_BYTES {
+    if length == 0 || length > raw.len() || length > MAX_PATH_BYTES_TOTAL {
         return Err(STATUS_PATH_INVALID);
     }
 
@@ -1005,7 +1615,7 @@ fn validate_path(raw: &[u8], length: u32) -> Result<([u8; MAX_STORAGE_PATH_BYTES
         if component == "." || component == ".." {
             return Err(STATUS_PATH_INVALID);
         }
-        if component.len() > 255 {
+        if component.len() > MAX_PATH_COMPONENT_BYTES || components >= MAX_PATH_COMPONENTS {
             return Err(STATUS_NAME_TOO_LONG);
         }
 
@@ -1014,7 +1624,7 @@ fn validate_path(raw: &[u8], length: u32) -> Result<([u8; MAX_STORAGE_PATH_BYTES
             .checked_add(1)
             .and_then(|value| out.checked_add(value))
             .ok_or(STATUS_PATH_INVALID)?;
-        if required > MAX_STORAGE_PATH_BYTES {
+        if required > MAX_PATH_BYTES_TOTAL {
             return Err(STATUS_NAME_TOO_LONG);
         }
 
@@ -1208,6 +1818,118 @@ fn alloc_dir_handle() -> Option<(usize, u64)> {
     None
 }
 
+/// Returns true when the owner process instance still holds a live principal.
+/// A syscall or response failure fails safe by keeping the handle open.
+fn identity_owner_live(owner: &CallerIdentity) -> bool {
+    if owner.sender_pid == 0 || owner.sender_instance == 0 {
+        return false;
+    }
+    let request = IdentityVerifyRequest {
+        header: RecordHeader::new(size_of::<IdentityVerifyRequest>() as u32),
+        target_pid: owner.sender_pid,
+        target_instance: owner.sender_instance,
+    };
+    let mut response = IdentityVerifyResponse {
+        header: ResponseHeader::new(0),
+        live: 0,
+        reserved: 0,
+    };
+    let result = unsafe {
+        syscall4(
+            SYS_IDENTITY_VERIFY,
+            (&request as *const IdentityVerifyRequest) as u64,
+            size_of::<IdentityVerifyRequest>() as u64,
+            (&mut response as *mut IdentityVerifyResponse) as u64,
+            size_of::<IdentityVerifyResponse>() as u64,
+        )
+    };
+    if is_error(result) || response.header.version != ABI_RECORD_VERSION || response.reserved != 0 {
+        return true;
+    }
+    if response.header.status == STATUS_OK {
+        response.live == 1
+    } else if response.header.status == STATUS_STALE_IDENTITY {
+        false
+    } else {
+        true
+    }
+}
+
+/// Reclaims file and directory handles whose owner process has exited.
+/// Releasing the mount lifecycle count unblocks normal unmount after an owner
+/// dies without closing its handles, and the next request sees a stale handle.
+fn reap_dead_handles() {
+    let mut reaped = 0u64;
+    for index in 0..MAX_OPEN_FILES {
+        // Safety: the table is static and single-task owned; copy one slot.
+        let slot = unsafe { OPEN_FILES[index] };
+        if !slot.live || identity_owner_live(&slot.owner) {
+            continue;
+        }
+        if let FileBackend::FatRead(handle) = slot.backend
+            && let Ok(volume_index) = usize::try_from(slot.volume)
+        {
+            let _ = with_mount(volume_index, |state| {
+                if let VolumeFs::FatRead(mount) = &mut state.fs {
+                    let _ = mount.close(handle);
+                }
+            });
+        }
+        // Safety: validated live slot on the single service task.
+        unsafe {
+            OPEN_FILES[index].live = false;
+            OPEN_FILES[index].backend = FileBackend::None;
+            OPEN_FILES[index].path = [0; MAX_STORAGE_PATH_BYTES];
+            OPEN_FILES[index].path_len = 0;
+            OPEN_FILES[index].owner = CallerIdentity::EMPTY;
+        }
+        if let Ok(volume_index) = usize::try_from(slot.volume) {
+            let _ = with_mount(volume_index, |state| {
+                state.lifecycle.on_close_file();
+            });
+        }
+        reaped += 1;
+    }
+    for index in 0..MAX_OPEN_DIRS {
+        // Safety: the directory table is static and single-task owned.
+        let slot = unsafe { OPEN_DIRS[index] };
+        if !slot.live || identity_owner_live(&slot.owner) {
+            continue;
+        }
+        // Safety: validated live slot on the single service task.
+        unsafe {
+            OPEN_DIRS[index].live = false;
+            OPEN_DIRS[index].path = [0; MAX_STORAGE_PATH_BYTES];
+            OPEN_DIRS[index].path_len = 0;
+            OPEN_DIRS[index].cursor = 0;
+            OPEN_DIRS[index].expected_token = 0;
+            OPEN_DIRS[index].owner = CallerIdentity::EMPTY;
+        }
+        if let Ok(volume_index) = usize::try_from(slot.volume) {
+            let _ = with_mount(volume_index, |state| {
+                state.lifecycle.on_close_dir();
+            });
+        }
+        reaped += 1;
+    }
+    if reaped != 0 {
+        log_line_number("[STORAGE] reaped dead owner handles: ", reaped, "\n");
+    }
+}
+
+fn missing_volume_status(caller: &CallerIdentity, index: usize) -> i32 {
+    if authorization::authorize_unmount(caller, caller.sender_pid).is_ok() {
+        return STATUS_NO_DEVICE;
+    }
+    // Safety: tombstone records are Copy values written only on unmount.
+    if let Some(record) = unsafe { TOMBSTONES[index] }
+        && authorization::volume_visible(caller, caller.sender_pid, record.grant())
+    {
+        return STATUS_NO_DEVICE;
+    }
+    STATUS_PERMISSION
+}
+
 fn copy_slot_path(slot: &OpenFileSlot) -> Result<([u8; MAX_STORAGE_PATH_BYTES], usize), i32> {
     let len = usize::try_from(slot.path_len).map_err(|_| STATUS_INVALID_ARGUMENT)?;
     if len == 0 || len > MAX_STORAGE_PATH_BYTES {
@@ -1223,7 +1945,7 @@ fn copy_slot_path(slot: &OpenFileSlot) -> Result<([u8; MAX_STORAGE_PATH_BYTES], 
 // ============================================================
 
 #[inline(never)]
-fn handle_volumes(sequence: u32) -> Result<VolumesReply, i32> {
+fn handle_volumes(sequence: u32, caller: &CallerIdentity) -> Result<VolumesReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
@@ -1239,17 +1961,25 @@ fn handle_volumes(sequence: u32) -> Result<VolumesReply, i32> {
 
     for index in 0..count {
         // Safety: initialized mount slots are valid for the service lifetime.
-        if let Some(state) = unsafe { (&*mounts_ptr())[index].as_ref() } {
+        // An unmounted or ungranted slot keeps its index as a zeroed UNKNOWN
+        // tombstone so existing volume indices never shift under a client.
+        if let Some(state) = unsafe { (&*mounts_ptr())[index].as_ref() }
+            && authorization::volume_visible(caller, caller.sender_pid, state.record.grant())
+        {
             reply.volumes[index] = state.volume;
-            reply.count += 1;
         }
     }
+    reply.count = count as u32;
 
     Ok(reply)
 }
 
 #[inline(never)]
-fn handle_mount_info(sequence: u32, request: &MountInfoRequest) -> Result<MountInfoReply, i32> {
+fn handle_mount_info(
+    sequence: u32,
+    request: &MountInfoRequest,
+    caller: &CallerIdentity,
+) -> Result<MountInfoReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
@@ -1261,7 +1991,11 @@ fn handle_mount_info(sequence: u32, request: &MountInfoRequest) -> Result<MountI
 
     let index = parse_volume_index(request.volume_index)?;
     // Safety: the mount array is initialized once on the single service task.
-    let state = unsafe { (&*mounts_ptr())[index].as_ref() }.ok_or(STATUS_INVALID_ARGUMENT)?;
+    let Some(state) = (unsafe { (&*mounts_ptr())[index].as_ref() }) else {
+        return Err(missing_volume_status(caller, index));
+    };
+    authorization::authorize_read(caller, caller.sender_pid, state.record.grant())
+        .map_err(authorization_status)?;
 
     Ok(MountInfoReply {
         header: StorageReplyHeader::ok(sequence, size_of::<MountInfoReply>() as u32),
@@ -1277,7 +2011,302 @@ fn handle_mount_info(sequence: u32, request: &MountInfoRequest) -> Result<MountI
 }
 
 #[inline(never)]
-fn handle_stat(sequence: u32, request: &StatRequest) -> Result<StatReply, i32> {
+fn handle_volume_record(
+    sequence: u32,
+    request: &VolumeRecordRequest,
+    caller: &CallerIdentity,
+) -> Result<VolumeRecordReply, i32> {
+    // Safety: discovery status is written once by the single service task.
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    if request.reserved != 0 {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    let index = parse_volume_index(request.volume_index)?;
+    // Safety: the mount array is initialized once on the single service task.
+    let Some(state) = (unsafe { (&*mounts_ptr())[index].as_ref() }) else {
+        return Err(missing_volume_status(caller, index));
+    };
+    authorization::authorize_read(caller, caller.sender_pid, state.record.grant())
+        .map_err(authorization_status)?;
+    let record = state.record;
+    let mut label = [0u8; 36];
+    let label_bytes = record.label_bytes();
+    label[..label_bytes.len()].copy_from_slice(label_bytes);
+    let grant_mode = record
+        .grant()
+        .maximum_mode()
+        .map(|mode| mode.protocol_code())
+        .unwrap_or(0);
+    Ok(VolumeRecordReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<VolumeRecordReply>() as u32),
+        volume_id: record.volume_id().bytes(),
+        first_lba: record.first_lba(),
+        block_count: record.block_count(),
+        partition_index: record.partition_index(),
+        fs_type: record.fs_type(),
+        fs_version: record.fs_version(),
+        mode: record.mode().protocol_code(),
+        grant_mode,
+        encryption_state: record.encryption().protocol_code(),
+        refusal_reason: record.refusal().code(),
+        capabilities: record.capabilities(),
+        label_len: label_bytes.len() as u32,
+        label,
+        reserved: 0,
+    })
+}
+
+#[inline(never)]
+fn handle_volume_enumerate(
+    sequence: u32,
+    caller: &CallerIdentity,
+) -> Result<VolumeEnumerateReply, i32> {
+    // Safety: discovery status is written once by the single service task.
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    let mut reply = VolumeEnumerateReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<VolumeEnumerateReply>() as u32),
+        count: 0,
+        reserved: 0,
+        entries: [VolumeEnumEntry {
+            volume_id: [0; 16],
+            first_lba: 0,
+            block_count: 0,
+            partition_index: 0,
+            fs_type: STORAGE_FS_UNKNOWN,
+            mode: 0,
+            refusal_reason: 0,
+            mounted: 0,
+            label_len: 0,
+            label: [0; 36],
+            reserved: 0,
+        }; MAX_STORAGE_VOLUMES],
+    };
+    // Safety: VOLUME_COUNT is written once by the single service task before
+    // the request loop starts.
+    let count = unsafe { VOLUME_COUNT.min(MAX_STORAGE_VOLUMES) };
+    for index in 0..count {
+        // Safety: the mount array and tombstones are static and single-task owned.
+        let (record, mode, refusal, mounted) = unsafe {
+            if let Some(state) = (&*mounts_ptr())[index].as_ref() {
+                (
+                    Some(state.record),
+                    state.record.mode().protocol_code(),
+                    state.record.refusal().code(),
+                    1u32,
+                )
+            } else {
+                (
+                    TOMBSTONES[index],
+                    0u32,
+                    nova_filesystem::volume::VolumeRefusal::Unmounted.code(),
+                    0u32,
+                )
+            }
+        };
+        let Some(record) = record else {
+            continue;
+        };
+        if !authorization::volume_visible(caller, caller.sender_pid, record.grant()) {
+            continue;
+        }
+        let mut label = [0u8; 36];
+        let label_bytes = record.label_bytes();
+        let label_len = label_bytes.len().min(label.len());
+        label[..label_len].copy_from_slice(&label_bytes[..label_len]);
+        reply.entries[index] = VolumeEnumEntry {
+            volume_id: record.volume_id().bytes(),
+            first_lba: record.first_lba(),
+            block_count: record.block_count(),
+            partition_index: record.partition_index(),
+            fs_type: record.fs_type(),
+            mode,
+            refusal_reason: refusal,
+            mounted,
+            label_len: label_len as u32,
+            label,
+            reserved: 0,
+        };
+    }
+    // Append partitions that were discovered but did not receive a volume
+    // slot, in partition order, so unsupported and failed partitions remain
+    // visible without changing the meaning of the first VOLUME_COUNT slots.
+    // Safety: outcomes, partitions and tombstones are static and single-task
+    // owned; discovery finished before the request loop started.
+    let admin_visible = authorization::authorize_admin(caller, caller.sender_pid).is_ok();
+    let appended = unsafe {
+        let outcomes = &*core::ptr::addr_of!(PARTITION_OUTCOMES);
+        let partitions = &*core::ptr::addr_of!(PARTITIONS);
+        let total = PARTITION_COUNT.min(MAX_PARTITIONS);
+        let (indices, appended_count) = if admin_visible {
+            discovery::appended_non_slot_indices(&outcomes[..total], count, MAX_STORAGE_VOLUMES)
+        } else {
+            ([0usize; MAX_STORAGE_VOLUMES], 0usize)
+        };
+        for (offset, &position) in indices[..appended_count].iter().enumerate() {
+            let outcome = outcomes[position];
+            let Some(entry) = partitions.get(position) else {
+                continue;
+            };
+            let (label, label_len) = partition_label(entry);
+            reply.entries[count + offset] = VolumeEnumEntry {
+                volume_id: outcome.volume_id,
+                first_lba: entry.first_lba(),
+                block_count: entry.block_count(),
+                partition_index: entry.index(),
+                fs_type: outcome.fs_type,
+                mode: 0,
+                refusal_reason: outcome.refusal,
+                mounted: 0,
+                label_len: label_len as u32,
+                label,
+                reserved: 0,
+            };
+        }
+        count + appended_count
+    };
+    reply.count = appended as u32;
+    Ok(reply)
+}
+
+#[inline(never)]
+fn handle_partition_enumerate(
+    sequence: u32,
+    request: &PartitionEnumerateRequest,
+    caller: &CallerIdentity,
+) -> Result<PartitionEnumerateReply, i32> {
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    authorization::authorize_admin(caller, caller.sender_pid).map_err(authorization_status)?;
+    let mut reply = PartitionEnumerateReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<PartitionEnumerateReply>() as u32),
+        total: 0,
+        count: 0,
+        next_index: 0,
+        reserved: 0,
+        entries: [PartitionEnumEntry::EMPTY; MAX_PARTITION_ENUM_ENTRIES],
+    };
+    let total = unsafe { PARTITION_COUNT.min(MAX_PARTITIONS) };
+    reply.total = total as u32;
+    let start = request.start_index as usize;
+    if start >= total {
+        reply.next_index = total as u32;
+        return Ok(reply);
+    }
+    if request.max_entries == 0 {
+        // No entries were consumed; resume at the same ordinal.
+        reply.next_index = start as u32;
+        return Ok(reply);
+    }
+    let limit = (request.max_entries as usize).min(MAX_PARTITION_ENUM_ENTRIES);
+    let count = limit.min(total - start);
+    // Safety: outcomes, partitions, mounts and tombstones are static and owned
+    // by the single service task. Discovery is complete.
+    unsafe {
+        let outcomes = &*core::ptr::addr_of!(PARTITION_OUTCOMES);
+        let partitions = &*core::ptr::addr_of!(PARTITIONS);
+        let mounts =
+            &*core::ptr::addr_of!(MOUNTS).cast::<[Option<VolumeState>; MAX_STORAGE_VOLUMES]>();
+        let tombstones = &*core::ptr::addr_of!(TOMBSTONES);
+        for offset in 0..count {
+            let position = start + offset;
+            let outcome = outcomes[position];
+            let Some(entry) = partitions.get(position) else {
+                reply.count = offset as u32;
+                reply.next_index = (start + offset) as u32;
+                return Ok(reply);
+            };
+            let (label, label_len) = partition_label(entry);
+            let mut entry_outcome = outcome;
+            let mut mount_mode = 0u32;
+            if outcome.volume_index != STORAGE_VOLUME_INDEX_NONE {
+                let volume = outcome.volume_index as usize;
+                if let Some(state) = mounts.get(volume).and_then(|slot| slot.as_ref()) {
+                    mount_mode = state.record.mode().protocol_code();
+                    entry_outcome.overlay_live_mount(
+                        state.record.mode() == MountMode::ReadWrite,
+                        state.record.refusal().code(),
+                    );
+                } else if tombstones.get(volume).is_some_and(|slot| slot.is_some()) {
+                    // The slot is retained as a tombstone after unmount; the
+                    // partition remains visible but is not mounted.
+                    entry_outcome.overlay_tombstone();
+                }
+            }
+            reply.entries[offset] = PartitionEnumEntry {
+                volume_id: outcome.volume_id,
+                first_lba: entry.first_lba(),
+                block_count: entry.block_count(),
+                partition_index: entry.index(),
+                volume_index: outcome.volume_index,
+                state_bits: entry_outcome.state_bits,
+                fs_type: outcome.fs_type,
+                detected_fs_type: outcome.detected_fs,
+                mount_mode,
+                refusal_reason: entry_outcome.refusal,
+                label_len: label_len as u32,
+                label,
+                reserved: 0,
+            };
+        }
+    }
+    reply.count = count as u32;
+    reply.next_index = (start + count) as u32;
+    Ok(reply)
+}
+
+#[inline(never)]
+fn handle_storage_stats(sequence: u32, caller: &CallerIdentity) -> Result<StorageStatsReply, i32> {
+    stack_sample();
+    authorization::authorize_admin(caller, caller.sender_pid).map_err(authorization_status)?;
+    // Safety: counters are updated only by the single service task.
+    let (volume_count, partition_count, open_file_peak, open_dir_peak, stack_samples) = unsafe {
+        (
+            VOLUME_COUNT,
+            PARTITION_COUNT,
+            OPEN_FILE_PEAK,
+            OPEN_DIR_PEAK,
+            STACK_SAMPLES,
+        )
+    };
+    Ok(StorageStatsReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<StorageStatsReply>() as u32),
+        stack_limit_bytes: STORAGE_STACK_LIMIT_BYTES as u32,
+        stack_high_water_bytes: stack_high_water_bytes(),
+        static_table_budget_bytes: STATIC_TABLE_BUDGET_BYTES as u32,
+        static_table_limit_bytes: STATIC_TABLE_BUDGET_LIMIT as u32,
+        directory_cache_bytes: DIRECTORY_CACHE_BYTES as u32,
+        directory_cache_limit_bytes: DIRECTORY_CACHE_BUDGET_LIMIT as u32,
+        directory_cache_peak_entries: 0,
+        directory_cache_peak_bytes: 0,
+        request_buffer_bytes: REQUEST_BUFFER_BYTES as u32,
+        largest_reply_record_bytes: LARGEST_REPLY_RECORD_BYTES as u32,
+        open_file_limit: MAX_OPEN_FILES as u32,
+        open_file_peak,
+        open_dir_limit: MAX_OPEN_DIRS as u32,
+        open_dir_peak,
+        volume_limit: MAX_STORAGE_VOLUMES as u32,
+        volume_count: volume_count as u32,
+        partition_limit: MAX_PARTITIONS as u32,
+        partition_count: partition_count as u32,
+        stack_samples,
+        reserved: 0,
+    })
+}
+
+#[inline(never)]
+fn handle_stat(
+    sequence: u32,
+    request: &StatRequest,
+    caller: &CallerIdentity,
+) -> Result<StatReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
@@ -1286,8 +2315,11 @@ fn handle_stat(sequence: u32, request: &StatRequest) -> Result<StatReply, i32> {
     let index = parse_volume_index(request.volume_index)?;
     let (path, length) = copy_path_request(&request.path, request.path_len)?;
     let path = path_str(&path, length).ok_or(STATUS_PATH_INVALID)?;
+    let creds = nova_credentials(caller);
 
     let (is_dir, size) = with_mount(index, |state| -> Result<(bool, u64), i32> {
+        authorization::authorize_read(caller, caller.sender_pid, state.record.grant())
+            .map_err(authorization_status)?;
         match &mut state.fs {
             VolumeFs::FatRead(mount) => match mount.resolve_path(path).map_err(map_mount_error)? {
                 ResolvedPath::Root => Ok((true, 0u64)),
@@ -1312,13 +2344,13 @@ fn handle_stat(sequence: u32, request: &StatRequest) -> Result<StatReply, i32> {
                 ))
             }
             VolumeFs::Nova(mount) => {
-                let stat = mount.stat(path, SERVICE_CREDS).map_err(map_novafs_error)?;
+                let stat = mount.stat(path, creds).map_err(map_novafs_error)?;
                 let is_dir = stat.kind == EntryKind::Directory;
                 Ok((is_dir, if is_dir { 0 } else { stat.size }))
             }
         }
     })
-    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    .ok_or_else(|| missing_volume_status(caller, index))??;
 
     Ok(StatReply {
         header: StorageReplyHeader::ok(sequence, size_of::<StatReply>() as u32),
@@ -1329,8 +2361,19 @@ fn handle_stat(sequence: u32, request: &StatRequest) -> Result<StatReply, i32> {
     })
 }
 
-fn open_read_file(state: &mut VolumeState, path: &str) -> Result<(FileBackend, u64), i32> {
-    match &mut state.fs {
+fn open_read_file(
+    state: &mut VolumeState,
+    path: &str,
+    caller: &CallerIdentity,
+) -> Result<(FileBackend, u64), i32> {
+    authorization::authorize_read(caller, caller.sender_pid, state.record.grant())
+        .map_err(authorization_status)?;
+    state
+        .lifecycle
+        .can_open(MountMode::ReadOnly)
+        .map_err(map_error_class)?;
+    let creds = nova_credentials(caller);
+    let opened: Result<(FileBackend, u64), i32> = match &mut state.fs {
         VolumeFs::FatRead(mount) => {
             let handle = mount.open_path(path).map_err(map_mount_error)?;
             let size = mount.file_size(handle).map_err(map_mount_error)?;
@@ -1344,17 +2387,27 @@ fn open_read_file(state: &mut VolumeState, path: &str) -> Result<(FileBackend, u
             Ok((FileBackend::FatPath, u64::from(meta.size)))
         }
         VolumeFs::Nova(mount) => {
-            let stat = mount.stat(path, SERVICE_CREDS).map_err(map_novafs_error)?;
+            let stat = mount.stat(path, creds).map_err(map_novafs_error)?;
             if stat.kind != EntryKind::File {
                 return Err(STATUS_IS_DIRECTORY);
             }
             Ok((FileBackend::NovaPath, stat.size))
         }
-    }
+    };
+    let (backend, size) = opened?;
+    state
+        .lifecycle
+        .on_open_file(false)
+        .map_err(map_error_class)?;
+    Ok((backend, size))
 }
 
 #[inline(never)]
-fn handle_open(sequence: u32, request: &OpenFileRequest) -> Result<OpenFileReply, i32> {
+fn handle_open(
+    sequence: u32,
+    request: &OpenFileRequest,
+    caller: &CallerIdentity,
+) -> Result<OpenFileReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
@@ -1364,17 +2417,18 @@ fn handle_open(sequence: u32, request: &OpenFileRequest) -> Result<OpenFileReply
     let (path_bytes, length) = copy_path_request(&request.path, request.path_len)?;
     let path = path_str(&path_bytes, length).ok_or(STATUS_PATH_INVALID)?;
 
-    let opened =
-        with_mount(index, |state| open_read_file(state, path)).ok_or(STATUS_INVALID_ARGUMENT)??;
+    let opened = with_mount(index, |state| open_read_file(state, path, caller))
+        .ok_or_else(|| missing_volume_status(caller, index))??;
     let (backend, size) = opened;
     let Some((slot_index, service_handle)) = alloc_file_handle() else {
-        if let FileBackend::FatRead(handle) = backend {
-            let _ = with_mount(index, |state| {
+        let _ = with_mount(index, |state| {
+            state.lifecycle.on_close_file();
+            if let FileBackend::FatRead(handle) = backend {
                 if let VolumeFs::FatRead(mount) = &mut state.fs {
                     let _ = mount.close(handle);
                 }
-            });
-        }
+            }
+        });
         return Err(STATUS_TABLE_FULL);
     };
 
@@ -1387,7 +2441,9 @@ fn handle_open(sequence: u32, request: &OpenFileRequest) -> Result<OpenFileReply
         slot.size = size;
         slot.path = path_bytes;
         slot.path_len = length as u32;
+        slot.owner = *caller;
     }
+    note_open_file_peak();
 
     Ok(OpenFileReply {
         header: StorageReplyHeader::ok(sequence, size_of::<OpenFileReply>() as u32),
@@ -1414,6 +2470,7 @@ fn read_from_slot(
     offset: u64,
     max_len: usize,
     data: &mut [u8],
+    caller: &CallerIdentity,
 ) -> Result<usize, i32> {
     let limit = max_len.min(data.len());
     if limit == 0 {
@@ -1423,24 +2480,33 @@ fn read_from_slot(
     let (path_bytes, path_len) = copy_slot_path(slot)?;
     let path = path_str(&path_bytes, path_len).ok_or(STATUS_PATH_INVALID)?;
 
-    let result = with_mount(volume_index, |state| match (&mut state.fs, slot.backend) {
-        (VolumeFs::FatRead(mount), FileBackend::FatRead(handle)) => mount
-            .read_at(handle, offset, &mut data[..limit])
-            .map_err(map_mount_error),
-        (VolumeFs::FatWrite(mount), FileBackend::FatPath) => mount
-            .read_file_range(path, offset, &mut data[..limit])
-            .map_err(map_fat_write),
-        (VolumeFs::Nova(mount), FileBackend::NovaPath) => mount
-            .read_file_range(path, offset, SERVICE_CREDS, &mut data[..limit])
-            .map_err(map_novafs_error),
-        _ => Err(STATUS_STALE_HANDLE),
+    let creds = nova_credentials(caller);
+    let result = with_mount(volume_index, |state| -> Result<usize, i32> {
+        authorization::authorize_read(caller, caller.sender_pid, state.record.grant())
+            .map_err(authorization_status)?;
+        match (&mut state.fs, slot.backend) {
+            (VolumeFs::FatRead(mount), FileBackend::FatRead(handle)) => mount
+                .read_at(handle, offset, &mut data[..limit])
+                .map_err(map_mount_error),
+            (VolumeFs::FatWrite(mount), FileBackend::FatPath) => mount
+                .read_file_range(path, offset, &mut data[..limit])
+                .map_err(map_fat_write),
+            (VolumeFs::Nova(mount), FileBackend::NovaPath) => mount
+                .read_file_range(path, offset, creds, &mut data[..limit])
+                .map_err(map_novafs_error),
+            _ => Err(STATUS_STALE_HANDLE),
+        }
     })
-    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    .ok_or(STATUS_NO_DEVICE)??;
     Ok(result)
 }
 
 #[inline(never)]
-fn handle_read(sequence: u32, request: &ReadFileRequest) -> Result<ReadFileReply, i32> {
+fn handle_read(
+    sequence: u32,
+    request: &ReadFileRequest,
+    caller: &CallerIdentity,
+) -> Result<ReadFileReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
@@ -1449,6 +2515,8 @@ fn handle_read(sequence: u32, request: &ReadFileRequest) -> Result<ReadFileReply
         return Err(STATUS_INVALID_ARGUMENT);
     }
     let (_slot_index, slot) = live_file_slot(request.file_handle)?;
+    authorization::authorize_handle(&slot.owner, caller, caller.sender_pid)
+        .map_err(handle_access_status)?;
 
     let max_len = (request.max_len as usize).min(MAX_STORAGE_READ_CHUNK_BYTES);
     let mut reply = ReadFileReply {
@@ -1460,13 +2528,17 @@ fn handle_read(sequence: u32, request: &ReadFileRequest) -> Result<ReadFileReply
     if max_len == 0 {
         return Ok(reply);
     }
-    let count = read_from_slot(&slot, request.offset, max_len, &mut reply.data)?;
+    let count = read_from_slot(&slot, request.offset, max_len, &mut reply.data, caller)?;
     reply.data_len = count as u32;
     Ok(reply)
 }
 
 #[inline(never)]
-fn handle_read_big(sequence: u32, request: &ReadBigRequest) -> Result<ReadBigReply, i32> {
+fn handle_read_big(
+    sequence: u32,
+    request: &ReadBigRequest,
+    caller: &CallerIdentity,
+) -> Result<ReadBigReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
@@ -1475,6 +2547,8 @@ fn handle_read_big(sequence: u32, request: &ReadBigRequest) -> Result<ReadBigRep
         return Err(STATUS_INVALID_ARGUMENT);
     }
     let (_slot_index, slot) = live_file_slot(request.file_handle)?;
+    authorization::authorize_handle(&slot.owner, caller, caller.sender_pid)
+        .map_err(handle_access_status)?;
 
     let max_len = (request.max_len as usize).min(MAX_STORAGE_DATA_CHUNK_BYTES);
     let mut reply = ReadBigReply {
@@ -1486,18 +2560,24 @@ fn handle_read_big(sequence: u32, request: &ReadBigRequest) -> Result<ReadBigRep
     if max_len == 0 {
         return Ok(reply);
     }
-    let count = read_from_slot(&slot, request.offset, max_len, &mut reply.data)?;
+    let count = read_from_slot(&slot, request.offset, max_len, &mut reply.data, caller)?;
     reply.data_len = count as u32;
     Ok(reply)
 }
 
 #[inline(never)]
-fn handle_close(sequence: u32, request: &CloseFileRequest) -> Result<CloseFileReply, i32> {
+fn handle_close(
+    sequence: u32,
+    request: &CloseFileRequest,
+    caller: &CallerIdentity,
+) -> Result<CloseFileReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
     }
     let (slot_index, slot) = live_file_slot(request.file_handle)?;
+    authorization::authorize_handle(&slot.owner, caller, caller.sender_pid)
+        .map_err(handle_access_status)?;
 
     let volume_index = usize::try_from(slot.volume).map_err(|_| STATUS_INVALID_ARGUMENT)?;
     if let FileBackend::FatRead(handle) = slot.backend {
@@ -1511,6 +2591,9 @@ fn handle_close(sequence: u32, request: &CloseFileRequest) -> Result<CloseFileRe
     unsafe {
         OPEN_FILES[slot_index].live = false;
     }
+    let _ = with_mount(volume_index, |state| {
+        state.lifecycle.on_close_file();
+    });
     Ok(CloseFileReply {
         header: StorageReplyHeader::ok(sequence, size_of::<CloseFileReply>() as u32),
         reserved: 0,
@@ -1521,12 +2604,13 @@ fn handle_close(sequence: u32, request: &CloseFileRequest) -> Result<CloseFileRe
 // WRITABLE OPERATIONS
 // ============================================================
 
-fn slot_is_writable(state: &VolumeState, slot: &OpenFileSlot) -> bool {
-    slot.writable && state.writable
-}
-
 #[inline(never)]
-fn handle_open_write(sequence: u32, request: &OpenWriteRequest) -> Result<OpenWriteReply, i32> {
+fn handle_open_write(
+    sequence: u32,
+    request: &OpenWriteRequest,
+    caller: &CallerIdentity,
+) -> Result<OpenWriteReply, i32> {
+    // Safety: discovery status is written once by the single service task.
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
@@ -1541,10 +2625,21 @@ fn handle_open_write(sequence: u32, request: &OpenWriteRequest) -> Result<OpenWr
         return Err(STATUS_IS_DIRECTORY);
     }
 
+    // Reserve the handle slot before any create/truncate mutation so a full
+    // file table cannot leave a changed file behind on error.
+    let Some((slot_index, service_handle)) = alloc_file_handle() else {
+        return Err(STATUS_TABLE_FULL);
+    };
+    let backend = with_mount(index, |state| match state.fs {
+        VolumeFs::FatWrite(_) => FileBackend::FatPath,
+        VolumeFs::Nova(_) => FileBackend::NovaPath,
+        VolumeFs::FatRead(_) => FileBackend::None,
+    })
+    .ok_or_else(|| missing_volume_status(caller, index))?;
+
+    let creds = nova_credentials(caller);
     let size = with_mount(index, |state| -> Result<u64, i32> {
-        if !state.writable {
-            return Err(STATUS_NOT_SUPPORTED);
-        }
+        ensure_volume_writable(state, caller)?;
         match &mut state.fs {
             VolumeFs::FatWrite(mount) => {
                 let existing = match mount.metadata(path) {
@@ -1557,7 +2652,12 @@ fn handle_open_write(sequence: u32, request: &OpenWriteRequest) -> Result<OpenWr
                         return Err(STATUS_IS_DIRECTORY);
                     }
                     if request.truncate == 1 {
-                        mount.truncate(path, 0).map_err(map_fat_write)?;
+                        state.lifecycle.mark_dirty();
+                        let result = mount.truncate(path, 0);
+                        if result.is_ok() {
+                            state.lifecycle.mark_clean();
+                        }
+                        result.map_err(map_fat_write)?;
                         Ok(0)
                     } else {
                         Ok(u64::from(meta.size))
@@ -1566,12 +2666,17 @@ fn handle_open_write(sequence: u32, request: &OpenWriteRequest) -> Result<OpenWr
                     if request.create == 0 {
                         return Err(STATUS_NOT_FOUND);
                     }
-                    mount.create_file(path).map_err(map_fat_write)?;
+                    state.lifecycle.mark_dirty();
+                    let result = mount.create_file(path);
+                    if result.is_ok() {
+                        state.lifecycle.mark_clean();
+                    }
+                    result.map_err(map_fat_write)?;
                     Ok(0)
                 }
             }
             VolumeFs::Nova(mount) => {
-                let existing = match mount.stat(path, SERVICE_CREDS) {
+                let existing = match mount.stat(path, creds) {
                     Ok(stat) => Some(stat),
                     Err(FsError::NotFound) => None,
                     Err(error) => return Err(map_novafs_error(error)),
@@ -1581,9 +2686,12 @@ fn handle_open_write(sequence: u32, request: &OpenWriteRequest) -> Result<OpenWr
                         return Err(STATUS_IS_DIRECTORY);
                     }
                     if request.truncate == 1 {
-                        mount
-                            .truncate_file(path, 0, SERVICE_CREDS, 0)
-                            .map_err(map_novafs_error)?;
+                        state.lifecycle.mark_dirty();
+                        let result = mount.truncate_file(path, 0, creds, 0);
+                        if result.is_ok() {
+                            state.lifecycle.mark_clean();
+                        }
+                        result.map_err(map_novafs_error)?;
                         Ok(0)
                     } else {
                         Ok(stat.size)
@@ -1592,26 +2700,27 @@ fn handle_open_write(sequence: u32, request: &OpenWriteRequest) -> Result<OpenWr
                     if request.create == 0 {
                         return Err(STATUS_NOT_FOUND);
                     }
-                    mount
-                        .create_file(path, SERVICE_CREDS, 0)
-                        .map_err(map_novafs_error)?;
+                    state.lifecycle.mark_dirty();
+                    let result = mount.create_file(path, creds, 0);
+                    if result.is_ok() {
+                        state.lifecycle.mark_clean();
+                    }
+                    result.map_err(map_novafs_error)?;
                     Ok(0)
                 }
             }
             VolumeFs::FatRead(_) => Err(STATUS_NOT_SUPPORTED),
         }
     })
-    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    .ok_or_else(|| missing_volume_status(caller, index))??;
 
-    let backend = with_mount(index, |state| match state.fs {
-        VolumeFs::FatWrite(_) => FileBackend::FatPath,
-        VolumeFs::Nova(_) => FileBackend::NovaPath,
-        VolumeFs::FatRead(_) => FileBackend::None,
-    })
-    .ok_or(STATUS_INVALID_ARGUMENT)?;
-    let Some((slot_index, service_handle)) = alloc_file_handle() else {
-        return Err(STATUS_TABLE_FULL);
-    };
+    match with_mount(index, |state| state.lifecycle.on_open_file(true)) {
+        Some(Ok(())) => {}
+        Some(Err(class)) => return Err(map_error_class(class)),
+        None => return Err(STATUS_NO_DEVICE),
+    }
+    // Safety: slot_index came from alloc_file_handle on the single service
+    // task and the slot is not live until this write.
     unsafe {
         let slot = &mut OPEN_FILES[slot_index];
         slot.live = true;
@@ -1621,7 +2730,9 @@ fn handle_open_write(sequence: u32, request: &OpenWriteRequest) -> Result<OpenWr
         slot.size = size;
         slot.path = path_bytes;
         slot.path_len = length as u32;
+        slot.owner = *caller;
     }
+    note_open_file_peak();
     Ok(OpenWriteReply {
         header: StorageReplyHeader::ok(sequence, size_of::<OpenWriteReply>() as u32),
         file_handle: service_handle,
@@ -1630,7 +2741,11 @@ fn handle_open_write(sequence: u32, request: &OpenWriteRequest) -> Result<OpenWr
 }
 
 #[inline(never)]
-fn handle_write(sequence: u32, request: &WriteFileRequest) -> Result<WriteFileReply, i32> {
+fn handle_write(
+    sequence: u32,
+    request: &WriteFileRequest,
+    caller: &CallerIdentity,
+) -> Result<WriteFileReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
@@ -1643,22 +2758,20 @@ fn handle_write(sequence: u32, request: &WriteFileRequest) -> Result<WriteFileRe
         return Err(STATUS_INVALID_ARGUMENT);
     }
     let (slot_index, slot) = live_file_slot(request.file_handle)?;
+    authorization::authorize_handle(&slot.owner, caller, caller.sender_pid)
+        .map_err(handle_access_status)?;
     let volume_index = usize::try_from(slot.volume).map_err(|_| STATUS_INVALID_ARGUMENT)?;
     let (path_bytes, path_len) = copy_slot_path(&slot)?;
     let path = path_str(&path_bytes, path_len).ok_or(STATUS_PATH_INVALID)?;
+    let creds = nova_credentials(caller);
     let end = request
         .offset
         .checked_add(data_len as u64)
         .ok_or(STATUS_INVALID_ARGUMENT)?;
 
     let written = with_mount(volume_index, |state| -> Result<u32, i32> {
-        if !slot_is_writable(state, &slot) {
-            return Err(if state.writable {
-                STATUS_PERMISSION
-            } else {
-                STATUS_NOT_SUPPORTED
-            });
-        }
+        check_open_write_slot(state, &slot, caller)?;
+        state.lifecycle.mark_dirty();
         match (&mut state.fs, slot.backend) {
             (VolumeFs::FatWrite(mount), FileBackend::FatPath) => {
                 if end > u64::from(u32::MAX) {
@@ -1670,6 +2783,7 @@ fn handle_write(sequence: u32, request: &WriteFileRequest) -> Result<WriteFileRe
                 if count != data_len {
                     return Err(STATUS_IO);
                 }
+                state.lifecycle.mark_clean();
                 if end > slot.size {
                     unsafe {
                         OPEN_FILES[slot_index].size = end;
@@ -1682,14 +2796,9 @@ fn handle_write(sequence: u32, request: &WriteFileRequest) -> Result<WriteFileRe
                     return Err(STATUS_IO);
                 }
                 mount
-                    .write_file(
-                        path,
-                        request.offset,
-                        &request.data[..data_len],
-                        SERVICE_CREDS,
-                        0,
-                    )
+                    .write_file(path, request.offset, &request.data[..data_len], creds, 0)
                     .map_err(map_novafs_error)?;
+                state.lifecycle.mark_clean();
                 if end > slot.size {
                     unsafe {
                         OPEN_FILES[slot_index].size = end;
@@ -1700,7 +2809,7 @@ fn handle_write(sequence: u32, request: &WriteFileRequest) -> Result<WriteFileRe
             _ => Err(STATUS_STALE_HANDLE),
         }
     })
-    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    .ok_or_else(|| missing_volume_status(caller, volume_index))??;
 
     Ok(WriteFileReply {
         header: StorageReplyHeader::ok(sequence, size_of::<WriteFileReply>() as u32),
@@ -1710,40 +2819,44 @@ fn handle_write(sequence: u32, request: &WriteFileRequest) -> Result<WriteFileRe
 }
 
 #[inline(never)]
-fn handle_truncate(sequence: u32, request: &TruncateFileRequest) -> Result<TruncateFileReply, i32> {
+fn handle_truncate(
+    sequence: u32,
+    request: &TruncateFileRequest,
+    caller: &CallerIdentity,
+) -> Result<TruncateFileReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
     }
     let (slot_index, slot) = live_file_slot(request.file_handle)?;
+    authorization::authorize_handle(&slot.owner, caller, caller.sender_pid)
+        .map_err(handle_access_status)?;
     let volume_index = usize::try_from(slot.volume).map_err(|_| STATUS_INVALID_ARGUMENT)?;
     let (path_bytes, path_len) = copy_slot_path(&slot)?;
     let path = path_str(&path_bytes, path_len).ok_or(STATUS_PATH_INVALID)?;
+    let creds = nova_credentials(caller);
 
     let size = with_mount(volume_index, |state| -> Result<u64, i32> {
-        if !slot_is_writable(state, &slot) {
-            return Err(if state.writable {
-                STATUS_PERMISSION
-            } else {
-                STATUS_NOT_SUPPORTED
-            });
-        }
+        check_open_write_slot(state, &slot, caller)?;
+        state.lifecycle.mark_dirty();
         match (&mut state.fs, slot.backend) {
             (VolumeFs::FatWrite(mount), FileBackend::FatPath) => {
                 let size = u32::try_from(request.size).map_err(|_| STATUS_IO)?;
                 mount.truncate(path, size).map_err(map_fat_write)?;
+                state.lifecycle.mark_clean();
                 Ok(u64::from(size))
             }
             (VolumeFs::Nova(mount), FileBackend::NovaPath) => {
                 mount
-                    .truncate_file(path, request.size, SERVICE_CREDS, 0)
+                    .truncate_file(path, request.size, creds, 0)
                     .map_err(map_novafs_error)?;
+                state.lifecycle.mark_clean();
                 Ok(request.size)
             }
             _ => Err(STATUS_STALE_HANDLE),
         }
     })
-    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    .ok_or(STATUS_NO_DEVICE)??;
     unsafe {
         OPEN_FILES[slot_index].size = size;
     }
@@ -1758,6 +2871,7 @@ fn handle_create_or_mkdir(
     sequence: u32,
     request: &CreateRequest,
     mkdir: bool,
+    caller: &CallerIdentity,
 ) -> Result<FileOpReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
@@ -1773,11 +2887,11 @@ fn handle_create_or_mkdir(
             STATUS_IS_DIRECTORY
         });
     }
+    let creds = nova_credentials(caller);
     with_mount(index, |state| -> Result<(), i32> {
-        if !state.writable {
-            return Err(STATUS_NOT_SUPPORTED);
-        }
-        match &mut state.fs {
+        ensure_volume_writable(state, caller)?;
+        state.lifecycle.mark_dirty();
+        let result = match &mut state.fs {
             VolumeFs::FatWrite(mount) => {
                 if mkdir {
                     mount.mkdir(path).map_err(map_fat_write)
@@ -1787,19 +2901,19 @@ fn handle_create_or_mkdir(
             }
             VolumeFs::Nova(mount) => {
                 if mkdir {
-                    mount
-                        .mkdir(path, SERVICE_CREDS, 0)
-                        .map_err(map_novafs_error)
+                    mount.mkdir(path, creds, 0).map_err(map_novafs_error)
                 } else {
-                    mount
-                        .create_file(path, SERVICE_CREDS, 0)
-                        .map_err(map_novafs_error)
+                    mount.create_file(path, creds, 0).map_err(map_novafs_error)
                 }
             }
             VolumeFs::FatRead(_) => Err(STATUS_NOT_SUPPORTED),
+        };
+        if result.is_ok() {
+            state.lifecycle.mark_clean();
         }
+        result
     })
-    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    .ok_or_else(|| missing_volume_status(caller, index))??;
     Ok(FileOpReply {
         header: StorageReplyHeader::ok(sequence, size_of::<FileOpReply>() as u32),
         reserved: 0,
@@ -1813,8 +2927,24 @@ fn join_child_path(
 ) -> Result<usize, i32> {
     let parent = parent.trim_end_matches('/');
     let name = name.trim_start_matches('/');
-    let needed = parent.len() + 1 + name.len();
-    if name.is_empty() || name.contains('/') || needed > out.len() {
+    if name.is_empty()
+        || name.len() > MAX_PATH_COMPONENT_BYTES
+        || name
+            .bytes()
+            .any(|byte| byte == b'/' || byte == b'\\' || byte == 0 || byte < 0x20 || byte == 0x7f)
+        || parent.len() > out.len()
+        || parent
+            .bytes()
+            .any(|byte| byte == b'\\' || byte == 0 || byte < 0x20 || byte == 0x7f)
+    {
+        return Err(STATUS_NAME_TOO_LONG);
+    }
+    let needed = parent
+        .len()
+        .checked_add(1)
+        .and_then(|value| value.checked_add(name.len()))
+        .ok_or(STATUS_NAME_TOO_LONG)?;
+    if needed > out.len() {
         return Err(STATUS_NAME_TOO_LONG);
     }
     out[..parent.len()].copy_from_slice(parent.as_bytes());
@@ -1879,26 +3009,29 @@ fn remove_fat_tree(state: &mut VolumeState, path: &str, depth: usize) -> Result<
     }
 }
 
-fn remove_nova_tree(state: &mut VolumeState, path: &str, depth: usize) -> Result<(), i32> {
+fn remove_nova_tree(
+    state: &mut VolumeState,
+    path: &str,
+    depth: usize,
+    creds: Credentials,
+) -> Result<(), i32> {
     if depth > MAX_RECURSIVE_DEPTH {
         return Err(STATUS_IO);
     }
     let stat = match &mut state.fs {
-        VolumeFs::Nova(mount) => mount.stat(path, SERVICE_CREDS).map_err(map_novafs_error)?,
+        VolumeFs::Nova(mount) => mount.stat(path, creds).map_err(map_novafs_error)?,
         _ => return Err(STATUS_STATE),
     };
     if stat.kind != EntryKind::Directory {
         return match &mut state.fs {
-            VolumeFs::Nova(mount) => mount
-                .remove(path, SERVICE_CREDS, 0)
-                .map_err(map_novafs_error),
+            VolumeFs::Nova(mount) => mount.remove(path, creds, 0).map_err(map_novafs_error),
             _ => Err(STATUS_STATE),
         };
     }
     let mut entries = [DirEntryInfo::EMPTY; MAX_DIR_ENTRIES];
     let count = match &mut state.fs {
         VolumeFs::Nova(mount) => mount
-            .list_dir(path, SERVICE_CREDS, &mut entries)
+            .list_dir(path, creds, &mut entries)
             .map_err(map_novafs_error)?,
         _ => return Err(STATUS_STATE),
     };
@@ -1909,18 +3042,20 @@ fn remove_nova_tree(state: &mut VolumeState, path: &str, depth: usize) -> Result
         let child_len = join_child_path(path, name, &mut child)?;
         let child_str =
             core::str::from_utf8(&child[..child_len]).map_err(|_| STATUS_PATH_INVALID)?;
-        remove_nova_tree(state, child_str, depth + 1)?;
+        remove_nova_tree(state, child_str, depth + 1, creds)?;
     }
     match &mut state.fs {
-        VolumeFs::Nova(mount) => mount
-            .remove(path, SERVICE_CREDS, 0)
-            .map_err(map_novafs_error),
+        VolumeFs::Nova(mount) => mount.remove(path, creds, 0).map_err(map_novafs_error),
         _ => Err(STATUS_STATE),
     }
 }
 
 #[inline(never)]
-fn handle_remove(sequence: u32, request: &RemoveRequest) -> Result<FileOpReply, i32> {
+fn handle_remove(
+    sequence: u32,
+    request: &RemoveRequest,
+    caller: &CallerIdentity,
+) -> Result<FileOpReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
@@ -1934,11 +3069,11 @@ fn handle_remove(sequence: u32, request: &RemoveRequest) -> Result<FileOpReply, 
     if path == "/" {
         return Err(STATUS_IS_DIRECTORY);
     }
+    let creds = nova_credentials(caller);
     with_mount(index, |state| -> Result<(), i32> {
-        if !state.writable {
-            return Err(STATUS_NOT_SUPPORTED);
-        }
-        match &mut state.fs {
+        ensure_volume_writable(state, caller)?;
+        state.lifecycle.mark_dirty();
+        let result = match &mut state.fs {
             VolumeFs::FatWrite(mount) => {
                 let meta = match mount.metadata(path) {
                     Ok(meta) => meta,
@@ -1955,22 +3090,24 @@ fn handle_remove(sequence: u32, request: &RemoveRequest) -> Result<FileOpReply, 
                 }
             }
             VolumeFs::Nova(mount) => {
-                let stat = match mount.stat(path, SERVICE_CREDS) {
+                let stat = match mount.stat(path, creds) {
                     Ok(stat) => stat,
                     Err(error) => return Err(map_novafs_error(error)),
                 };
                 if stat.kind == EntryKind::Directory && request.recurse == 1 {
-                    remove_nova_tree(state, path, 0)
+                    remove_nova_tree(state, path, 0, creds)
                 } else {
-                    mount
-                        .remove(path, SERVICE_CREDS, 0)
-                        .map_err(map_novafs_error)
+                    mount.remove(path, creds, 0).map_err(map_novafs_error)
                 }
             }
             VolumeFs::FatRead(_) => Err(STATUS_NOT_SUPPORTED),
+        };
+        if result.is_ok() {
+            state.lifecycle.mark_clean();
         }
+        result
     })
-    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    .ok_or_else(|| missing_volume_status(caller, index))??;
     Ok(FileOpReply {
         header: StorageReplyHeader::ok(sequence, size_of::<FileOpReply>() as u32),
         reserved: 0,
@@ -1978,7 +3115,11 @@ fn handle_remove(sequence: u32, request: &RemoveRequest) -> Result<FileOpReply, 
 }
 
 #[inline(never)]
-fn handle_rename(sequence: u32, request: &RenameRequest) -> Result<FileOpReply, i32> {
+fn handle_rename(
+    sequence: u32,
+    request: &RenameRequest,
+    caller: &CallerIdentity,
+) -> Result<FileOpReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
@@ -1994,19 +3135,109 @@ fn handle_rename(sequence: u32, request: &RenameRequest) -> Result<FileOpReply, 
     if old_path == "/" || new_path == "/" {
         return Err(STATUS_IS_DIRECTORY);
     }
+    let creds = nova_credentials(caller);
     with_mount(index, |state| -> Result<(), i32> {
-        if !state.writable {
-            return Err(STATUS_NOT_SUPPORTED);
-        }
-        match &mut state.fs {
+        ensure_volume_writable(state, caller)?;
+        state.lifecycle.mark_dirty();
+        let result = match &mut state.fs {
             VolumeFs::FatWrite(mount) => mount.rename(old_path, new_path).map_err(map_fat_write),
             VolumeFs::Nova(mount) => mount
-                .rename(old_path, new_path, SERVICE_CREDS, 0)
+                .rename(old_path, new_path, creds, 0)
                 .map_err(map_novafs_error),
             VolumeFs::FatRead(_) => Err(STATUS_NOT_SUPPORTED),
+        };
+        if result.is_ok() {
+            state.lifecycle.mark_clean();
         }
+        result
     })
-    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    .ok_or_else(|| missing_volume_status(caller, index))??;
+    Ok(FileOpReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<FileOpReply>() as u32),
+        reserved: 0,
+    })
+}
+
+fn flush_volume_inner(index: usize) -> Result<(), i32> {
+    let result = with_mount(index, |state| -> Result<(), i32> {
+        if !state.lifecycle.is_mounted() {
+            return Err(STATUS_NO_DEVICE);
+        }
+        if !state.record.mode().allows_write() || state.record.refusal().blocks_write() {
+            return Ok(());
+        }
+        match &mut state.fs {
+            VolumeFs::FatRead(_) => Ok(()),
+            VolumeFs::FatWrite(mount) => mount.flush().map_err(map_fat_write),
+            VolumeFs::Nova(mount) => {
+                if matches!(mount.state(), MountState::ReadWrite) {
+                    mount.fsync().map_err(map_novafs_error)
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    });
+    let result = match result {
+        Some(inner) => inner,
+        None => Err(STATUS_NO_DEVICE),
+    };
+    match result {
+        Ok(()) => {
+            let _ = with_mount(index, |state| {
+                state.lifecycle.mark_clean();
+            });
+            Ok(())
+        }
+        Err(error) => {
+            if error != STATUS_NO_DEVICE {
+                let _ = with_mount(index, |state| {
+                    state.lifecycle.mark_dirty();
+                });
+            }
+            Err(error)
+        }
+    }
+}
+
+#[inline(never)]
+fn handle_flush(sequence: u32, caller: &CallerIdentity) -> Result<FileOpReply, i32> {
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    authorization::authorize_admin(caller, caller.sender_pid).map_err(authorization_status)?;
+    // Safety: VOLUME_COUNT is written once by the single service task before
+    // the request loop starts.
+    let count = unsafe { VOLUME_COUNT.min(MAX_STORAGE_VOLUMES) };
+    let mut first_error = None;
+    for index in 0..count {
+        let status = match flush_volume_inner(index) {
+            Ok(()) => STATUS_OK,
+            Err(STATUS_NO_DEVICE) => STATUS_NO_DEVICE,
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+                error
+            }
+        };
+        // One complete line per volume proves that a failure on one volume
+        // does not stop later volumes from being attempted.
+        log_three_fields(
+            "[STORAGE] global flush volume ",
+            index as u64,
+            " status ",
+            i64::from(status),
+        );
+        write_bytes(
+            b"
+",
+        );
+    }
+    if let Some(error) = first_error {
+        return Err(error);
+    }
     Ok(FileOpReply {
         header: StorageReplyHeader::ok(sequence, size_of::<FileOpReply>() as u32),
         reserved: 0,
@@ -2014,29 +3245,126 @@ fn handle_rename(sequence: u32, request: &RenameRequest) -> Result<FileOpReply, 
 }
 
 #[inline(never)]
-fn handle_flush(sequence: u32) -> Result<FileOpReply, i32> {
+fn handle_flush_volume(
+    sequence: u32,
+    request: &FlushVolumeRequest,
+    caller: &CallerIdentity,
+) -> Result<FileOpReply, i32> {
+    // Safety: discovery status is written once by the single service task.
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
     }
-    let count = unsafe { VOLUME_COUNT.min(MAX_STORAGE_VOLUMES) };
-    for index in 0..count {
-        let result = with_mount(index, |state| -> Result<(), i32> {
-            match &mut state.fs {
-                VolumeFs::FatRead(_) => Ok(()),
-                VolumeFs::FatWrite(mount) => mount.flush().map_err(map_fat_write),
-                VolumeFs::Nova(mount) => {
-                    if matches!(mount.state(), MountState::ReadWrite) {
-                        mount.fsync().map_err(map_novafs_error)
-                    } else {
-                        Ok(())
-                    }
-                }
-            }
+    if request.reserved != 0 {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    let index = parse_volume_index(request.volume_index)?;
+    let Some((writable_mount, grant)) = with_mount(index, |state| {
+        (state.record.mode().allows_write(), *state.record.grant())
+    }) else {
+        let authorized = if let Some(record) = unsafe { TOMBSTONES[index] } {
+            authorization::authorize_flush_volume(
+                caller,
+                caller.sender_pid,
+                record.grant(),
+                record.mode().allows_write(),
+            )
+            .is_ok()
+                || authorization::authorize_unmount(caller, caller.sender_pid).is_ok()
+        } else {
+            authorization::authorize_unmount(caller, caller.sender_pid).is_ok()
+        };
+        return Err(if authorized {
+            STATUS_NO_DEVICE
+        } else {
+            STATUS_PERMISSION
         });
-        if let Some(Err(error)) = result {
+    };
+    authorization::authorize_flush_volume(caller, caller.sender_pid, &grant, writable_mount)
+        .map_err(authorization_status)?;
+    flush_volume_inner(index)?;
+    Ok(FileOpReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<FileOpReply>() as u32),
+        reserved: 0,
+    })
+}
+
+#[inline(never)]
+fn handle_unmount(
+    sequence: u32,
+    request: &UnmountRequest,
+    caller: &CallerIdentity,
+) -> Result<FileOpReply, i32> {
+    // Safety: discovery status is written once by the single service task.
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    if request.flags & !STORAGE_UNMOUNT_FLAG_FORCE != 0 {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    let index = parse_volume_index(request.volume_index)?;
+    authorization::authorize_unmount(caller, caller.sender_pid).map_err(authorization_status)?;
+    let volume_index = request.volume_index;
+    let force = request.flags == STORAGE_UNMOUNT_FLAG_FORCE;
+    let plan = with_mount(index, |state| state.lifecycle.unmount_plan(force))
+        .ok_or(STATUS_NO_DEVICE)?
+        .map_err(map_error_class)?;
+    if plan.flush {
+        if let Err(error) = flush_volume_inner(index) {
+            let dirty = with_mount(index, |state| state.lifecycle.is_dirty()).unwrap_or(false);
+            if dirty {
+                log_three_fields(
+                    "[STORAGE] unmount refused dirty volume ",
+                    u64::from(volume_index),
+                    " status ",
+                    i64::from(error),
+                );
+            } else {
+                log_three_fields(
+                    "[STORAGE] unmount refused volume ",
+                    u64::from(volume_index),
+                    " status ",
+                    i64::from(error),
+                );
+            }
+            write_bytes(
+                b"
+",
+            );
             return Err(error);
         }
+    }
+    // The flush succeeded (or was not needed). Close read-only backend
+    // handles, then invalidate every file and directory handle on this
+    // volume. A failed flush returned above, so the mount stays intact.
+    // Safety: tables and the mount array are static and single-task owned.
+    unsafe {
+        let files = &mut *core::ptr::addr_of_mut!(OPEN_FILES);
+        for slot in files.iter_mut() {
+            if !slot.live || slot.volume != volume_index {
+                continue;
+            }
+            if let FileBackend::FatRead(handle) = slot.backend {
+                let _ = with_mount(index, |state| {
+                    if let VolumeFs::FatRead(mount) = &mut state.fs {
+                        let _ = mount.close(handle);
+                    }
+                });
+            }
+            slot.live = false;
+        }
+        let dirs = &mut *core::ptr::addr_of_mut!(OPEN_DIRS);
+        for slot in dirs.iter_mut() {
+            if slot.live && slot.volume == volume_index {
+                slot.live = false;
+            }
+        }
+        if let Some(state) = (&mut *mounts_ptr())[index].as_mut() {
+            TOMBSTONES[index] = Some(state.record);
+            state.lifecycle.complete_unmount();
+        }
+        (&mut *mounts_ptr())[index] = None;
     }
     Ok(FileOpReply {
         header: StorageReplyHeader::ok(sequence, size_of::<FileOpReply>() as u32),
@@ -2049,7 +3377,11 @@ fn handle_flush(sequence: u32) -> Result<FileOpReply, i32> {
 // ============================================================
 
 #[inline(never)]
-fn handle_open_dir(sequence: u32, request: &OpenDirRequest) -> Result<OpenDirReply, i32> {
+fn handle_open_dir(
+    sequence: u32,
+    request: &OpenDirRequest,
+    caller: &CallerIdentity,
+) -> Result<OpenDirReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
@@ -2059,7 +3391,14 @@ fn handle_open_dir(sequence: u32, request: &OpenDirRequest) -> Result<OpenDirRep
     let (path_bytes, length) = copy_path_request(&request.path, request.path_len)?;
     let path = path_str(&path_bytes, length).ok_or(STATUS_PATH_INVALID)?;
 
+    let creds = nova_credentials(caller);
     let is_dir = with_mount(index, |state| -> Result<bool, i32> {
+        authorization::authorize_read(caller, caller.sender_pid, state.record.grant())
+            .map_err(authorization_status)?;
+        state
+            .lifecycle
+            .can_open(MountMode::ReadOnly)
+            .map_err(map_error_class)?;
         match &mut state.fs {
             VolumeFs::FatRead(mount) => {
                 let resolved = mount.resolve_path(path).map_err(map_mount_error)?;
@@ -2070,12 +3409,12 @@ fn handle_open_dir(sequence: u32, request: &OpenDirRequest) -> Result<OpenDirRep
                 Ok(meta.is_directory)
             }
             VolumeFs::Nova(mount) => {
-                let stat = mount.stat(path, SERVICE_CREDS).map_err(map_novafs_error)?;
+                let stat = mount.stat(path, creds).map_err(map_novafs_error)?;
                 Ok(stat.kind == EntryKind::Directory)
             }
         }
     })
-    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    .ok_or_else(|| missing_volume_status(caller, index))??;
 
     if !is_dir {
         return Err(STATUS_NOT_DIRECTORY);
@@ -2084,6 +3423,11 @@ fn handle_open_dir(sequence: u32, request: &OpenDirRequest) -> Result<OpenDirRep
     let Some((slot_index, service_handle)) = alloc_dir_handle() else {
         return Err(STATUS_TABLE_FULL);
     };
+    match with_mount(index, |state| state.lifecycle.on_open_dir()) {
+        Some(Ok(())) => {}
+        Some(Err(class)) => return Err(map_error_class(class)),
+        None => return Err(STATUS_NO_DEVICE),
+    }
 
     unsafe {
         OPEN_DIRS[slot_index] = OpenDirSlot {
@@ -2092,8 +3436,12 @@ fn handle_open_dir(sequence: u32, request: &OpenDirRequest) -> Result<OpenDirRep
             volume: request.volume_index,
             path: path_bytes,
             path_len: length as u32,
+            cursor: 0,
+            expected_token: 0,
+            owner: *caller,
         };
     }
+    note_open_dir_peak();
 
     Ok(OpenDirReply {
         header: StorageReplyHeader::ok(sequence, size_of::<OpenDirReply>() as u32),
@@ -2174,114 +3522,125 @@ fn encode_short_name(slot: &DirectorySlot<'_>, output: &mut [u8; MAX_STORAGE_NAM
     length as u32
 }
 
-fn capture_directory_slot(slot: DirectorySlot<'_>, cache_count: &mut usize) {
+const fn empty_dir_entry() -> DirEntry {
+    DirEntry {
+        name_len: 0,
+        is_dir: 0,
+        size: 0,
+        cookie: 0,
+        reserved: 0,
+        name: [0; MAX_STORAGE_NAME_BYTES],
+    }
+}
+
+fn fill_entry_from_slot(slot: DirectorySlot<'_>, output: &mut DirEntry) -> bool {
     let entry = slot.entry();
     let short = entry.name();
 
     // Skip dot directory entries; they are not part of the namespace listing.
     let short_is_dot = (short.base() == b"." && short.extension().is_empty())
         || (short.base() == b".." && short.extension().is_empty());
-
     if short_is_dot {
-        return;
+        return false;
     }
 
-    if *cache_count >= MAX_DIRECTORY_CACHE {
-        return;
-    }
-
-    // Safety: the cache is static and only the single service task writes it.
-    let cache = unsafe { &mut *core::ptr::addr_of_mut!(DIRECTORY_CACHE) };
-    let mut item = DirectoryCacheEntry::EMPTY;
-
+    let mut name = [0u8; MAX_STORAGE_NAME_BYTES];
     let name_length = if let Some(long_name) = slot.long_name() {
         let units = long_name.units();
         if units.is_empty() {
-            encode_short_name(&slot, &mut item.name)
+            encode_short_name(&slot, &mut name)
         } else {
-            encode_utf16(units, &mut item.name)
+            encode_utf16(units, &mut name)
         }
     } else {
-        encode_short_name(&slot, &mut item.name)
+        encode_short_name(&slot, &mut name)
     };
 
-    item.name_len = name_length;
-    item.is_dir = entry.is_directory();
-    item.size = if entry.is_directory() {
+    output.name = name;
+    output.name_len = name_length.min((MAX_STORAGE_NAME_BYTES - 1) as u32);
+    output.is_dir = u32::from(entry.is_directory());
+    output.size = if entry.is_directory() {
         0
     } else {
         u64::from(entry.file_size())
     };
-    cache[*cache_count] = item;
-    *cache_count += 1;
+    true
 }
 
-fn insertion_sort_entries(entries: &mut [DirectoryCacheEntry]) {
-    let mut index = 1usize;
-
-    while index < entries.len() {
-        let key = entries[index];
-        let key_len = key.name_len as usize;
-        let mut position = index;
-
-        while position > 0 {
-            let previous = entries[position - 1];
-            let previous_len = previous.name_len as usize;
-            let ordering = previous.name[..previous_len].cmp(&key.name[..key_len]);
-
-            if ordering != core::cmp::Ordering::Greater {
-                break;
-            }
-
-            entries[position] = previous;
-            position -= 1;
-        }
-
-        entries[position] = key;
-        index += 1;
+fn next_continuation_token(slot_index: usize, generation: u64) -> u64 {
+    // Safety: the counter is updated only by the single service task.
+    let counter = unsafe {
+        CONTINUATION_COUNTER = CONTINUATION_COUNTER.wrapping_add(1);
+        CONTINUATION_COUNTER
+    };
+    let mut mixed = counter.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ generation.wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ ((slot_index as u64 + 1) << 32)
+        ^ 0xD1B5_4A32_D192_ED03;
+    mixed ^= mixed >> 30;
+    mixed = mixed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed ^= mixed >> 27;
+    mixed = mixed.wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^= mixed >> 31;
+    if (mixed as u32) == 0 {
+        mixed = (mixed & 0xFFFF_FFFF_0000_0000) | 1;
     }
+    if mixed == 0 { 1 } else { mixed }
 }
 
-fn add_cache_name(
-    cache: &mut [DirectoryCacheEntry; MAX_DIRECTORY_CACHE],
-    count: &mut usize,
-    name: &str,
-    is_dir: bool,
-    size: u64,
-) {
-    if *count >= MAX_DIRECTORY_CACHE {
-        return;
-    }
-    let bytes = name.as_bytes();
-    if bytes.is_empty() || bytes.len() >= MAX_STORAGE_NAME_BYTES {
-        return;
-    }
-    let mut item = DirectoryCacheEntry::EMPTY;
-    item.name[..bytes.len()].copy_from_slice(bytes);
-    item.name_len = bytes.len() as u32;
-    item.is_dir = is_dir;
-    item.size = size;
-    cache[*count] = item;
-    *count += 1;
+enum DirToken {
+    Modern(u64),
+    Legacy(u32),
 }
 
-#[inline(never)]
-fn handle_list_dir(sequence: u32, request: &ListDirRequest) -> Result<ListDirReply, i32> {
-    let status = unsafe { DISCOVERY_STATUS };
-    if status != STATUS_OK {
-        return Err(status);
-    }
+struct DirectoryPageResult {
+    entries: [DirEntry; MAX_DIR_ENTRIES_PER_REPLY],
+    count: usize,
+    has_more: bool,
+    next_token: u64,
+}
 
-    let (slot_index, generation) = decode_service_handle(request.dir_handle)?;
+fn live_dir_slot(dir_handle: u64) -> Result<(usize, u64, OpenDirSlot), i32> {
+    let (slot_index, generation) = decode_service_handle(dir_handle)?;
     if slot_index >= MAX_OPEN_DIRS {
         return Err(STATUS_INVALID_HANDLE);
     }
-
     // Safety: the directory table is static and single-task owned.
     let slot = unsafe { OPEN_DIRS[slot_index] };
     if !slot.live || slot.generation != generation {
         return Err(STATUS_STALE_HANDLE);
     }
+    Ok((slot_index, generation, slot))
+}
+
+fn collect_directory_page(
+    slot_index: usize,
+    generation: u64,
+    slot: &OpenDirSlot,
+    token: DirToken,
+    max_entries: u32,
+    caller: &CallerIdentity,
+) -> Result<DirectoryPageResult, i32> {
+    let start_cursor = match token {
+        DirToken::Modern(value) => {
+            if value == 0 {
+                0
+            } else if slot.expected_token == 0 || slot.expected_token != value {
+                return Err(STATUS_STALE_CONTINUATION);
+            } else {
+                slot.cursor
+            }
+        }
+        DirToken::Legacy(value) => {
+            if value == 0 {
+                0
+            } else if slot.expected_token == 0 || (slot.expected_token as u32) != value {
+                return Err(STATUS_STALE_CONTINUATION);
+            } else {
+                slot.cursor
+            }
+        }
+    };
 
     let path_length = slot.path_len as usize;
     if path_length == 0 || path_length > MAX_STORAGE_PATH_BYTES {
@@ -2289,94 +3648,192 @@ fn handle_list_dir(sequence: u32, request: &ListDirRequest) -> Result<ListDirRep
     }
     let path = path_str(&slot.path, path_length).ok_or(STATUS_PATH_INVALID)?;
     let volume_index = usize::try_from(slot.volume).map_err(|_| STATUS_INVALID_ARGUMENT)?;
+    let limit = usize::try_from(max_entries)
+        .map_err(|_| STATUS_INVALID_ARGUMENT)?
+        .min(MAX_DIR_ENTRIES_PER_REPLY);
+    if limit == 0 {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
 
-    let cache = unsafe { &mut *core::ptr::addr_of_mut!(DIRECTORY_CACHE) };
-    let mut cache_count = 0usize;
+    let mut entries = [empty_dir_entry(); MAX_DIR_ENTRIES_PER_REPLY];
+    let mut count = 0usize;
+    let mut next_cursor = start_cursor;
+    let mut has_more = false;
+
+    let creds = nova_credentials(caller);
     with_mount(volume_index, |state| -> Result<(), i32> {
+        authorization::authorize_read(caller, caller.sender_pid, state.record.grant())
+            .map_err(authorization_status)?;
+        state
+            .lifecycle
+            .can_open(MountMode::ReadOnly)
+            .map_err(map_error_class)?;
         match &mut state.fs {
             VolumeFs::FatRead(mount) => {
-                let summary: DirectorySummary = mount
-                    .enumerate_directory_path(path, |directory_slot| {
-                        capture_directory_slot(directory_slot, &mut cache_count);
+                let start = u32::try_from(start_cursor).map_err(|_| STATUS_STALE_CONTINUATION)?;
+                let page: DirectoryPage = mount
+                    .enumerate_directory_path_from(path, u64::from(start), |directory_slot| {
+                        let mut item = empty_dir_entry();
+                        if !fill_entry_from_slot(directory_slot, &mut item) {
+                            return true;
+                        }
+                        if count >= limit {
+                            return false;
+                        }
+                        entries[count] = item;
+                        count += 1;
+                        true
                     })
                     .map_err(map_mount_error)?;
-                let _ = summary;
+                next_cursor = u64::from(page.next_entry);
+                has_more = page.more;
                 Ok(())
             }
-            VolumeFs::FatWrite(mount) => mount
-                .list_directory(path, |name, is_dir, size| {
-                    add_cache_name(cache, &mut cache_count, name, is_dir, size);
-                })
-                .map_err(map_fat_write),
+            VolumeFs::FatWrite(mount) => {
+                let start = u32::try_from(start_cursor).map_err(|_| STATUS_STALE_CONTINUATION)?;
+                let page: DirectoryListPage = mount
+                    .list_directory_page_from(path, start, |name, is_dir, size| {
+                        if count >= limit {
+                            return false;
+                        }
+                        let bytes = name.as_bytes();
+                        let length = bytes.len().min(MAX_STORAGE_NAME_BYTES - 1);
+                        let mut item = empty_dir_entry();
+                        item.name[..length].copy_from_slice(&bytes[..length]);
+                        item.name_len = length as u32;
+                        item.is_dir = u32::from(is_dir);
+                        item.size = size;
+                        entries[count] = item;
+                        count += 1;
+                        true
+                    })
+                    .map_err(map_fat_write)?;
+                next_cursor = u64::from(page.next_slot);
+                has_more = page.more;
+                Ok(())
+            }
             VolumeFs::Nova(mount) => {
-                let mut entries = [DirEntryInfo::EMPTY; MAX_DIR_ENTRIES];
+                let mut infos = [DirEntryInfo::EMPTY; MAX_DIR_ENTRIES];
                 let total = mount
-                    .list_dir(path, SERVICE_CREDS, &mut entries)
+                    .list_dir(path, creds, &mut infos)
                     .map_err(map_novafs_error)?;
-                let bounded = total.min(MAX_DIR_ENTRIES);
-                for entry in &entries[..bounded] {
-                    add_cache_name(
-                        cache,
-                        &mut cache_count,
-                        entry.name_str(),
-                        entry.kind == EntryKind::Directory,
-                        entry.size,
-                    );
+                let total = total.min(MAX_DIR_ENTRIES);
+                let start = usize::try_from(start_cursor).map_err(|_| STATUS_STALE_CONTINUATION)?;
+                if start < total {
+                    let take = limit.min(total - start);
+                    for info in &infos[start..start + take] {
+                        let bytes = info.name_str().as_bytes();
+                        let length = bytes.len().min(MAX_STORAGE_NAME_BYTES - 1);
+                        let mut item = empty_dir_entry();
+                        item.name[..length].copy_from_slice(&bytes[..length]);
+                        item.name_len = length as u32;
+                        item.is_dir = u32::from(info.kind == EntryKind::Directory);
+                        item.size = info.size;
+                        entries[count] = item;
+                        count += 1;
+                    }
+                    next_cursor = (start + take) as u64;
+                    has_more = start + take < total;
+                } else {
+                    next_cursor = start_cursor;
+                    has_more = false;
                 }
                 Ok(())
             }
         }
     })
-    .ok_or(STATUS_INVALID_ARGUMENT)??;
+    .ok_or_else(|| missing_volume_status(caller, volume_index))??;
 
-    insertion_sort_entries(&mut cache[..cache_count]);
+    let next_token = next_continuation_token(slot_index, generation);
+    // Safety: the slot was validated live above and is owned by the single
+    // service task.
+    unsafe {
+        OPEN_DIRS[slot_index].cursor = next_cursor;
+        OPEN_DIRS[slot_index].expected_token = next_token;
+    }
+    for entry in entries.iter_mut().take(count) {
+        entry.cookie = next_token as u32;
+    }
+    Ok(DirectoryPageResult {
+        entries,
+        count,
+        has_more,
+        next_token,
+    })
+}
 
-    let skip = usize::try_from(request.cookie).map_err(|_| STATUS_INVALID_ARGUMENT)?;
-    let limit = usize::try_from(request.max_entries)
-        .map_err(|_| STATUS_INVALID_ARGUMENT)?
-        .min(MAX_DIR_ENTRIES_PER_REPLY);
-
+#[inline(never)]
+fn handle_list_dir(
+    sequence: u32,
+    request: &ListDirRequest,
+    caller: &CallerIdentity,
+) -> Result<ListDirReply, i32> {
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    let (slot_index, generation, slot) = live_dir_slot(request.dir_handle)?;
+    authorization::authorize_handle(&slot.owner, caller, caller.sender_pid)
+        .map_err(handle_access_status)?;
+    let page = collect_directory_page(
+        slot_index,
+        generation,
+        &slot,
+        DirToken::Legacy(request.cookie),
+        request.max_entries,
+        caller,
+    )?;
     let mut reply = ListDirReply {
         header: StorageReplyHeader::ok(sequence, size_of::<ListDirReply>() as u32),
-        count: 0,
+        count: page.count as u32,
         reserved: 0,
-        entries: [DirEntry {
-            name_len: 0,
-            is_dir: 0,
-            size: 0,
-            cookie: 0,
-            reserved: 0,
-            name: [0; MAX_STORAGE_NAME_BYTES],
-        }; MAX_DIR_ENTRIES_PER_REPLY],
+        entries: [empty_dir_entry(); MAX_DIR_ENTRIES_PER_REPLY],
     };
-
-    if skip >= cache_count || limit == 0 {
-        return Ok(reply);
-    }
-
-    let mut output = 0usize;
-    let mut position = skip;
-
-    while position < cache_count && output < limit {
-        let item = cache[position];
-        reply.entries[output] = DirEntry {
-            name_len: item.name_len,
-            is_dir: u32::from(item.is_dir),
-            size: item.size,
-            cookie: (position + 1) as u32,
-            reserved: 0,
-            name: item.name,
-        };
-        output += 1;
-        position += 1;
-    }
-
-    reply.count = output as u32;
+    reply.entries.copy_from_slice(&page.entries);
     Ok(reply)
 }
 
 #[inline(never)]
-fn handle_close_dir(sequence: u32, request: &CloseDirRequest) -> Result<CloseDirReply, i32> {
+fn handle_list_dir_v2(
+    sequence: u32,
+    request: &ListDirV2Request,
+    caller: &CallerIdentity,
+) -> Result<ListDirV2Reply, i32> {
+    if request.reserved != 0 {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    let (slot_index, generation, slot) = live_dir_slot(request.dir_handle)?;
+    authorization::authorize_handle(&slot.owner, caller, caller.sender_pid)
+        .map_err(handle_access_status)?;
+    let page = collect_directory_page(
+        slot_index,
+        generation,
+        &slot,
+        DirToken::Modern(request.token),
+        request.max_entries,
+        caller,
+    )?;
+    let mut reply = ListDirV2Reply {
+        header: StorageReplyHeader::ok(sequence, size_of::<ListDirV2Reply>() as u32),
+        count: page.count as u32,
+        has_more: u32::from(page.has_more),
+        next_token: page.next_token,
+        entries: [empty_dir_entry(); MAX_DIR_ENTRIES_PER_REPLY],
+    };
+    reply.entries.copy_from_slice(&page.entries);
+    Ok(reply)
+}
+
+#[inline(never)]
+fn handle_close_dir(
+    sequence: u32,
+    request: &CloseDirRequest,
+    caller: &CallerIdentity,
+) -> Result<CloseDirReply, i32> {
     let status = unsafe { DISCOVERY_STATUS };
     if status != STATUS_OK {
         return Err(status);
@@ -2392,13 +3849,72 @@ fn handle_close_dir(sequence: u32, request: &CloseDirRequest) -> Result<CloseDir
     if !slot.live || slot.generation != generation {
         return Err(STATUS_STALE_HANDLE);
     }
+    authorization::authorize_handle(&slot.owner, caller, caller.sender_pid)
+        .map_err(handle_access_status)?;
 
+    let volume_index = usize::try_from(slot.volume).map_err(|_| STATUS_INVALID_ARGUMENT)?;
     unsafe {
         OPEN_DIRS[slot_index].live = false;
     }
+    let _ = with_mount(volume_index, |state| {
+        state.lifecycle.on_close_dir();
+    });
 
     Ok(CloseDirReply {
         header: StorageReplyHeader::ok(sequence, size_of::<CloseDirReply>() as u32),
+        reserved: 0,
+    })
+}
+
+fn handle_mount_grant(
+    sequence: u32,
+    request: &MountGrantRequest,
+    caller: &CallerIdentity,
+) -> Result<FileOpReply, i32> {
+    let status = unsafe { DISCOVERY_STATUS };
+    if status != STATUS_OK {
+        return Err(status);
+    }
+    if request.reserved != 0
+        || request.uid == 0
+        || (request.action != STORAGE_GRANT_ACTION_SET
+            && request.action != STORAGE_GRANT_ACTION_REVOKE)
+    {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    let mode = match request.action {
+        STORAGE_GRANT_ACTION_SET => {
+            if request.can_edit_label > 1 {
+                return Err(STATUS_INVALID_ARGUMENT);
+            }
+            Some(mount_mode_from_protocol(request.mode).ok_or(STATUS_INVALID_ARGUMENT)?)
+        }
+        _ => {
+            if request.mode != 0 || request.can_edit_label != 0 {
+                return Err(STATUS_INVALID_ARGUMENT);
+            }
+            None
+        }
+    };
+    let actor = authorization::authorize_manage_grants(caller, caller.sender_pid)
+        .map_err(authorization_status)?;
+    let index = parse_volume_index(request.volume_index)?;
+    let _ = with_mount(index, |state| {
+        let result = if let Some(mode) = mode {
+            state
+                .record
+                .grant_user(actor, request.uid, mode, request.can_edit_label != 0)
+        } else {
+            state.record.revoke_user(actor, request.uid).map(|_| ())
+        };
+        result.map_err(|error| match error {
+            GrantError::TableFull => STATUS_TABLE_FULL,
+            GrantError::NotAuthorized => STATUS_PERMISSION,
+        })
+    })
+    .ok_or_else(|| missing_volume_status(caller, index))??;
+    Ok(FileOpReply {
+        header: StorageReplyHeader::ok(sequence, size_of::<FileOpReply>() as u32),
         reserved: 0,
     })
 }
@@ -2429,7 +3945,8 @@ macro_rules! exact_request {
 }
 
 #[inline(never)]
-fn dispatch_request(reply_handle: u64, request: &[u8]) {
+fn dispatch_request(reply_handle: u64, request: &[u8], caller: &CallerIdentity) {
+    stack_sample();
     let Some(header) = read_storage_header(request) else {
         cancel_reply(reply_handle);
         return;
@@ -2440,115 +3957,175 @@ fn dispatch_request(reply_handle: u64, request: &[u8]) {
         return;
     }
 
+    reap_dead_handles();
+
     let result = match header.opcode {
         STORAGE_OP_VOLUMES => {
             if request.len() != size_of::<VolumesRequest>() {
                 Err(STATUS_INVALID_ARGUMENT)
             } else {
-                handle_volumes(header.sequence).and_then(|reply| {
+                handle_volumes(header.sequence, caller).and_then(|reply| {
                     let _ = reply_struct(reply_handle, &reply);
                     Ok(())
                 })
             }
         }
         STORAGE_OP_MOUNT_INFO => exact_request!(request, MountInfoRequest, header.opcode, header)
-            .and_then(|req| handle_mount_info(header.sequence, &req))
+            .and_then(|req| handle_mount_info(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_STAT => exact_request!(request, StatRequest, header.opcode, header)
-            .and_then(|req| handle_stat(header.sequence, &req))
+            .and_then(|req| handle_stat(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_OPEN => exact_request!(request, OpenFileRequest, header.opcode, header)
-            .and_then(|req| handle_open(header.sequence, &req))
+            .and_then(|req| handle_open(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_READ => exact_request!(request, ReadFileRequest, header.opcode, header)
-            .and_then(|req| handle_read(header.sequence, &req))
+            .and_then(|req| handle_read(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_CLOSE => exact_request!(request, CloseFileRequest, header.opcode, header)
-            .and_then(|req| handle_close(header.sequence, &req))
+            .and_then(|req| handle_close(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_OPEN_DIR => exact_request!(request, OpenDirRequest, header.opcode, header)
-            .and_then(|req| handle_open_dir(header.sequence, &req))
+            .and_then(|req| handle_open_dir(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_LIST_DIR => exact_request!(request, ListDirRequest, header.opcode, header)
-            .and_then(|req| handle_list_dir(header.sequence, &req))
+            .and_then(|req| handle_list_dir(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_CLOSE_DIR => exact_request!(request, CloseDirRequest, header.opcode, header)
-            .and_then(|req| handle_close_dir(header.sequence, &req))
+            .and_then(|req| handle_close_dir(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_OPEN_WRITE => exact_request!(request, OpenWriteRequest, header.opcode, header)
-            .and_then(|req| handle_open_write(header.sequence, &req))
+            .and_then(|req| handle_open_write(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_WRITE => exact_request!(request, WriteFileRequest, header.opcode, header)
-            .and_then(|req| handle_write(header.sequence, &req))
+            .and_then(|req| handle_write(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_READ_BIG => exact_request!(request, ReadBigRequest, header.opcode, header)
-            .and_then(|req| handle_read_big(header.sequence, &req))
+            .and_then(|req| handle_read_big(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_TRUNCATE => exact_request!(request, TruncateFileRequest, header.opcode, header)
-            .and_then(|req| handle_truncate(header.sequence, &req))
+            .and_then(|req| handle_truncate(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_CREATE => exact_request!(request, CreateRequest, header.opcode, header)
-            .and_then(|req| handle_create_or_mkdir(header.sequence, &req, false))
+            .and_then(|req| handle_create_or_mkdir(header.sequence, &req, false, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_MKDIR => exact_request!(request, CreateRequest, header.opcode, header)
-            .and_then(|req| handle_create_or_mkdir(header.sequence, &req, true))
+            .and_then(|req| handle_create_or_mkdir(header.sequence, &req, true, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_REMOVE => exact_request!(request, RemoveRequest, header.opcode, header)
-            .and_then(|req| handle_remove(header.sequence, &req))
+            .and_then(|req| handle_remove(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_RENAME => exact_request!(request, RenameRequest, header.opcode, header)
-            .and_then(|req| handle_rename(header.sequence, &req))
+            .and_then(|req| handle_rename(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
             }),
         STORAGE_OP_FLUSH => exact_request!(request, FlushRequest, header.opcode, header)
-            .and_then(|_req| handle_flush(header.sequence))
+            .and_then(|_req| handle_flush(header.sequence, caller))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_VOLUME_RECORD => {
+            exact_request!(request, VolumeRecordRequest, header.opcode, header)
+                .and_then(|req| handle_volume_record(header.sequence, &req, caller))
+                .and_then(|reply| {
+                    let _ = reply_struct(reply_handle, &reply);
+                    Ok(())
+                })
+        }
+        STORAGE_OP_FLUSH_VOLUME => {
+            exact_request!(request, FlushVolumeRequest, header.opcode, header)
+                .and_then(|req| handle_flush_volume(header.sequence, &req, caller))
+                .and_then(|reply| {
+                    let _ = reply_struct(reply_handle, &reply);
+                    Ok(())
+                })
+        }
+        STORAGE_OP_UNMOUNT => exact_request!(request, UnmountRequest, header.opcode, header)
+            .and_then(|req| handle_unmount(header.sequence, &req, caller))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_VOLUME_ENUMERATE => {
+            exact_request!(request, VolumeEnumerateRequest, header.opcode, header)
+                .and_then(|_req| handle_volume_enumerate(header.sequence, caller))
+                .and_then(|reply| {
+                    let _ = reply_struct(reply_handle, &reply);
+                    Ok(())
+                })
+        }
+        STORAGE_OP_PARTITION_ENUMERATE => {
+            exact_request!(request, PartitionEnumerateRequest, header.opcode, header)
+                .and_then(|req| handle_partition_enumerate(header.sequence, &req, caller))
+                .and_then(|reply| {
+                    let _ = reply_struct(reply_handle, &reply);
+                    Ok(())
+                })
+        }
+        STORAGE_OP_LIST_DIR_V2 => exact_request!(request, ListDirV2Request, header.opcode, header)
+            .and_then(|req| handle_list_dir_v2(header.sequence, &req, caller))
+            .and_then(|reply| {
+                let _ = reply_struct(reply_handle, &reply);
+                Ok(())
+            }),
+        STORAGE_OP_STORAGE_STATS => {
+            exact_request!(request, StorageStatsRequest, header.opcode, header)
+                .and_then(|_req| handle_storage_stats(header.sequence, caller))
+                .and_then(|reply| {
+                    let _ = reply_struct(reply_handle, &reply);
+                    Ok(())
+                })
+        }
+        STORAGE_OP_MOUNT_GRANT => exact_request!(request, MountGrantRequest, header.opcode, header)
+            .and_then(|req| handle_mount_grant(header.sequence, &req, caller))
             .and_then(|reply| {
                 let _ = reply_struct(reply_handle, &reply);
                 Ok(())
@@ -2563,6 +4140,7 @@ fn dispatch_request(reply_handle: u64, request: &[u8]) {
 
 fn service_loop() -> ! {
     loop {
+        stack_sample();
         // Safety: the request buffer is static and the service task is the
         // only user of it. All record fields are plain data.
         let request = IpcReceiveRequest {
@@ -2575,14 +4153,14 @@ fn service_loop() -> ! {
             reserved2: 0,
             timeout_ticks: 0,
         };
-        let mut response: IpcReceiveResponse = zeroed();
+        let mut response: IpcReceiveIdentityResponse = zeroed();
         let result = unsafe {
             syscall4(
-                SYS_IPC_RECEIVE,
+                SYS_IPC_RECEIVE_IDENTITY,
                 (&request as *const IpcReceiveRequest) as u64,
                 size_of::<IpcReceiveRequest>() as u64,
-                (&mut response as *mut IpcReceiveResponse) as u64,
-                size_of::<IpcReceiveResponse>() as u64,
+                (&mut response as *mut IpcReceiveIdentityResponse) as u64,
+                size_of::<IpcReceiveIdentityResponse>() as u64,
             )
         };
 
@@ -2591,17 +4169,17 @@ fn service_loop() -> ! {
             exit_process(72);
         }
 
-        if response.header.status != STATUS_OK {
+        if response.response.header.status != STATUS_OK {
             // Timeout or peer loss has no reply handle; keep serving.
             continue;
         }
 
-        if response.reply_handle == 0 {
+        if response.response.reply_handle == 0 {
             // One-way sends are not part of the storage protocol; drop safely.
             continue;
         }
 
-        let payload_len = usize::try_from(response.payload_len)
+        let payload_len = usize::try_from(response.response.payload_len)
             .ok()
             .filter(|value| *value <= MAX_IPC_PAYLOAD_BYTES)
             .unwrap_or(0);
@@ -2613,13 +4191,34 @@ fn service_loop() -> ! {
                 payload_len,
             )
         };
-        dispatch_request(response.reply_handle, request_bytes);
+        let expected_pid = response.response.sender_pid;
+        if authorization::validate_caller(&response.identity, expected_pid).is_err()
+            || authorization::resolve_subject(&response.identity, expected_pid).is_err()
+        {
+            // Missing, stale or malformed identity: fail closed without
+            // changing mounts, handles or grants.
+            match read_storage_header(request_bytes) {
+                Some(header) => reply_error(
+                    response.response.reply_handle,
+                    header.sequence,
+                    STATUS_PERMISSION,
+                ),
+                None => cancel_reply(response.response.reply_handle),
+            }
+            continue;
+        }
+        dispatch_request(
+            response.response.reply_handle,
+            request_bytes,
+            &response.identity,
+        );
     }
 }
 
 #[unsafe(no_mangle)]
 #[allow(unreachable_code)]
 pub extern "C" fn _start() -> ! {
+    stack_init();
     if !validate_handle_grants() {
         log_text("[SVC] Storage service handle grant invalid.\n");
         exit_process(1);
@@ -2629,7 +4228,23 @@ pub extern "C" fn _start() -> ! {
     discover_volumes();
 
     let count = unsafe { VOLUME_COUNT };
+    let partition_count = unsafe { PARTITION_COUNT };
     log_line_number("[SVC] Storage service volumes: ", count as u64, "\n");
+    log_line_number(
+        "[SVC] Storage service partitions: ",
+        partition_count as u64,
+        "\n",
+    );
+    log_line_number(
+        "[SVC] Storage static table budget bytes: ",
+        STATIC_TABLE_BUDGET_BYTES as u64,
+        "\n",
+    );
+    log_line_number(
+        "[SVC] Storage directory cache limit bytes: ",
+        DIRECTORY_CACHE_BYTES as u64,
+        "\n",
+    );
     log_text("[SVC] Storage service ready.\n");
 
     service_loop()

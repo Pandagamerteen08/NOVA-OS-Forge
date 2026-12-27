@@ -100,12 +100,12 @@ tasks select the correct entry point for the host automatically.
    normal kernel. The build packages only the allowlisted boot files and
    runtime assets. `build/production/` is reserved for an owner-approved
    production release and currently has no ISO.
-3. Run all seven QEMU tests: `sh scripts/unix/nova.sh boot-test --all`. The
-   command runs `normal`, `storage_probe`, `exception`, `page_fault`, `block`,
-   `driver` and `dma` sequentially. Normal, driver and DMA use the production
-   ISO; the four diagnostic tests build temporary single-entry images outside
-   the repository and remove them. The storage-probe and block diagnostics use
-   disposable disks.
+3. Run all eight QEMU tests: `sh scripts/unix/nova.sh boot-test --all`. The
+   command runs `normal`, `storage_probe`, `storage_write`, `exception`,
+   `page_fault`, `block`, `driver` and `dma` sequentially. Normal, driver and
+   DMA use the production ISO; the five diagnostic tests build temporary
+   single-entry images outside the repository and remove them. The
+   storage-probe, storage-write and block diagnostics use disposable disks.
 4. Run the host tests: `sh scripts/unix/nova.sh test`.
 5. Optionally remove disposable caches with `clean` or `clean --include-target`;
    candidate and known-good artifacts and validation evidence are preserved.

@@ -174,11 +174,12 @@ before this document claims support.
    `block-test`, `exception-test`, `page-fault-test` and `storage-probe-test`
    kernel features.
 2. **QEMU boot validation (Windows)**: builds the production ISO (single
-   `NOVA OS` entry and normal kernel) and runs the full seven-test QEMU suite
+   `NOVA OS` entry and normal kernel) and runs the full eight-test QEMU suite
    with the shared Python harness and marker file. Normal, driver and DMA boot
-   the production ISO; storage_probe, exception, page_fault and block build and
-   boot isolated temporary diagnostic images outside the repository.
-3. **QEMU boot validation (Linux)**: the same production build and seven-test
+   the production ISO; storage_probe, storage_write, exception, page_fault and
+   block build and boot isolated temporary diagnostic images outside the
+   repository.
+3. **QEMU boot validation (Linux)**: the same production build and eight-test
    suite with `xorriso` and QEMU installed.
 4. **FreeBSD tooling check (FreeBSD VM)**: blocking required job after the
    2026-12-18 repair; configures Git safe directory, verifies the checked-out

@@ -9,10 +9,10 @@ use nova_process::MAX_PROCESSES;
 use nova_security::{Capability, CapabilityError, Handle, HandleTable, ObjectType, Rights};
 use nova_syscall::{
     OBJECT_TYPE_AUDIO_DEVICE, OBJECT_TYPE_BLOCK_DEVICE, OBJECT_TYPE_ENDPOINT,
-    OBJECT_TYPE_NETWORK_DEVICE, OBJECT_TYPE_REPLY, OBJECT_TYPE_SERVICE_CONTROL,
-    OBJECT_TYPE_SHARED_SURFACE, STATUS_INSUFFICIENT_RIGHTS, STATUS_INVALID_HANDLE,
-    STATUS_INVALID_RIGHTS, STATUS_NOT_TRANSFERABLE, STATUS_STALE_HANDLE, STATUS_TABLE_FULL,
-    STATUS_WRONG_TYPE,
+    OBJECT_TYPE_IDENTITY_AUTHORITY, OBJECT_TYPE_NETWORK_DEVICE, OBJECT_TYPE_REPLY,
+    OBJECT_TYPE_SERVICE_CONTROL, OBJECT_TYPE_SHARED_SURFACE, STATUS_INSUFFICIENT_RIGHTS,
+    STATUS_INVALID_HANDLE, STATUS_INVALID_RIGHTS, STATUS_NOT_TRANSFERABLE, STATUS_STALE_HANDLE,
+    STATUS_TABLE_FULL, STATUS_WRONG_TYPE,
 };
 
 /// Maximum live handles in one process table.
@@ -68,24 +68,47 @@ pub fn release_process(pid: u64) -> usize {
         return 0;
     }
 
-    let cleared = {
+    let (cleared, held_authority) = {
         // Safety: the boot path is single-core and interrupts are disabled.
         let mut found = 0usize;
+        let mut held_authority = false;
         unsafe {
             for slot in &mut *tables() {
                 if slot.pid == pid {
                     found = slot.table.len();
+                    held_authority = slot.table.has_object_rights(
+                        ObjectType::IdentityAuthority,
+                        1,
+                        Rights::IDENTITY_BIND,
+                    );
                     slot.pid = 0;
                     slot.table.clear();
                     break;
                 }
             }
         }
-        found
+        (found, held_authority)
     };
 
     if cleared != 0 {
         crate::shared_surface::free_unreferenced();
+    }
+
+    // Fail closed when the last identity authority exits (for example, an
+    // accounts service restart): no live process may keep a user session.
+    if held_authority && !has_any_handle(ObjectType::IdentityAuthority, 1) {
+        let revoked = crate::principal::revoke_all_users();
+        if revoked != 0 {
+            // Safety: serial output is initialized before processes run and
+            // this single-core teardown path runs with interrupts disabled.
+            unsafe {
+                crate::serial::write_string(
+                    "[IDENTITY] revoked live user principals after authority exit: ",
+                );
+                crate::write_number(revoked as u64);
+                crate::serial::write_string("\n");
+            }
+        }
     }
 
     cleared
@@ -244,6 +267,7 @@ pub fn has_any_handle(object_type: ObjectType, object_id: u32) -> bool {
         ],
         ObjectType::AudioDevice => &[Rights::AUDIO_CONTROL],
         ObjectType::NetworkDevice => &[Rights::NETWORK_CONTROL],
+        ObjectType::IdentityAuthority => &[Rights::IDENTITY_BIND],
     };
 
     // Safety: the handle tables are static and only mutated with interrupts
@@ -270,6 +294,7 @@ pub const fn object_type_code(object_type: ObjectType) -> u32 {
         ObjectType::SharedSurface => OBJECT_TYPE_SHARED_SURFACE,
         ObjectType::AudioDevice => OBJECT_TYPE_AUDIO_DEVICE,
         ObjectType::NetworkDevice => OBJECT_TYPE_NETWORK_DEVICE,
+        ObjectType::IdentityAuthority => OBJECT_TYPE_IDENTITY_AUTHORITY,
     }
 }
 

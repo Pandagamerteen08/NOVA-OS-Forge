@@ -67,6 +67,12 @@ DIAGNOSTIC_ENTRIES = (
         "features": ("storage-probe-test",),
     },
     {
+        "key": "storage_write",
+        "label": "NOVA OS - Storage Write Test",
+        "kernel": "nova-kernel-storage-write",
+        "features": ("storage-write-test",),
+    },
+    {
         "key": "exception",
         "label": "NOVA OS - CPU Exception Test",
         "kernel": "nova-kernel-exception",

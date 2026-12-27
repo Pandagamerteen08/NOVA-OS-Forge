@@ -32,6 +32,35 @@ The current mark is temporary; a logo designer will create the final mark.
 
 *Genuine QEMU/OVMF framebuffer capture of the neutral pre-desktop session (ABI `0x0410`, 1024x768). It shows the NOVA mark, real uptime, keyboard and pointer status, shortcut help and the software cursor; Terminal is not running. There is no desktop shell. It is QEMU evidence, not physical-hardware validation.*
 
+## Table of contents
+
+### Overview
+
+- [Badge collection](#badge-collection)
+- [Project overview](#project-overview)
+- [Current capabilities](#current-capabilities)
+- [Visual tour](#visual-tour)
+- [Known limitations](#known-limitations)
+
+### Languages and platform
+
+- [Current Languages & Tooling](#current-languages--tooling)
+- [Future Languages](#future-languages)
+- [Current Target](#current-target)
+- [Future Targets](#future-targets)
+- [Current Boot Method](#current-boot-method)
+
+### Project details
+
+- [Documentation](#documentation)
+- [Build and test](#build-and-test)
+- [Repository layout](#repository-layout)
+- [Contributing and security](#contributing-and-security)
+- [AI-assisted engineering](#ai-assisted-engineering)
+- [Licence](#licence)
+
+[Back to top](#nova-os)
+
 ## Badge collection
 
 Every badge is a custom NOVA SVG design. Repository and validation badges are
@@ -91,35 +120,6 @@ separately visible.
 [![NOVA OS roadmap](assets/badges/static/roadmap.svg)](ROADMAP.md)
 [![NOVA OS contributing guide](assets/badges/static/contributing.svg)](CONTRIBUTING.md)
 [![NOVA OS security policy](assets/badges/static/security-policy.svg)](SECURITY.md)
-
-[Back to top](#nova-os)
-
-## Table of contents
-
-### Overview
-
-- [Badge collection](#badge-collection)
-- [Project overview](#project-overview)
-- [Current capabilities](#current-capabilities)
-- [Visual tour](#visual-tour)
-- [Known limitations](#known-limitations)
-
-### Languages and platform
-
-- [Current Languages & Tooling](#current-languages--tooling)
-- [Future Languages](#future-languages)
-- [Current Target](#current-target)
-- [Future Targets](#future-targets)
-- [Current Boot Method](#current-boot-method)
-
-### Project details
-
-- [Documentation](#documentation)
-- [Build and test](#build-and-test)
-- [Repository layout](#repository-layout)
-- [Contributing and security](#contributing-and-security)
-- [AI-assisted engineering](#ai-assisted-engineering)
-- [Licence](#licence)
 
 [Back to top](#nova-os)
 
@@ -200,8 +200,8 @@ No other architecture is supported. RISC-V is not a current project plan. See
 1. UEFI firmware starts the Limine bootloader.
 2. Limine auto-boots the single production entry `NOVA OS` (`timeout: 0`,
    `default_entry: 1`) without a menu wait and loads `/boot/limine/nova-kernel`.
-3. The kernel runs its self-tests, verifies the embedded signed `.nexe`
-   containers and starts the ring-3 supervisor. The supervisor starts the
+3. The kernel runs its self-tests, verifies embedded and disk-backed signed
+   `.nexe` containers and starts the ring-3 supervisor. The supervisor starts the
    startup overlay and storage service; the service manager then starts the
    optional services (logging, device manager, settings, accounts, package,
    audio, network, update and recovery). The supervisor launches the installer
@@ -282,15 +282,30 @@ The detailed capability table, evidence and limits are in
   contents and absolute paths. The trusted ring-3 storage service owns GPT/FAT
   parsing, mounts, path normalization and file/directory handles and serves
   versioned bounded IPC requests; ordinary applications never receive block
-  handles. On ordinary boot it mounts the writable FAT32 system volume and
-  persists runtime logs, settings, accounts, the package database and the
+  handles. It provides stable 16-byte volume IDs with fail-closed duplicate-ID
+  rejection, mount records and modes, bounded paths (128 bytes, 64-byte
+  components, 16 components), 4 KiB streaming read/write chunks, compile-time
+  table/cache budgets, opcode 22 enumeration of mounted volumes and unmounted
+  tombstones, and flush/safe-unmount rules that refuse dirty forced unmounts
+  instead of discarding data. Runtime per-user authorization uses the
+  kernel-managed process principal delivered with each request: explicit
+  system and per-user mount grants, role checks, handle ownership, revocation
+  and administrator-only unmount/force-unmount/grant/partition/statistics
+  operations are enforced, the fixed-credential shortcut is removed, and
+  handles whose owner process instance is dead are reaped at request dispatch.
+  On ordinary boot it mounts the writable FAT32 system volume and persists
+  runtime logs, settings, accounts, the package database and the
   setup-complete marker there. The production supervisor queries the service's
   real volume state (including no device, volumes or unavailable) and never
-  launches the test probe; the storage probe is an isolated diagnostic test.
-- ABI `0x0410` defines calls 0-47: the original process, console, surface,
+  launches a test probe; the storage probe and writable storage tests are
+  isolated diagnostic tests.
+- ABI `0x0410` defines calls 0-51: the original process, console, surface,
   keyboard and information calls; per-process generation-tagged handles with
   explicit object types and rights; bounded synchronous copy-through IPC
-  (Option A); read-only and writable block access; trusted-service start; PS/2
+  (Option A); additive identity calls 48 `SYS_IPC_RECEIVE_IDENTITY`, 49
+  `SYS_IDENTITY_BIND` (bind or revoke), 50 `SYS_IDENTITY_INFO` and 51
+  `SYS_IDENTITY_VERIFY` (System-only liveness check); read-only and writable
+  block access; trusted-service start; PS/2
   and USB input polling records; graphics shared surfaces; power actions;
   in-memory verified `.nexe` spawn; kernel audio and network device access;
   device inventory; nonblocking child reaping; embedded asset reads; and
@@ -329,8 +344,10 @@ The detailed capability table, evidence and limits are in
   (IPv4 only at runtime; IPv6/NDP/SLAAC, mDNS and interface profiles are
   library-only); `audio` drives Intel HDA PCM16 48 kHz stereo output in QEMU
   with the startup chime off by default and opt-in; `update` stages bundle
-  files with SHA-256 checks and boot-attempt metadata without switching the
-  Limine boot entry; `recovery` consumes a `/system/recovery/request` marker on
+  files with SHA-256 checks and boot-attempt metadata, switches the installed
+  two-entry Limine default entry to the candidate slot before activation and
+  restores the previous entry on rollback (kernel-image delivery is not
+  implemented yet); `recovery` consumes a `/system/recovery/request` marker on
   a normal boot rather than a separate recovery environment; `package` serves
   package inventory and history and rejects install, remove, update and
   rollback with `STATUS_NOT_SUPPORTED`.
@@ -344,13 +361,13 @@ The detailed capability table, evidence and limits are in
   tampered or malformed file is rejected without fallback. Production/development
   key separation, revocation enforcement and `.ndrv`/`.nlib`/`.npkg` loaders
   are not implemented yet.
-- The QEMU boot suite defines seven sequential tests: `normal`, `storage_probe`,
-  `exception`, `page_fault`, `block`, `driver` and `dma`. The production ISO
+- The QEMU boot suite defines eight sequential tests: `normal`, `storage_probe`,
+  `storage_write`, `exception`, `page_fault`, `block`, `driver` and `dma`. The production ISO
   has one auto-booting `NOVA OS` entry and the normal kernel only; diagnostic
   images are built temporarily outside the repository and removed. Runtime
   acceptance (`core/runtime_acceptance.py`) runs the `logging`, `ui`, `update`,
-  `recovery`, `usb`, `window`, `audio`, `network`, `install` and `disk-nexe`
-  scenarios against one candidate ISO. The six-job GitHub Actions workflow defines the required
+  `recovery`, `usb`, `window`, `audio`, `network`, `install`, `disk-nexe` and
+  `boot-switch` scenarios against one candidate ISO. The six-job GitHub Actions workflow defines the required
   validation. The current testing ISO, checksum, manifest, validation record
   and acceptance evidence are the files under `build/testing/`; read those
   files for the latest source commit, SHA-256 and results. Earlier candidate
@@ -414,10 +431,16 @@ and availability flags. It is not a runtime capture.*
   model, filesystem repair or FAT copy comparison. NovaFS is a bounded format
   with a 128 KiB per-file slot limit; formatting, streaming writes and
   read-back verification run on the installed SystemA, SystemB, Recovery and
-  Data partitions in the `install` scenario, but there is no runtime NovaFS
-  namespace service and crash consistency is not validated. AHCI and NVMe
-  drivers are not implemented; storage is ATA PIO only, and physical-disk
-  power-loss behaviour is not validated.
+  Data partitions in the `install` scenario, and the isolated `storage_write`
+  QEMU test covers writable FAT32/NovaFS streaming, flush failure,
+  forced-unmount dirty refusal and reboot persistence, but there is no runtime
+  NovaFS namespace service and no power-loss/crash-consistency suite.
+  Runtime per-user authorization is enforced from the kernel-delivered
+  principal; dead-owner handle reaping is request-driven, not an asynchronous
+  exit callback, accounts has one active session controller, and user-facing
+  apps run unauthenticated until a session binds them (no OS-wide application
+  login gate). AHCI and NVMe drivers are not implemented; storage is ATA PIO
+  only, and physical-disk power-loss behaviour is not validated.
 - QEMU and OVMF only; physical hardware has not been validated. One processor,
   no SMP, no IOMMU confinement, no KPTI, no demand paging, no copy-on-write,
   no signals and no threads. Kernel mappings are present in every user address
@@ -448,9 +471,9 @@ and availability flags. It is not a runtime capture.*
   OVMF, but it supports only legacy-IDE ATA (target primary master, source
   primary slave), has no AHCI/NVMe support and has no selectable installation
   profile. Package install, remove, update and rollback return
-  `STATUS_NOT_SUPPORTED`; updates stage files and metadata without switching
-  the boot entry; recovery runs as a normal-boot service; there is no account
-  login or session gating.
+  `STATUS_NOT_SUPPORTED`; updates stage files and switch the boot entry but
+  cannot deliver a new kernel image yet; recovery runs as a normal-boot
+  service; there is no account login or session gating.
 - The kernel logging core is wired to a COM1 sink at boot; existing boot
   diagnostics still call the serial helpers directly. No stable ABI or
   production release exists. The project is pre-1.0 and experimental.
@@ -486,6 +509,9 @@ are:
 | [FAT-FILE-READING](documentation/filesystems/FAT-FILE-READING.md) | The read-only FAT12/FAT16/FAT32 file-content streaming milestone |
 | [FAT-PATH-RESOLUTION](documentation/filesystems/FAT-PATH-RESOLUTION.md) | The read-only absolute FAT path resolution and file-opening milestone |
 | [FAT-MOUNT](documentation/filesystems/FAT-MOUNT.md) | The read-only FAT mount boundary and bounded file handles |
+| [FILESYSTEM-EXPANSION-PLAN](documentation/filesystems/FILESYSTEM-EXPANSION-PLAN.md) | Storage freedom, capability levels, candidate formats, Rust libraries, boot/installer architecture, write safety, hardware, encryption and phased plan |
+| [ARCHITECTURE-EXPANSION-ASSESSMENT](documentation/development/ARCHITECTURE-EXPANSION-ASSESSMENT.md) | Verified repository state, architecture expansion summary, language/Python policy, kernel boundary, installer/boot/hardware/encryption requirements and owner questions |
+| [DESKTOP-BACKGROUND-POLICY](documentation/desktop/DESKTOP-BACKGROUND-POLICY.md) | Top-bar-only persistent desktop policy, background tasks, idle services, restart and owner questions |
 | [KERNEL-HEAP](documentation/memory/KERNEL-HEAP.md) | Locked bootstrap heap, marker validation and limits |
 | [PS2-KEYBOARD](documentation/input/PS2-KEYBOARD.md) | i8042 initialization, IRQ1 routing and scan-code decoding |
 | [KERNEL-LOGGING](documentation/logging/KERNEL-LOGGING.md) | Logging core, COM1 sink and boot diagnostic record |
@@ -496,6 +522,7 @@ are:
 | [KERNEL-ARCHITECTURE-SCOPE](documentation/reports/KERNEL-ARCHITECTURE-SCOPE.md) | Approved uniprocessor foundation scope, deferred features and scope direction |
 | [languages/README.md](documentation/languages/README.md) | Language index, status definitions and dedicated pages for every current or planned language |
 | [assets/badges/README.md](assets/badges/README.md) | Custom NOVA badge inventory, design system, data sources, refresh workflow and maintenance |
+| [FS-1-ACCEPTANCE-REPORT](documentation/reports/FS-1-ACCEPTANCE-REPORT.md) | FS-1 identity, runtime authorization, validation, audit findings and acceptance verdict |
 | [EVIDENCE-INDEX](documentation/reports/EVIDENCE-INDEX.md) | Genuine QEMU/OVMF framebuffer captures, conceptual diagrams, validation provenance and historical notes |
 | [TERMINAL-DESIGN](documentation/terminal/TERMINAL-DESIGN.md) | Native Terminal design, owner-approved decisions, prerequisites, architecture and staged plan |
 | [TERMINAL-IMPLEMENTATION](documentation/terminal/TERMINAL-IMPLEMENTATION.md) | Implemented Terminal architecture, ABI `0x0410`, ten commands, registry, font, build, QEMU tests and limits |
@@ -535,8 +562,8 @@ without a menu wait. The testing collection keeps current and previous ISO,
 manifest, checksum and validation records; `build/production/` is reserved for
 an owner-approved public production release and currently has no ISO; the
 known-good ISOs are preserved under `build/known good ISO/`. The QEMU suite
-runs seven sequential tests: normal, storage_probe, exception, page_fault,
-block, driver and DMA. Normal, driver and DMA use the production ISO; the
+runs eight sequential tests: normal, storage_probe, storage_write, exception,
+page_fault, block, driver and DMA. Normal, driver and DMA use the production ISO; the
 other tests build isolated temporary diagnostic images outside the repository
 and clean them up. Detailed host, build, test and promotion rules are in
 [CONTRIBUTING.md](CONTRIBUTING.md), [ISO-CONTENTS](documentation/development/ISO-CONTENTS.md)

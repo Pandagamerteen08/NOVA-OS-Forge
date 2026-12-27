@@ -20,13 +20,20 @@
 //! subtree usage accounting. [`backup`] defines the versioned checksummed
 //! backup archive, and [`namespace`] defines the unified path roots, stable
 //! volume IDs, aliases, removable-media policy and per-user temporary quotas.
-//! FAT remains read-only in this crate.
+//! [`volume`] defines volume identity derivation, mount records/modes, mount
+//! grants, refusal/error classes and safe unmount/flush lifecycle policy.
+//! [`format_registry`] is the format-registry seam; only FAT12/16/32 and
+//! NovaFS are enabled. FAT remains read-only in this crate.
 
+pub mod authorization;
 pub mod backup;
+pub mod discovery;
 pub mod fat;
 pub mod fat_write;
+pub mod format_registry;
 pub mod namespace;
 pub mod novafs;
+pub mod volume;
 
 #[cfg(test)]
 extern crate std;

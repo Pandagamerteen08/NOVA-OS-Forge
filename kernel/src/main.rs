@@ -36,6 +36,7 @@ mod ipc;
 mod logging;
 mod nexe;
 mod power;
+mod principal;
 mod process;
 mod sched;
 mod serial;
@@ -630,6 +631,8 @@ pub extern "C" fn _start() -> ! {
 
         #[cfg(feature = "storage-probe-test")]
         serial::write_line("[TEST] Storage probe test build.");
+        #[cfg(feature = "storage-write-test")]
+        serial::write_line("[TEST] Storage write test build.");
 
         // Identify the processor and report its capabilities.
         let cpu = arch::x86_64::cpuid::report();

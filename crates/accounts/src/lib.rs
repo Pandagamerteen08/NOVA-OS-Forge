@@ -17,6 +17,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod authority;
 pub mod password;
 pub mod persistence;
 pub mod recovery;

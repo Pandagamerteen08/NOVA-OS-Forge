@@ -4,7 +4,7 @@
 > describe the kernel-foundation completion pass at `6bc1900`. They are not the
 > current `build/testing/` artifact. Later work adds the capability/IPC ABI
 > `0x0410`, native Terminal, trusted storage service, startup overlay, single
-> production `NOVA OS` boot entry and isolated seven-test QEMU suite; the
+> production `NOVA OS` boot entry and isolated eight-test QEMU suite; the
 > classification is unchanged. See [PROJECT-STATUS.md](../../PROJECT-STATUS.md)
 > and [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md) for current candidate and
 > validation evidence.

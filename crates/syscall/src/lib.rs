@@ -552,6 +552,30 @@ pub const SYS_ASSET_INFO: u64 = 45;
 pub const SYS_ASSET_READ: u64 = 46;
 /// Fill a bounded user buffer from hardware randomness (fail closed).
 pub const SYS_RANDOM: u64 = 47;
+/// Receive one message together with the kernel-captured sender identity.
+///
+/// Additive after ABI 0x0410. The request and response records are
+/// [`IpcReceiveRequest`] and [`IpcReceiveIdentityResponse`]. `SYS_IPC_RECEIVE`
+/// (21) keeps its original 64-byte response and behavior.
+pub const SYS_IPC_RECEIVE_IDENTITY: u64 = 48;
+/// Bind a verified local account identity to one live process instance.
+///
+/// Requires an `IdentityAuthority` capability. The kernel owns the process
+/// instance token and the monotonic session generation; the caller cannot
+/// raise a process to `System` or overwrite another process's `System`
+/// principal.
+pub const SYS_IDENTITY_BIND: u64 = 49;
+/// Copy the calling process's kernel-managed identity record.
+///
+/// Read-only self query. Any active ring-3 process may call it; it never
+/// exposes another process's identity and can never supply or alter fields.
+pub const SYS_IDENTITY_INFO: u64 = 50;
+/// Check whether a process instance token is still the live principal owner.
+///
+/// System service callers only. The response reports liveness for one known
+/// PID and instance token without exposing identity fields; a dead, exited or
+/// reused process instance returns `STATUS_STALE_IDENTITY`.
+pub const SYS_IDENTITY_VERIFY: u64 = 51;
 
 /// Startup chime canonical WAV asset identifier.
 pub const ASSET_ID_STARTUP_CHIME: u32 = 1;
@@ -595,6 +619,12 @@ pub const STATUS_IS_DIRECTORY: i32 = 21;
 pub const STATUS_NAME_TOO_LONG: i32 = 22;
 pub const STATUS_NO_DEVICE: i32 = 23;
 pub const STATUS_PATH_INVALID: i32 = 24;
+/// A directory continuation token was already used, was replaced by a newer
+/// page, or does not belong to the supplied directory handle.
+pub const STATUS_STALE_CONTINUATION: i32 = 25;
+/// The supplied process instance or session generation no longer matches the
+/// live process record (stale identity reference after exit, rebind or reuse).
+pub const STATUS_STALE_IDENTITY: i32 = 26;
 
 /// Object type codes reported by [`HandleInfoResponse`].
 pub const OBJECT_TYPE_ENDPOINT: u32 = 1;
@@ -604,6 +634,7 @@ pub const OBJECT_TYPE_SERVICE_CONTROL: u32 = 4;
 pub const OBJECT_TYPE_SHARED_SURFACE: u32 = 5;
 pub const OBJECT_TYPE_AUDIO_DEVICE: u32 = 6;
 pub const OBJECT_TYPE_NETWORK_DEVICE: u32 = 7;
+pub const OBJECT_TYPE_IDENTITY_AUTHORITY: u32 = 8;
 
 /// Capability rights bits. These match `nova-security` exactly.
 pub const RIGHT_SEND: u32 = 1 << 0;
@@ -620,6 +651,7 @@ pub const RIGHT_SURFACE_WRITE: u32 = 1 << 10;
 pub const RIGHT_BLOCK_WRITE: u32 = 1 << 11;
 pub const RIGHT_AUDIO_CONTROL: u32 = 1 << 12;
 pub const RIGHT_NETWORK_CONTROL: u32 = 1 << 13;
+pub const RIGHT_IDENTITY_BIND: u32 = 1 << 14;
 
 /// Largest bounded IPC payload copied between two address spaces.
 ///
@@ -876,6 +908,314 @@ pub struct IpcReceiveResponse {
     pub payload_len: u32,
     pub handle_count: u32,
     pub installed_handles: [u64; MAX_TRANSFER_HANDLES],
+}
+
+/// Version stored in [`CallerIdentity::abi_version`].
+///
+/// The identity record is versioned independently from the additive syscall
+/// ABI. A future incompatible identity layout must use a new version value;
+/// services reject any other version instead of guessing field meanings.
+pub const CALLER_IDENTITY_ABI_VERSION: u32 = 1;
+/// Exact fixed width of [`CallerIdentity`] in bytes.
+pub const CALLER_IDENTITY_BYTES: u64 = 72;
+/// Principal kind: no authenticated authority (default for untrusted spawns).
+pub const PRINCIPAL_KIND_UNAUTHENTICATED: u32 = 0;
+/// Principal kind: kernel-trusted system service principal.
+pub const PRINCIPAL_KIND_SYSTEM: u32 = 1;
+/// Principal kind: local account principal bound through `SYS_IDENTITY_BIND`.
+pub const PRINCIPAL_KIND_USER: u32 = 2;
+/// Role code: no role (only valid for an unauthenticated principal).
+pub const PRINCIPAL_ROLE_NONE: u32 = 0;
+/// Role code: standard local user.
+pub const PRINCIPAL_ROLE_STANDARD: u32 = 1;
+/// Role code: local administrator (still needs explicit data grants).
+pub const PRINCIPAL_ROLE_ADMINISTRATOR: u32 = 2;
+/// Role code: trusted system service.
+pub const PRINCIPAL_ROLE_SERVICE: u32 = 3;
+
+/// Kernel-captured identity of the sender of one IPC message.
+///
+/// The record is fixed-width, little-endian, `repr(C)`, with no implicit
+/// padding and no pointers. Reserved fields must be zero. The kernel fills
+/// every field from the live process record; a sender cannot supply, change
+/// or forge any field in its message.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CallerIdentity {
+    /// Record layout version, [`CALLER_IDENTITY_ABI_VERSION`].
+    pub abi_version: u32,
+    /// Record width in bytes, [`CALLER_IDENTITY_BYTES`].
+    pub size: u32,
+    /// Principal kind (`PRINCIPAL_KIND_*`).
+    pub principal_kind: u32,
+    /// Role code (`PRINCIPAL_ROLE_*`), consistent with `principal_kind`.
+    pub role: u32,
+    /// Sending process identifier at capture time.
+    pub sender_pid: u64,
+    /// Non-reusable process instance token assigned at process creation.
+    pub sender_instance: u64,
+    /// Local account identifier, or zero for non-user principals.
+    pub account_id: u32,
+    /// Local user identifier, or zero for non-user principals.
+    pub uid: u32,
+    /// Primary group identifier, or zero for non-user principals.
+    pub gid: u32,
+    /// Account session identifier, or zero for non-user principals.
+    pub session_id: u32,
+    /// Kernel-assigned monotonic session security generation; changes on bind.
+    pub session_generation: u64,
+    /// Reserved, must be zero.
+    pub reserved0: u64,
+    /// Reserved, must be zero.
+    pub reserved1: u64,
+}
+
+/// Reason a [`CallerIdentity`] record failed structural validation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CallerIdentityError {
+    /// `abi_version` is not [`CALLER_IDENTITY_ABI_VERSION`].
+    UnsupportedVersion,
+    /// `size` does not equal [`CALLER_IDENTITY_BYTES`].
+    InvalidSize,
+    /// A reserved field is non-zero.
+    ReservedNonZero,
+    /// `principal_kind` is unknown.
+    InvalidKind,
+    /// `role` is not valid for `principal_kind`.
+    InvalidRole,
+    /// A field required for the kind is zero or a non-user field is set.
+    InvalidFields,
+}
+
+impl CallerIdentity {
+    /// Zero placeholder; not valid because all identifiers are zero.
+    pub const EMPTY: Self = Self {
+        abi_version: CALLER_IDENTITY_ABI_VERSION,
+        size: CALLER_IDENTITY_BYTES as u32,
+        principal_kind: PRINCIPAL_KIND_UNAUTHENTICATED,
+        role: PRINCIPAL_ROLE_NONE,
+        sender_pid: 0,
+        sender_instance: 0,
+        account_id: 0,
+        uid: 0,
+        gid: 0,
+        session_id: 0,
+        session_generation: 0,
+        reserved0: 0,
+        reserved1: 0,
+    };
+
+    /// Builds an unauthenticated process identity.
+    pub const fn unauthenticated(pid: u64, instance: u64) -> Self {
+        Self {
+            sender_pid: pid,
+            sender_instance: instance,
+            ..Self::EMPTY
+        }
+    }
+
+    /// Builds a kernel-trusted system service identity.
+    pub const fn system(pid: u64, instance: u64) -> Self {
+        Self {
+            principal_kind: PRINCIPAL_KIND_SYSTEM,
+            role: PRINCIPAL_ROLE_SERVICE,
+            sender_pid: pid,
+            sender_instance: instance,
+            ..Self::EMPTY
+        }
+    }
+
+    /// Builds a bound local user identity.
+    #[allow(clippy::too_many_arguments)]
+    pub const fn user(
+        pid: u64,
+        instance: u64,
+        role: u32,
+        account_id: u32,
+        uid: u32,
+        gid: u32,
+        session_id: u32,
+        session_generation: u64,
+    ) -> Self {
+        Self {
+            principal_kind: PRINCIPAL_KIND_USER,
+            role,
+            sender_pid: pid,
+            sender_instance: instance,
+            account_id,
+            uid,
+            gid,
+            session_id,
+            session_generation,
+            ..Self::EMPTY
+        }
+    }
+
+    /// Returns true when the record is a valid `System` service principal.
+    ///
+    /// Invalid, unauthenticated and user records return false. Services use
+    /// this helper for defense-in-depth checks on privileged operations.
+    pub fn is_system_service(&self) -> bool {
+        self.validate().is_ok()
+            && self.principal_kind == PRINCIPAL_KIND_SYSTEM
+            && self.role == PRINCIPAL_ROLE_SERVICE
+    }
+
+    /// Validates the identity record structure, version and invariants.
+    ///
+    /// The check is total and allocation-free. Services must reject any
+    /// invalid record and must not use partial fields from it.
+    pub const fn validate(&self) -> Result<(), CallerIdentityError> {
+        if self.abi_version != CALLER_IDENTITY_ABI_VERSION {
+            return Err(CallerIdentityError::UnsupportedVersion);
+        }
+        if self.size != CALLER_IDENTITY_BYTES as u32 {
+            return Err(CallerIdentityError::InvalidSize);
+        }
+        if self.reserved0 != 0 || self.reserved1 != 0 {
+            return Err(CallerIdentityError::ReservedNonZero);
+        }
+        if self.sender_pid == 0 || self.sender_instance == 0 {
+            return Err(CallerIdentityError::InvalidFields);
+        }
+        match self.principal_kind {
+            PRINCIPAL_KIND_UNAUTHENTICATED => {
+                if self.role != PRINCIPAL_ROLE_NONE
+                    || self.account_id != 0
+                    || self.uid != 0
+                    || self.gid != 0
+                    || self.session_id != 0
+                    || self.session_generation != 0
+                {
+                    return Err(CallerIdentityError::InvalidFields);
+                }
+            }
+            PRINCIPAL_KIND_SYSTEM => {
+                if self.role != PRINCIPAL_ROLE_SERVICE
+                    || self.account_id != 0
+                    || self.uid != 0
+                    || self.gid != 0
+                    || self.session_id != 0
+                    || self.session_generation != 0
+                {
+                    return Err(CallerIdentityError::InvalidFields);
+                }
+            }
+            PRINCIPAL_KIND_USER => {
+                if self.role != PRINCIPAL_ROLE_STANDARD && self.role != PRINCIPAL_ROLE_ADMINISTRATOR
+                {
+                    return Err(CallerIdentityError::InvalidRole);
+                }
+                if self.account_id == 0
+                    || self.uid == 0
+                    || self.gid == 0
+                    || self.session_id == 0
+                    || self.session_generation == 0
+                {
+                    return Err(CallerIdentityError::InvalidFields);
+                }
+            }
+            _ => return Err(CallerIdentityError::InvalidKind),
+        }
+        Ok(())
+    }
+}
+
+/// Receive response that appends the kernel-captured sender identity.
+///
+/// The first 64 bytes are exactly [`IpcReceiveResponse`]; the trailing 72
+/// bytes are [`CallerIdentity`] captured atomically with the message.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IpcReceiveIdentityResponse {
+    /// Original receive response prefix.
+    pub response: IpcReceiveResponse,
+    /// Identity snapshot of the sender captured before the sender blocked.
+    pub identity: CallerIdentity,
+}
+
+/// Identity-bind request. Reserved fields must be zero.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IdentityBindRequest {
+    /// Record header with the fixed request size.
+    pub header: RecordHeader,
+    /// Caller's `IdentityAuthority` capability handle.
+    pub authority_handle: u64,
+    /// Target process identifier.
+    pub target_pid: u64,
+    /// Target process instance token previously observed by the authority.
+    pub target_instance: u64,
+    /// Requested user role (`PRINCIPAL_ROLE_STANDARD` or `ADMINISTRATOR`).
+    pub target_role: u32,
+    /// Reserved, must be zero.
+    pub reserved0: u32,
+    /// Local account identifier, non-zero.
+    pub account_id: u32,
+    /// Local user identifier, non-zero.
+    pub uid: u32,
+    /// Primary group identifier, non-zero.
+    pub gid: u32,
+    /// Account session identifier, non-zero.
+    pub session_id: u32,
+    /// Reserved, must be zero.
+    pub reserved1: u64,
+    /// Reserved, must be zero.
+    pub reserved2: u64,
+}
+
+/// Identity-bind response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IdentityBindResponse {
+    /// Response header with detailed status.
+    pub header: ResponseHeader,
+    /// Kernel-assigned session generation for the new principal.
+    pub session_generation: u64,
+    /// Reserved, zero.
+    pub reserved: u64,
+}
+
+/// Self identity query request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IdentityInfoRequest {
+    /// Record header with the fixed request size.
+    pub header: RecordHeader,
+}
+
+/// Self identity query response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IdentityInfoResponse {
+    /// Response header with detailed status.
+    pub header: ResponseHeader,
+    /// Kernel-managed identity of the calling process.
+    pub identity: CallerIdentity,
+}
+
+/// Instance liveness verification request.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IdentityVerifyRequest {
+    /// Record header with the fixed request size.
+    pub header: RecordHeader,
+    /// Target process identifier.
+    pub target_pid: u64,
+    /// Previously observed target process instance token.
+    pub target_instance: u64,
+}
+
+/// Instance liveness verification response.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IdentityVerifyResponse {
+    /// Response header with detailed status.
+    pub header: ResponseHeader,
+    /// One when the same live process instance still holds a principal.
+    pub live: u32,
+    /// Reserved, zero.
+    pub reserved: u32,
 }
 
 /// One-shot reply request.
@@ -1295,7 +1635,11 @@ pub fn dispatch(number: u64, a: u64, b: u64, _c: u64) -> u64 {
         | SYS_WAIT_TRY
         | SYS_ASSET_INFO
         | SYS_ASSET_READ
-        | SYS_RANDOM => ERROR_STATE,
+        | SYS_RANDOM
+        | SYS_IPC_RECEIVE_IDENTITY
+        | SYS_IDENTITY_BIND
+        | SYS_IDENTITY_INFO
+        | SYS_IDENTITY_VERIFY => ERROR_STATE,
         _ => ERROR_INVALID,
     }
 }
@@ -1764,7 +2108,7 @@ mod tests {
 
     #[test]
     fn unknown_numbers_include_out_of_range_and_error_values() {
-        for number in [48, 99, ERROR_PERMISSION, ERROR_INVALID, u64::MAX] {
+        for number in [52, 99, ERROR_PERMISSION, ERROR_INVALID, u64::MAX] {
             assert_eq!(dispatch(number, 0, 0, 0), ERROR_INVALID);
         }
     }
@@ -1843,6 +2187,15 @@ mod extension_tests {
         assert_eq!(SYS_ASSET_INFO, 45);
         assert_eq!(SYS_ASSET_READ, 46);
         assert_eq!(SYS_RANDOM, 47);
+        assert_eq!(SYS_IPC_RECEIVE_IDENTITY, 48);
+        assert_eq!(SYS_IDENTITY_BIND, 49);
+        assert_eq!(SYS_IDENTITY_INFO, 50);
+        assert_eq!(SYS_IDENTITY_VERIFY, 51);
+        assert_eq!(size_of::<IdentityVerifyRequest>(), 24);
+        assert_eq!(size_of::<IdentityVerifyResponse>(), 16);
+        assert_eq!(STATUS_STALE_IDENTITY, 26);
+        assert_eq!(OBJECT_TYPE_IDENTITY_AUTHORITY, 8);
+        assert_eq!(RIGHT_IDENTITY_BIND, 1 << 14);
         assert_eq!(SERVICE_ID_SESSION, 5);
         assert_eq!(SERVICE_ID_DISPLAY, 6);
         assert_eq!(SERVICE_ID_WINDOW_TEST, 24);
@@ -1950,8 +2303,16 @@ mod extension_tests {
             assert_eq!(dispatch(number, 0, 0, 0), ERROR_STATE);
         }
 
-        for number in [48, 99, ERROR_PERMISSION, u64::MAX] {
+        for number in [52, 99, ERROR_PERMISSION, u64::MAX] {
             assert_eq!(dispatch(number, 0, 0, 0), ERROR_INVALID);
+        }
+        for number in [
+            SYS_IPC_RECEIVE_IDENTITY,
+            SYS_IDENTITY_BIND,
+            SYS_IDENTITY_INFO,
+            SYS_IDENTITY_VERIFY,
+        ] {
+            assert_eq!(dispatch(number, 0, 0, 0), ERROR_STATE);
         }
     }
 
@@ -1995,6 +2356,12 @@ mod extension_tests {
         assert_eq!(size_of::<IpcCallResponse>(), 16);
         assert_eq!(size_of::<IpcReceiveRequest>(), 48);
         assert_eq!(size_of::<IpcReceiveResponse>(), 64);
+        assert_eq!(size_of::<CallerIdentity>(), 72);
+        assert_eq!(size_of::<IpcReceiveIdentityResponse>(), 136);
+        assert_eq!(size_of::<IdentityBindRequest>(), 72);
+        assert_eq!(size_of::<IdentityBindResponse>(), 24);
+        assert_eq!(size_of::<IdentityInfoRequest>(), 8);
+        assert_eq!(size_of::<IdentityInfoResponse>(), 80);
         assert_eq!(size_of::<IpcReplyRequest>(), 40);
         assert_eq!(size_of::<IpcReplyResponse>(), 16);
         assert_eq!(size_of::<IpcCancelRequest>(), 24);
@@ -2093,6 +2460,119 @@ mod extension_tests {
     }
 
     #[test]
+    fn caller_identity_layout_and_validation_match_the_abi() {
+        let identity = CallerIdentity::user(9, 3, PRINCIPAL_ROLE_STANDARD, 42, 1000, 1000, 7, 5);
+        let base = core::ptr::addr_of!(identity) as usize;
+        assert_eq!(core::ptr::addr_of!(identity.abi_version) as usize - base, 0);
+        assert_eq!(core::ptr::addr_of!(identity.size) as usize - base, 4);
+        assert_eq!(
+            core::ptr::addr_of!(identity.principal_kind) as usize - base,
+            8
+        );
+        assert_eq!(core::ptr::addr_of!(identity.role) as usize - base, 12);
+        assert_eq!(core::ptr::addr_of!(identity.sender_pid) as usize - base, 16);
+        assert_eq!(
+            core::ptr::addr_of!(identity.sender_instance) as usize - base,
+            24
+        );
+        assert_eq!(core::ptr::addr_of!(identity.account_id) as usize - base, 32);
+        assert_eq!(core::ptr::addr_of!(identity.uid) as usize - base, 36);
+        assert_eq!(core::ptr::addr_of!(identity.gid) as usize - base, 40);
+        assert_eq!(core::ptr::addr_of!(identity.session_id) as usize - base, 44);
+        assert_eq!(
+            core::ptr::addr_of!(identity.session_generation) as usize - base,
+            48
+        );
+        assert_eq!(core::ptr::addr_of!(identity.reserved0) as usize - base, 56);
+        assert_eq!(core::ptr::addr_of!(identity.reserved1) as usize - base, 64);
+        assert_eq!(
+            core::mem::size_of::<CallerIdentity>() as u64,
+            CALLER_IDENTITY_BYTES
+        );
+        assert_eq!(identity.validate(), Ok(()));
+        assert!(!identity.is_system_service());
+        assert!(CallerIdentity::system(9, 3).is_system_service());
+        assert!(!CallerIdentity::unauthenticated(9, 3).is_system_service());
+        let mut malformed_system = CallerIdentity::system(9, 3);
+        malformed_system.reserved0 = 1;
+        assert!(!malformed_system.is_system_service());
+        assert!(!CallerIdentity::system(0, 3).is_system_service());
+
+        let response = IpcReceiveIdentityResponse {
+            response: IpcReceiveResponse {
+                header: ResponseHeader::new(STATUS_OK),
+                reply_handle: 0,
+                sender_pid: 9,
+                payload_len: 0,
+                handle_count: 0,
+                installed_handles: [0; MAX_TRANSFER_HANDLES],
+            },
+            identity,
+        };
+        let base = core::ptr::addr_of!(response) as usize;
+        assert_eq!(core::ptr::addr_of!(response.response) as usize - base, 0);
+        assert_eq!(core::ptr::addr_of!(response.identity) as usize - base, 64);
+        assert_eq!(core::mem::size_of::<IpcReceiveIdentityResponse>(), 136);
+
+        let valid = [
+            CallerIdentity::unauthenticated(1, 1),
+            CallerIdentity::system(2, 2),
+            CallerIdentity::user(3, 3, PRINCIPAL_ROLE_STANDARD, 1, 1000, 1000, 1, 1),
+            CallerIdentity::user(4, 4, PRINCIPAL_ROLE_ADMINISTRATOR, 2, 1001, 1001, 2, 2),
+        ];
+        for record in valid {
+            assert_eq!(record.validate(), Ok(()));
+        }
+
+        let mut invalid = CallerIdentity::unauthenticated(1, 1);
+        invalid.abi_version = 2;
+        assert_eq!(
+            invalid.validate(),
+            Err(CallerIdentityError::UnsupportedVersion)
+        );
+        let mut invalid = CallerIdentity::unauthenticated(1, 1);
+        invalid.size = 64;
+        assert_eq!(invalid.validate(), Err(CallerIdentityError::InvalidSize));
+        let mut invalid = CallerIdentity::unauthenticated(1, 1);
+        invalid.reserved0 = 1;
+        assert_eq!(
+            invalid.validate(),
+            Err(CallerIdentityError::ReservedNonZero)
+        );
+        let mut invalid = CallerIdentity::unauthenticated(1, 1);
+        invalid.reserved1 = 1 << 63;
+        assert_eq!(
+            invalid.validate(),
+            Err(CallerIdentityError::ReservedNonZero)
+        );
+        let mut invalid = CallerIdentity::unauthenticated(1, 1);
+        invalid.principal_kind = 9;
+        assert_eq!(invalid.validate(), Err(CallerIdentityError::InvalidKind));
+        let invalid = CallerIdentity::user(1, 1, 99, 1, 1, 1, 1, 1);
+        assert_eq!(invalid.validate(), Err(CallerIdentityError::InvalidRole));
+        let mut invalid = CallerIdentity::system(1, 1);
+        invalid.account_id = 1;
+        assert_eq!(invalid.validate(), Err(CallerIdentityError::InvalidFields));
+        let mut invalid = CallerIdentity::unauthenticated(1, 1);
+        invalid.role = PRINCIPAL_ROLE_SERVICE;
+        assert_eq!(invalid.validate(), Err(CallerIdentityError::InvalidFields));
+        let mut invalid = CallerIdentity::user(1, 1, PRINCIPAL_ROLE_STANDARD, 1, 1, 1, 1, 1);
+        invalid.uid = 0;
+        assert_eq!(invalid.validate(), Err(CallerIdentityError::InvalidFields));
+        let mut invalid = CallerIdentity::user(1, 1, PRINCIPAL_ROLE_STANDARD, 1, 1, 1, 1, 1);
+        invalid.session_generation = 0;
+        assert_eq!(invalid.validate(), Err(CallerIdentityError::InvalidFields));
+        assert_eq!(
+            CallerIdentity::unauthenticated(0, 1).validate(),
+            Err(CallerIdentityError::InvalidFields)
+        );
+        assert_eq!(
+            CallerIdentity::unauthenticated(1, 0).validate(),
+            Err(CallerIdentityError::InvalidFields)
+        );
+    }
+
+    #[test]
     fn response_statuses_are_distinct_and_independent_of_legacy_errors() {
         let statuses = [
             STATUS_OK,
@@ -2120,6 +2600,8 @@ mod extension_tests {
             STATUS_NAME_TOO_LONG,
             STATUS_NO_DEVICE,
             STATUS_PATH_INVALID,
+            STATUS_STALE_CONTINUATION,
+            STATUS_STALE_IDENTITY,
         ];
 
         for (index, first) in statuses.iter().enumerate() {
@@ -2131,6 +2613,8 @@ mod extension_tests {
         assert_eq!(STATUS_OK, 0);
         assert_eq!(STATUS_INVALID_ARGUMENT, 1);
         assert_eq!(STATUS_PATH_INVALID, 24);
+        assert_eq!(STATUS_STALE_CONTINUATION, 25);
+        assert_eq!(STATUS_STALE_IDENTITY, 26);
         assert!(!is_error(STATUS_OK as u64));
         assert_ne!(STATUS_OK as u64, ERROR_PERMISSION);
         assert_ne!(STATUS_PERMISSION, STATUS_INVALID_HANDLE);

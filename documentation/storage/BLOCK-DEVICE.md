@@ -130,8 +130,9 @@ Ordinary boot attaches no disk in the normal QEMU test, and the trusted storage
 service reports its real no-device state and continues. Ordinary boot emits no
 legacy `[ATA]`, `[STORAGE]`, `[GPT]`, `[PARTITION]` or `[FAT]` test markers;
 the build and harness reject those prefixes outside the block diagnostic image.
-The isolated `storage_probe` diagnostic test attaches a disposable three-volume
-FAT disk and exercises the storage-service IPC path instead.
+The isolated `storage_probe` diagnostic test attaches a disposable eight-partition
+FAT disk (five mounted volumes, two unrecognized partitions and one slot-limit
+partition) and exercises the storage-service IPC path instead.
 
 ## What is tested
 

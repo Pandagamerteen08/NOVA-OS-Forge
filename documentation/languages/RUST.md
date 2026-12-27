@@ -66,7 +66,7 @@ plugins are not applicable today.
 
 Rust changes are covered by workspace host tests, freestanding target checks,
 formatting, all required Clippy configurations, repository verification, and
-the seven-test QEMU/OVMF suite (with isolated temporary diagnostic images).
+the eight-test QEMU/OVMF suite (with isolated temporary diagnostic images).
 Kernel, syscall, process, Terminal and security
 work also has dedicated host and QEMU tests. See the
 [testing strategy](../testing/TESTING-STRATEGY.md) and

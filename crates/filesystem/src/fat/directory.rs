@@ -298,6 +298,22 @@ impl DirectorySummary {
     }
 }
 
+/// Result of a paged directory walk that can stop at a visitor request.
+///
+/// `next_entry` is the number of valid short entries consumed. Pass it as
+/// `start_entry` to resume on the next page. `more` is true only when the
+/// visitor stopped the walk early; a natural end or `0x00` terminator reports
+/// false.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DirectoryPage {
+    /// Summary of the slots visited during this walk.
+    pub summary: DirectorySummary,
+    /// Ordinal of the first entry not yet consumed.
+    pub next_entry: u64,
+    /// True when the visitor returned false before the directory ended.
+    pub more: bool,
+}
+
 /// Reason one short directory entry is malformed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DirectoryEntryError {
@@ -625,6 +641,38 @@ where
     fn visit<'slot>(&mut self, slot: DirectorySlot<'slot>) -> bool {
         (self.visitor)(slot);
         true
+    }
+}
+
+/// Skips entries before `start_entry`, forwards later entries to a bounded
+/// visitor, and records where a stopped walk resumes.
+///
+/// A visitor returning false does not consume that entry: `next_entry` stays
+/// at its ordinal so the next page starts with it.
+struct PagedVisitor<'v, F> {
+    start_entry: u64,
+    last_consumed: u64,
+    stopped: bool,
+    visitor: &'v mut F,
+}
+
+impl<F> SlotVisitor for PagedVisitor<'_, F>
+where
+    F: for<'slot> FnMut(DirectorySlot<'slot>) -> bool,
+{
+    fn visit<'slot>(&mut self, slot: DirectorySlot<'slot>) -> bool {
+        if self.last_consumed < self.start_entry {
+            self.last_consumed += 1;
+            return true;
+        }
+        let consumed = self.last_consumed;
+        if (self.visitor)(slot) {
+            self.last_consumed = consumed + 1;
+            true
+        } else {
+            self.stopped = true;
+            false
+        }
     }
 }
 
@@ -1048,6 +1096,85 @@ impl<'a, D: BlockDevice> FatTable<'a, D> {
                 self.walk_fixed(first_sector, sectors, entries, &mut keep)
             }
         }
+    }
+
+    /// Enumerates the root directory with a resumable ordinal cursor.
+    ///
+    /// Entries before `start_entry` are validated and skipped without calling
+    /// the visitor. The visitor returns true to continue or false to stop
+    /// before consuming the current entry; the returned [`DirectoryPage`]
+    /// records the resume ordinal.
+    pub fn enumerate_root_directory_from_with_long_names<F>(
+        &mut self,
+        start_entry: u64,
+        visitor: F,
+    ) -> Result<DirectoryPage, DirectoryError<D::Error>>
+    where
+        F: for<'slot> FnMut(DirectorySlot<'slot>) -> bool,
+    {
+        let mut visitor = visitor;
+        let mut paged = PagedVisitor {
+            start_entry,
+            last_consumed: 0,
+            stopped: false,
+            visitor: &mut visitor,
+        };
+        let summary = match self.volume.variant() {
+            FatVariant::Fat32 => {
+                let root = self.root_cluster().ok_or(DirectoryError::RootUnavailable {
+                    variant: FatVariant::Fat32,
+                })?;
+                self.walk_chain(root, &mut paged)?
+            }
+            variant => {
+                let first_sector = self
+                    .volume
+                    .first_root_dir_sector()
+                    .ok_or(DirectoryError::RootUnavailable { variant })?;
+                let sectors = self.volume.root_dir_sectors();
+                let entries = u64::from(self.volume.root_entry_count());
+                if sectors == 0 || entries == 0 {
+                    return Err(DirectoryError::RootUnavailable { variant });
+                }
+                self.walk_fixed(first_sector, sectors, entries, &mut paged)?
+            }
+        };
+        Ok(DirectoryPage {
+            summary,
+            next_entry: paged.last_consumed,
+            more: paged.stopped,
+        })
+    }
+
+    /// Enumerates a cluster-chain directory with a resumable ordinal cursor.
+    pub fn enumerate_cluster_directory_from_with_long_names<F>(
+        &mut self,
+        start: Cluster,
+        start_entry: u64,
+        visitor: F,
+    ) -> Result<DirectoryPage, DirectoryError<D::Error>>
+    where
+        F: for<'slot> FnMut(DirectorySlot<'slot>) -> bool,
+    {
+        if start.last != self.last_cluster {
+            return Err(DirectoryError::WrongVolume {
+                expected_last: self.last_cluster,
+                cluster_last: start.last,
+            });
+        }
+        let mut visitor = visitor;
+        let mut paged = PagedVisitor {
+            start_entry,
+            last_consumed: 0,
+            stopped: false,
+            visitor: &mut visitor,
+        };
+        let summary = self.walk_chain(start, &mut paged)?;
+        Ok(DirectoryPage {
+            summary,
+            next_entry: paged.last_consumed,
+            more: paged.stopped,
+        })
     }
 
     /// Enumerates a directory stored in the cluster chain that starts at

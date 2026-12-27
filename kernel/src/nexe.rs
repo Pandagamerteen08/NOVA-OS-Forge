@@ -623,22 +623,22 @@ pub fn syscall_nexe_spawn(pid: u64, req: &NexeSpawnRequest, resp_ptr: u64) -> u6
             verification_error_status(error)
         })?;
 
-        // The child is created with a fresh, empty handle table. Verification
-        // only proves which developer-approved code is being loaded; it never
-        // transfers capabilities, service-control authority or device access
-        // to the caller or the new process.
-        let child_pid =
-            crate::user_sched::spawn_service(verified.payload, pid).map_err(|error| {
-                use crate::user_sched::SpawnError;
-                match error {
-                    SpawnError::TaskFull => STATUS_BUSY,
-                    SpawnError::Inactive | SpawnError::Register | SpawnError::Process(_) => {
-                        STATUS_STATE
-                    }
+        // The child is created with a fresh, empty handle table and a
+        // parent-derived principal. Verification only proves which
+        // developer-approved code is being loaded; it never transfers
+        // capabilities, service-control authority, device access or System
+        // privilege to the caller or the new process.
+        let child_pid = crate::user_sched::spawn_app(verified.payload, pid).map_err(|error| {
+            use crate::user_sched::SpawnError;
+            match error {
+                SpawnError::TaskFull => STATUS_BUSY,
+                SpawnError::Inactive | SpawnError::Register | SpawnError::Process(_) => {
+                    STATUS_STATE
                 }
-            })?;
+            }
+        })?;
         unsafe {
-            crate::serial::write_string("[NEXE] Spawned trusted PID ");
+            crate::serial::write_string("[NEXE] Spawned verified PID ");
             crate::write_number(child_pid);
             crate::serial::write_string(" from signed container.\n");
         }

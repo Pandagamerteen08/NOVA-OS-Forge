@@ -11,6 +11,7 @@
 #![no_std]
 
 pub mod policy;
+pub mod principal;
 
 /// Meaning of the object named by a capability handle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,6 +30,8 @@ pub enum ObjectType {
     AudioDevice,
     /// A kernel network-device capability granted to the trusted network service.
     NetworkDevice,
+    /// Kernel-only authority to bind verified user principals to processes.
+    IdentityAuthority,
 }
 
 impl ObjectType {
@@ -50,6 +53,7 @@ impl ObjectType {
                 .union(Rights::TRANSFER),
             Self::AudioDevice => Rights::AUDIO_CONTROL,
             Self::NetworkDevice => Rights::NETWORK_CONTROL,
+            Self::IdentityAuthority => Rights::IDENTITY_BIND,
         }
     }
 
@@ -102,6 +106,8 @@ impl Rights {
     pub const AUDIO_CONTROL: Self = Self(1 << 12);
     /// Control the kernel network device through the trusted network service.
     pub const NETWORK_CONTROL: Self = Self(1 << 13);
+    /// Bind a verified local account principal to one live process instance.
+    pub const IDENTITY_BIND: Self = Self(1 << 14);
 
     // Keep the service bit stable and separate from the storage bits above.
     /// Start and supervise a kernel-registered service.

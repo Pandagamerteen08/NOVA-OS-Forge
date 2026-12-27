@@ -834,8 +834,8 @@
   ],
   "storage_probe": [
     {
-      "text": "[SVC] Storage service volumes: 3",
-      "description": "diagnostic storage service discovered three valid read-only FAT volumes"
+      "text": "[SVC] Storage service volumes: 5",
+      "description": "diagnostic storage service discovered five valid read-only FAT volumes and refused a sixth at the slot limit"
     },
     {
       "text": "[SVC] Supervisor started storage probe PID ",
@@ -846,8 +846,12 @@
       "description": "isolated ring-3 storage probe started"
     },
     {
-      "text": "[IPC] Storage probe: volumes=3",
+      "text": "[IPC] Storage probe: volumes=5",
       "description": "storage probe exercised volume, directory and file operations"
+    },
+    {
+      "text": "[IPC] Storage probe partitions=8 mounted=5 unrecognized=2 slot_limit=1",
+      "description": "storage probe enumerated mounted, unrecognized and slot-limit partitions with distinct states"
     },
     {
       "text": "[IPC] Storage probe passed.",
@@ -856,6 +860,40 @@
     {
       "text": "[SVC] Supervisor observed storage probe exit 0.",
       "description": "isolated supervisor reaped the storage probe with exit status zero"
+    }
+  ],
+  "storage_write": [
+    {
+      "text": "[TEST] Storage write test build.",
+      "description": "writable-storage diagnostic kernel identified"
+    },
+    {
+      "text": "[SVC] Storage service volumes: 2",
+      "description": "storage service discovered the writable FAT32 and NovaFS fixture volumes"
+    },
+    {
+      "text": "[SVC] Supervisor started storage probe PID ",
+      "description": "isolated diagnostic supervisor started the write probe"
+    },
+    {
+      "text": "[STORAGE-WRITE] start",
+      "description": "ring-3 writable storage probe started"
+    },
+    {
+      "text": "[SVC] Storage static table budget bytes: ",
+      "description": "storage service reported its fixed static memory budget"
+    },
+    {
+      "text": "[SVC] Storage directory cache limit bytes: ",
+      "description": "storage service reported its fixed directory cache budget (zero after streaming)"
+    },
+    {
+      "text": "[STORAGE-WRITE] storage write probe passed.",
+      "description": "writable storage probe verified the current boot phase"
+    },
+    {
+      "text": "[SVC] Supervisor observed storage probe exit 0.",
+      "description": "isolated supervisor reaped the write probe with exit status zero"
     }
   ],
   "exception": [

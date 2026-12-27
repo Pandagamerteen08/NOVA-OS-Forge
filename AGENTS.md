@@ -35,7 +35,7 @@ Kernel v1 targets one declared single-processor, QEMU-supported x86-64 profile:
 UEFI/Limine boot, CPU/GDT/TSS/IDT/exceptions, frame allocation and isolated
 page tables, a locked kernel heap, APIC/IOAPIC/timer/IRQ routing, kernel and
 preemptive concurrent ring-3 scheduling, eager x87/SSE (`FXSAVE`/`FXRSTOR`)
-owning per user task, validated ABI `0x0410` syscalls 0-47, bounded
+owning per user task, validated ABI `0x0410` syscalls 0-51, bounded
 `SYS_SPAWN`/`SYS_WAIT`/`SYS_WAIT_TRY`/`SYS_YIELD` process lifecycle, static
 ELF64 loading, ATA PIO with a writable FAT32 runtime system volume, PS/2 and
 xHCI USB HID input, bounded boot logging, a neutral pre-desktop session with
@@ -44,8 +44,8 @@ ring-3 runtime adds a supervisor, service manager, runtime logging, storage,
 settings, accounts, device-manager, network (VirtIO-net DHCP/ARP/ICMP/DNS self-
 test plus host-verified UDP/TCP echo), audio (Intel HDA playback in QEMU,
 opt-in startup chime off by default), display/compositor, package, update,
-recovery and first-run setup services, embedded signed `.nexe` verification at
-boot, a two-window graphics test and the Terminal, Files, Settings, System
+recovery and first-run setup services, embedded and disk-backed signed `.nexe`
+verification at boot, a two-window graphics test and the Terminal, Files, Settings, System
 Monitor, Package Manager and Help applications.
 
 - QEMU evidence is not physical-hardware validation. Physical hardware has not
@@ -59,16 +59,19 @@ Monitor, Package Manager and Help applications.
   records the recommended uniprocessor reference profile and deferred work.
   Do not claim more than that report and the recorded CI result for the
   reviewed commit support.
-- Not implemented at runtime: the desktop shell (taskbar, launcher, panels,
-  workspaces), GPU acceleration, SMP, IOMMU/KPTI enforcement, demand paging,
-  copy-on-write, a general VFS and kernel file syscalls, disk-backed signed
-  `.nexe` loading (boot verifies embedded containers only), AHCI/NVMe drivers,
-  a verified end-to-end installer-to-disk flow and installed-disk boot,
-  package install/remove/rollback transactions, real A/B boot switching,
-  a separate recovery environment, account login/session gating, an
-  accessibility screen-reader/TTS service, Secure Boot/TPM/IOMMU enforcement,
-  signals and threads. A design document or folder does not make a subsystem
-  exist.
+- Not implemented at runtime: the desktop shell (top bar/dock, launcher,
+  panels, workspaces), GPU acceleration, SMP, IOMMU/KPTI enforcement, demand
+  paging, copy-on-write, a general VFS and kernel file syscalls, AHCI/NVMe
+  drivers, package install/remove/rollback transactions, kernel-image delivery
+  through updates, a separate recovery environment, an OS-wide application
+  login gate (accounts binds and authorizes caller sessions, but user-facing
+  apps run unauthenticated until bound), an accessibility screen-reader/TTS
+  service, Secure Boot/TPM/IOMMU
+  enforcement, signals and threads. Disk-backed signed `.nexe` loading, the
+  end-to-end installer-to-disk flow with installed-disk boot, and service-level
+  A/B boot-entry switching with rollback are implemented; Limine has no
+  boot-attempt counter, so a failed candidate kernel still needs the boot menu
+  or recovery. A design document or folder does not make a subsystem exist.
 
 ## Engineering expectations
 
@@ -122,6 +125,7 @@ cargo clippy -p nova-kernel --features block-test --target x86_64-unknown-none -
 cargo clippy -p nova-kernel --features exception-test --target x86_64-unknown-none -- -D warnings
 cargo clippy -p nova-kernel --features page-fault-test --target x86_64-unknown-none -- -D warnings
 cargo clippy -p nova-kernel --features storage-probe-test --target x86_64-unknown-none -- -D warnings
+cargo clippy -p nova-kernel --features storage-write-test --target x86_64-unknown-none -- -D warnings
 python core/cli.py verify
 python core/cli.py links
 python -m unittest discover -s core -p 'test_*.py'
@@ -143,17 +147,19 @@ The testing candidate ISO at `build/testing/` has one Limine entry named
 `build/production/` is reserved for an owner-approved production release and
 currently holds no ISO. The known-good ISOs are preserved under
 `build/known good ISO/`. The QEMU suite
-runs seven sequential tests: `normal`, `storage_probe`, `exception`,
-`page_fault`, `block`, `driver` and `dma`. Normal, driver and DMA boot the
-production ISO (`normal` attaches no disk). The storage-probe, exception,
-page-fault and block tests build isolated temporary single-entry diagnostic
-images outside the repository; the storage-probe and block tests attach
-disposable disks, and the temporary images are removed after the run. The
+runs eight sequential tests: `normal`, `storage_probe`, `storage_write`,
+`exception`, `page_fault`, `block`, `driver` and `dma`. Normal, driver and DMA
+boot the production ISO (`normal` attaches no disk). The storage-probe,
+storage-write, exception, page-fault and block tests build isolated temporary
+single-entry diagnostic images outside the repository; storage-probe,
+storage-write and block attach disposable disks (storage-write uses two normal
+boots on one disk plus a fault boot on a fresh `blkdebug` disk), and the
+temporary images are removed after the run. The
 launchers `sh scripts/unix/nova.sh <command>` and
 `scripts/windows/nova.ps1 <command>` run the same shared tooling. The
 runtime acceptance scenarios live in `core/runtime_acceptance.py` (`logging`,
-`ui`, `update`, `recovery`, `usb`, `window`, `audio`, `network`, `install`) and
-run against one candidate ISO. Do not weaken markers, harness assertions, CI jobs or
+`ui`, `update`, `recovery`, `usb`, `window`, `audio`, `network`, `install`,
+`disk-nexe`, `boot-switch`) and run against one candidate ISO. Do not weaken markers, harness assertions, CI jobs or
 feature coverage to get a pass.
 
 For documentation-only changes:

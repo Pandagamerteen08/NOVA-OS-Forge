@@ -1498,7 +1498,9 @@ impl<D: WritableBlockDevice> WritableFat32<D> {
     }
 
     /// Lists one directory through a callback. LFN names are preferred over
-    /// short aliases when present.
+    /// short aliases when present. This compatibility helper holds at most 64
+    /// names and rejects larger directories; use [`Self::list_directory_page_from`]
+    /// for bounded paging of large directories.
     pub fn list_directory<F>(
         &mut self,
         path: &str,
@@ -1639,6 +1641,163 @@ impl<D: WritableBlockDevice> WritableFat32<D> {
             visitor(text, record.2, record.3);
         }
         Ok(())
+    }
+
+    /// Lists one bounded page of a directory starting at directory slot
+    /// `start_slot`.
+    ///
+    /// Entries are reported in on-disk order, not sorted. The visitor returns
+    /// true to consume an entry or false to stop before consuming it; a stopped
+    /// page resumes at that entry's first slot (including a preceding LFN
+    /// sequence). `DirectoryListPage::next_slot` is the resume position and
+    /// `more` is true only when the visitor stopped early. Memory use is one
+    /// slot, one LFN buffer and one name buffer regardless of directory size.
+    pub fn list_directory_page_from<F>(
+        &mut self,
+        path: &str,
+        start_slot: u32,
+        mut visitor: F,
+    ) -> Result<DirectoryListPage, FatWriteError<D::Error>>
+    where
+        F: FnMut(&str, bool, u64) -> bool,
+    {
+        let (_dir, leaf, _parts, count) = self.resolve_parent(path)?;
+        let dir_cluster = if count == 0 {
+            self.root_cluster
+        } else {
+            let name = leaf.ok_or(FatWriteError::InvalidPath)?;
+            let (parent, _, _, _) = self.resolve_parent(path)?;
+            let location = self
+                .find_entry(parent, name)?
+                .ok_or(FatWriteError::NotFound)?;
+            if location.attr & ATTR_DIRECTORY == 0 {
+                return Err(FatWriteError::NotDirectory);
+            }
+            location.first_cluster
+        };
+        let slots = self.dir_slot_count(dir_cluster)?;
+        if start_slot >= slots {
+            return Ok(DirectoryListPage {
+                next_slot: start_slot,
+                more: false,
+            });
+        }
+        let mut lfn_active = false;
+        let mut lfn_total = 0u8;
+        let mut lfn_next = 0u8;
+        let mut lfn_checksum = 0u8;
+        let mut lfn_units = [0u16; MAX_LFN_ENTRIES * 13];
+        let mut lfn_valid = false;
+        let mut lfn_start = 0u32;
+        let mut next_slot = start_slot;
+        for slot in start_slot..slots {
+            let entry = self.read_dir_slot(dir_cluster, slot)?;
+            let first = entry[0];
+            if first == 0x00 {
+                break;
+            }
+            if first == 0xe5 {
+                lfn_active = false;
+                lfn_valid = false;
+                continue;
+            }
+            let attr = entry[11];
+            if attr & 0x3f == ATTR_LFN {
+                let raw_ord = entry[0];
+                let ord = raw_ord & 0x1f;
+                if ord == 0 || ord > MAX_LFN_ENTRIES as u8 {
+                    lfn_active = false;
+                    lfn_valid = false;
+                    continue;
+                }
+                if raw_ord & 0x40 != 0 {
+                    lfn_active = true;
+                    lfn_valid = true;
+                    lfn_total = ord;
+                    lfn_next = ord;
+                    lfn_checksum = entry[13];
+                    lfn_units = [0u16; MAX_LFN_ENTRIES * 13];
+                    lfn_start = slot;
+                }
+                if !lfn_active
+                    || ord != lfn_next
+                    || entry[12] != 0
+                    || read_u16(&entry, 26) != 0
+                    || entry[13] != lfn_checksum
+                {
+                    lfn_active = false;
+                    lfn_valid = false;
+                    continue;
+                }
+                let units = lfn_char_slots(&entry);
+                let base = usize::from(ord - 1) * 13;
+                lfn_units[base..base + 13].copy_from_slice(&units);
+                lfn_next = lfn_next.saturating_sub(1);
+                if lfn_next == 0 {
+                    lfn_active = false;
+                }
+                continue;
+            }
+            if attr & ATTR_VOLUME_ID != 0 {
+                lfn_valid = false;
+                continue;
+            }
+            let mut short_name = [b' '; 11];
+            short_name.copy_from_slice(&entry[..11]);
+            let mut encoded = [0u8; MAX_NAME_BYTES];
+            let mut len = 0usize;
+            let mut use_lfn = false;
+            if lfn_valid && lfn_next == 0 && lfn_checksum_matches(lfn_checksum, &short_name) {
+                let max_units = usize::from(lfn_total) * 13;
+                let mut length = max_units;
+                let mut ok = true;
+                for (index, &unit) in lfn_units[..max_units].iter().enumerate() {
+                    if unit == 0x0000 || unit == 0xffff {
+                        length = index;
+                        break;
+                    }
+                    if !(0x20..=0x7e).contains(&unit) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok && length <= MAX_NAME_BYTES {
+                    for index in 0..length {
+                        encoded[index] = lfn_units[index] as u8;
+                    }
+                    len = length;
+                    use_lfn = true;
+                }
+            }
+            if !use_lfn {
+                len = decode_short_name(&short_name, &mut encoded);
+            }
+            let entry_lfn_start = if use_lfn { lfn_start } else { slot };
+            lfn_valid = false;
+            lfn_active = false;
+            if len == 0 {
+                continue;
+            }
+            let name = core::str::from_utf8(&encoded[..len]).unwrap_or("");
+            if name == "." || name == ".." || name.is_empty() {
+                continue;
+            }
+            if !visitor(
+                name,
+                attr & ATTR_DIRECTORY != 0,
+                u64::from(read_u32(&entry, 28)),
+            ) {
+                return Ok(DirectoryListPage {
+                    next_slot: entry_lfn_start,
+                    more: true,
+                });
+            }
+            next_slot = slot + 1;
+        }
+        Ok(DirectoryListPage {
+            next_slot,
+            more: false,
+        })
     }
 
     fn sort_names(names: &mut [NameRecord; 64], count: usize) {
@@ -2378,6 +2537,15 @@ impl<D: WritableBlockDevice> WritableFat32<D> {
     }
 }
 
+/// Resume position of one bounded directory page.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DirectoryListPage {
+    /// Directory slot to pass as `start_slot` for the next page.
+    pub next_slot: u32,
+    /// True when the visitor stopped early before the directory ended.
+    pub more: bool,
+}
+
 /// Metadata returned by [`WritableFat32::metadata`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FileMetadata {
@@ -2566,11 +2734,16 @@ mod tests {
         FailWrite(u64),
     }
 
+    #[derive(Clone)]
     struct SparseDisk {
         geometry: Geometry,
         blocks: BTreeMap<u64, [u8; 512]>,
         fail_write_lba: Option<u64>,
         flushes: u32,
+        write_calls: u32,
+        flush_calls: u32,
+        fail_write_from: Option<u32>,
+        fail_flush_from: Option<u32>,
     }
 
     impl SparseDisk {
@@ -2580,7 +2753,23 @@ mod tests {
                 blocks: BTreeMap::new(),
                 fail_write_lba: None,
                 flushes: 0,
+                write_calls: 0,
+                flush_calls: 0,
+                fail_write_from: None,
+                fail_flush_from: None,
             }
+        }
+
+        /// Copies the on-device blocks and clears all fault-injection state,
+        /// modelling a power cut followed by a fresh mount.
+        fn crash_copy(&self) -> Self {
+            let mut copy = self.clone();
+            copy.fail_write_lba = None;
+            copy.fail_write_from = None;
+            copy.fail_flush_from = None;
+            copy.write_calls = 0;
+            copy.flush_calls = 0;
+            copy
         }
 
         fn block_bytes(&self, lba: u64) -> [u8; 512] {
@@ -2612,6 +2801,13 @@ mod tests {
             if self.fail_write_lba == Some(lba) {
                 return Err(TestDeviceError::FailWrite(lba));
             }
+            self.write_calls = self.write_calls.saturating_add(1);
+            if self
+                .fail_write_from
+                .is_some_and(|limit| self.write_calls >= limit)
+            {
+                return Err(TestDeviceError::FailWrite(lba));
+            }
             let mut block = [0u8; 512];
             block.copy_from_slice(buffer);
             self.blocks.insert(lba, block);
@@ -2620,6 +2816,13 @@ mod tests {
 
         fn flush(&mut self) -> Result<(), Self::Error> {
             self.flushes += 1;
+            self.flush_calls = self.flush_calls.saturating_add(1);
+            if self
+                .fail_flush_from
+                .is_some_and(|limit| self.flush_calls >= limit)
+            {
+                return Err(TestDeviceError::FailWrite(0));
+            }
             Ok(())
         }
     }
@@ -3147,5 +3350,120 @@ mod tests {
         }
         assert_eq!(read_all(&mut fs, "/boot/limine/nova-kernel"), b"kernel");
         assert_eq!(read_all(&mut fs, "/system/core.nexe"), b"payload");
+    }
+
+    const CRASH_CANARY: &[u8] = b"UNRELATED-CANARY-0123456789";
+
+    fn crash_base_device() -> SparseDisk {
+        let mut fs = format_disk();
+        fs.write_file("/CANARY.TXT", CRASH_CANARY).unwrap();
+        fs.write_file("/DATA.BIN", &[0x11u8; 5000]).unwrap();
+        fs.write_file("/REMOVE.TXT", b"remove-target").unwrap();
+        fs.write_file("/RENAME.TXT", b"rename-target").unwrap();
+        fs.mkdir("/DIR").unwrap();
+        fs.flush().unwrap();
+        let mut device = fs.into_device();
+        device.write_calls = 0;
+        device.flush_calls = 0;
+        device.fail_write_lba = None;
+        device.fail_write_from = None;
+        device.fail_flush_from = None;
+        device
+    }
+
+    type FatCrashOperation =
+        fn(&mut WritableFat32<SparseDisk>) -> Result<(), FatWriteError<TestDeviceError>>;
+
+    fn check_fat_crash_recovery(snapshot: SparseDisk, operation: &str, fault: &str, index: u32) {
+        let mut recovered = WritableFat32::mount(snapshot).unwrap_or_else(|error| {
+            panic!("{operation}: remount failed after {fault} fault {index}: {error:?}")
+        });
+        let mut canary = [0u8; CRASH_CANARY.len()];
+        assert_eq!(
+            recovered
+                .read_file("/CANARY.TXT", &mut canary)
+                .unwrap_or_else(|error| {
+                    panic!("{operation}: canary unreadable after {fault} fault {index}: {error:?}")
+                }),
+            CRASH_CANARY.len(),
+            "{operation}: canary truncated after {fault} fault {index}"
+        );
+        assert_eq!(
+            &canary, CRASH_CANARY,
+            "{operation}: unrelated canary changed after {fault} fault {index}"
+        );
+        let dir = recovered.metadata("/DIR").unwrap_or_else(|error| {
+            panic!("{operation}: unrelated directory lost after {fault} fault {index}: {error:?}")
+        });
+        assert!(dir.is_directory);
+        let mut names = Vec::new();
+        recovered
+            .list_directory("/", |name, _, _| names.push(name.to_string()))
+            .unwrap_or_else(|error| {
+                panic!("{operation}: root unlistable after {fault} fault {index}: {error:?}")
+            });
+        assert!(names.iter().any(|name| name == "CANARY.TXT"));
+    }
+
+    fn fat_crash_sweep(operation_name: &str, operation: FatCrashOperation) {
+        let base = crash_base_device();
+        for write_fault in [true, false] {
+            let mut index = 1u32;
+            loop {
+                let mut fs = WritableFat32::mount(base.clone()).unwrap();
+                fs.device.write_calls = 0;
+                fs.device.flush_calls = 0;
+                if write_fault {
+                    fs.device.fail_write_from = Some(index);
+                } else {
+                    fs.device.fail_flush_from = Some(index);
+                }
+                let result = operation(&mut fs);
+                let triggered = if write_fault {
+                    fs.device.write_calls >= index
+                } else {
+                    fs.device.flush_calls >= index
+                };
+                let fault = if write_fault { "write" } else { "flush" };
+                if triggered {
+                    assert!(
+                        result.is_err(),
+                        "{operation_name}: {fault} fault {index} was not reported"
+                    );
+                    let snapshot = fs.device.crash_copy();
+                    drop(fs);
+                    check_fat_crash_recovery(snapshot, operation_name, fault, index);
+                    index += 1;
+                    assert!(
+                        index < 1024,
+                        "{operation_name}: {fault} fault sweep did not converge"
+                    );
+                } else {
+                    assert!(
+                        result.is_ok(),
+                        "{operation_name}: failed without hitting {fault} fault {index}: {result:?}"
+                    );
+                    break;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_mutations_remount_and_preserve_unrelated_fat32_data() {
+        fat_crash_sweep("create", |fs| fs.create_file("/CREATED.TXT"));
+        fat_crash_sweep("create_long_name", |fs| {
+            fs.create_file("/long-created-name.txt")
+        });
+        fat_crash_sweep("mkdir", |fs| fs.mkdir("/NEWDIR"));
+        fat_crash_sweep("extend", |fs| {
+            fs.write_file_range("/DATA.BIN", 4900, b"EXTENDED-BY-THIS-TAIL")
+                .map(|_| ())
+        });
+        fat_crash_sweep("rewrite", |fs| fs.write_file("/DATA.BIN", &[0x5Au8; 6000]));
+        fat_crash_sweep("truncate", |fs| fs.truncate("/DATA.BIN", 1000));
+        fat_crash_sweep("rename", |fs| fs.rename("/RENAME.TXT", "/RENAMED.TXT"));
+        fat_crash_sweep("delete", |fs| fs.delete_file("/REMOVE.TXT"));
+        fat_crash_sweep("flush", |fs| fs.flush());
     }
 }

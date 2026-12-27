@@ -1,11 +1,21 @@
 # Syscall entry and ABI (K4.9 to K4.13)
 
 **Status:** K4.9 entry, K4.10 ring-3 caller and K4.13 ABI and pointer checks are
-complete and QEMU-verified. ABI `0x0410` now defines 48 calls, numbered 0-47.
+complete and QEMU-verified. ABI `0x0410` defines 52 calls, numbered 0-51.
 Calls 0-29 are implemented and QEMU-tested through 2026-12-18; calls 30-47 are
 implemented in the kernel dispatch and used by the ring-3 services (display,
-storage, audio, network, service manager and applications). Calls 0-29 and
-their record layouts are unchanged.
+storage, audio, network, service manager and applications). Calls 0-47 and
+their record layouts are unchanged; calls 48-51 are additive additions.
+**Updated 2026-12-22:** Additive calls 48 `SYS_IPC_RECEIVE_IDENTITY`, 49
+`SYS_IDENTITY_BIND`, 50 `SYS_IDENTITY_INFO` and 51 `SYS_IDENTITY_VERIFY` add a
+kernel-managed process principal, atomic identity-bearing IPC receive delivery,
+a capability-gated account bind/revoke operation and a System-only process
+instance liveness check. They keep `VERSION_VALUE = 0x0410`,
+`ABI_RECORD_VERSION = 1` and every existing call and record layout. The
+`CallerIdentity` record has its own independent `abi_version = 1` and fixed
+72-byte layout. The storage service uses call 48 for runtime per-user
+authorization and call 51 to reap dead-owner handles. See
+[Authenticated identity and principal calls 48-51](#authenticated-identity-and-principal-calls-48-51).
 **Updated 2026-12-19:** Additive calls 30-47 extend ABI `0x0410` with bounded
 graphics shared surfaces, writable block I/O, ACPI power actions, signed
 `.nexe` container spawn, audio and network device access, PCI/device
@@ -48,7 +58,7 @@ retried, and invalid live or saved resume frames are contained user faults.
 | --- | --- |
 | Instruction | `int 0x80` through a DPL 3 interrupt gate |
 | Number | `rax` |
-| Arguments | `rdi`, `rsi`, `rdx`, in that order; calls 17-47 use a fourth argument in `r10` |
+| Arguments | `rdi`, `rsi`, `rdx`, in that order; calls 17-51 use a fourth argument in `r10` |
 | Result | `rax` |
 | Error values | `0xffff_ffff_ffff_ffff` and the next four values |
 | ABI version | `0x0410`, returned by `SYS_VERSION` |
@@ -92,7 +102,8 @@ zero whenever a response record was written, even when its status is an error:
 | 9 | `STATUS_TABLE_FULL` | 22 | `STATUS_NAME_TOO_LONG` |
 | 10 | `STATUS_NOT_TRANSFERABLE` | 23 | `STATUS_NO_DEVICE` |
 | 11 | `STATUS_INVALID_RIGHTS` | 24 | `STATUS_PATH_INVALID` |
-| 12 | `STATUS_TIMEOUT` | | |
+| 12 | `STATUS_TIMEOUT` | 25 | `STATUS_STALE_CONTINUATION` |
+| | | 26 | `STATUS_STALE_IDENTITY` |
 
 ### Exit-status and error collision policy (resolved 2026-12-17)
 
@@ -111,7 +122,7 @@ The kernel resolves the ambiguity as follows:
   successful child status, and `is_error` remains unambiguous for calls 0-16.
 - `SYS_ADD` similarly rejects an overflow or a sum in the top-five range with
   `ERROR_ARGUMENT`.
-- New calls 17-47 keep the legacy return convention only for syscall-level
+- New calls 17-51 keep the legacy return convention only for syscall-level
   failures (invalid record length, invalid user pointer, wrong caller state or
   unknown number). When a versioned response record is written, `rax` is zero
   and the detailed result is in the signed 32-bit `ResponseHeader::status`
@@ -173,6 +184,10 @@ valid; each top-five error value is rejected) and every new call number.
 | 45 | `SYS_ASSET_INFO` | Record pointers/lengths (4 args) | `0`; embedded asset size returned |
 | 46 | `SYS_ASSET_READ` | Record pointers/lengths (4 args) | `0`; bounded asset bytes copied to user memory |
 | 47 | `SYS_RANDOM` | Record pointers/lengths (4 args) | `0`; hardware random bytes copied, or fail-closed status |
+| 48 | `SYS_IPC_RECEIVE_IDENTITY` | Record pointers/lengths (4 args) | `0`; bounded message plus kernel-captured sender `CallerIdentity` copied |
+| 49 | `SYS_IDENTITY_BIND` | Record pointers/lengths (4 args) | `0`; authority holder binds Standard/Administrator or revokes to Unauthenticated |
+| 50 | `SYS_IDENTITY_INFO` | Record pointers/lengths (4 args) | `0`; response carries the caller's own `CallerIdentity` |
+| 51 | `SYS_IDENTITY_VERIFY` | Record pointers/lengths (4 args) | `0`; System service checks one known process instance liveness |
 | other | None | None | `ERROR_INVALID` |
 
 ![Conceptual Terminal syscall boundary diagram](../../media/diagrams/architecture/terminal-syscall-boundary.svg)
@@ -252,7 +267,7 @@ not exist.
 
 ### Common convention
 
-Calls 17-47 use four arguments: `rdi = req_ptr`, `rsi = req_len`,
+Calls 17-51 use four arguments: `rdi = req_ptr`, `rsi = req_len`,
 `rdx = resp_ptr`, `r10 = resp_len`. The request and response are fixed-size
 `#[repr(C)]` records with a versioned header: requests start with an 8-byte
 `RecordHeader` (`version = ABI_RECORD_VERSION = 1`, `length`), responses start
@@ -295,6 +310,11 @@ is never valid and the first two handles are `0x10001` and `0x10002`.
 | 5 | Shared surface | process that created or received one | `SURFACE_MAP`, `SURFACE_READ`, `SURFACE_WRITE`, `TRANSFER` |
 | 6 | Audio device | trusted audio service only | `AUDIO_CONTROL` |
 | 7 | Network device | trusted network service only | `NETWORK_CONTROL` |
+| 8 | Identity authority | accounts service and the `storage-write-test` diagnostic probe only | `IDENTITY_BIND` |
+
+The `IdentityAuthority` object is non-transferable and is installed only by the
+kernel service-start path. The eight object types and fifteen rights bits are
+identical in `nova-security` and `nova-syscall`.
 
 Rights bits (identical in `nova-security` and `nova-syscall`):
 
@@ -307,6 +327,7 @@ Rights bits (identical in `nova-security` and `nova-syscall`):
 | 4 | `TRANSFER` | 11 | `BLOCK_WRITE` |
 | 5 | `BLOCK_READ` | 12 | `AUDIO_CONTROL` |
 | 6 | `SERVICE_START` | 13 | `NETWORK_CONTROL` |
+| 14 | `IDENTITY_BIND` | | |
 
 Every operation validates handle liveness, generation, object type and required
 rights. Closing a handle clears the slot and advances its generation on reuse,
@@ -408,6 +429,157 @@ are bounded to `MAX_ENDPOINTS = 32` and `MAX_REPLIES = 32`; full tables return
   `SYS_HANDLE_CLOSE` and `SYS_HANDLE_INFO` operate on any handle owned by the
   caller.
 
+### Authenticated identity and principal calls 48-51
+
+Calls 48-51 use the same four-argument versioned-record convention as calls
+17-47 and keep `ABI_RECORD_VERSION = 1`. `with_record` validates exact record
+lengths, complete user ranges and the request `version`/`length` header before
+any handler runs. Existing call 21 (`SYS_IPC_RECEIVE`) keeps its 64-byte
+`IpcReceiveResponse` unchanged.
+
+**`CallerIdentity` (72 bytes, `#[repr(C)]`, no implicit padding).** The record
+has its own `CALLER_IDENTITY_ABI_VERSION = 1` and fixed size 72; this version is
+independent of the global syscall/record version so a future identity layout
+change can be versioned without renumbering or changing calls 0-47.
+
+| Offset | Size | Field | Definition |
+| --- | --- | --- | --- |
+| 0 | 4 | `abi_version` | `CALLER_IDENTITY_ABI_VERSION = 1` |
+| 4 | 4 | `size` | `CALLER_IDENTITY_BYTES = 72` |
+| 8 | 4 | `principal_kind` | `0` Unauthenticated, `1` System, `2` User |
+| 12 | 4 | `role` | `0` None, `1` Standard, `2` Administrator, `3` Service |
+| 16 | 8 | `sender_pid` | Kernel-assigned process identifier |
+| 24 | 8 | `sender_instance` | Kernel monotonic process-instance token |
+| 32 | 4 | `account_id` | Local account identifier (User only) |
+| 36 | 4 | `uid` | Local user identifier (User only) |
+| 40 | 4 | `gid` | Primary group identifier (User only) |
+| 44 | 4 | `session_id` | Login-session identifier (User only) |
+| 48 | 8 | `session_generation` | Kernel monotonic bind generation (User only) |
+| 56 | 8 | `reserved0` | Must be zero |
+| 64 | 8 | `reserved1` | Must be zero |
+
+`CallerIdentity::validate()` rejects any nonzero reserved field, an unsupported
+version or size, zero `sender_pid`/`sender_instance`, an unknown kind or role,
+and fields that do not match the kind. `Unauthenticated` requires role None and
+zero account/UID/GID/session fields. `System` requires role Service and zero
+account/UID/GID/session fields. `User` requires role Standard or Administrator,
+nonzero account/UID/GID/session fields and nonzero session generation; a User
+identity can never carry UID 0. The kernel validates every identity when it
+creates or reads a principal and again when it copies a message, and fails
+closed on a mismatch between the identity PID and the sender PID.
+
+**Kernel-managed process principals.** Each process slot has one principal
+record allocated with the process and removed on successful teardown. Root
+images and kernel-started trusted services receive `System`; raw `SYS_SPAWN`
+children of `System` or `Unauthenticated` parents receive `Unauthenticated`;
+children of a bound `User` parent inherit its user fields with a fresh
+`sender_instance`; signed-container applications launched through
+`SYS_NEXE_SPAWN` use a parent-derived principal and never gain `System` from
+verification. User-facing applications (Terminal, Window Test, Files,
+System Monitor, Package Manager, Help and Settings) also launch through the
+parent-derived application path (`spawn_app`/`spawn_app_with_stack`), not the
+trusted-service path; they are Unauthenticated or user-inherited and cannot
+use System storage authority. The accounts service holds a non-transferable
+`IdentityAuthority` handle (`0x0001_0003`, slot 2), binds the caller on a
+successful `OP_SIGN_IN` and revokes it on lock/sign-out; the writable storage
+probe receives the same authority only in the `storage-write-test` diagnostic
+build. Transferring endpoints or reply handles never changes the recorded
+sender identity.
+
+- **`SYS_IPC_RECEIVE_IDENTITY` (48)** takes the same 48-byte
+  `IpcReceiveRequest` as call 21 and returns a 136-byte
+  `IpcReceiveIdentityResponse`: the unchanged 64-byte `IpcReceiveResponse`
+  followed by the 72-byte `CallerIdentity`. The kernel captures the validated
+  sender identity in `prepare_sender` at send/call time and stores it with the
+  pending message, so delivery cannot disagree with the sender that queued it.
+  The payload, transferred handles, one-shot reply handle and identity are
+  delivered atomically; if the response copy fails, installed handles and the
+  reply object are rolled back. Timeout, cancellation, fault, peer death and
+  pre-delivery error responses return the structurally empty
+  `CallerIdentity::EMPTY` (version 1, size 72 and zero identifiers,
+  fail-closed) with the status in the response prefix. A
+  receiver cannot supply or alter the identity fields. Call 21 continues to
+  return only the 64-byte response and leaves recipients unauthenticated for
+  identity-based policy.
+- **`SYS_IDENTITY_BIND` (49)** takes a 72-byte `IdentityBindRequest`:
+  `header` (8), `authority_handle` (u64), `target_pid` (u64),
+  `target_instance` (u64), `target_role` (u32), `reserved0` (u32),
+  `account_id`, `uid`, `gid`, `session_id` (four u32), `reserved1` (u64) and
+  `reserved2` (u64). It returns a 24-byte `IdentityBindResponse`: `header` (8),
+  `session_generation` (u64) and `reserved` (u64). The caller must hold an
+  `IdentityAuthority` handle with `IDENTITY_BIND`; all reserved fields and the
+  target PID/instance must be nonzero; the target process must be live
+  (`Created`, `Ready` or `Running`, not exited/faulted) with the exact
+  `sender_instance`. With `target_role` Standard or Administrator, all
+  account/UID/GID/session values must be nonzero and the response returns the
+  fresh nonzero monotonic `session_generation`; the process keeps its
+  `sender_instance`. Rebinding a target that is already a `User` also lowers
+  every other live `User` principal that shares the target's previous session
+  generation (inherited children of the earlier session) to
+  `Unauthenticated` with its own PID/instance. With `target_role =
+  PRINCIPAL_ROLE_NONE` (revoke), all
+  four account/UID/GID/session fields must be zero, and a bound `User`
+  principal is lowered to `Unauthenticated` with the same PID/instance and
+  `session_generation = 0`, and every other live `User` principal that shares
+  the revoked `session_generation` (a raw child spawned while that session was
+  active) is also lowered to `Unauthenticated` with its own PID/instance;
+  independently bound sessions and `System` stay valid. Revoking an
+  unauthenticated target returns `STATUS_STALE_IDENTITY`. A stale
+  PID/instance, zombie target or untracked
+  target returns `STATUS_STALE_IDENTITY` (26). A bind can never create
+  `System`, and a `System` target can only be lowered by that same process
+  holding the authority; other targets return `STATUS_PERMISSION`. Invalid
+  roles, fields, reserved values or record headers return
+  `STATUS_INVALID_ARGUMENT`; a missing/wrong/stale authority handle returns
+  the capability status.
+- **`SYS_IDENTITY_INFO` (50)** takes an 8-byte header-only
+  `IdentityInfoRequest` and returns an 80-byte `IdentityInfoResponse`
+  (`ResponseHeader` plus `CallerIdentity`) for the calling process only. It
+  cannot query another PID. An active ring-3 process with no valid principal
+  record receives `STATUS_STATE` with the structurally empty
+  `CallerIdentity::EMPTY` (fail-closed); malformed headers are rejected by the
+  common record check.
+- **`SYS_IDENTITY_VERIFY` (51)** takes a 24-byte `IdentityVerifyRequest`:
+  `header` (8), `target_pid` (u64) and `target_instance` (u64). It returns a
+  16-byte `IdentityVerifyResponse`: `header` (8), `live` (u32: one for a live
+  match, zero otherwise) and `reserved` (u32: zero). Only a valid `System`
+  service principal may call it; other callers receive `STATUS_PERMISSION`.
+  `STATUS_OK` with `live = 1` means the same live process instance still holds
+  a principal; an exited, faulted, reaped or reused instance (different
+  `sender_instance`) returns `STATUS_STALE_IDENTITY` with `live = 0`. Zero PID
+  or instance returns `STATUS_INVALID_ARGUMENT`. The reply exposes only the
+  liveness bit and never copies another process's identity fields.
+
+**ABI compatibility and versioning.** Calls 48-51 are appended after 0-47;
+numbers 0-47, their fixed layouts and their behavior are unchanged, so callers
+and services that never use the new calls keep working. The global ABI
+`VERSION_VALUE = 0x0410` is not bumped for this additive extension and
+`ABI_RECORD_VERSION` stays 1. The identity record carries its own
+`abi_version` and exact `size` so future identity changes are checked
+independently; a caller must validate both fields. A service that requires
+authenticated identity (such as storage) must use call 48 and fail closed on a
+missing, malformed, version-mismatched or PID-mismatched identity rather than
+falling back to request bytes or a fixed credential.
+
+**Storage and accounts integration.** The storage service receives every
+request through call 48, validates the identity against the receive
+`sender_pid` and maps it to `System` or `User`/`Administrator` grant subjects.
+Every data and administrative operation checks the service-side mount grant;
+unauthorized, stale, missing or malformed identities fail with
+`STATUS_PERMISSION` without changing state. Before serving a request the
+storage service calls `SYS_IDENTITY_VERIFY` for each live handle owner and
+reclaims handles of dead process instances, releasing their mount lifecycle
+counts so normal unmount can proceed. The accounts service additionally
+authorizes every sensitive operation from the caller's captured identity:
+`OP_CREATE_OWNER` requires a System service caller; sign-in cannot bind a
+System caller or preempt another process's active session; list is System or
+the exact bound signed-in user; password change, lock and sign-out require
+the exact bound user identity (or the same revoked process instance when
+locked); unlock requires that same revoked instance and rebinds with a fresh
+session generation; failed binds roll the session controller back. See
+[Storage service protocol](#storage-service-protocol) and
+[STORAGE-ARCHITECTURE](../storage/STORAGE-ARCHITECTURE.md#86-authenticated-caller-identity-implemented).
+
 ### Read-only and writable block and trusted service calls
 
 `SYS_BLOCK_INFO` (24) takes only `{ header }` (8 bytes). It has no handle
@@ -486,8 +658,9 @@ The kernel loader starts the embedded ELF or verified signed `.nexe` image
 with the normal validated loader; initial handles are installed
 deterministically by the kernel. Storage receives slot 0 block handle and slot
 1 endpoint handle; the service manager receives slot 0 `ServiceControl`, slot 1
-storage endpoint and slot 2 its own receive endpoint; audio and network
-services receive their kernel device handle; display, session, terminal,
+storage endpoint and slot 2 its own receive endpoint; accounts receives slot 0
+storage endpoint, slot 1 receive endpoint and slot 2 `IdentityAuthority`;
+audio and network services receive their kernel device handle; display, session, terminal,
 setup and installer receive the single-owner display/input ownership; the
 client applications receive a registry endpoint. Service starts do not
 increment the user spawn test counter. Failures roll back the created process,
@@ -505,16 +678,34 @@ and file handles and file data. Clients send versioned
 `STORAGE_OP_VOLUMES` (1), `MOUNT_INFO` (2), `OPEN_DIR` (3), `LIST_DIR` (4),
 `STAT` (5), `OPEN` (6), `READ` (7), `CLOSE` (8), `CLOSE_DIR` (9),
 `OPEN_WRITE` (10), `WRITE` (11), `READ_BIG` (12), `TRUNCATE` (13), `CREATE`
-(14), `MKDIR` (15), `REMOVE` (16), `RENAME` (17) and `FLUSH` (18). Filesystem
-codes are `STORAGE_FS_UNKNOWN` (0), `FAT12` (1), `FAT16` (2), `FAT32` (3) and
-`NOVAFS` (4). Paths are limited to 128 bytes, names to 64 bytes, directory
-replies to four entries, small reads to 256 bytes per reply, protocol-v2 data
-chunks to 4096 bytes and discovered volumes to five. Service handles are
-generation-tagged and rejected when stale or invalid; the service owns its
-open-file, open-directory and directory-cache tables in bounded memory. The
-isolated `storage_probe` diagnostic verifies volume discovery, directory
-enumeration, reads and negative checks over IPC and confirms that the probe
-holds no block capability.
+(14), `MKDIR` (15), `REMOVE` (16), `RENAME` (17), `FLUSH` (18),
+`VOLUME_RECORD` (19), `FLUSH_VOLUME` (20), `UNMOUNT` (21),
+`VOLUME_ENUMERATE` (22), `PARTITION_ENUMERATE` (23), `LIST_DIR_V2` (24),
+`STORAGE_STATS` (25) and `MOUNT_GRANT` (26). Filesystem codes are
+`STORAGE_FS_UNKNOWN` (0), `FAT12` (1), `FAT16` (2), `FAT32` (3) and `NOVAFS`
+(4). Paths are limited to 128 bytes, names to 64 bytes, directory replies to
+four entries, small reads to 256 bytes per reply, protocol-v2 data chunks to
+4096 bytes and discovered volumes to five. Service handles are
+generation-tagged and tied to the full opening principal; stale or foreign
+handles are rejected. The service owns its open-file, open-directory and
+directory-cache tables in bounded memory. The isolated `storage_probe`
+diagnostic verifies volume discovery, directory enumeration, reads and
+negative checks over IPC and confirms that the probe holds no block capability.
+
+Opcode 26 (`MOUNT_GRANT`) is additive at `ABI_RECORD_VERSION = 1`. Its 40-byte
+`MountGrantRequest` is the 16-byte storage request header followed by
+`volume_index` (u32), `action` (u32: `SET = 0`, `REVOKE = 1`), `uid` (u32,
+nonzero), `mode` (u32: `READ_ONLY = 1` or `READ_WRITE = 2` for `SET`, zero for
+`REVOKE`), `can_edit_label` (u32, zero or one for `SET`, zero for `REVOKE`) and
+`reserved` (u32, must be zero). The reply is the 16-byte `FileOpReply`. Only
+`System` or an authenticated `Administrator` holding the appropriate identity
+may change grants; an administrator still needs an explicit data grant for
+reads and writes. Standard users cannot unmount, force-unmount, change grants,
+enumerate partitions, read storage statistics or issue a global flush, even
+with a data grant. Per-volume flush requires a write grant on a writable mount
+(or a read grant on a read-only mount). All existing opcodes 1-25 keep their
+layouts; opcode 26 is the only new storage opcode and opcodes 27 and above
+remain unknown (`STATUS_NOT_SUPPORTED`).
 
 ## Input calls 28-29
 
@@ -800,6 +991,10 @@ is no software PRNG fallback in the kernel.
 | 45 | 16 | 16 | `AssetInfoRequest` / `AssetInfoResponse` |
 | 46 | 32 | 16 | `AssetReadRequest` / `AssetReadResponse` |
 | 47 | 24 | 24 | `RandomRequest` / `RandomResponse` |
+| 48 | 48 | 136 | `IpcReceiveRequest` / `IpcReceiveIdentityResponse` |
+| 49 | 72 | 24 | `IdentityBindRequest` / `IdentityBindResponse` |
+| 50 | 8 | 80 | `IdentityInfoRequest` / `IdentityInfoResponse` |
+| 51 | 24 | 16 | `IdentityVerifyRequest` / `IdentityVerifyResponse` |
 
 Record headers are 8 bytes: `RecordHeader { version: u32, length: u32 }` and
 `ResponseHeader { version: u32, status: i32 }`. Multi-byte fields are native
@@ -809,7 +1004,7 @@ host tests in `crates/syscall/src/lib.rs`.
 ## Entry path
 
 1. Ring-3 code loads the number, arguments (`rdi`, `rsi`, `rdx`, and `r10` for
-   calls 17-47), then executes `int 0x80`.
+   calls 17-51), then executes `int 0x80`.
 2. The CPU reads the gate from the IDT, switches to the ring-0 stack and clears
    `IF`.
 3. `nova_syscall_stub` saves `rbp`, `rbx` and `r12` to `r15`.
@@ -833,7 +1028,7 @@ corrupt saved resume frame is rejected before restore as a contained user fault;
 sequential path restores the kernel CR3 and returns to the saved boot context.
 CR3 switches flush cached translations.
 
-For calls 17-47, `extended_user_call` first checks that the calling PID is the
+For calls 17-51, `extended_user_call` first checks that the calling PID is the
 running process and has a live address space (`ERROR_STATE` otherwise), then
 selects the fixed request/response pair and runs `with_record` as described in
 [Common convention](#common-convention). Blocking IPC calls save the user frame
@@ -883,7 +1078,7 @@ event queued; revoked ownership returns `ERROR_PERMISSION`; an empty queue
 re-blocks a still-valid owner. ABI `0x0410` and the process snapshot rules are
 unchanged.
 
-Calls 17-47 copy requests with `copy_from_user` into a local record and
+Calls 17-51 copy requests with `copy_from_user` into a local record and
 validate the response range writable before the handler runs or any state
 changes. Data-buffer pointers inside request records (IPC payloads, block
 buffers, audio data, network frames, asset buffers, random buffers, `.nexe`
@@ -940,11 +1135,18 @@ NOVA-ELF-A
 ## Tests
 
 - Host tests cover results, checked addition and error-range rejection, the ABI
-  version `0x0410`, call numbers 0-47 (distinct and matching the approved ABI),
+  version `0x0410`, call numbers 0-51 (distinct and matching the approved ABI),
   record sizes and field offsets for all surface, input, information, handle,
   IPC, block, service, shared-surface, power, `.nexe`, audio, network,
-  device-list, wait-try, asset and random records, status values, error values,
-  unknown numbers and the PID cap.
+  device-list, wait-try, asset, random, identity-receive, identity-bind,
+  identity-info and identity-verify records, status values, error values,
+  unknown numbers, the `CallerIdentity` layout/validation rules and the PID
+  cap. Host tests in `nova-security` cover principal creation, inheritance,
+  binding, user revocation, System protection, stale instance rejection,
+  session-generation monotonicity, termination cleanup and PID reuse without
+  inherited authority. Host tests in `nova-accounts` cover the accounts caller
+  policy for owner creation, sign-in preemption refusal, list/password/lock
+  exact binding, locked-session unlock and sign-out, and session rollback.
 - Host Terminal tests cover the four Terminal information commands,
   unavailable-vs-zero output, no-argument validation, help and completion.
 - The kernel checks direct calls and calls during timer preemption.
@@ -960,18 +1162,33 @@ NOVA-ELF-A
   ring-3 services: shared surfaces and window presentation, storage
   read/write/flush and runtime logging, audio info/write, network info/tx/rx,
   device inventory, service start, non-blocking child reaping, embedded asset
-  reads and hardware randomness.
+  reads and hardware randomness. The `storage_write` diagnostic identity
+  suite exercises calls 48-51 and the real storage authorization path: System
+  and lowered user principals, unauthorized read/write/flush/unmount/force
+  denials, administrator grant management, read-only denial of writes,
+  authorized FAT32 and NovaFS user reads, authorized user writes and flush,
+  grant revocation, cross-user handle isolation, stale session handles, stale
+  target instance, nonzero reserved fields, invalid role, unsupported
+  identity-record version, role-none principal revocation and same-instance
+  rebound with a fresh generation, System-only and stale-instance
+  `SYS_IDENTITY_VERIFY` checks, and a dead first-probe owner whose leaked
+  directory handle is reaped before the verifier probe runs and whose volume
+  then cleanly unmounts (38 identity negatives). Its separate markers are
+  checked on boot 1; current QEMU status and hashes are recorded in the
+  testing and status docs.
 
 ## Limits
 
-- Forty-eight calls (0-47). Calls 0-16 are the original ABI `0x0410`
+- Fifty-two calls (0-51). Calls 0-16 are the original ABI `0x0410`
   interface with fixed layouts and the four-entry process snapshot. Calls
   17-27 add handles, Option A synchronous copy-through IPC, block read,
   trusted-service start and input polling; calls 28-29 add single-owner input
   polling and status; calls 30-47 add graphics shared surfaces, writable block
   I/O, power actions, signed `.nexe` spawn, audio and network device access,
   device inventory, non-blocking child wait, embedded assets and hardware
-  randomness. There is no general shared memory outside the bounded graphics
+  randomness; calls 48-51 add identity-bearing receive, identity bind/revoke,
+  self-identity query and System-only instance liveness verification with
+  additive ABI `0x0410` and per-record `CallerIdentity` version 1. There is no general shared memory outside the bounded graphics
   surface object, no asynchronous message queue, no kernel file syscall and no
   general VFS; file access is the storage-service protocol carried over IPC.
 - Kernel tables are bounded static memory: 64 handle slots per process, 32
@@ -994,10 +1211,22 @@ NOVA-ELF-A
 - No signal, restart, errno table or asynchronous cancellation.
 - Per-process capability handles, object types and rights exist for endpoints,
   one-shot replies, block devices, service control, shared surfaces, audio
-  devices and network devices. There is no general user-identity or MAC model;
-  legacy information calls remain open to any active ring-3 process, while
-  block, audio, network and service-start access require kernel-granted
-  handles. Surface and keyboard ownership remain single-owner kernel services.
+  devices, network devices and the non-transferable identity-authority object.
+  The kernel maintains a process principal and exposes it atomically to
+  services through call 48; the accounts   service binds the caller's principal
+  on sign-in, revokes it and inherited-session children on lock/sign-out,
+  authorizes every sensitive account operation from the captured caller
+  identity, and storage enforces per-user grants at runtime and reaps handles
+  whose owner process instance is dead. The `storage_write` diagnostic boot
+  also drives the real accounts service through System-only owner creation,
+  sign-in, lock, unlock, sign-out and caller denials.
+  User-facing apps are launched through the parent-derived application path
+  and cannot use System storage authority. There is still no general
+  mandatory-access-control or OS-wide application login gate: legacy
+  information calls remain open to any active ring-3 process, while block,
+  audio, network, identity-bind and service-start access require
+  kernel-granted handles. Surface and keyboard ownership remain single-owner
+  kernel services. Physical hardware was not tested.
 - Hardware randomness requires RDRAND or RDSEED and fails closed without one.
   Device-inventory `state`/`driver_id` values describe kernel PCI binding only.
 - Error values are not POSIX `errno` values.
@@ -1014,7 +1243,16 @@ NOVA-ELF-A
   handlers.
 - `kernel/src/ipc.rs`, `kernel/src/capability.rs`,
   `kernel/src/arch/x86_64/process.rs`: handles, endpoints, one-shot replies,
-  synchronous IPC, copy validation and address-space range checks.
+  synchronous IPC, identity-bearing receive delivery, copy validation and
+  address-space range checks.
+- `kernel/src/principal.rs`, `crates/security/src/principal.rs`,
+  `crates/security/src/lib.rs`: kernel principal table, identity bind/revoke/
+  query/verify, `IdentityAuthority` object type, `IDENTITY_BIND` right and
+  portable principal policy.
+- `services/storage/src/main.rs`, `crates/filesystem/src/authorization.rs`,
+  `services/accounts/src/main.rs`, `crates/accounts/src/authority.rs`:
+  authenticated caller mapping, per-user mount-grant authorization, dead-owner
+  handle reaping and accounts caller/session binding policy.
 - `kernel/src/service.rs`: block info/read/write/flush, input poll/status and
   trusted service start.
 - `kernel/src/shared_surface.rs`: graphics shared-surface create/info/map/unmap.

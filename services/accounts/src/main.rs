@@ -3,6 +3,7 @@
 //! Handles granted by the kernel:
 //! - `0x0001_0001` storage send/call endpoint
 //! - `0x0001_0002` receive endpoint
+//! - `0x0001_0003` identity-authority capability (non-transferable)
 //!
 //! Persists only Argon2id PHC verifiers and account metadata in
 //! `/system/accounts.bin`. Plaintext passwords are never logged, persisted or
@@ -23,18 +24,21 @@ use core::panic::PanicInfo;
 use core::ptr;
 
 use common::{
-    Aligned, MAX_IPC, close_handle, copy_text, exit_process, find_writable_volume,
-    ipc_receive_poll, ipc_reply_bytes, log_number, log_text, parse_text, random_bytes, read_struct,
-    storage_read_file, storage_remove, storage_write_file_atomic, uptime_seconds,
+    Aligned, MAX_IPC, close_handle, copy_text, exit_process, find_writable_volume, identity_bind,
+    identity_revoke, identity_verify, ipc_receive_identity_poll, ipc_reply_bytes, log_number,
+    log_text, parse_text, random_bytes, read_struct, storage_read_file, storage_remove,
+    storage_write_file_atomic, uptime_seconds,
 };
+use nova_accounts::authority::{AccountOperation, BoundSession, CallerFacts, authorize};
 use nova_accounts::{
     AccountError, AccountId, AccountStore, MAX_ACCOUNT_SNAPSHOT_BYTES, Role, SessionController,
     SignInError, deserialize_account_store, serialize_account_store,
 };
 use nova_syscall::{
-    MAX_TRANSFER_HANDLES, STATUS_BUSY, STATUS_CANCELED, STATUS_FAULT, STATUS_INVALID_ARGUMENT,
+    CallerIdentity, MAX_TRANSFER_HANDLES, PRINCIPAL_KIND_SYSTEM, PRINCIPAL_ROLE_ADMINISTRATOR,
+    PRINCIPAL_ROLE_STANDARD, STATUS_BUSY, STATUS_CANCELED, STATUS_FAULT, STATUS_INVALID_ARGUMENT,
     STATUS_IO, STATUS_NO_DEVICE, STATUS_NOT_FOUND, STATUS_NOT_SUPPORTED, STATUS_OK,
-    STATUS_PERMISSION, STATUS_STATE, STATUS_TIMEOUT,
+    STATUS_PERMISSION, STATUS_STALE_IDENTITY, STATUS_STATE, STATUS_TIMEOUT,
 };
 
 // ============================================================
@@ -239,6 +243,7 @@ static ALLOCATOR: ServiceAllocator = ServiceAllocator;
 
 const STORAGE_HANDLE: u64 = 0x0001_0001;
 const ENDPOINT_HANDLE: u64 = 0x0001_0002;
+const IDENTITY_AUTHORITY_HANDLE: u64 = 0x0001_0003;
 
 const MAGIC: u32 = 0x4143_4354; // "ACCT" little-endian text bytes
 const VERSION: u32 = 1;
@@ -296,6 +301,22 @@ static mut STORE_VOLUME: u32 = 0;
 static mut STORAGE_AVAILABLE: bool = false;
 static mut STORE_VALID: bool = false;
 static mut RNG_AVAILABLE: bool = false;
+static mut SIGN_IN_COUNTER: u32 = 0;
+
+/// Caller process currently bound to the single active account session.
+#[derive(Clone, Copy)]
+struct BoundCaller {
+    pid: u64,
+    instance: u64,
+    role: u32,
+    account_id: u32,
+    uid: u32,
+    gid: u32,
+    session_id: u32,
+    generation: u64,
+}
+
+static mut BOUND_CALLER: Option<BoundCaller> = None;
 static mut LOAD_BUFFER: Aligned<MAX_ACCOUNT_SNAPSHOT_BYTES> =
     Aligned([0; MAX_ACCOUNT_SNAPSHOT_BYTES]);
 static mut SAVE_BUFFER: Aligned<MAX_ACCOUNT_SNAPSHOT_BYTES> =
@@ -316,6 +337,76 @@ fn store_ref() -> &'static mut AccountStore {
 fn session_ref() -> &'static mut SessionController {
     // Safety: single-threaded service; the static is initialized with const new.
     unsafe { &mut *core::ptr::addr_of_mut!(SESSION) }
+}
+
+fn bound_caller() -> Option<BoundCaller> {
+    // Safety: single-threaded service; the static holds a Copy record.
+    unsafe { *core::ptr::addr_of!(BOUND_CALLER) }
+}
+
+fn set_bound_caller(binding: Option<BoundCaller>) {
+    // Safety: single-threaded service; no aliases exist across the loop.
+    unsafe {
+        *core::ptr::addr_of_mut!(BOUND_CALLER) = binding;
+    }
+}
+
+fn caller_facts(caller: &CallerIdentity) -> CallerFacts {
+    CallerFacts::new(
+        caller.validate().is_ok(),
+        caller.sender_pid,
+        caller.sender_instance,
+        caller.principal_kind as u8,
+        caller.role,
+        caller.account_id,
+        caller.uid,
+        caller.gid,
+        caller.session_id,
+        caller.session_generation,
+    )
+}
+
+fn bound_session(binding: BoundCaller) -> BoundSession {
+    BoundSession {
+        pid: binding.pid,
+        instance: binding.instance,
+        role: binding.role,
+        account_id: binding.account_id,
+        uid: binding.uid,
+        gid: binding.gid,
+        session_id: binding.session_id,
+        session_generation: binding.generation,
+    }
+}
+
+fn cleanup_stale_binding() {
+    let Some(binding) = bound_caller() else {
+        return;
+    };
+    if identity_verify(binding.pid, binding.instance).ok() != Some(false) {
+        return;
+    }
+    session_ref().clear();
+    set_bound_caller(None);
+    log_text("[ACCOUNTS] stale bound session cleared\n");
+}
+
+fn next_session_id() -> u32 {
+    // Safety: single-threaded service.
+    unsafe {
+        SIGN_IN_COUNTER = SIGN_IN_COUNTER.wrapping_add(1);
+        if SIGN_IN_COUNTER == 0 {
+            SIGN_IN_COUNTER = 1;
+        }
+        SIGN_IN_COUNTER
+    }
+}
+
+fn principal_role(role: Role) -> u32 {
+    match role {
+        Role::Owner | Role::Admin => PRINCIPAL_ROLE_ADMINISTRATOR,
+        Role::Standard | Role::Guest => PRINCIPAL_ROLE_STANDARD,
+    }
 }
 
 fn init_store(store: AccountStore, valid: bool) {
@@ -524,7 +615,27 @@ fn fresh_salt(out: &mut [u8; 16]) -> Result<(), i32> {
     random_bytes(out)
 }
 
-fn handle_create_owner(reply_handle: u64, request: &AccountRequest) -> bool {
+fn handle_create_owner(
+    reply_handle: u64,
+    request: &AccountRequest,
+    caller: &CallerIdentity,
+) -> bool {
+    if !authorize(
+        AccountOperation::CreateOwner,
+        caller_facts(caller),
+        None,
+        false,
+    ) {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "system caller required",
+        );
+    }
     if !require_database(reply_handle, request) {
         return false;
     }
@@ -608,7 +719,39 @@ fn handle_create_owner(reply_handle: u64, request: &AccountRequest) -> bool {
     }
 }
 
-fn handle_sign_in(reply_handle: u64, request: &AccountRequest) -> bool {
+fn handle_sign_in(reply_handle: u64, request: &AccountRequest, caller: &CallerIdentity) -> bool {
+    let existing_binding = bound_caller().map(bound_session);
+    if caller.principal_kind == PRINCIPAL_KIND_SYSTEM
+        || !authorize(
+            AccountOperation::SignIn,
+            caller_facts(caller),
+            existing_binding,
+            false,
+        )
+    {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "caller cannot bind a user session",
+        );
+    }
+    if let Some(existing) = bound_caller()
+        && (caller.sender_pid != existing.pid || caller.sender_instance != existing.instance)
+    {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_BUSY,
+            0,
+            0,
+            0,
+            "another session is active",
+        );
+    }
     if !require_database(reply_handle, request) {
         return false;
     }
@@ -637,8 +780,55 @@ fn handle_sign_in(reply_handle: u64, request: &AccountRequest) -> bool {
     let now = now_seconds();
     let store = store_ref();
     let session = session_ref();
+    let previous_session = session.current();
     match session.sign_in(store, username, password, now) {
         Ok(identity) => {
+            let role = principal_role(identity.role);
+            let session_id = next_session_id();
+            let account = identity.account.raw();
+            let generation = match identity_bind(
+                IDENTITY_AUTHORITY_HANDLE,
+                caller.sender_pid,
+                caller.sender_instance,
+                role,
+                account,
+                account,
+                account,
+                session_id,
+            ) {
+                Ok(generation) => {
+                    log_number("[ACCOUNTS] principal bound uid ", u64::from(account), "\n");
+                    log_number("[ACCOUNTS] principal session ", generation, "\n");
+                    generation
+                }
+                Err(status) => {
+                    session.restore(previous_session);
+                    log_number(
+                        "[ACCOUNTS] principal bind rejected status ",
+                        u64::from(status as u32),
+                        "\n",
+                    );
+                    return send_reply(
+                        reply_handle,
+                        request,
+                        STATUS_PERMISSION,
+                        0,
+                        0,
+                        0,
+                        "principal bind rejected",
+                    );
+                }
+            };
+            set_bound_caller(Some(BoundCaller {
+                pid: caller.sender_pid,
+                instance: caller.sender_instance,
+                role,
+                account_id: account,
+                uid: account,
+                gid: account,
+                session_id,
+                generation,
+            }));
             let persisted = persist_store();
             if !persisted {
                 log_text("[ACCOUNTS] warning: sign-in state not persisted\n");
@@ -703,9 +893,40 @@ fn handle_sign_in(reply_handle: u64, request: &AccountRequest) -> bool {
     }
 }
 
-fn handle_change_password(reply_handle: u64, request: &AccountRequest) -> bool {
+fn handle_change_password(
+    reply_handle: u64,
+    request: &AccountRequest,
+    caller: &CallerIdentity,
+) -> bool {
     if !require_database(reply_handle, request) {
         return false;
+    }
+    let Some(binding) = bound_caller() else {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "not signed in",
+        );
+    };
+    if !authorize(
+        AccountOperation::ChangePassword,
+        caller_facts(caller),
+        Some(bound_session(binding)),
+        false,
+    ) {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "not signed in",
+        );
     }
     if !unsafe { RNG_AVAILABLE } {
         return send_reply(
@@ -742,6 +963,17 @@ fn handle_change_password(reply_handle: u64, request: &AccountRequest) -> bool {
             "not signed in",
         );
     };
+    if identity.account.raw() != binding.account_id || identity.is_locked() {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "not signed in",
+        );
+    }
     let target = if request.account_id == 0 {
         identity.account
     } else {
@@ -826,7 +1058,19 @@ fn build_account_list(store: &AccountStore, out: &mut [u8; 448]) -> (usize, usiz
     (length, count)
 }
 
-fn handle_list(reply_handle: u64, request: &AccountRequest) -> bool {
+fn handle_list(reply_handle: u64, request: &AccountRequest, caller: &CallerIdentity) -> bool {
+    let binding = bound_caller().map(bound_session);
+    if !authorize(AccountOperation::List, caller_facts(caller), binding, false) {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "not signed in",
+        );
+    }
     if !unsafe { STORE_VALID } {
         return send_reply(reply_handle, request, STATUS_OK, 0, 0, 0, "");
     }
@@ -868,23 +1112,157 @@ fn format_account_into(info: &nova_accounts::AccountInfo, out: &mut [u8; 96]) ->
     length
 }
 
-fn handle_lock(reply_handle: u64, request: &AccountRequest) -> bool {
+fn handle_lock(reply_handle: u64, request: &AccountRequest, caller: &CallerIdentity) -> bool {
+    let Some(binding) = bound_caller() else {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "not signed in",
+        );
+    };
+    if !authorize(
+        AccountOperation::Lock,
+        caller_facts(caller),
+        Some(bound_session(binding)),
+        false,
+    ) {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "not signed in",
+        );
+    }
     let session = session_ref();
+    let Some(current) = session.current() else {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "not signed in",
+        );
+    };
+    if current.is_locked() {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "session already locked",
+        );
+    }
+    if let Err(status) = identity_revoke(
+        IDENTITY_AUTHORITY_HANDLE,
+        caller.sender_pid,
+        caller.sender_instance,
+    ) {
+        log_number(
+            "[ACCOUNTS] lock revoke rejected status ",
+            u64::from(status as u32),
+            "\n",
+        );
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "principal revoke rejected",
+        );
+    }
     let locked = session.lock();
-    send_reply(
-        reply_handle,
-        request,
-        STATUS_OK,
-        u32::from(locked),
-        0,
-        0,
-        if locked { "locked" } else { "not signed in" },
-    )
+    if !locked {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "not signed in",
+        );
+    }
+    log_number(
+        "[ACCOUNTS] principal revoked on lock generation ",
+        binding.generation,
+        "\n",
+    );
+    send_reply(reply_handle, request, STATUS_OK, 1, 0, 0, "locked")
 }
 
-fn handle_unlock(reply_handle: u64, request: &AccountRequest) -> bool {
+fn handle_unlock(reply_handle: u64, request: &AccountRequest, caller: &CallerIdentity) -> bool {
     if !require_database(reply_handle, request) {
         return false;
+    }
+    let Some(binding) = bound_caller() else {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "not signed in",
+        );
+    };
+    let session = session_ref();
+    let session_locked = session
+        .current()
+        .is_some_and(|identity| identity.is_locked());
+    if !authorize(
+        AccountOperation::Unlock,
+        caller_facts(caller),
+        Some(bound_session(binding)),
+        session_locked,
+    ) {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            if session_locked {
+                "not signed in"
+            } else {
+                "session not locked"
+            },
+        );
+    }
+    let Some(current) = session.current() else {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "not signed in",
+        );
+    };
+    if !current.is_locked() {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "session not locked",
+        );
     }
     let Some(username) = parse_text(&request.field_a, request.field_a_len) else {
         return send_reply(
@@ -911,17 +1289,64 @@ fn handle_unlock(reply_handle: u64, request: &AccountRequest) -> bool {
     let now = now_seconds();
     let store = store_ref();
     let session = session_ref();
+    let previous_session = session.current();
     match session.unlock_with_password(store, username, password, now) {
         Ok(identity) => {
+            let role = principal_role(identity.role);
+            let account = identity.account.raw();
+            let session_id = next_session_id();
+            let generation = match identity_bind(
+                IDENTITY_AUTHORITY_HANDLE,
+                caller.sender_pid,
+                caller.sender_instance,
+                role,
+                account,
+                account,
+                account,
+                session_id,
+            ) {
+                Ok(generation) => generation,
+                Err(status) => {
+                    session.restore(previous_session);
+                    log_number(
+                        "[ACCOUNTS] unlock bind rejected status ",
+                        u64::from(status as u32),
+                        "\n",
+                    );
+                    return send_reply(
+                        reply_handle,
+                        request,
+                        STATUS_PERMISSION,
+                        0,
+                        0,
+                        0,
+                        "principal bind rejected",
+                    );
+                }
+            };
+            set_bound_caller(Some(BoundCaller {
+                pid: caller.sender_pid,
+                instance: caller.sender_instance,
+                role,
+                account_id: account,
+                uid: account,
+                gid: account,
+                session_id,
+                generation,
+            }));
             let _ = persist_store();
-            log_text("[ACCOUNTS] session unlocked\n");
+            log_number(
+                "[ACCOUNTS] principal rebound on unlock generation ",
+                generation,
+                "\n",
+            );
             send_reply(
                 reply_handle,
                 request,
                 STATUS_OK,
                 0,
                 role_code(identity.role),
-                identity.account.raw(),
+                account,
                 "unlocked",
             )
         }
@@ -981,10 +1406,74 @@ fn wipe_guest_home(username: &str) {
     }
 }
 
-fn handle_sign_out(reply_handle: u64, request: &AccountRequest) -> bool {
+fn handle_sign_out(reply_handle: u64, request: &AccountRequest, caller: &CallerIdentity) -> bool {
+    let Some(binding) = bound_caller() else {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "not signed in",
+        );
+    };
+    let session = session_ref();
+    let Some(current) = session.current() else {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "not signed in",
+        );
+    };
+    let locked = current.is_locked();
+    if !authorize(
+        AccountOperation::SignOut,
+        caller_facts(caller),
+        Some(bound_session(binding)),
+        locked,
+    ) {
+        return send_reply(
+            reply_handle,
+            request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "not signed in",
+        );
+    }
+    match identity_revoke(
+        IDENTITY_AUTHORITY_HANDLE,
+        caller.sender_pid,
+        caller.sender_instance,
+    ) {
+        Ok(()) => {}
+        Err(STATUS_STALE_IDENTITY) if locked => {}
+        Err(status) => {
+            log_number(
+                "[ACCOUNTS] sign-out revoke rejected status ",
+                u64::from(status as u32),
+                "\n",
+            );
+            return send_reply(
+                reply_handle,
+                request,
+                STATUS_PERMISSION,
+                0,
+                0,
+                0,
+                "principal revoke rejected",
+            );
+        }
+    }
+    set_bound_caller(None);
     let now = now_seconds();
     let store = store_ref();
-    let session = session_ref();
     match session.sign_out(store, now) {
         Ok(plan) => {
             let _ = persist_store();
@@ -1001,6 +1490,11 @@ fn handle_sign_out(reply_handle: u64, request: &AccountRequest) -> bool {
             } else {
                 log_text("[ACCOUNTS] signed out\n");
             }
+            log_number(
+                "[ACCOUNTS] principal revoked on sign-out generation ",
+                binding.generation,
+                "\n",
+            );
             send_reply(reply_handle, request, STATUS_OK, 0, 0, 0, "signed out")
         }
         Err(error) => send_reply(
@@ -1083,6 +1577,7 @@ fn handle_request(
     payload_len: usize,
     handle_count: u32,
     installed_handles: [u64; MAX_TRANSFER_HANDLES],
+    caller: &CallerIdentity,
 ) {
     for handle in installed_handles.iter().take(handle_count as usize) {
         close_handle(*handle);
@@ -1131,31 +1626,44 @@ fn handle_request(
         );
         return;
     }
+    if caller.validate().is_err() {
+        let _ = send_reply(
+            reply_handle,
+            &request,
+            STATUS_PERMISSION,
+            0,
+            0,
+            0,
+            "invalid caller identity",
+        );
+        return;
+    }
+    cleanup_stale_binding();
     let _ = request.field_c;
     match request.opcode {
         OP_STATUS => {
             let _ = handle_status(reply_handle, &request);
         }
         OP_CREATE_OWNER => {
-            let _ = handle_create_owner(reply_handle, &request);
+            let _ = handle_create_owner(reply_handle, &request, caller);
         }
         OP_SIGN_IN => {
-            let _ = handle_sign_in(reply_handle, &request);
+            let _ = handle_sign_in(reply_handle, &request, caller);
         }
         OP_LIST => {
-            let _ = handle_list(reply_handle, &request);
+            let _ = handle_list(reply_handle, &request, caller);
         }
         OP_CHANGE_PASSWORD => {
-            let _ = handle_change_password(reply_handle, &request);
+            let _ = handle_change_password(reply_handle, &request, caller);
         }
         OP_LOCK => {
-            let _ = handle_lock(reply_handle, &request);
+            let _ = handle_lock(reply_handle, &request, caller);
         }
         OP_UNLOCK => {
-            let _ = handle_unlock(reply_handle, &request);
+            let _ = handle_unlock(reply_handle, &request, caller);
         }
         OP_SIGN_OUT => {
-            let _ = handle_sign_out(reply_handle, &request);
+            let _ = handle_sign_out(reply_handle, &request, caller);
         }
         _ => {
             let _ = send_reply(
@@ -1180,20 +1688,21 @@ fn panic_handler(_info: &PanicInfo) -> ! {
 fn event_loop() -> ! {
     loop {
         let buffer_ptr = unsafe { core::ptr::addr_of_mut!(REQUEST_BUFFER.0).cast::<u8>() };
-        match ipc_receive_poll(ENDPOINT_HANDLE, buffer_ptr, MAX_IPC as u32, 1) {
+        match ipc_receive_identity_poll(ENDPOINT_HANDLE, buffer_ptr, MAX_IPC as u32, 1) {
             Ok(response) => {
-                if response.reply_handle == 0 {
+                if response.response.reply_handle == 0 {
                     continue;
                 }
-                let payload_len = response.payload_len as usize;
+                let payload_len = response.response.payload_len as usize;
                 if payload_len > MAX_IPC {
                     continue;
                 }
                 handle_request(
-                    response.reply_handle,
+                    response.response.reply_handle,
                     payload_len,
-                    response.handle_count,
-                    response.installed_handles,
+                    response.response.handle_count,
+                    response.response.installed_handles,
+                    &response.identity,
                 );
             }
             Err(STATUS_TIMEOUT) | Err(STATUS_CANCELED) | Err(STATUS_FAULT) | Err(STATUS_STATE) => {

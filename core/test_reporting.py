@@ -354,7 +354,7 @@ class BootHarnessTests(unittest.TestCase):
                 code = test_boot._run_suite(["--iso", str(candidate_iso)])
 
             self.assertEqual(code, 0)
-            self.assertEqual(len(calls), 7)
+            self.assertEqual(len(calls), 8)
             production_calls = [
                 call for call in calls if "--iso" in call
             ]
@@ -362,10 +362,11 @@ class BootHarnessTests(unittest.TestCase):
                 call for call in calls if "--iso" not in call
             ]
             self.assertEqual(len(production_calls), 3)
-            self.assertEqual(len(diagnostic_calls), 4)
+            self.assertEqual(len(diagnostic_calls), 5)
             for call in production_calls:
                 self.assertIn(str(candidate_iso.resolve()), call)
             self.assertTrue(any("--storage-probe-test" in call for call in diagnostic_calls))
+            self.assertTrue(any("--storage-write-test" in call for call in diagnostic_calls))
             self.assertTrue(validation.is_file())
             raw = validation.read_bytes()
             self.assertNotIn(b"\r\n", raw)
@@ -376,6 +377,7 @@ class BootHarnessTests(unittest.TestCase):
                 {
                     "normal": "passed",
                     "storage_probe": "passed",
+                    "storage_write": "passed",
                     "exception": "passed",
                     "page_fault": "passed",
                     "block": "passed",
@@ -388,6 +390,7 @@ class BootHarnessTests(unittest.TestCase):
                 [
                     "normal",
                     "storage_probe",
+                    "storage_write",
                     "exception",
                     "page_fault",
                     "block",

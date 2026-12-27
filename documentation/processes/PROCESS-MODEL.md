@@ -7,10 +7,34 @@ bootstrap now run on this process foundation. Ordinary processes keep the
 16 KiB stack; the trusted storage service receives an explicit 8-page (32 KiB)
 stack through `loader::load_with_stack`/`process::create_child_with_stack`.
 `ServiceControl` handles are kernel-granted only to the supervisor; block
-handles are granted only to the trusted storage service, and IPC state is
-released deterministically on exit/fault/cleanup. The kernel still loads all
-images from embedded in-memory ELF bytes; there is no disk-backed executable
-loader yet (Stage E boundary only).
+handles are granted only to trusted ring-3 services (storage on every boot;
+the installer for the target disk during installation), and IPC state is
+released deterministically on exit/fault/cleanup. **Updated 2026-12-21:** the
+normal kernel also reads signed disk-backed `.nexe` files for setup, the
+installer and six applications from the first FAT32 GPT partition through the
+read-only GPT/FAT path in `kernel/src/nexe.rs`; absent files fall back to
+embedded copies, while tampered or malformed files are rejected. The remaining
+services and applications are still loaded from embedded ELF bytes.
+**Updated 2026-12-22:** the kernel now owns one process-principal record per
+process slot (`kernel/src/principal.rs`, portable policy in
+`crates/security/src/principal.rs`). Trusted kernel-started services and root
+images receive a `System` principal. Raw `SYS_SPAWN` children of `System` or
+`Unauthenticated` parents become `Unauthenticated`, children of a bound `User`
+parent inherit its user fields with a fresh process instance token, and signed
+`.nexe` applications launched through `SYS_NEXE_SPAWN` use the same
+parent-derived rule and never gain `System` from verification; the built-in
+user-facing apps (Terminal, Window Test, Files, System Monitor, Package
+Manager, Help and Settings) also launch through the application path rather
+than the trusted-service path. The accounts service binds the caller's
+principal on sign-in through the `IdentityAuthority` capability and
+`SYS_IDENTITY_BIND`, revokes it on lock/sign-out and authorizes every sensitive
+account operation from the captured caller identity; the kernel rejects stale
+or zombie targets, protects other processes' `System` principals and assigns
+a fresh monotonic session generation. A terminated process's principal is
+removed with its slot, and stale identities are rejected with
+`STATUS_STALE_IDENTITY`. `SYS_IDENTITY_VERIFY` reports instance liveness to
+System services only so storage can reap dead-owner handles. See
+[Process principal](#process-principal).
 **Current state (2026-12-16):** A bounded two-process timer-preemptive test runs
 on top of this foundation (see
 [CONCURRENT-USER-PREEMPTION](../scheduling/CONCURRENT-USER-PREEMPTION.md)).
@@ -51,6 +75,8 @@ threads or SMP.
 | Layer | Owner | Responsibility |
 | --- | --- | --- |
 | `nova-process` | Host-testable records | PIDs, states, exit status and legal transitions |
+| `crates/security/src/principal.rs` (`nova-security`) | Host-testable policy | Fixed `CallerIdentity` validation, principal creation/inheritance, bind rules, System protection, session generation, cleanup and process-instance tokens |
+| `kernel::principal` | Kernel | One principal per process slot, identity lookup for IPC, `SYS_IDENTITY_BIND`, `SYS_IDENTITY_INFO` and `SYS_IDENTITY_VERIFY` |
 | `nova-elf` | Host-testable parser | ELF64 header, segment, permission and address validation |
 | `kernel::arch::x86_64::process` | Kernel | Address-space roots, user mappings, pointer checks and frame release |
 | `kernel::arch::x86_64::loader` | Kernel | Maps a validated plan, copies bytes and creates the stack |
@@ -174,16 +200,148 @@ slot stay intact, the PID is queued for cleanup retry, and the scheduler release
 its task slot through `release_task_for_cleanup` before `destroy` is attempted.
 `try_destroy_cleanup` retries queued cleanup; a missing PID is not queued or
 treated as a new error. The allocator's `allocated_frames` count is checked
-before and after the tests.
+before and after the tests. The process-principal record is removed only after
+the address space and process record are destroyed; a failed creation or
+failed teardown that is retained for retry keeps the principal aligned with its
+slot until the retry completes.
+
+## Process principal
+
+The kernel-managed principal is a fixed 72-byte `CallerIdentity` record with
+its own `abi_version = 1` and `size = 72`, independent of the global syscall
+ABI `0x0410` and `ABI_RECORD_VERSION = 1`. Its exact `#[repr(C)]` layout,
+field widths, reserved-zero rules and validation constraints are in
+[SYSCALL-ENTRY: Authenticated identity and principal calls 48-51](../syscalls/SYSCALL-ENTRY.md#authenticated-identity-and-principal-calls-48-51).
+The fields are `abi_version`, `size`, `principal_kind` (`Unauthenticated`,
+`System`, `User`), `role` (`None`, `Standard`, `Administrator`, `Service`),
+`sender_pid`, `sender_instance`, `account_id`, `uid`, `gid`, `session_id`,
+`session_generation` and two zeroed reserved fields. The record has no
+pointers or implicit padding, and `CallerIdentity::validate()` rejects unknown
+kinds or roles, zero PID/instance, nonzero reserved fields and fields that do
+not match the kind. A `User` principal can never hold UID 0; `System` is a
+separate kind and is never represented by UID 0.
+
+Principal rules:
+
+- **Creation.** Creating a process slot allocates its principal atomically
+  with the process record. Root images (`parent_pid == 0`) and kernel-started
+  trusted services receive `System` with role `Service` and a fresh
+  `sender_instance`. Raw `SYS_SPAWN` children get a fresh instance and either
+  `Unauthenticated` (when the parent is `System` or `Unauthenticated`) or the
+  parent's bound user fields (same account/UID/GID/session fields) with a fresh
+  `sender_instance` when the parent is a bound `User`. Signed-container apps
+  spawned by `SYS_NEXE_SPAWN` use the same parent-derived rule; signature
+  verification proves the code, not System privilege. Built-in user-facing
+  apps launched by the kernel service-start path (Terminal, Window Test, Files,
+  System Monitor, Package Manager, Help and Settings) use
+  `spawn_app`/`spawn_app_with_stack`, so they are Unauthenticated or inherit a
+  user parent and cannot use System storage authority. Child processes never
+  keep the parent's process instance token.
+- **Sign-in binding.** Only a caller holding a non-transferable
+  `IdentityAuthority` handle with `IDENTITY_BIND` may call `SYS_IDENTITY_BIND`
+  (49). The kernel installs this capability only for the trusted accounts
+  service (`0x0001_0003`, slot 3) and, in the `storage-write-test` diagnostic
+  build only, for the writable storage probe. On a successful accounts
+  `OP_SIGN_IN`, the accounts service binds the calling process's live
+  `sender_pid` and `sender_instance` with role mapping Owner/Admin to
+  `Administrator` and Standard/Guest to `Standard`, a nonzero account/UID/GID,
+  a nonzero session ID and a kernel-assigned monotonic nonzero
+  `session_generation`. A bind cannot create or upgrade to `System`; a target
+  `System` principal can only be lowered by that same process, and another
+  process's `System` target returns `STATUS_PERMISSION`. Stale, zombie or
+  unknown targets return `STATUS_STALE_IDENTITY` (26); malformed fields,
+  reserved values and non-user roles return `STATUS_INVALID_ARGUMENT`. A
+  bind request with `target_role = PRINCIPAL_ROLE_NONE` and zero account
+  fields revokes a bound `User` principal to `Unauthenticated` while keeping
+  the process PID and instance; the accounts service uses this on lock and
+  sign-out, and unlock rebinds the same instance with a fresh generation.
+  Revocation also lowers every other live `User` principal that shares the
+  revoked `session_generation` (a raw child spawned while that session was
+  active) to `Unauthenticated` with its own PID and instance; independently
+  bound sessions and `System` principals stay valid.
+  The accounts service authorizes `OP_CREATE_OWNER` only for a System service
+  caller, refuses to bind a System caller or preempt another process's active
+  session, requires the exact bound user identity for list, password change,
+  lock and sign-out, requires the same revoked process instance for unlock
+  and locked sign-out, and restores the previous session if a bind fails.
+- **Spoofing and delivery.** Services obtain identity only from the kernel.
+  `SYS_IPC_RECEIVE_IDENTITY` (48) returns the 64-byte `IpcReceiveResponse`
+  followed by the 72-byte `CallerIdentity` in one copy. The kernel captures and
+  validates the sender identity in `prepare_sender` when the message is queued
+  and stores it with that pending message, so identity, payload, transferred
+  handles and one-shot reply handle cannot disagree. Error, timeout,
+  cancellation and peer-death responses carry the structurally empty
+  `CallerIdentity::EMPTY` (version 1, size 72 and zero identifiers,
+  fail-closed). The old
+  `SYS_IPC_RECEIVE` stays 64 bytes and carries no identity. `SYS_IDENTITY_INFO`
+  (50) is a self-only query. `SYS_IDENTITY_VERIFY` (51) is a System-only
+  liveness check for one known PID/instance; it never returns identity fields.
+  Identity is never read from ordinary message bytes; transferring an endpoint
+  or reply handle does not change the recorded sender.
+- **Termination and PID reuse.** A process's principal is removed when its
+  slot is destroyed; no principal is inherited through a freed slot. Every
+  process instance receives a fresh monotonic `sender_instance`, including a
+  simulated slot reuse with the same PID, so a stale identity or a process
+  that guesses another PID fails validation. `nova-process` currently assigns
+  monotonic PIDs and does not reuse them, but the instance token and host
+  tests enforce the same rule for a future reuse policy. `CallerIdentity`
+  includes the session generation as well, so a new sign-in by the same
+  account invalidates handles and identities from the earlier session,
+  including raw children that inherited the previous generation (a rebind
+  lowers them to `Unauthenticated` with their PID and instance preserved).
+- **Accounts and multiple users.** Principal records carry an account ID,
+  UID, GID, session ID and session generation, and mount grants index stored
+  user grants by UID. The accounts store can hold multiple local accounts;
+  the current service has a single active session controller and no general
+  OS-wide application login gate. The accounts service clears a stale bound
+  session when `SYS_IDENTITY_VERIFY` reports that its bound process instance
+  is dead. Services that require identity (storage) fail closed for
+  `Unauthenticated` callers until a successful sign-in binds the calling
+  process. Storage calls `SYS_IDENTITY_VERIFY` for live handle owners before
+  serving requests and reclaims handles of exited, faulted or reaped process
+  instances, releasing their mount lifecycle counts so normal unmount can
+  proceed; handles from a reused PID have a different instance and are also
+  treated as dead owner state. Storage still does not persist grants across
+  remount or provide per-user quotas.
+
+Host tests in `crates/security/src/principal.rs` cover System creation, raw
+child rules, user inheritance, System protection, self-lowering, stale/zombie
+target checks, role-none user revocation and same-instance rebound, inherited
+session-child revocation with independent sessions preserved, rebind lowering
+of previous-generation inherited children, monotonic
+session generations, negative bind roles/fields, cleanup and simulated PID
+reuse without inherited authority. Host tests in
+`crates/accounts/src/authority.rs` cover the accounts caller policy for owner
+creation, sign-in preemption refusal, exact bound-user operations, locked
+unlock/sign-out and session rollback. The real storage runtime path is
+exercised by the `storage_write` diagnostic identity suite, which starts as
+`System`, lowers itself through the authority, binds administrator and
+standard user identities, tests accepted and denied storage operations,
+revokes a grant and a principal, checks cross-user and stale handles, verifies
+System-only instance liveness, rejects stale, malformed and invalid-version
+identity requests, and leaves a directory handle owned by an exited first
+probe that the verifier probe observes reaped before its clean unmount
+(38 identity negatives). On the same first boot the probe starts the real
+accounts service through a test-only service-control handle and passes its
+storage endpoint (granted the transfer right only in this diagnostic build)
+as the service argument, then checks System-only owner creation, System
+sign-in refusal, sign-in, list, lock, unlock and sign-out against real caller
+identities and kernel revoke/rebind state. Current validation evidence and run status are
+tracked in [TESTING-STRATEGY](../testing/TESTING-STRATEGY.md) and
+[EVIDENCE-INDEX](../reports/EVIDENCE-INDEX.md).
 
 ## Syscall boundary
 
 The ABI and call table are in
 [SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md). The process-relevant calls are
 `SYS_EXIT`, `SYS_GETPID`, `SYS_GETPPID`, `SYS_SPAWN`, `SYS_WAIT`, `SYS_YIELD`
-and `SYS_WRITE`. `SYS_GETPPID` returns the exact parent PID recorded at spawn,
-or `0` for a root process, with the error ABI unchanged. A no-runnable yield or
-wait path is contained as a user fault instead of leaving the task `Running`.
+and `SYS_WRITE`, plus the additive identity calls 48
+`SYS_IPC_RECEIVE_IDENTITY`, 49 `SYS_IDENTITY_BIND`, 50 `SYS_IDENTITY_INFO`
+and 51 `SYS_IDENTITY_VERIFY` for kernel-managed principals. `SYS_GETPPID` returns the exact parent PID
+recorded at spawn, or `0` for a root process, with the error ABI unchanged. A
+no-runnable yield or wait path is contained as a user fault instead of leaving
+the task `Running`. `SYS_NEXE_SPAWN` signed-container children are ordinary
+applications with a parent-derived principal, not trusted services.
 
 A user pointer is never used directly. `AddressSpace::validate_user_range`
 walks every page in the range and requires the user bit and, for a write, the
@@ -338,17 +496,26 @@ preemption counts vary per run.
 
 ## Limits
 
-- Four process slots, 8 task slots, 40 table frames and 128 user data frames
-  per space. Limits fail with an explicit error. The normal steady service set
-  is 3 processes (supervisor, storage service and neutral session, or
-  supervisor, storage service and Terminal after Ctrl+Alt+T; the probe is
-  reaped before the neutral session starts). Check the recorded validation
-  record for measured frame use; the 280-frame kernel baseline is unchanged. See [KERNEL-VIRTUAL-LAYOUT](../memory/KERNEL-VIRTUAL-LAYOUT.md).
-- Per-process handle tables have 32 generation-tagged slots; kernel tables
-  have 8 endpoints and 8 one-shot replies. Only endpoints transfer, and a
-  transfer can only pass a rights subset. The storage service owns 8 open-file
-  slots, 8 open-directory slots and a 64-entry directory cache in its image
-  pages, with no heap allocation.
+- The fixed process table has 16 process slots, the scheduler has 24 task
+  slots, and each user address space has 40 table frames and 128 user data
+  frames. Limits fail with an explicit error. Check the recorded validation
+  record for measured frame use; the 280-frame kernel baseline is unchanged.
+  See [KERNEL-VIRTUAL-LAYOUT](../memory/KERNEL-VIRTUAL-LAYOUT.md).
+- Per-process handle tables have 64 generation-tagged slots; kernel tables
+  have 32 endpoints and 32 one-shot replies. Only endpoints and bounded shared
+  surfaces are transferable, and a transfer can only pass a rights subset.
+  `IdentityAuthority` is non-transferable and only the kernel service-start
+  path installs it (accounts service in production). The storage service owns
+  12 open-file slots, 8 open-directory slots, 128 partition outcomes and no
+  static directory cache in its image pages, with no heap allocation and an
+  explicit 20-page (80 KiB) stack; current measurements are in
+  [STORAGE-ARCHITECTURE](../storage/STORAGE-ARCHITECTURE.md#88-verification-and-memory-budget).
+- The storage service reaps handles of dead process instances before serving
+  requests, using `SYS_IDENTITY_VERIFY` for each live handle owner and
+  releasing mount lifecycle counts. This is request-driven, not an
+  asynchronous process-exit callback; stale owner identities also prevent a
+  new process or reused PID from using old handles, and unmount clears the
+  volume's handles.
 - The sequential tests still run one process at a time. A separate bounded
   concurrent path runs two ring-3 processes under timer preemption with saved
   frames, separate CR3 roots, per-task `FxSaveArea` x87/SSE state and frame

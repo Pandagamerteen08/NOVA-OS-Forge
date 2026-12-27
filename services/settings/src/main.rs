@@ -26,7 +26,7 @@ use core::panic::PanicInfo;
 
 use common::{
     Aligned, MAX_IPC, close_handle, copy_text, exit_process, find_writable_volume,
-    ipc_receive_poll, ipc_reply_bytes, log_number, log_text, parse_text, read_struct,
+    ipc_receive_identity_poll, ipc_reply_bytes, log_number, log_text, parse_text, read_struct,
     storage_read_file, storage_write_file_atomic,
 };
 use nova_settings::{
@@ -34,7 +34,8 @@ use nova_settings::{
     ValueKind, decode_settings_store, encode_settings_store, key_spec, validate_key_registered,
 };
 use nova_syscall::{
-    MAX_TRANSFER_HANDLES, STATUS_CANCELED, STATUS_FAULT, STATUS_INVALID_ARGUMENT, STATUS_IO,
+    CallerIdentity, MAX_TRANSFER_HANDLES, STATUS_CANCELED, STATUS_FAULT, STATUS_INVALID_ARGUMENT,
+    STATUS_IO,
     STATUS_NO_DEVICE, STATUS_NOT_FOUND, STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_PEER_DEAD,
     STATUS_PERMISSION, STATUS_STATE, STATUS_TIMEOUT,
 };
@@ -717,6 +718,7 @@ fn handle_request(
     payload_len: usize,
     handle_count: u32,
     installed_handles: [u64; MAX_TRANSFER_HANDLES],
+    caller: &CallerIdentity,
 ) {
     for handle in installed_handles.iter().take(handle_count as usize) {
         close_handle(*handle);
@@ -743,6 +745,10 @@ fn handle_request(
         let _ = send_reply(reply_handle, &request, STATUS_INVALID_ARGUMENT, 0, "");
         return;
     }
+    if caller.validate().is_err() {
+        let _ = send_reply(reply_handle, &request, STATUS_PERMISSION, 0, "");
+        return;
+    }
     match request.opcode {
         OP_GET => {
             let _ = handle_get(reply_handle, &request);
@@ -751,7 +757,11 @@ fn handle_request(
             let _ = handle_set(reply_handle, &request);
         }
         OP_RESET => {
-            let _ = handle_reset(reply_handle, &request);
+            if caller.is_system_service() {
+                let _ = handle_reset(reply_handle, &request);
+            } else {
+                let _ = send_reply(reply_handle, &request, STATUS_PERMISSION, 0, "");
+            }
         }
         OP_STATUS => {
             let _ = handle_status(reply_handle, &request);
@@ -771,20 +781,21 @@ fn panic_handler(_info: &PanicInfo) -> ! {
 fn event_loop() -> ! {
     loop {
         let buffer_ptr = unsafe { core::ptr::addr_of_mut!(REQUEST_BUFFER.0).cast::<u8>() };
-        match ipc_receive_poll(ENDPOINT_HANDLE, buffer_ptr, MAX_IPC as u32, 1) {
+        match ipc_receive_identity_poll(ENDPOINT_HANDLE, buffer_ptr, MAX_IPC as u32, 1) {
             Ok(response) => {
-                if response.reply_handle == 0 {
+                if response.response.reply_handle == 0 {
                     continue;
                 }
-                let payload_len = response.payload_len as usize;
+                let payload_len = response.response.payload_len as usize;
                 if payload_len > MAX_IPC {
                     continue;
                 }
                 handle_request(
-                    response.reply_handle,
+                    response.response.reply_handle,
                     payload_len,
-                    response.handle_count,
-                    response.installed_handles,
+                    response.response.handle_count,
+                    response.response.installed_handles,
+                    &response.identity,
                 );
             }
             Err(STATUS_TIMEOUT) | Err(STATUS_CANCELED) => continue,

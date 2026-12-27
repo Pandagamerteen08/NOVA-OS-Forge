@@ -92,10 +92,10 @@ and only the explicit runtime-asset allowlist
 (`/assets/audio/startup/startup-chime.wav` and
 `/assets/fonts/spleen/{spleen-8x16.bdf,LICENSE,AUTHORS}`); the previous 15 s
 development menu wait is removed. Diagnostic kernels and the storage probe are
-not in the production ISO: the suite defines seven sequential tests (`normal`,
-`storage_probe`, `exception`, `page_fault`, `block`, `driver`, `dma`), with
-normal/driver/DMA booting the production ISO and the other four building
-isolated temporary single-entry images outside the repository. The production
+not in the production ISO: the suite defines eight sequential tests (`normal`,
+`storage_probe`, `storage_write`, `exception`, `page_fault`, `block`, `driver`,
+`dma`), with normal/driver/DMA booting the production ISO and the other five
+building isolated temporary single-entry images outside the repository. The production
 supervisor starts the startup overlay and trusted storage service, queries
 real volume state over IPC (including no device) and never launches the probe;
 the probe runs only in the isolated `storage_probe` diagnostic with a

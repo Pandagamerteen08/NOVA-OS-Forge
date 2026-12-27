@@ -28,6 +28,19 @@ impl SessionController {
         self.current.is_some()
     }
 
+    /// Clears the current session after sign-out or a failed sign-in bind.
+    pub fn clear(&mut self) {
+        self.current = None;
+    }
+
+    /// Restores a previously captured session snapshot after a failed bind.
+    ///
+    /// The service calls this when credential verification succeeded but the
+    /// kernel rejected the principal bind, so no session changes remain.
+    pub fn restore(&mut self, previous: Option<SessionIdentity>) {
+        self.current = previous;
+    }
+
     /// Signs in with a username and password. On success the controller holds
     /// the new unlocked identity. Any existing session is replaced only after
     /// the new credentials verify.
@@ -205,6 +218,22 @@ mod tests {
         assert_eq!(unlocked.signed_in_at, 100);
         assert_eq!(controller.sign_out(&mut store, 1400), Ok(None));
         assert!(!controller.is_signed_in());
+    }
+
+    #[test]
+    fn clear_and_restore_roll_back_a_session_snapshot() {
+        let (mut store, _owner, bob) = store_with_users();
+        let mut controller = SessionController::new();
+        let identity = controller
+            .sign_in(&mut store, "bob", "silver mountain lake 83", 100)
+            .unwrap();
+        assert_eq!(identity.account, bob);
+        let snapshot = controller.current();
+        controller.clear();
+        assert!(!controller.is_signed_in());
+        controller.restore(snapshot);
+        assert!(controller.is_signed_in());
+        assert_eq!(controller.current().expect("restored").account, bob);
     }
 
     #[test]

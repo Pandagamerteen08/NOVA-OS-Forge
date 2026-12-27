@@ -63,7 +63,7 @@ The current testing candidate's exact size, SHA-256, `source_commit`,
 runtime-asset records are in `build/testing/nova-os-uefi-candidate.json` and
 `build/testing/nova-os-uefi-candidate.iso.sha256`, which must match the ISO.
 A working-build testing candidate can carry `source_dirty: true`; a final
-candidate is built and validated only from a clean commit. The seven-test
+candidate is built and validated only from a clean commit. The eight-test
 result is written to `build/testing/nova-os-uefi-candidate.validation.json`.
 When the current testing ISO is replaced, its old checksum, manifest and
 validation record are retained as the previous testing files; the new current
@@ -91,10 +91,11 @@ Other local paths:
   source, size and SHA-256.
 - `build/testing/nova-os-uefi-candidate.validation.json` is boot-test evidence.
   It records the ISO path, `required_entries`, SHA-256, size, `source_commit`,
-  `source_dirty` and the results of the seven tests (`normal`, `storage_probe`,
-  `exception`, `page_fault`, `block`, `driver`, `dma`). For a validated
-  candidate, all seven must be `passed` and the hash, size, source commit and
-  clean state must match the ISO and manifest. The four diagnostic tests build
+  `source_dirty` and the results of the eight tests (`normal`, `storage_probe`,
+  `storage_write`, `exception`, `page_fault`, `block`, `driver`, `dma`). For a
+  validated candidate, all eight must be `passed` and the hash, size, source
+  commit and clean state must match the ISO and manifest. The five diagnostic
+  tests build
   temporary single-entry images outside the repository and leave the testing
   ISO unchanged.
 - `build/testing/nova-os-uefi-previous.json`,
@@ -207,7 +208,7 @@ Expected reproducibility:
 
 - Rebuilding from the same source commit, `Cargo.lock`, `rust-toolchain.toml`,
   tracked Limine and OVMF payloads and compatible host tools must produce a
-  candidate that passes the same host checks and seven-test QEMU suite.
+  candidate that passes the same host checks and eight-test QEMU suite.
 - Byte-identical output is **not guaranteed** by the current tooling. The ISO
   generation step does not pin a source date or modification time, and the
   manifest and validation evidence record local paths. Kernel binaries and
@@ -225,11 +226,12 @@ following are met:
    has passed the complete `NOVA OS Validation` workflow on GitHub Actions with
    all six jobs successful, including the blocking FreeBSD VM tooling check.
 2. Host tests, host and freestanding checks, host and freestanding Clippy,
-   freestanding `block-test`, `exception-test`, `page-fault-test` and
-   `storage-probe-test` kernel Clippy, formatting, repository structure
+   freestanding `block-test`, `exception-test`, `page-fault-test`,
+   `storage-probe-test` and `storage-write-test` kernel Clippy, formatting, repository structure
    verification and the custom badge check pass.
-3. The seven-test QEMU suite passes on that exact testing ISO: `normal`,
-   `storage_probe`, `exception`, `page_fault`, `block`, `driver` and `dma`.
+3. The eight-test QEMU suite passes on that exact testing ISO: `normal`,
+   `storage_probe`, `storage_write`, `exception`, `page_fault`, `block`,
+   `driver` and `dma`.
    The suite writes `build/testing/nova-os-uefi-candidate.validation.json`
    only when every test passes.
 4. The testing checksum file, manifest and boot-test evidence all report the
@@ -245,10 +247,11 @@ following are met:
 
 Tooling note: `promote-known-good` checks the testing checksum, manifest,
 evidence hash and size, requires the manifest and evidence to match the clean
-current Git commit, requires all seven boot tests (`normal`, `storage_probe`,
-`exception`, `page_fault`, `block`, `driver`, `dma`) to be `passed`, and
+current Git commit, requires all eight boot tests (`normal`, `storage_probe`,
+`storage_write`, `exception`, `page_fault`, `block`, `driver`, `dma`) to be
+`passed`, and
 validates the ISO structure and the single `NOVA OS` production entry. The
-suite itself fails and writes no evidence unless all seven tests pass.
+suite itself fails and writes no evidence unless all eight tests pass.
 Promotion still relies on human checks for CI status, independent review and
 owner approval; the current promotion code does not verify CI state. That
 remains a manual or future hardening item.

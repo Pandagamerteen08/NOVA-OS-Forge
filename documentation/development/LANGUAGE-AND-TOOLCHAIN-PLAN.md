@@ -1,7 +1,7 @@
 # NOVA OS Language and Toolchain Plan
 
 **Status:** Working language policy and staged adoption plan
-**Last updated:** 2026-12-20
+**Last updated:** 2026-12-21
 
 ## 1. Purpose
 
@@ -131,6 +131,29 @@ support.
 
 Python is not a kernel dependency and must not become one. It stays optional
 host automation. PowerShell remains the primary Windows workflow.
+
+### 4.1 Python growth control
+
+The owner directive of 2026-12-21 (D-122) keeps Python growth as small as
+reasonably possible without unnecessary rewrites. Current GitHub Languages API
+data (queried 2026-12-21, 7,973,504 counted bytes) is Rust 89.87% (7,165,975
+bytes), Python 9.57% (762,690 bytes), Linker Script 0.38% (30,628 bytes),
+PowerShell 0.12% (9,518 bytes) and Shell 0.06% (4,693 bytes). This is a dated
+snapshot; `assets/badges/data.json` and the existing badge workflow stay the
+live source.
+
+- Prefer Rust, existing Rust tooling and existing crates for new functionality.
+  Put new filesystem image builders, checkers and host format tools in Rust
+  `devtools/` or crates, not Python.
+- Keep PowerShell as the Windows host entry point and Shell as the POSIX host
+  entry point. They stay thin wrappers over the shared CLI; do not duplicate
+  implementations across Python, PowerShell and Shell.
+- Retain existing Python build, boot-test, runtime-acceptance, badge and unit
+test tooling. Do not rewrite it merely to change a percentage.
+- Do not turn Python into an OS runtime dependency or add an interpreter to the
+  image, Terminal or user space.
+- Do not change `.gitattributes`, file names or classifications to improve
+  percentages.
 
 ## 5. Systems and interoperability languages
 

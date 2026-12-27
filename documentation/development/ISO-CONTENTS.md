@@ -157,15 +157,15 @@ The diagnostic definitions live in `core/project.py::DIAGNOSTIC_ENTRIES`:
 
 | Diagnostic key | Kernel feature | Extra QEMU input |
 | --- | --- | --- |
-| `storage_probe` | `storage-probe-test` | Disposable three-volume FAT disk fixture |
+| `storage_probe` | `storage-probe-test` | Disposable eight-partition FAT disk fixture (five mounted, two unrecognized, one slot-limit) |
 | `exception` | `exception-test` | None |
 | `page_fault` | `page-fault-test` | None |
 | `block` | `block-test` | Disposable read-only GPT/FAT disk on an i440fx machine |
 
 The `driver` and `dma` tests boot the production `nova-kernel` with an
 emulated QEMU `edu` device; they do not have separate diagnostic kernels. The
-seven sequential suite tests are `normal`, `storage_probe`, `exception`,
-`page_fault`, `block`, `driver` and `dma`.
+eight sequential suite tests are `normal`, `storage_probe`, `storage_write`,
+`exception`, `page_fault`, `block`, `driver` and `dma`.
 
 ## Files that are not in the ISO
 
@@ -198,8 +198,10 @@ These tracked or generated items are deliberately absent:
   no-device storage state; it rejects storage-probe markers and legacy ATA,
   storage, GPT, partition and FAT test markers on ordinary boot.
 - The `storage_probe` diagnostic test boots its own temporary ISO with the
-  disposable disk fixture and expects the storage probe to report volumes=3,
-  directory enumeration, reads and negative checks while the production ISO
-  remains unchanged.
+  disposable eight-partition disk fixture and expects the storage probe to
+  report `volumes=5 dirs=4 reads=10 negative=30` and the partition-state line
+  `partitions=8 mounted=5 unrecognized=2 slot_limit=1` while the production ISO
+  remains unchanged. The `storage_write` diagnostic test uses its separate
+  six-partition writable FAT32/NovaFS fixture across three boots.
 
 [Back to top](#nova-os-iso-contents)

@@ -236,10 +236,17 @@ class ProductionMetadataTests(unittest.TestCase):
 
     def test_diagnostic_kernels_are_separate_and_not_in_production_entries(self):
         keys = [entry["key"] for entry in p.DIAGNOSTIC_ENTRIES]
-        self.assertEqual(keys, ["storage_probe", "exception", "page_fault", "block"])
+        self.assertEqual(
+            keys,
+            ["storage_probe", "storage_write", "exception", "page_fault", "block"],
+        )
         self.assertEqual(
             p.DIAGNOSTIC_ENTRY_BY_KEY["storage_probe"]["features"],
             ("storage-probe-test",),
+        )
+        self.assertEqual(
+            p.DIAGNOSTIC_ENTRY_BY_KEY["storage_write"]["features"],
+            ("storage-write-test",),
         )
         self.assertNotIn(p.DIAGNOSTIC_ENTRY_BY_KEY["block"], p.BOOT_ENTRIES)
         production_kernels = {entry["kernel"] for entry in p.BOOT_ENTRIES}
@@ -300,6 +307,7 @@ class ProductionMetadataTests(unittest.TestCase):
             (
                 "normal",
                 "storage_probe",
+                "storage_write",
                 "exception",
                 "page_fault",
                 "block",
@@ -749,6 +757,7 @@ class DiagnosticIsoTests(unittest.TestCase):
     def test_each_diagnostic_build_is_isolated_single_entry_and_outside_repo(self):
         markers = {
             "storage_probe": b"[TEST] Storage probe test build.",
+            "storage_write": b"[TEST] Storage write test build.",
             "exception": b"[TEST] Controlled CPU exception test build.",
             "page_fault": b"[TEST] Controlled page-fault test build.",
             "block": (

@@ -19,28 +19,30 @@ use nova_syscall::{
     BlockWriteRequest, BlockWriteResponse, DeviceListRequest, DeviceListResponse, ERROR_ARGUMENT,
     ERROR_FAULT, ERROR_INVALID, ERROR_PERMISSION, ERROR_STATE, EndpointCreateRequest,
     EndpointCreateResponse, HandleCloseRequest, HandleCloseResponse, HandleInfoRequest,
-    HandleInfoResponse, InputPollRequest, InputPollResponse, InputStatusRequest,
-    InputStatusResponse, IpcCallRequest, IpcCallResponse, IpcCancelRequest, IpcCancelResponse,
-    IpcReceiveRequest, IpcReceiveResponse, IpcReplyRequest, IpcReplyResponse, IpcSendRequest,
-    IpcSendResponse, KEY_EVENT_BYTES, MAX_SPAWN_IMAGE_BYTES, MAX_WRITE_BYTES, MEMORY_FLAG_FRAMES,
-    MEMORY_FLAG_HEAP, MEMORY_INFO_BYTES, NetInfoRequest, NetInfoResponse, NetRxRequest,
-    NetRxResponse, NetTxRequest, NetTxResponse, NexeSpawnRequest, NexeSpawnResponse,
-    PROCESS_INFO_BYTES, PROCESS_SNAPSHOT_BYTES, PowerRequest, PowerResponse, RandomRequest,
-    RandomResponse, ResponseHeader, STATUS_INVALID_ARGUMENT, SURFACE_INFO_BYTES,
-    SURFACE_PRESENT_BYTES, SYS_ASSET_INFO, SYS_ASSET_READ, SYS_AUDIO_INFO, SYS_AUDIO_WRITE,
-    SYS_BLOCK_FLUSH, SYS_BLOCK_INFO, SYS_BLOCK_READ, SYS_BLOCK_WRITE, SYS_DEVICE_LIST,
-    SYS_ENDPOINT_CREATE, SYS_EXIT, SYS_GETPID, SYS_GETPPID, SYS_HANDLE_CLOSE, SYS_HANDLE_INFO,
-    SYS_INPUT_POLL, SYS_INPUT_STATUS, SYS_IPC_CALL, SYS_IPC_CANCEL, SYS_IPC_RECEIVE, SYS_IPC_REPLY,
-    SYS_IPC_SEND, SYS_KEY_READ, SYS_MEMORY_INFO, SYS_NET_INFO, SYS_NET_RX, SYS_NET_TX,
-    SYS_NEXE_SPAWN, SYS_POWER, SYS_PROCESS_INFO, SYS_RANDOM, SYS_SERVICE_START,
-    SYS_SHARED_SURFACE_CREATE, SYS_SHARED_SURFACE_INFO, SYS_SHARED_SURFACE_MAP,
-    SYS_SHARED_SURFACE_UNMAP, SYS_SPAWN, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT, SYS_SYSTEM_INFO,
-    SYS_UPTIME_INFO, SYS_WAIT, SYS_WAIT_TRY, SYS_WRITE, SYS_YIELD, SYSTEM_INFO_BYTES,
-    ServiceStartRequest, ServiceStartResponse, SharedSurfaceCreateRequest,
-    SharedSurfaceCreateResponse, SharedSurfaceInfoRequest, SharedSurfaceInfoResponse,
-    SharedSurfaceMapRequest, SharedSurfaceMapResponse, SharedSurfaceUnmapRequest,
-    SharedSurfaceUnmapResponse, UPTIME_INFO_BYTES, WaitTryRequest, WaitTryResponse, dispatch,
-    is_error, is_valid_exit_status,
+    HandleInfoResponse, IdentityBindRequest, IdentityBindResponse, IdentityInfoRequest,
+    IdentityInfoResponse, IdentityVerifyRequest, IdentityVerifyResponse, InputPollRequest,
+    InputPollResponse, InputStatusRequest, InputStatusResponse, IpcCallRequest, IpcCallResponse,
+    IpcCancelRequest, IpcCancelResponse, IpcReceiveIdentityResponse, IpcReceiveRequest,
+    IpcReceiveResponse, IpcReplyRequest, IpcReplyResponse, IpcSendRequest, IpcSendResponse,
+    KEY_EVENT_BYTES, MAX_SPAWN_IMAGE_BYTES, MAX_WRITE_BYTES, MEMORY_FLAG_FRAMES, MEMORY_FLAG_HEAP,
+    MEMORY_INFO_BYTES, NetInfoRequest, NetInfoResponse, NetRxRequest, NetRxResponse, NetTxRequest,
+    NetTxResponse, NexeSpawnRequest, NexeSpawnResponse, PROCESS_INFO_BYTES, PROCESS_SNAPSHOT_BYTES,
+    PowerRequest, PowerResponse, RandomRequest, RandomResponse, ResponseHeader,
+    STATUS_INVALID_ARGUMENT, SURFACE_INFO_BYTES, SURFACE_PRESENT_BYTES, SYS_ASSET_INFO,
+    SYS_ASSET_READ, SYS_AUDIO_INFO, SYS_AUDIO_WRITE, SYS_BLOCK_FLUSH, SYS_BLOCK_INFO,
+    SYS_BLOCK_READ, SYS_BLOCK_WRITE, SYS_DEVICE_LIST, SYS_ENDPOINT_CREATE, SYS_EXIT, SYS_GETPID,
+    SYS_GETPPID, SYS_HANDLE_CLOSE, SYS_HANDLE_INFO, SYS_IDENTITY_BIND, SYS_IDENTITY_INFO,
+    SYS_IDENTITY_VERIFY, SYS_INPUT_POLL, SYS_INPUT_STATUS, SYS_IPC_CALL, SYS_IPC_CANCEL,
+    SYS_IPC_RECEIVE, SYS_IPC_RECEIVE_IDENTITY, SYS_IPC_REPLY, SYS_IPC_SEND, SYS_KEY_READ,
+    SYS_MEMORY_INFO, SYS_NET_INFO, SYS_NET_RX, SYS_NET_TX, SYS_NEXE_SPAWN, SYS_POWER,
+    SYS_PROCESS_INFO, SYS_RANDOM, SYS_SERVICE_START, SYS_SHARED_SURFACE_CREATE,
+    SYS_SHARED_SURFACE_INFO, SYS_SHARED_SURFACE_MAP, SYS_SHARED_SURFACE_UNMAP, SYS_SPAWN,
+    SYS_SURFACE_INFO, SYS_SURFACE_PRESENT, SYS_SYSTEM_INFO, SYS_UPTIME_INFO, SYS_WAIT,
+    SYS_WAIT_TRY, SYS_WRITE, SYS_YIELD, SYSTEM_INFO_BYTES, ServiceStartRequest,
+    ServiceStartResponse, SharedSurfaceCreateRequest, SharedSurfaceCreateResponse,
+    SharedSurfaceInfoRequest, SharedSurfaceInfoResponse, SharedSurfaceMapRequest,
+    SharedSurfaceMapResponse, SharedSurfaceUnmapRequest, SharedSurfaceUnmapResponse,
+    UPTIME_INFO_BYTES, WaitTryRequest, WaitTryResponse, dispatch, is_error, is_valid_exit_status,
 };
 
 use super::idt;
@@ -300,6 +302,10 @@ pub extern "C" fn nova_syscall_handler(frame: *mut u64) -> u64 {
         | SYS_ENDPOINT_CREATE
         | SYS_IPC_SEND
         | SYS_IPC_RECEIVE
+        | SYS_IPC_RECEIVE_IDENTITY
+        | SYS_IDENTITY_BIND
+        | SYS_IDENTITY_INFO
+        | SYS_IDENTITY_VERIFY
         | SYS_IPC_REPLY
         | SYS_IPC_CANCEL
         | SYS_BLOCK_INFO
@@ -348,6 +354,10 @@ pub extern "C" fn nova_syscall_handler(frame: *mut u64) -> u64 {
         | SYS_ENDPOINT_CREATE
         | SYS_IPC_SEND
         | SYS_IPC_RECEIVE
+        | SYS_IPC_RECEIVE_IDENTITY
+        | SYS_IDENTITY_BIND
+        | SYS_IDENTITY_INFO
+        | SYS_IDENTITY_VERIFY
         | SYS_IPC_REPLY
         | SYS_IPC_CANCEL
         | SYS_BLOCK_INFO
@@ -473,6 +483,42 @@ fn extended_user_call(
             resp_ptr,
             resp_len,
             |request, response| crate::ipc::syscall_receive(pid, frame, request, response),
+        ),
+        SYS_IPC_RECEIVE_IDENTITY => {
+            with_record::<IpcReceiveRequest, IpcReceiveIdentityResponse, _>(
+                space,
+                req_ptr,
+                req_len,
+                resp_ptr,
+                resp_len,
+                |request, response| {
+                    crate::ipc::syscall_receive_identity(pid, frame, request, response)
+                },
+            )
+        }
+        SYS_IDENTITY_BIND => with_record::<IdentityBindRequest, IdentityBindResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::principal::syscall_identity_bind(pid, request, response),
+        ),
+        SYS_IDENTITY_INFO => with_record::<IdentityInfoRequest, IdentityInfoResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::principal::syscall_identity_info(pid, request, response),
+        ),
+        SYS_IDENTITY_VERIFY => with_record::<IdentityVerifyRequest, IdentityVerifyResponse, _>(
+            space,
+            req_ptr,
+            req_len,
+            resp_ptr,
+            resp_len,
+            |request, response| crate::principal::syscall_identity_verify(pid, request, response),
         ),
         SYS_IPC_REPLY => with_record::<IpcReplyRequest, IpcReplyResponse, _>(
             space,

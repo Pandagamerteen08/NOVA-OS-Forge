@@ -29,7 +29,7 @@ check       check the host and freestanding workspaces
 test        run the host-side workspace tests
 format      check formatting; --fix applies it
 build       build the kernel and a validated production ISO candidate
-boot-test   boot the production ISO and run isolated diagnostic tests (use --all for all seven)
+boot-test   boot the production ISO and run isolated diagnostic tests (use --all for all eight)
 vm          open the graphical virtual machine
 verify      check repository structure and references
 links       validate internal Markdown links and heading anchors

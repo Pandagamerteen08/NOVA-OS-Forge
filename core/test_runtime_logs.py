@@ -601,6 +601,29 @@ class FatImageTests(unittest.TestCase):
                 runtime_logs.extract_runtime_logs(mbr_disk, partition_index=0), {}
             )
 
+    def test_fat16_extended_boot_parameters_are_not_read_as_fat32_geometry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "fat16-ebp.img"
+            builder = _FatBuilder(16)
+            builder.add_file(
+                "/system/runtime-logs/startup/runtime.log", b"fat16 ebp\n"
+            )
+            builder.create_raw(image)
+            with image.open("r+b") as stream:
+                # Non-zero extended boot parameters: drive number, reserved
+                # byte, boot signature 0x29, volume serial, label and type.
+                stream.seek(36)
+                stream.write(b"\x80\x00\x29\x34\x12\x56\x78")
+                stream.seek(43)
+                stream.write(b"NO NAME    FAT16   ")
+            volumes = runtime_logs.find_volumes(image)
+            self.assertEqual(len(volumes), 1)
+            self.assertEqual(volumes[0].fat_type, 16)
+            self.assertEqual(
+                runtime_logs.extract_runtime_logs(image),
+                {"startup/runtime.log": b"fat16 ebp\n"},
+            )
+
     def test_gpt_partition_is_selected_and_extracted(self):
         with tempfile.TemporaryDirectory() as tmp:
             image = Path(tmp) / "gpt.img"

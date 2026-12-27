@@ -318,7 +318,7 @@ request and manual dispatch. It has these jobs:
   tests, host Clippy and freestanding Clippy with `-D warnings`. Ubuntu also
   runs the offline custom badge check and Markdown lint.
 - Consolidated QEMU boot validation on Windows and Linux: build the
-  single-entry production-format testing ISO and run all seven sequential
+  single-entry production-format testing ISO and run all eight sequential
   boot tests through `boot-test --all`. These jobs upload the testing
   manifest, checksum and validation JSON; routine logs rely on GitHub Actions
   step output.

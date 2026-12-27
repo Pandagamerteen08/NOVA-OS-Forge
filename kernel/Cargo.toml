@@ -32,6 +32,11 @@ page-fault-test = []
 # a disposable disk. Normal boot never uses this feature or embedding.
 storage-probe-test = []
 
+# Development-only writable-FAT32/NovaFS probe build. Uses the same diagnostic
+# service entry point and disposable disk fixtures. Normal boot never enables
+# or embeds this probe.
+storage-write-test = []
+
 [dependencies]
 nova-acpi = { path = "../crates/acpi" }
 nova-apic = { path = "../crates/apic" }

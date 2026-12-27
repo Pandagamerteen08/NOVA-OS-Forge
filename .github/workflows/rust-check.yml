@@ -116,12 +116,16 @@ jobs:
       - name: Run Clippy on freestanding storage-probe-test kernel
         run: cargo clippy -p nova-kernel --features storage-probe-test --target x86_64-unknown-none -- -D warnings
 
+      - name: Run Clippy on freestanding storage-write-test kernel
+        run: cargo clippy -p nova-kernel --features storage-write-test --target x86_64-unknown-none -- -D warnings
+
   # ----------------------------------------------------------------
   # QEMU boot validation. The production ISO has one NOVA OS entry and
   # the normal kernel only. The suite boots that image, then builds and
   # boots isolated temporary single-entry diagnostic images sequentially
-  # (storage probe with a disposable disk, CPU exception, page fault,
-  # block device with a disposable disk) plus the driver and DMA checks.
+  # (storage probe and storage write with disposable disks, CPU exception,
+  # page fault, block device with a disposable disk) plus the driver and DMA
+  # checks.
   # ----------------------------------------------------------------
   boot-windows:
     name: Consolidated QEMU boot validation (Windows)

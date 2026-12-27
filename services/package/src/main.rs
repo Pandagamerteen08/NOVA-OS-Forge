@@ -22,17 +22,18 @@ use core::mem::size_of;
 use core::panic::PanicInfo;
 
 use common::{
-    Aligned, MAX_IPC, exit_process, find_writable_volume, ipc_receive_poll, ipc_reply_bytes,
-    log_number, log_text, parse_text, read_struct, storage_read_file, storage_write_file_atomic,
+    Aligned, MAX_IPC, exit_process, find_writable_volume, ipc_receive_identity_poll,
+    ipc_reply_bytes, log_number, log_text, parse_text, read_struct, storage_read_file,
+    storage_write_file_atomic,
 };
 use nova_packages::{
     HistoryAction, MAX_PACKAGE_DATABASE_BYTES, PackageDatabase, PackagePersistenceError,
     PackageScope, Version, decode_package_database, encode_package_database,
 };
 use nova_syscall::{
-    MAX_TRANSFER_HANDLES, STATUS_BUSY, STATUS_CANCELED, STATUS_FAULT, STATUS_INVALID_ARGUMENT,
-    STATUS_NO_DEVICE, STATUS_NOT_FOUND, STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_STATE,
-    STATUS_TIMEOUT,
+    CallerIdentity, MAX_TRANSFER_HANDLES, STATUS_BUSY, STATUS_CANCELED, STATUS_FAULT,
+    STATUS_INVALID_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_FOUND, STATUS_NOT_SUPPORTED, STATUS_OK,
+    STATUS_PERMISSION, STATUS_STATE, STATUS_TIMEOUT,
 };
 
 const STORAGE_HANDLE: u64 = 0x0001_0001;
@@ -440,6 +441,7 @@ fn handle_request(
     payload_len: usize,
     handle_count: u32,
     installed_handles: [u64; MAX_TRANSFER_HANDLES],
+    caller: &CallerIdentity,
 ) -> bool {
     for handle in installed_handles.iter().take(handle_count as usize) {
         common::close_handle(*handle);
@@ -476,6 +478,31 @@ fn handle_request(
             STATUS_INVALID_ARGUMENT,
             0,
             b"malformed request",
+        );
+        return false;
+    }
+    if caller.validate().is_err() {
+        let _ = send_reply(
+            reply_handle,
+            &request,
+            STATUS_PERMISSION,
+            0,
+            b"invalid caller identity",
+        );
+        return false;
+    }
+    if !caller.is_system_service()
+        && matches!(
+            request.opcode,
+            OP_STOP | OP_REMOVE | OP_ROLLBACK | OP_INSTALL | OP_UPDATE
+        )
+    {
+        let _ = send_reply(
+            reply_handle,
+            &request,
+            STATUS_PERMISSION,
+            0,
+            b"permission denied",
         );
         return false;
     }
@@ -519,20 +546,21 @@ fn panic_handler(_info: &PanicInfo) -> ! {
 fn event_loop() -> ! {
     loop {
         let buffer_ptr = unsafe { core::ptr::addr_of_mut!(REQUEST_BUFFER.0).cast::<u8>() };
-        match ipc_receive_poll(ENDPOINT_HANDLE, buffer_ptr, MAX_IPC as u32, 1) {
+        match ipc_receive_identity_poll(ENDPOINT_HANDLE, buffer_ptr, MAX_IPC as u32, 1) {
             Ok(response) => {
-                if response.reply_handle == 0 {
+                if response.response.reply_handle == 0 {
                     continue;
                 }
-                let payload_len = response.payload_len as usize;
+                let payload_len = response.response.payload_len as usize;
                 if payload_len > MAX_IPC {
                     continue;
                 }
                 if handle_request(
-                    response.reply_handle,
+                    response.response.reply_handle,
                     payload_len,
-                    response.handle_count,
-                    response.installed_handles,
+                    response.response.handle_count,
+                    response.response.installed_handles,
+                    &response.identity,
                 ) {
                     exit_process(0);
                 }

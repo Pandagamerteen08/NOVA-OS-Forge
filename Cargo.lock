@@ -197,6 +197,7 @@ name = "nova-filesystem"
 version = "0.0.1"
 dependencies = [
  "nova-storage",
+ "nova-syscall",
 ]
 
 [[package]]
@@ -300,6 +301,9 @@ version = "0.0.1"
 [[package]]
 name = "nova-security"
 version = "0.0.1"
+dependencies = [
+ "nova-syscall",
+]
 
 [[package]]
 name = "nova-service-manager"

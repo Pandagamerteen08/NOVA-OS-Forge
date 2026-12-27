@@ -8,8 +8,11 @@ layer; see [FAT-FILE-READING.md](FAT-FILE-READING.md) and
 [FAT-PATH-RESOLUTION.md](FAT-PATH-RESOLUTION.md). This is a read-only
 filesystem submilestone below the roadmap's desktop phases. This layer itself
 does not mount a volume; a separate validated read-only mount boundary now
-exists in [FAT-MOUNT.md](FAT-MOUNT.md). No write path exists.
-**Last reviewed:** 2026-12-15
+exists in [FAT-MOUNT.md](FAT-MOUNT.md). This enumeration layer remains
+read-only; the separate bounded FAT32 writer and paged `DirectoryPage`
+streaming path are documented in
+[STORAGE-ARCHITECTURE.md](../storage/STORAGE-ARCHITECTURE.md).
+**Last reviewed:** 2026-12-22
 
 ## 1. Scope and layer boundary
 

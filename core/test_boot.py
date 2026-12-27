@@ -28,6 +28,7 @@ MARKER_SECTIONS = (
     "service",
     "storage_absent",
     "storage_probe",
+    "storage_write",
     "exception",
     "page_fault",
     "driver",
@@ -92,6 +93,7 @@ TERMINAL_MARKERS = MARKERS["terminal"]
 SERVICE_MARKERS = MARKERS["service"]
 STORAGE_ABSENT_MARKERS = MARKERS["storage_absent"]
 STORAGE_PROBE_MARKERS = MARKERS["storage_probe"]
+STORAGE_WRITE_MARKERS = MARKERS["storage_write"]
 EXCEPTION_MARKERS = MARKERS["exception"]
 PAGE_FAULT_MARKERS = MARKERS["page_fault"]
 DRIVER_MARKERS = MARKERS["driver"]
@@ -618,6 +620,8 @@ def _select_iso(argument):
 def _mode_key(args):
     if args.storage_probe_test:
         return "storage_probe"
+    if args.storage_write_test:
+        return "storage_write"
     if args.block_test:
         return "block"
     if args.page_fault_test:
@@ -1334,6 +1338,7 @@ def _command(
     device_test=False,
     machine="q35",
     block_disk=None,
+    blkdebug_config=None,
 ):
     command = [
         str(qemu),
@@ -1377,6 +1382,16 @@ def _command(
         # legacy IDE function, so the isolated storage-probe fixture adds the
         # compatible PIIX3 IDE device while keeping the q35 ECAM/ACPI hardware
         # profile. The isolated block test uses the i440fx built-in channel.
+        drive_file = block_disk.as_posix()
+        if blkdebug_config is not None:
+            # Keep both names relative and run QEMU from the fixture directory:
+            # a Windows drive colon inside blkdebug:config:image is ambiguous.
+            drive_file = (
+                "blkdebug:"
+                + Path(blkdebug_config).name
+                + ":"
+                + block_disk.name
+            )
         if machine == "q35":
             # Attach the disk explicitly to the added PIIX3 IDE function; the
             # built-in q35 AHCI controller owns the default ide.0 bus.
@@ -1385,7 +1400,7 @@ def _command(
                     "-device",
                     "piix3-ide,id=novaide",
                     "-drive",
-                    "file=" + block_disk.as_posix() + ",format=raw,if=none,id=novadisk",
+                    "file=" + drive_file + ",format=raw,if=none,id=novadisk",
                     "-device",
                     "ide-hd,drive=novadisk,bus=novaide.0",
                 ]
@@ -1395,7 +1410,7 @@ def _command(
                 [
                     "-drive",
                     "file="
-                    + block_disk.as_posix()
+                    + drive_file
                     + ",format=raw,if=ide,index=0,media=disk",
                 ]
             )
@@ -1948,7 +1963,7 @@ def _fnv1a(data):
     return value
 
 
-def _gpt_header(current_lba, backup_lba, entries_lba, entries_crc):
+def _gpt_header(current_lba, backup_lba, entries_lba, entries_crc, last_usable=GPT_LAST_USABLE_LBA):
     header = bytearray(512)
     struct.pack_into(
         "<8sIIIIQQQQ16sQIII",
@@ -1962,7 +1977,7 @@ def _gpt_header(current_lba, backup_lba, entries_lba, entries_crc):
         current_lba,
         backup_lba,
         34,
-        GPT_LAST_USABLE_LBA,
+        last_usable,
         bytes([0x42]) * 16,
         entries_lba,
         128,
@@ -2002,6 +2017,8 @@ def _fat_boot_sector(
     fats=2,
     sectors_per_cluster=1,
     ext_flags=0,
+    fs_type_label=b"",
+    fs_type_offset=54,
 ):
     """Build one deterministic 512-byte FAT boot sector from explicit fields."""
     sector = bytearray(512)
@@ -2017,6 +2034,10 @@ def _fat_boot_sector(
     struct.pack_into("<I", sector, 32, total32)
     struct.pack_into("<I", sector, 36, fat32)
     struct.pack_into("<H", sector, 40, ext_flags)
+    if fs_type_label:
+        if len(fs_type_label) != 8:
+            raise ValueError("FAT filesystem type label must be 8 bytes")
+        sector[fs_type_offset:fs_type_offset + 8] = fs_type_label
     sector[510:512] = b"\x55\xaa"
     return sector
 
@@ -2031,6 +2052,8 @@ def _fat32_boot_sector():
         fat32=512,
         reserved=32,
         ext_flags=0x0081,
+        fs_type_label=b"FAT32   ",
+        fs_type_offset=82,
     )
     struct.pack_into("<H", sector, 42, 0)
     struct.pack_into("<I", sector, 44, 2)
@@ -2496,10 +2519,14 @@ def _create_block_disk(directory=None):
     for lba in range(PARTITION_FIRST_LBA, PARTITION_LAST_LBA + 1):
         data[lba * 512:(lba + 1) * 512] = _partition_payload(lba, 53, 3, 0x5A)
 
-    fat12_boot = _fat_boot_sector(total16=64, fat16=1, root_entries=224)
+    fat12_boot = _fat_boot_sector(
+        total16=64, fat16=1, root_entries=224, fs_type_label=b"FAT12   "
+    )
     data[FAT12_FIRST_LBA * 512:(FAT12_FIRST_LBA + 1) * 512] = fat12_boot
 
-    fat16_boot = _fat_boot_sector(total16=4163, fat16=17, root_entries=512)
+    fat16_boot = _fat_boot_sector(
+        total16=4163, fat16=17, root_entries=512, fs_type_label=b"FAT16   "
+    )
     data[FAT16_FIRST_LBA * 512:(FAT16_FIRST_LBA + 1) * 512] = fat16_boot
 
     fat32_boot = _fat32_boot_sector()
@@ -2548,6 +2575,48 @@ def _create_block_disk(directory=None):
     }
 
     return image, expected
+
+
+STORAGE_PROBE_EXTRA_LBAS = (74800, 74944, 75088)
+
+
+def _create_storage_probe_disk(directory=None):
+    """Create the storage-probe disk with five mounted FAT and three extra partitions.
+
+    The base block-test fixture has three valid read-only FAT volumes. Three
+    further valid FAT12 partitions exercise the five-volume slot limit; the
+    FAT12 bytes are copied from the existing valid FAT12 partition.
+    """
+    image, expected = _create_block_disk(directory)
+    data = bytearray(image.read_bytes())
+    entries = bytearray(data[2 * 512:2 * 512 + 128 * 128])
+    source = bytes(data[FAT12_FIRST_LBA * 512:(FAT12_LAST_LBA + 1) * 512])
+    if len(source) != (FAT12_LAST_LBA - FAT12_FIRST_LBA + 1) * 512:
+        raise ValueError("unexpected FAT12 fixture length")
+    for offset, first_lba in enumerate(STORAGE_PROBE_EXTRA_LBAS):
+        last_lba = first_lba + (FAT12_LAST_LBA - FAT12_FIRST_LBA)
+        _add_gpt_partition(
+            entries,
+            5 + offset,
+            bytes([0x36 + offset]) * 16,
+            bytes([0x56 + offset]) * 16,
+            first_lba,
+            last_lba,
+            "NOVA-FAT12-" + str(offset + 1),
+        )
+        data[first_lba * 512:(last_lba + 1) * 512] = source
+    entries_crc = binascii.crc32(entries) & 0xFFFFFFFF
+    primary = _gpt_header(1, BLOCK_SECTORS - 1, 2, entries_crc)
+    backup = _gpt_header(
+        BLOCK_SECTORS - 1, 1, GPT_BACKUP_ENTRIES_LBA, entries_crc
+    )
+    data[1 * 512:2 * 512] = primary
+    data[2 * 512:2 * 512 + len(entries)] = entries
+    backup_offset = GPT_BACKUP_ENTRIES_LBA * 512
+    data[backup_offset:backup_offset + len(entries)] = entries
+    data[(BLOCK_SECTORS - 1) * 512:BLOCK_SECTORS * 512] = backup
+    image.write_bytes(data)
+    return image
 
 
 def _fat_match(pattern, variant, description, text, missing):
@@ -3165,7 +3234,7 @@ def _check_storage_probe(text, missing, block_disk, before_hash):
         reads = int(summary.group(3))
         negatives = int(summary.group(4))
 
-        if volumes != 3 or directories != 3 or reads != 10 or negatives != 21:
+        if volumes != 5 or directories != 4 or reads != 10 or negatives != 30:
             p.failed(
                 "The storage probe counts do not match the fixture expectations: "
                 + summary.group(0)
@@ -3182,6 +3251,15 @@ def _check_storage_probe(text, missing, block_disk, before_hash):
                 + ", negative="
                 + str(negatives)
             )
+
+    if "[IPC] Storage probe partitions=8 mounted=5 unrecognized=2 slot_limit=1" not in text:
+        p.failed("The storage probe did not verify all eight partition discovery states.")
+        missing.append("storage probe partition enumeration")
+    else:
+        p.ok(
+            "Storage probe enumerated eight partitions: five read-only FAT "
+            "volumes, two unrecognized partitions and one slot-limit FAT12 partition"
+        )
 
     failures = (
         "[SVC] Supervisor FAILED",
@@ -3309,6 +3387,716 @@ def _check_block(text, missing, expected, image, before_hash):
         p.ok("Disposable disk image unchanged: " + after_hash)
 
 
+STORAGE_WRITE_TOTAL_SECTORS = 106496
+STORAGE_WRITE_FAT_FIRST_LBA = 2048
+STORAGE_WRITE_FAT_LAST_LBA = 68628
+STORAGE_WRITE_NOVA_FIRST_LBA = 69632
+STORAGE_WRITE_NOVA_LAST_LBA = 102399
+STORAGE_WRITE_UNKNOWN_FIRST_LBA = 102400
+STORAGE_WRITE_UNKNOWN_LAST_LBA = 102463
+STORAGE_WRITE_DISABLED_FIRST_LBA = 102464
+STORAGE_WRITE_DISABLED_LAST_LBA = 102527
+STORAGE_WRITE_BAD_FAT_FIRST_LBA = 102528
+STORAGE_WRITE_BAD_FAT_LAST_LBA = 102655
+STORAGE_WRITE_BAD_NOVA_FIRST_LBA = 102656
+STORAGE_WRITE_BAD_NOVA_LAST_LBA = 102911
+STORAGE_WRITE_FAT32_SECTORS = 66581
+STORAGE_WRITE_NOVA_BLOCKS = 4096
+STORAGE_WRITE_PASS_LINE = (
+    "[STORAGE-WRITE] PASS volumes=2 streams=2 bytes=73024 flushes=3 "
+    "unmounts=2 faults=0 negatives=22"
+)
+STORAGE_WRITE_CONTINUATION_LINE = (
+    "[STORAGE-WRITE] continuation fat_entries=71 nova_entries=16 pages>64=ok"
+)
+STORAGE_WRITE_IDENTITY = re.compile(
+    r"\[STORAGE-WRITE\] identity auth=pass users=2 revoked=1 stale=rejected "
+    r"foreign=rejected invalid=rejected admin=ok negatives=(\d+)"
+)
+STORAGE_WRITE_ACCOUNTS_BOOTSTRAP = re.compile(
+    r"\[STORAGE-WRITE\] accounts bootstrap=pass negatives=(\d+)"
+)
+STORAGE_WRITE_ACCOUNTS = re.compile(
+    r"\[STORAGE-WRITE\] accounts runtime auth=pass owner=created lock=pass "
+    r"unlock=pass signout=pass negatives=(\d+)"
+)
+STORAGE_WRITE_PARTITIONS_LINE = "[STORAGE-WRITE] enumerate partitions=6 total=6"
+STORAGE_WRITE_STATS = re.compile(
+    r"\[STORAGE-WRITE\] STATS stack=(\d+) stack_limit=(\d+) samples=(\d+) "
+    r"static=(\d+) static_limit=(\d+) cache=(\d+) open_files=(\d+) open_dirs=(\d+) "
+    r"reply=(\d+) partitions=(\d+) volumes=(\d+)"
+)
+STORAGE_WRITE_REBOOT_LINE = "[STORAGE-WRITE] REBOOT volumes=2 files=2 bytes=73024"
+STORAGE_WRITE_FAULT_LINE = "[STORAGE-WRITE] FAULT retained=2 mounted=2 dirty=2"
+STORAGE_WRITE_FAULT_SUMMARY = (
+    "[STORAGE-WRITE] FAULT volumes=2 failed_mutations=2 failed_flushes=4 "
+    "refused_unmounts=3 negatives=10"
+)
+STORAGE_WRITE_IDENTITIES = re.compile(
+    r"\[STORAGE-WRITE\] identities 0=([0-9a-f]{32}) 1=([0-9a-f]{32})"
+)
+STORAGE_WRITE_FAILURES = (
+    "[STORAGE-WRITE] FAILED",
+    "[ACCOUNTS] FAILED",
+    "[SVC] Supervisor FAILED",
+    "[SVC] Storage service FAILED",
+    "[SVC] Storage service handle grant invalid.",
+    "[SVC] PANIC",
+)
+
+
+def _create_storage_write_disk(directory, fault):
+    """Create a disposable 52 MiB GPT disk with writable FAT32 and NovaFS.
+
+    Partition 0 is a mirror-FAT FAT32 volume with one seeded file, so the
+    fault boot can open and mutate an existing file without a metadata create.
+    Partition 1 is a clean 4096-block NovaFS volume with an empty root.
+    Normal labels use ``NOVA-WRITE-*`` and fault labels ``NOVA-FAULT-*``.
+    """
+    handle, name = tempfile.mkstemp(
+        prefix="nova-storage-write-fault-" if fault else "nova-storage-write-",
+        suffix=".img",
+        dir=str(directory) if directory is not None else None,
+    )
+    os.close(handle)
+    image = Path(name)
+    total_sectors = STORAGE_WRITE_TOTAL_SECTORS
+    data = bytearray(total_sectors * 512)
+
+    mbr = bytearray(512)
+    mbr[446 + 4] = 0xEE
+    struct.pack_into("<I", mbr, 446 + 8, 1)
+    struct.pack_into("<I", mbr, 446 + 12, total_sectors - 1)
+    mbr[510:512] = b"\x55\xaa"
+    data[0:512] = mbr
+
+    entries = bytearray(128 * 128)
+    label_prefix = "NOVA-FAULT-" if fault else "NOVA-WRITE-"
+    guid_base = 0x80 if fault else 0x70
+    _add_gpt_partition(
+        entries,
+        0,
+        bytes([0xAB]) * 16,
+        bytes([guid_base + 1]) * 16,
+        STORAGE_WRITE_FAT_FIRST_LBA,
+        STORAGE_WRITE_FAT_LAST_LBA,
+        label_prefix + "FAT32",
+    )
+    _add_gpt_partition(
+        entries,
+        1,
+        bytes([0xAC]) * 16,
+        bytes([guid_base + 2]) * 16,
+        STORAGE_WRITE_NOVA_FIRST_LBA,
+        STORAGE_WRITE_NOVA_LAST_LBA,
+        label_prefix + "NOVAFS",
+    )
+    _add_gpt_partition(
+        entries,
+        2,
+        bytes([0xAD]) * 16,
+        bytes([guid_base + 3]) * 16,
+        STORAGE_WRITE_UNKNOWN_FIRST_LBA,
+        STORAGE_WRITE_UNKNOWN_LAST_LBA,
+        label_prefix + "UNKNOWN",
+    )
+    _add_gpt_partition(
+        entries,
+        3,
+        bytes([0xAE]) * 16,
+        bytes([guid_base + 4]) * 16,
+        STORAGE_WRITE_DISABLED_FIRST_LBA,
+        STORAGE_WRITE_DISABLED_LAST_LBA,
+        label_prefix + "DISABLED",
+    )
+    _add_gpt_partition(
+        entries,
+        4,
+        bytes([0xAF]) * 16,
+        bytes([guid_base + 5]) * 16,
+        STORAGE_WRITE_BAD_FAT_FIRST_LBA,
+        STORAGE_WRITE_BAD_FAT_LAST_LBA,
+        label_prefix + "BADFAT",
+    )
+    _add_gpt_partition(
+        entries,
+        5,
+        bytes([0xB0]) * 16,
+        bytes([guid_base + 6]) * 16,
+        STORAGE_WRITE_BAD_NOVA_FIRST_LBA,
+        STORAGE_WRITE_BAD_NOVA_LAST_LBA,
+        label_prefix + "BADNOVA",
+    )
+    entries_crc = binascii.crc32(entries) & 0xFFFFFFFF
+    last_usable = total_sectors - 34
+    backup_entries_lba = total_sectors - 33
+    primary = _gpt_header(1, total_sectors - 1, 2, entries_crc, last_usable)
+    backup = _gpt_header(
+        total_sectors - 1, 1, backup_entries_lba, entries_crc, last_usable
+    )
+    data[512:1024] = primary
+    data[1024:1024 + len(entries)] = entries
+    backup_offset = backup_entries_lba * 512
+    data[backup_offset:backup_offset + len(entries)] = entries
+    data[(total_sectors - 1) * 512:total_sectors * 512] = backup
+
+    # FAT32 partition: reserved 32, two mirrored FATs of 512 sectors, 1 sector
+    # clusters, 65525 clusters (FAT32 requires at least 65525).
+    first = STORAGE_WRITE_FAT_FIRST_LBA
+    boot = _fat_boot_sector(
+        total16=0,
+        fat16=0,
+        root_entries=0,
+        total32=STORAGE_WRITE_FAT32_SECTORS,
+        fat32=512,
+        reserved=32,
+        fats=2,
+        sectors_per_cluster=1,
+        ext_flags=0,
+        fs_type_label=b"FAT32   ",
+        fs_type_offset=82,
+    )
+    struct.pack_into("<H", boot, 42, 0)
+    struct.pack_into("<I", boot, 44, 2)
+    struct.pack_into("<H", boot, 48, 1)
+    struct.pack_into("<H", boot, 50, 6)
+    fsinfo = bytearray(512)
+    struct.pack_into("<I", fsinfo, 0, 0x41615252)
+    struct.pack_into("<I", fsinfo, 484, 0x61417272)
+    struct.pack_into("<I", fsinfo, 488, 65523)
+    struct.pack_into("<I", fsinfo, 492, 4)
+    struct.pack_into("<I", fsinfo, 508, 0xAA550000)
+    data[first * 512:(first + 1) * 512] = boot
+    data[(first + 1) * 512:(first + 2) * 512] = fsinfo
+    data[(first + 6) * 512:(first + 7) * 512] = boot
+    data[(first + 7) * 512:(first + 8) * 512] = fsinfo
+    fat = bytearray(512 * 512)
+    _set_fat32_entry(fat, 0, 0x0FFFFFF8)
+    _set_fat32_entry(fat, 1, 0x0FFFFFFF)
+    _set_fat32_entry(fat, 2, 0x0FFFFFFF)
+    _set_fat32_entry(fat, 3, 0x0FFFFFFF)
+    data[(first + 32) * 512:(first + 32) * 512 + len(fat)] = fat
+    data[(first + 32 + 512) * 512:(first + 32 + 512) * 512 + len(fat)] = fat
+    data_start = 32 + 2 * 512
+    root_offset = (first + data_start + 2 - 2) * 512
+    seed_slot = bytearray(32)
+    seed_slot[0:11] = b"SEED    TXT"
+    seed_slot[11] = 0x20
+    struct.pack_into("<H", seed_slot, 26, 3)
+    struct.pack_into("<I", seed_slot, 28, 4)
+    data[root_offset:root_offset + 32] = seed_slot
+    seed_offset = (first + data_start + 3 - 2) * 512
+    data[seed_offset:seed_offset + 4] = b"seed"
+
+    # NovaFS partition: 4096 4 KiB blocks, generation 1 in superblock slot 0,
+    # empty root directory node in block 2. Unused slot 1 reads as unformatted.
+    nova_offset = STORAGE_WRITE_NOVA_FIRST_LBA * 512
+    superblock = bytearray(4096)
+    superblock[0:8] = b"NOVAFS01"
+    struct.pack_into("<I", superblock, 8, 1)
+    struct.pack_into("<I", superblock, 12, 4096)
+    struct.pack_into("<I", superblock, 16, STORAGE_WRITE_NOVA_BLOCKS)
+    struct.pack_into("<I", superblock, 20, 0)
+    struct.pack_into("<Q", superblock, 24, 1)
+    struct.pack_into("<I", superblock, 32, 2)
+    struct.pack_into("<I", superblock, 36, 0)
+    struct.pack_into("<Q", superblock, 40, 2)
+    struct.pack_into(
+        "<I", superblock, 20, binascii.crc32(superblock) & 0xFFFFFFFF
+    )
+    root = bytearray(4096)
+    root[0:4] = b"NOD1"
+    struct.pack_into("<H", root, 4, 2)
+    root[6] = 1
+    root[7] = 0
+    struct.pack_into("<H", root, 24, 0x17)
+    struct.pack_into("<H", root, 26, 0)
+    struct.pack_into("<Q", root, 48, 1)
+    struct.pack_into("<I", root, 8, binascii.crc32(root) & 0xFFFFFFFF)
+    data[nova_offset:nova_offset + 4096] = superblock
+    data[nova_offset + 2 * 4096:nova_offset + 3 * 4096] = root
+
+    # Non-slot partitions: an empty unknown partition, a disabled exFAT hint,
+    # a FAT32 signature with invalid boot metadata, and a NovaFS partition with
+    # both superblock slots carrying the magic but invalid checksums.
+    disabled_sector = bytearray(512)
+    disabled_sector[0:3] = b"\xeb\x76\x90"
+    disabled_sector[3:11] = b"EXFAT   "
+    disabled_sector[510:512] = b"\x55\xaa"
+    data[
+        STORAGE_WRITE_DISABLED_FIRST_LBA * 512:STORAGE_WRITE_DISABLED_FIRST_LBA * 512 + 512
+    ] = disabled_sector
+    bad_fat_sector = bytearray(512)
+    bad_fat_sector[0:3] = b"\xeb\x58\x90"
+    bad_fat_sector[82:90] = b"FAT32   "
+    bad_fat_sector[510:512] = b"\x55\xaa"
+    data[
+        STORAGE_WRITE_BAD_FAT_FIRST_LBA * 512:STORAGE_WRITE_BAD_FAT_FIRST_LBA * 512 + 512
+    ] = bad_fat_sector
+    bad_nova_offset = STORAGE_WRITE_BAD_NOVA_FIRST_LBA * 512
+    data[bad_nova_offset:bad_nova_offset + 8] = b"NOVAFS01"
+    data[bad_nova_offset + 4096:bad_nova_offset + 4104] = b"NOVAFS01"
+
+    image.write_bytes(data)
+    return image
+
+
+def _run_storage_write_boot(
+    qemu, iso, run_temp, disk, label, timeout, stop_markers, blkdebug=None
+):
+    serial_path = run_temp / ("storage-write-" + label + "-serial.log")
+    stdout_path = run_temp / ("storage-write-" + label + "-stdout.log")
+    stderr_path = run_temp / ("storage-write-" + label + "-stderr.log")
+    variables = _temporary_vars(run_temp)
+    command = _command(
+        qemu,
+        iso,
+        serial_path,
+        variables,
+        "none",
+        False,
+        "q35",
+        disk,
+        blkdebug,
+    )
+    process = None
+    monitor = None
+    text = ""
+    try:
+        with open(stdout_path, "w", encoding="utf-8") as out, open(
+            stderr_path, "w", encoding="utf-8"
+        ) as err:
+            process = subprocess.Popen(
+                command,
+                cwd=str(run_temp if blkdebug is not None else p.ROOT),
+                stdin=subprocess.PIPE,
+                stdout=out,
+                stderr=err,
+            )
+            monitor = process.stdin
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                time.sleep(0.5)
+                if serial_path.is_file():
+                    text = serial_path.read_text(encoding="utf-8", errors="replace")
+                    if any(marker in text for marker in STORAGE_WRITE_FAILURES):
+                        break
+                    if all(marker in text for marker in stop_markers):
+                        break
+                if process.poll() is not None:
+                    break
+        if process.poll() is None:
+            p.info("Stopping QEMU...")
+            _stop_qemu(process)
+    finally:
+        _stop_qemu(process)
+        if monitor is not None:
+            try:
+                monitor.close()
+            except OSError:
+                pass
+        if variables.exists():
+            variables.unlink()
+    serial = ""
+    if serial_path.is_file():
+        serial = serial_path.read_text(encoding="utf-8", errors="replace")
+    return serial, serial_path, stdout_path, stderr_path
+
+
+def _save_storage_write_logs(report_dir, label, serial_path, stdout_path, stderr_path):
+    if report_dir is None:
+        return
+    report_dir.mkdir(parents=True, exist_ok=True)
+    for source in (serial_path, stdout_path, stderr_path):
+        if source.is_file():
+            shutil.copyfile(
+                source, report_dir / ("storage-write-" + label + "-" + source.name)
+            )
+
+
+def _check_storage_write_boot(serial, missing, label, kernel_name):
+    if not serial:
+        p.failed("storage_write " + label + " produced no serial output.")
+        missing.append("storage_write " + label + " serial output")
+        return
+    loaded = LIMINE_BOOT_PATH.search(ANSI_ESCAPE.sub("", serial))
+    if not loaded or loaded.group(1) != kernel_name:
+        actual = loaded.group(1) if loaded else "none"
+        p.failed(
+            "storage_write "
+            + label
+            + " loaded "
+            + actual
+            + " instead of "
+            + kernel_name
+            + "."
+        )
+        missing.append("storage_write " + label + " expected Limine kernel")
+    else:
+        p.ok("storage_write " + label + ": Limine loaded " + kernel_name)
+
+    for marker, description in STORAGE_WRITE_MARKERS:
+        if marker not in serial:
+            p.failed("storage_write " + label + " missing marker: " + marker)
+            missing.append("storage_write " + label + " " + description)
+    bad = [marker for marker in STORAGE_WRITE_FAILURES if marker in serial]
+    if bad:
+        p.failed(
+            "storage_write " + label + " reported failure markers: " + "; ".join(bad)
+        )
+        missing.append("storage_write " + label + " clean completion")
+    else:
+        p.ok("storage_write " + label + ": no probe, service or supervisor failure")
+
+
+def _check_storage_write(args, qemu, run_temp, iso, report_dir):
+    kernel_name = p.DIAGNOSTIC_ENTRY_BY_KEY["storage_write"]["kernel"]
+    missing = []
+    p.info("")
+    p.info("NOVA OS writable storage QEMU test")
+    p.info("QEMU: " + str(qemu))
+    p.info("Timeout: " + str(args.timeout) + " seconds per boot")
+    p.info(
+        "Test mode: FAT32 + NovaFS streaming, flush, unmount, reboot and "
+        "blkdebug flush-failure boots"
+    )
+
+    write_disk = _create_storage_write_disk(run_temp, False)
+    before_hash = hashlib.sha256(write_disk.read_bytes()).hexdigest()
+    p.info("Disposable writable disk: temporary (removed after the test)")
+
+    serial1, serial1_path, stdout1, stderr1 = _run_storage_write_boot(
+        qemu,
+        iso,
+        run_temp,
+        write_disk,
+        "boot1",
+        args.timeout,
+        [
+            STORAGE_WRITE_PASS_LINE,
+            "[SVC] Supervisor observed storage probe exit 0.",
+        ],
+    )
+    _check_storage_write_boot(serial1, missing, "boot1", kernel_name)
+    if STORAGE_WRITE_PASS_LINE not in serial1:
+        p.failed("storage_write boot1 did not print the expected PASS summary.")
+        missing.append("storage_write boot1 PASS summary")
+    else:
+        p.ok(
+            "storage_write boot1: streaming, flush, unmount and negative counts matched"
+        )
+    if "[STORAGE-WRITE] enumerate mounted=2 rw=2 partitions=6" not in serial1:
+        p.failed("storage_write boot1 did not verify mounted read-write partition states.")
+        missing.append("storage_write boot1 mounted partition enumeration")
+    else:
+        p.ok(
+            "storage_write boot1: partition enumeration reported two live mounted "
+            "read-write volumes before unmount"
+        )
+    if "[STORAGE-WRITE] enumerate mounted=0 unmounted=2 appended=3" not in serial1:
+        p.failed("storage_write boot1 did not verify unmounted tombstone enumeration.")
+        missing.append("storage_write boot1 tombstone enumeration")
+    else:
+        p.ok(
+            "storage_write boot1: volume enumeration returned two unmounted "
+            "tombstones and three appended non-slot partitions"
+        )
+    if STORAGE_WRITE_CONTINUATION_LINE not in serial1:
+        p.failed(
+            "storage_write boot1 did not verify large-directory continuation, "
+            "token rotation and stale-token rejection."
+        )
+        missing.append("storage_write boot1 directory continuation")
+    else:
+        p.ok(
+            "storage_write boot1: FAT32 71-entry and NovaFS 16-entry directories "
+            "paged completely, legacy LIST_DIR paginated, and stale, forged, "
+            "foreign, closed-handle, replayed-cookie and max_entries=0 requests were rejected"
+        )
+    identity = STORAGE_WRITE_IDENTITY.search(serial1)
+    if identity is None or int(identity.group(1)) < 20:
+        p.failed(
+            "storage_write boot1 did not verify kernel-authenticated callers and "
+            "per-user storage authorization."
+        )
+        missing.append("storage_write boot1 caller identity authorization")
+    else:
+        p.ok(
+            "storage_write boot1: kernel-authenticated System, user and administrator "
+            "principals enforced grants, revocation, stale/foreign handles, forged and "
+            "malformed identity rejection with "
+            + identity.group(1)
+            + " identity negatives"
+        )
+    if "principal_revoke=pass" not in serial1:
+        p.failed(
+            "storage_write boot1 did not verify kernel user-principal revocation and rebind."
+        )
+        missing.append("storage_write boot1 principal revocation")
+    else:
+        p.ok(
+            "storage_write boot1: role-none bind revoked the user principal to "
+            "Unauthenticated, denied storage, and rebound with a fresh session generation"
+        )
+    accounts_bootstrap = STORAGE_WRITE_ACCOUNTS_BOOTSTRAP.search(serial1)
+    accounts = STORAGE_WRITE_ACCOUNTS.search(serial1)
+    if (
+        accounts_bootstrap is None
+        or int(accounts_bootstrap.group(1)) < 2
+        or accounts is None
+        or int(accounts.group(1)) < 5
+    ):
+        p.failed(
+            "storage_write boot1 did not verify the real accounts service caller "
+            "authorization handlers."
+        )
+        missing.append("storage_write boot1 accounts runtime authorization")
+    else:
+        p.ok(
+            "storage_write boot1: real accounts service enforced System-only owner "
+            "creation, sign-in, lock, unlock, sign-out and caller denials with "
+            + accounts.group(1)
+            + " runtime negatives"
+        )
+    if (
+        "[STORAGE] reaped dead owner handles: 1" not in serial1
+        or "[STORAGE-WRITE] cleanup fixture rerun after dead owner reaping" not in serial1
+    ):
+        p.failed(
+            "storage_write boot1 did not reclaim a dead process's open handle before "
+            "serving the verifier probe."
+        )
+        missing.append("storage_write boot1 dead-owner handle reaping")
+    else:
+        p.ok(
+            "storage_write boot1: storage reaped the dead first-probe directory handle "
+            "before the verifier probe, and the volume cleanly unmounted"
+        )
+    if "[IDENTITY] revoked live user principals after authority exit: 1" not in serial1:
+        p.failed(
+            "storage_write boot1 did not revoke a live user principal when the last "
+            "IdentityAuthority holder exited."
+        )
+        missing.append("storage_write boot1 last-authority user revocation")
+    else:
+        p.ok(
+            "storage_write boot1: kernel lowered a bound user principal when the last "
+            "IdentityAuthority holder exited"
+        )
+    if STORAGE_WRITE_PARTITIONS_LINE not in serial1:
+        p.failed("storage_write boot1 did not verify partition enumeration after unmount.")
+        missing.append("storage_write boot1 partition enumeration")
+    else:
+        p.ok(
+            "storage_write boot1: all six partitions were enumerated with unmounted "
+            "tombstone, unrecognized, disabled, mount-failed and damaged states"
+        )
+    stats = STORAGE_WRITE_STATS.search(serial1)
+    if stats is None:
+        p.failed("storage_write boot1 did not report measured storage service resources.")
+        missing.append("storage_write boot1 resource statistics")
+    else:
+        (
+            stack,
+            stack_limit,
+            samples,
+            static_bytes,
+            static_limit,
+            cache_bytes,
+            open_files,
+            open_dirs,
+            reply_bytes,
+            stats_partitions,
+            stats_volumes,
+        ) = (int(value) for value in stats.groups())
+        if not (
+            0 < stack <= stack_limit == 81920
+            and samples > 0
+            and 0 < static_bytes <= static_limit <= 65536
+            and cache_bytes == 0
+            and open_files >= 1
+            and open_dirs >= 2
+            and 0 < reply_bytes <= 8192
+            and stats_partitions == 6
+            and stats_volumes == 2
+        ):
+            p.failed(
+                "storage_write boot1 reported out-of-range resource statistics: "
+                + stats.group(0)
+            )
+            missing.append("storage_write boot1 resource statistics bounds")
+        else:
+            p.ok(
+                "storage_write boot1 measured stack="
+                + str(stack)
+                + " B of "
+                + str(stack_limit)
+                + " B ("
+                + str(samples)
+                + " samples), static tables="
+                + str(static_bytes)
+                + " B of "
+                + str(static_limit)
+                + " B, directory cache="
+                + str(cache_bytes)
+                + " B, open-file peak="
+                + str(open_files)
+                + ", open-dir peak="
+                + str(open_dirs)
+                + ", largest reply="
+                + str(reply_bytes)
+                + " B"
+            )
+    identities1 = STORAGE_WRITE_IDENTITIES.search(serial1)
+    if identities1 is None:
+        p.failed("storage_write boot1 did not report both volume identities.")
+        missing.append("storage_write boot1 volume identities")
+        ids1 = None
+    else:
+        ids1 = (identities1.group(1), identities1.group(2))
+        if ids1[0] == ids1[1] or set(ids1[0]) == {"0"} or set(ids1[1]) == {"0"}:
+            p.failed("storage_write boot1 reported duplicate or zero volume IDs.")
+            missing.append("storage_write boot1 distinct volume IDs")
+        else:
+            p.ok(
+                "storage_write boot1: volumes reported IDs "
+                + ids1[0]
+                + " and "
+                + ids1[1]
+            )
+    after_boot1 = hashlib.sha256(write_disk.read_bytes()).hexdigest()
+    if after_boot1 == before_hash:
+        p.failed("storage_write boot1 did not change the writable disk.")
+        missing.append("storage_write boot1 disk modification")
+    else:
+        p.ok("storage_write boot1: writable disk changed after persisted writes")
+    _save_storage_write_logs(report_dir, "boot1", serial1_path, stdout1, stderr1)
+
+    serial2, serial2_path, stdout2, stderr2 = _run_storage_write_boot(
+        qemu,
+        iso,
+        run_temp,
+        write_disk,
+        "boot2",
+        args.timeout,
+        [
+            STORAGE_WRITE_REBOOT_LINE,
+            "[SVC] Supervisor observed storage probe exit 0.",
+        ],
+    )
+    _check_storage_write_boot(serial2, missing, "boot2", kernel_name)
+    if STORAGE_WRITE_REBOOT_LINE not in serial2:
+        p.failed("storage_write boot2 did not verify reboot persistence.")
+        missing.append("storage_write boot2 persistence summary")
+    else:
+        p.ok("storage_write boot2: both 36,512-byte files read back after reboot")
+    identities2 = STORAGE_WRITE_IDENTITIES.search(serial2)
+    if identities2 is None or ids1 is None:
+        p.failed("storage_write boot2 did not report both volume identities.")
+        missing.append("storage_write boot2 volume identities")
+    elif (identities2.group(1), identities2.group(2)) != ids1:
+        p.failed("storage_write volume IDs changed across reboot.")
+        missing.append("storage_write volume identity stability across reboot")
+    else:
+        p.ok("storage_write: volume IDs identical across reboot")
+    after_boot2 = hashlib.sha256(write_disk.read_bytes()).hexdigest()
+    if after_boot2 != after_boot1:
+        p.failed("storage_write reboot verification changed the disk image.")
+        missing.append("storage_write boot2 read-only verification")
+    else:
+        p.ok("storage_write boot2: disk hash unchanged by read-only verification")
+    _save_storage_write_logs(report_dir, "boot2", serial2_path, stdout2, stderr2)
+
+    fault_disk = _create_storage_write_disk(run_temp, True)
+    blkdebug = run_temp / "blkdebug-flush.cfg"
+    blkdebug.write_text(
+        '[inject-error]\n'
+        'event = "flush_to_os"\n'
+        'errno = "5"\n'
+        'iotype = "flush"\n'
+        'state = "1"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    p.info("Fault injection: blkdebug flush_to_os returns EIO for every flush")
+    serialf, serialf_path, stdoutf, stderrf = _run_storage_write_boot(
+        qemu,
+        iso,
+        run_temp,
+        fault_disk,
+        "fault",
+        args.timeout,
+        [
+            STORAGE_WRITE_FAULT_LINE,
+            "[SVC] Supervisor observed storage probe exit 0.",
+        ],
+        blkdebug,
+    )
+    _check_storage_write_boot(serialf, missing, "fault", kernel_name)
+    if (
+        STORAGE_WRITE_FAULT_LINE not in serialf
+        or STORAGE_WRITE_FAULT_SUMMARY not in serialf
+    ):
+        p.failed("storage_write fault boot did not print the expected refusal summary.")
+        missing.append("storage_write fault refusal summary")
+    else:
+        p.ok(
+            "storage_write fault: failed mutations, failed flushes and three "
+            "refused unmounts left both mounts dirty and intact"
+        )
+    for marker, description in (
+        (
+            "[STORAGE] global flush volume 0 status 18",
+            "global flush attempted volume 0 and reported I/O error",
+        ),
+        (
+            "[STORAGE] global flush volume 1 status 18",
+            "global flush continued to volume 1 and reported I/O error",
+        ),
+        (
+            "[STORAGE] unmount refused dirty volume 0 status 18",
+            "forced unmount of dirty FAT32 volume was refused",
+        ),
+        (
+            "[STORAGE] unmount refused dirty volume 1 status 18",
+            "forced unmount of dirty NovaFS volume was refused",
+        ),
+    ):
+        if marker not in serialf:
+            p.failed("storage_write fault missing service log: " + marker)
+            missing.append("storage_write fault " + description)
+        else:
+            p.ok("storage_write fault: " + description)
+    global0 = serialf.find("[STORAGE] global flush volume 0 status 18")
+    global1 = serialf.find("[STORAGE] global flush volume 1 status 18")
+    if global0 < 0 or global1 < 0 or global0 > global1:
+        p.failed("global flush did not attempt volumes in order after a failure.")
+        missing.append("storage_write global flush continuation order")
+    else:
+        p.ok("storage_write fault: global flush continuation order verified")
+    _save_storage_write_logs(report_dir, "fault", serialf_path, stdoutf, stderrf)
+
+    if missing:
+        for label, serial in (
+            ("boot1", serial1),
+            ("boot2", serial2),
+            ("fault", serialf),
+        ):
+            if serial:
+                p.info("")
+                p.info("Serial tail (" + label + "):")
+                p.info("----------------------------------------")
+                p.info("\n".join(serial.splitlines()[-80:]))
+                p.info("----------------------------------------")
+        p.info("")
+        p.info("QEMU BOOT TEST FAILED")
+        return 1
+    p.info("")
+    p.info("QEMU BOOT TEST PASSED")
+    return 0
+
+
+
 def _run_one(argv=None):
     run_temp = p.external_tempdir("nova-boot-")
     try:
@@ -3330,8 +4118,8 @@ def _run_one_impl(argv, run_temp):
     parser.add_argument(
         "--timeout",
         type=int,
-        default=90,
-        help="seconds to wait for the markers (default: 90)",
+        default=180,
+        help="seconds to wait for the markers (default: 180)",
     )
     parser.add_argument(
         "--all",
@@ -3346,7 +4134,16 @@ def _run_one_impl(argv, run_temp):
         action="store_true",
         help=(
             "build and boot an isolated storage-probe test image with a "
-            "disposable three-volume FAT disk and require the probe markers"
+            "disposable eight-partition FAT disk including a slot-limit "
+            "partition and require the probe markers"
+        ),
+    )
+    parser.add_argument(
+        "--storage-write-test",
+        action="store_true",
+        help=(
+            "build and boot an isolated writable FAT32/NovaFS probe image "
+            "across two persistence boots and one blkdebug flush-fault boot"
         ),
     )
     parser.add_argument(
@@ -3406,6 +4203,7 @@ def _run_one_impl(argv, run_temp):
 
     modes = (
         int(args.storage_probe_test)
+        + int(args.storage_write_test)
         + int(args.exception_test)
         + int(args.page_fault_test)
         + int(args.driver_test)
@@ -3446,6 +4244,8 @@ def _run_one_impl(argv, run_temp):
             "Diagnostic test image: temporary single-entry ISO (removed after the test)"
         )
     report_dir = Path(args.report_dir).resolve() if args.report_dir else None
+    if mode_key == "storage_write":
+        return _check_storage_write(args, qemu, run_temp, iso, report_dir)
     stamp = _timestamp() + "-" + mode_key
     serial_path = run_temp / ("boot-" + stamp + ".log")
     stdout_path = run_temp / ("qemu-stdout-" + stamp + ".log")
@@ -3472,8 +4272,6 @@ def _run_one_impl(argv, run_temp):
         markers.extend(TERMINAL_MARKERS)
     if mode_key == "normal":
         markers.extend(STORAGE_ABSENT_MARKERS)
-    if args.storage_probe_test:
-        markers.extend(STORAGE_PROBE_MARKERS)
     if args.exception_test:
         markers.extend(EXCEPTION_MARKERS)
     if args.page_fault_test:
@@ -3494,8 +4292,12 @@ def _run_one_impl(argv, run_temp):
     exited_early = False
     monitor_pipe = None
 
-    if mode_key in ("block", "storage_probe"):
+    if mode_key == "block":
         block_disk, block_expected = _create_block_disk(run_temp)
+        block_hash = hashlib.sha256(block_disk.read_bytes()).hexdigest()
+        p.info("Disposable disk: temporary (removed after the test)")
+    elif mode_key == "storage_probe":
+        block_disk = _create_storage_probe_disk(run_temp)
         block_hash = hashlib.sha256(block_disk.read_bytes()).hexdigest()
         p.info("Disposable disk: temporary (removed after the test)")
 
@@ -3527,8 +4329,11 @@ def _run_one_impl(argv, run_temp):
 
     if args.storage_probe_test:
         p.info(
-            "Test mode: isolated storage probe with disposable three-volume FAT disk"
+            "Test mode: isolated storage probe with disposable eight-partition FAT disk"
         )
+
+    if args.storage_write_test:
+        p.info("Test mode: isolated writable FAT32/NovaFS storage probe")
 
     try:
         command = _command(
@@ -3882,8 +4687,8 @@ def _run_suite(argv):
     parser.add_argument(
         "--timeout",
         type=int,
-        default=90,
-        help="seconds to wait for each test's markers (default: 90)",
+        default=180,
+        help="seconds to wait for each test's markers (default: 180)",
     )
     parser.add_argument(
         "--report-dir",
@@ -3919,6 +4724,7 @@ def _run_suite(argv):
     tests = (
         ("normal", []),
         ("storage_probe", ["--storage-probe-test"]),
+        ("storage_write", ["--storage-write-test"]),
         ("exception", ["--exception-test"]),
         ("page_fault", ["--page-fault-test"]),
         ("block", ["--block-test"]),
@@ -3961,6 +4767,7 @@ def _run_suite(argv):
         "required_entries": [
             "normal",
             "storage_probe",
+            "storage_write",
             "exception",
             "page_fault",
             "block",

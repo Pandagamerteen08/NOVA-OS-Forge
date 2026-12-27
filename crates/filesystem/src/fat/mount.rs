@@ -532,6 +532,52 @@ impl<D: BlockDevice> ReadOnlyFatMount<D> {
         }
     }
 
+    /// Enumerates one directory path with a resumable ordinal cursor.
+    ///
+    /// The visitor returns true to continue or false to stop before consuming
+    /// the current entry. The returned page records the next ordinal and
+    /// whether the walk stopped early. Directory order is the on-disk order;
+    /// dot entries are reported to the visitor and must be filtered by the
+    /// caller if desired.
+    pub fn enumerate_directory_path_from<F>(
+        &mut self,
+        path: &str,
+        start_entry: u64,
+        visitor: F,
+    ) -> Result<super::DirectoryPage, MountError<D::Error>>
+    where
+        F: for<'slot> FnMut(super::directory::DirectorySlot<'slot>) -> bool,
+    {
+        let mut table = self.table()?;
+        let resolved = table.resolve_path(path).map_err(MountError::Path)?;
+        match resolved {
+            ResolvedPath::Root => table
+                .enumerate_root_directory_from_with_long_names(start_entry, visitor)
+                .map_err(|error| {
+                    MountError::Path(PathError::Directory {
+                        component: 0,
+                        error,
+                    })
+                }),
+            ResolvedPath::Entry(entry) if entry.is_directory() => {
+                let cluster = entry.first_cluster().ok_or(MountError::Path(
+                    PathError::DirectoryWithoutCluster { component: 0 },
+                ))?;
+                table
+                    .enumerate_cluster_directory_from_with_long_names(cluster, start_entry, visitor)
+                    .map_err(|error| {
+                        MountError::Path(PathError::Directory {
+                            component: 0,
+                            error,
+                        })
+                    })
+            }
+            ResolvedPath::Entry(_) => {
+                Err(MountError::Path(PathError::NotDirectory { component: 0 }))
+            }
+        }
+    }
+
     /// Returns the stored byte offset of one live handle.
     ///
     /// The offset starts at zero and advances only for bytes returned by

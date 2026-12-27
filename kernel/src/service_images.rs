@@ -3,7 +3,8 @@
         feature = "exception-test",
         feature = "page-fault-test",
         feature = "block-test",
-        feature = "storage-probe-test"
+        feature = "storage-probe-test",
+        feature = "storage-write-test"
     ),
     allow(dead_code)
 )]
@@ -24,7 +25,7 @@ pub static STORAGE_PROBE_ELF: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/storage_probe.elf"));
 
 /// Development-only ring-3 write probe for the storage service.
-#[cfg(feature = "storage-probe-test")]
+#[cfg(feature = "storage-write-test")]
 pub static STORAGE_WRITE_PROBE_ELF: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/storage_write_probe.elf"));
 

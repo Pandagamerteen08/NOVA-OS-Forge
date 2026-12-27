@@ -58,8 +58,8 @@ kernel only; `core/project.py` separates production metadata from diagnostic
 metadata. The storage-probe, exception, page-fault and block tests build
 isolated temporary single-entry diagnostic images outside the repository; the
 driver and DMA tests boot the production ISO with an emulated QEMU `edu`
-device. The full suite has seven sequential tests: `normal`, `storage_probe`,
-`exception`, `page_fault`, `block`, `driver` and `dma`. Current ABI `0x0410`
+device. The full suite has eight sequential tests: `normal`, `storage_probe`,
+`storage_write`, `exception`, `page_fault`, `block`, `driver` and `dma`. Current ABI `0x0410`
 exposes 27 syscalls (0-26), including handles, object rights, IPC, read-only
 block access, service start and read-only system/memory/process/uptime
 information used by the Terminal; QEMU/OVMF remains the only tested platform.
@@ -298,7 +298,7 @@ NMI is not blocked by `CLI`. The GDT transition and NMI path must be considered 
 | B10 | Add paging foundations (K3.1) | Complete; read-only capability and active-state report verified in QEMU |
 | B11 | Add read-only page-table walking and translation (K3.2) | Complete; live walk QEMU-verified for the kernel, HHDM root and framebuffer |
 | B12 | Single production entry, automatic boot, startup overlay and neutral session | Implemented and QEMU-verified: one `NOVA OS` entry, Limine `timeout: 0`, one normal kernel, allowlisted audio/font runtime assets, native startup overlay, no-device storage reporting, neutral session, PS/2 mouse cursor and explicit Terminal launch via Ctrl+Alt+T (no automatic Terminal) |
-| B13 | Isolated storage-probe and diagnostic tests | Implemented and QEMU-tested in the seven-test suite: production normal/driver/DMA boots; temporary `storage_probe`, `exception`, `page_fault` and `block` images outside the repository with disposable disks for storage probe and block tests |
+| B13 | Isolated storage-probe and diagnostic tests | Implemented and QEMU-tested in the eight-test suite: production normal/driver/DMA boots; temporary `storage_probe`, `storage_write`, `exception`, `page_fault` and `block` images outside the repository with disposable disks for storage probe, storage write and block tests |
 | B14 | Installed A/B Limine entries and kernel switching | Implemented and QEMU-verified: generated two-entry ESP configuration, slot A/slot B kernel files, update-service entry switch and rollback, recovery entry sync, kernel slot detection from the Limine executable-file request, and the disk-only `boot-switch` runtime scenario (service-level rollback only; Limine has no boot counter or fallback entry) |
 
 ## 5. Display handoff
@@ -331,7 +331,7 @@ cargo check -p nova-kernel --target x86_64-unknown-none
 ```
 
 The shared equivalent of the QEMU suite is `python core/cli.py boot-test --all`
-(seven sequential tests). Diagnostic modes build temporary images outside the
+(eight sequential tests). Diagnostic modes build temporary images outside the
 repository; the production ISO is checked to remain unchanged. `python
 core/cli.py clean` removes disposable staging and Python bytecode caches, and
 `python core/cli.py clean --include-target` also removes `target/` and

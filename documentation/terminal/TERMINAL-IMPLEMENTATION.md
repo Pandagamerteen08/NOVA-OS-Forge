@@ -796,8 +796,8 @@ python core/cli.py boot-test --timeout 160
 python core/cli.py boot-test --all
 ```
 
-The seven-test suite requires `normal`, `storage_probe`, `exception`,
-`page_fault`, `block`, `driver` and `dma` to pass sequentially. Terminal
+The eight-test suite requires `normal`, `storage_probe`, `storage_write`,
+`exception`, `page_fault`, `block`, `driver` and `dma` to pass sequentially. Terminal
 interaction markers are added only to the normal production entry and the
 storage-probe diagnostic's normal-prefix flow; driver, DMA, exception,
 page-fault and block tests retain their existing contracts. Diagnostic images
@@ -819,7 +819,7 @@ early-boot screen. Routine boot-test serials are temporary and cleaned after
 each run, with failure diagnostics printed to the terminal; use explicit
 `--report-dir` or `--show-serial` for deliberate local copies.
 `capture_evidence.py` keeps a serial log only when `--serial-log` is explicitly
-given. The seven-test validation record is
+given. The eight-test validation record is
 `build/testing/nova-os-uefi-candidate.validation.json`. Exact image hashes,
 sizes, capture commands and provenance are recorded in
 [`media/README.md`](../../media/README.md) and

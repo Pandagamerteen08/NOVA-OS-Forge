@@ -67,7 +67,7 @@ Three completion states are used:
 - **C. Kernel foundation incomplete:** one or more required foundation items,
   tests, reviews or evidence records are missing. This is the baseline state.
 
-A kernel is not complete because it boots, because the current seven-test QEMU
+A kernel is not complete because it boots, because the current eight-test QEMU
 suite passes, or because a document lists a design. (The historical completion
 pass in this report used the then-defined six-entry suite.) Physical hardware
 evidence is never inferred from QEMU.

@@ -1,12 +1,13 @@
 [CmdletBinding()]
 param(
     [string]$IsoPath,
-    [int]$TimeoutSeconds = 90,
+    [int]$TimeoutSeconds = 180,
     [switch]$ExceptionTest,
     [switch]$PageFaultTest,
     [switch]$DriverTest,
     [switch]$DmaTest,
     [switch]$StorageProbeTest,
+    [switch]$StorageWriteTest,
     [switch]$BlockTest,
     [switch]$All
 )
@@ -21,8 +22,9 @@ $ErrorActionPreference = 'Stop'
 # temporary single-entry test images from source and remove them afterwards.
 # The marker definitions are read from core/boot_markers.json by that harness.
 #
-# Use -All to run the normal production boot, the isolated storage-probe,
-# exception, page-fault and block tests, plus the driver and DMA tests.
+# Use -All to run the normal production boot, the isolated storage-probe and
+# storage-write tests, the exception, page-fault and block tests, plus the
+# driver and DMA tests.
 # -IsoPath applies only to the production tests (normal, driver, DMA).
 
 $EntryPoint = Join-Path $PSScriptRoot 'nova.ps1'
@@ -42,7 +44,7 @@ if ($TimeoutSeconds -gt 0) {
 }
 
 if ($All) {
-    if ($StorageProbeTest -or $ExceptionTest -or $PageFaultTest -or $DriverTest -or $DmaTest -or $BlockTest) {
+    if ($StorageProbeTest -or $StorageWriteTest -or $ExceptionTest -or $PageFaultTest -or $DriverTest -or $DmaTest -or $BlockTest) {
         throw 'Use -All by itself, or select one test switch.'
     }
 
@@ -62,6 +64,9 @@ elseif ($DmaTest) {
 }
 elseif ($StorageProbeTest) {
     $Arguments += '--storage-probe-test'
+}
+elseif ($StorageWriteTest) {
+    $Arguments += '--storage-write-test'
 }
 elseif ($BlockTest) {
     $Arguments += '--block-test'

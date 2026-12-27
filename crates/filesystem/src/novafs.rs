@@ -2037,6 +2037,7 @@ impl<D: BlockDevice> NovaFs<D> {
 mod tests {
     use super::*;
     use std::format;
+    use std::string::String;
     use std::vec;
     use std::vec::Vec;
 
@@ -2683,5 +2684,241 @@ mod tests {
         // The superblock/root still mount; corruption is reported, never
         // silently zeroed or auto-repaired.
         assert_eq!(damaged.state(), MountState::ReadWrite);
+    }
+
+    static CRASH_BIG: [u8; 10_000] = [0x5A; 10_000];
+
+    fn nova_crash_base() -> MemDevice {
+        let mut fs = mounted(256);
+        fs.mkdir("/docs", OWNER, 10).unwrap();
+        fs.create_file("/docs/a.txt", OWNER, 11).unwrap();
+        fs.write_file("/docs/a.txt", 0, b"committed", OWNER, 12)
+            .unwrap();
+        fs.create_file("/canary.txt", OWNER, 13).unwrap();
+        fs.write_file("/canary.txt", 0, b"unrelated-canary", OWNER, 14)
+            .unwrap();
+        fs.create_file("/remove.txt", OWNER, 15).unwrap();
+        fs.write_file("/remove.txt", 0, b"remove-me", OWNER, 16)
+            .unwrap();
+        fs.create_file("/rename.txt", OWNER, 17).unwrap();
+        fs.write_file("/rename.txt", 0, b"rename-me", OWNER, 18)
+            .unwrap();
+        fs.fsync().unwrap();
+        let mut device = fs.into_device();
+        device.write_calls = 0;
+        device.flush_calls = 0;
+        device.fail_write_at = None;
+        device.fail_flush_at = None;
+        device.tear_write_block = None;
+        device
+    }
+
+    type NovaCrashOperation = fn(&mut NovaFs<MemDevice>) -> Result<(), FsError>;
+
+    type NovaSnapshot = Vec<(String, bool, Vec<u8>)>;
+
+    fn nova_collect_dir(fs: &mut NovaFs<MemDevice>, path: &str, output: &mut NovaSnapshot) {
+        let mut infos = [DirEntryInfo::EMPTY; MAX_DIR_ENTRIES];
+        let count = fs
+            .list_dir(path, OWNER, &mut infos)
+            .unwrap_or_else(|error| panic!("snapshot list {path} failed: {error:?}"));
+        for info in &infos[..count] {
+            let name = info.name_str();
+            let full = if path == "/" {
+                format!("/{name}")
+            } else {
+                format!("{path}/{name}")
+            };
+            if info.kind == EntryKind::Directory {
+                output.push((full.clone(), true, Vec::new()));
+                nova_collect_dir(fs, &full, output);
+            } else {
+                let stat = fs
+                    .stat(&full, OWNER)
+                    .unwrap_or_else(|error| panic!("snapshot stat {full} failed: {error:?}"));
+                let mut data = vec![0u8; stat.size as usize];
+                let read = fs
+                    .read_file(&full, OWNER, &mut data)
+                    .unwrap_or_else(|error| panic!("snapshot read {full} failed: {error:?}"));
+                data.truncate(read);
+                output.push((full, false, data));
+            }
+        }
+    }
+
+    fn nova_snapshot(fs: &mut NovaFs<MemDevice>) -> NovaSnapshot {
+        let mut output = Vec::new();
+        nova_collect_dir(fs, "/", &mut output);
+        output.sort_by(|left, right| left.0.cmp(&right.0));
+        output
+    }
+
+    fn snapshot_has_file(snapshot: &NovaSnapshot, path: &str, content: &[u8]) -> bool {
+        snapshot
+            .iter()
+            .any(|entry| entry.0 == path && !entry.1 && entry.2.as_slice() == content)
+    }
+
+    fn check_nova_crash_recovery(
+        device: MemDevice,
+        old_generation: u64,
+        expected_generation: u64,
+        old_snapshot: &NovaSnapshot,
+        expected_snapshot: &NovaSnapshot,
+        operation: &str,
+        fault: &str,
+        index: u32,
+    ) {
+        let mut recovered = NovaFs::mount(device).unwrap_or_else(|error| {
+            panic!("{operation}: NovaFS remount failed after {fault} fault {index}: {error:?}")
+        });
+        assert_eq!(
+            recovered.state(),
+            MountState::ReadWrite,
+            "{operation}: unexpected mount state after {fault} fault {index}"
+        );
+        recovered.verify().unwrap_or_else(|error| {
+            panic!("{operation}: verify failed after {fault} fault {index}: {error:?}")
+        });
+        recovered.fsck().unwrap_or_else(|error| {
+            panic!("{operation}: fsck failed after {fault} fault {index}: {error:?}")
+        });
+        let generation = recovered.generation().unwrap();
+        assert!(
+            generation == old_generation || generation == expected_generation,
+            "{operation}: unexpected generation {generation} after {fault} fault {index}; expected {old_generation} or {expected_generation}"
+        );
+        let snapshot = nova_snapshot(&mut recovered);
+        if generation == old_generation {
+            assert!(
+                snapshot == *old_snapshot,
+                "{operation}: generation {generation} after {fault} fault {index} is not the complete previous state"
+            );
+        } else {
+            assert_eq!(
+                expected_generation, generation,
+                "{operation}: new-state check used wrong generation after {fault} fault {index}"
+            );
+            assert!(
+                snapshot == *expected_snapshot,
+                "{operation}: generation {generation} after {fault} fault {index} is not the complete new state"
+            );
+        }
+        assert!(
+            snapshot_has_file(&snapshot, "/canary.txt", b"unrelated-canary"),
+            "{operation}: unrelated canary changed after {fault} fault {index}"
+        );
+        assert!(
+            snapshot_has_file(&snapshot, "/docs/a.txt", b"committed")
+                || snapshot_has_file(&snapshot, "/docs/a.txt", b"committed-extension")
+                || snapshot_has_file(&snapshot, "/docs/a.txt", b"replaced-content")
+                || snapshot_has_file(&snapshot, "/docs/a.txt", b"com")
+                || snapshot_has_file(&snapshot, "/docs/a.txt", &CRASH_BIG),
+            "{operation}: base file is missing or has unexpected content after {fault} fault {index}"
+        );
+    }
+
+    fn sweep_nova_operation(operation_name: &str, operation: NovaCrashOperation) {
+        let base = nova_crash_base();
+        let mut old_fs = NovaFs::mount(base.clone()).unwrap();
+        let old_generation = old_fs.generation().unwrap();
+        let old_snapshot = nova_snapshot(&mut old_fs);
+        assert!(snapshot_has_file(
+            &old_snapshot,
+            "/docs/a.txt",
+            b"committed"
+        ));
+        assert!(snapshot_has_file(
+            &old_snapshot,
+            "/canary.txt",
+            b"unrelated-canary"
+        ));
+
+        // Compute the complete successful result so every interrupted run can
+        // be compared against exactly the previous or complete new state.
+        let mut expected_fs = NovaFs::mount(base.clone()).unwrap();
+        operation(&mut expected_fs).unwrap_or_else(|error| {
+            panic!("{operation_name}: fault-free operation failed: {error:?}")
+        });
+        let expected_generation = expected_fs.generation().unwrap();
+        let expected_snapshot = nova_snapshot(&mut expected_fs);
+
+        for write_fault in [true, false] {
+            let mut index = 1u32;
+            loop {
+                let mut fs = NovaFs::mount(base.clone()).unwrap();
+                fs.device.write_calls = 0;
+                fs.device.flush_calls = 0;
+                if write_fault {
+                    fs.device.fail_write_at = Some(index);
+                } else {
+                    fs.device.fail_flush_at = Some(index);
+                }
+                let result = operation(&mut fs);
+                let triggered = if write_fault {
+                    fs.device.write_calls >= index
+                } else {
+                    fs.device.flush_calls >= index
+                };
+                let fault = if write_fault { "write" } else { "flush" };
+                if triggered {
+                    assert!(
+                        result.is_err(),
+                        "{operation_name}: {fault} fault {index} was not reported"
+                    );
+                    let mut device = fs.device.clone();
+                    device.fail_write_at = None;
+                    device.fail_flush_at = None;
+                    device.tear_write_block = None;
+                    device.write_calls = 0;
+                    device.flush_calls = 0;
+                    drop(fs);
+                    check_nova_crash_recovery(
+                        device,
+                        old_generation,
+                        expected_generation,
+                        &old_snapshot,
+                        &expected_snapshot,
+                        operation_name,
+                        fault,
+                        index,
+                    );
+                    index += 1;
+                    assert!(
+                        index < 1024,
+                        "{operation_name}: {fault} fault sweep did not converge"
+                    );
+                } else {
+                    assert!(
+                        result.is_ok(),
+                        "{operation_name}: failed without hitting {fault} fault {index}: {result:?}"
+                    );
+                    break;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_mutations_recover_previous_or_complete_novafs_state() {
+        sweep_nova_operation("create", |fs| fs.create_file("/created.txt", OWNER, 100));
+        sweep_nova_operation("mkdir", |fs| fs.mkdir("/newdir", OWNER, 101));
+        sweep_nova_operation("extend", |fs| {
+            fs.write_file("/docs/a.txt", 9, b"-extension", OWNER, 102)
+        });
+        sweep_nova_operation("rewrite", |fs| {
+            fs.write_file("/docs/a.txt", 0, b"replaced-content", OWNER, 103)
+        });
+        sweep_nova_operation("big_write", |fs| {
+            fs.write_file("/docs/a.txt", 0, &CRASH_BIG, OWNER, 104)
+        });
+        sweep_nova_operation("truncate", |fs| {
+            fs.truncate_file("/docs/a.txt", 3, OWNER, 105)
+        });
+        sweep_nova_operation("delete", |fs| fs.remove("/remove.txt", OWNER, 106));
+        sweep_nova_operation("rename", |fs| {
+            fs.rename("/rename.txt", "/renamed.txt", OWNER, 107)
+        });
+        sweep_nova_operation("flush", |fs| fs.fsync());
     }
 }

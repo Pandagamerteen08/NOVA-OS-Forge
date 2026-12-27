@@ -232,16 +232,13 @@ def _parse_fat_geometry(boot: bytes, extent_bytes: int) -> _Geometry:
         raise FatFormatError(f"invalid FAT media descriptor: 0x{media:02x}")
     fat16 = _u16(boot, 22)
     total32 = _u32(boot, 32)
-    fat32 = _u32(boot, 36)
-
-    if fat16 == 0 and fat32 == 0:
-        raise FatFormatError("FAT size is zero")
-    if fat16 != 0 and fat32 != 0:
-        raise FatFormatError("both FAT size fields are non-zero")
     layout_fat32 = fat16 == 0
-    fat_size_sectors = fat32 if layout_fat32 else fat16
-    if fat_size_sectors == 0:
+    # In a FAT12/FAT16 boot sector bytes 36..51 are the extended boot
+    # parameters (signature, serial, label), not FAT32 geometry fields.
+    fat32 = _u32(boot, 36) if layout_fat32 else 0
+    if layout_fat32 and fat32 == 0:
         raise FatFormatError("FAT size is zero")
+    fat_size_sectors = fat32 if layout_fat32 else fat16
 
     if total16 == 0 and total32 == 0:
         raise FatFormatError("FAT total-sector count is zero")

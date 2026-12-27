@@ -71,7 +71,7 @@ keeps them. A removed document is not current guidance.
 | [scheduling/CONTEXT-SWITCH](scheduling/CONTEXT-SWITCH.md) | Kernel context switch, first frame and two-task test |
 | [scheduling/PREEMPTION](scheduling/PREEMPTION.md) | Timer-driven preemption and the two-task test |
 | [scheduling/CONCURRENT-USER-PREEMPTION](scheduling/CONCURRENT-USER-PREEMPTION.md) | Concurrent ring-3 processes, timer frame switching, exit/fault paths and limits |
-| [syscalls/SYSCALL-ENTRY](syscalls/SYSCALL-ENTRY.md) | `int 0x80` gate, ABI `0x0410` (calls 0-47), call table, versioned records, pointer rules, validation and boot/malformed checks |
+| [syscalls/SYSCALL-ENTRY](syscalls/SYSCALL-ENTRY.md) | `int 0x80` gate, ABI `0x0410` (calls 0-51), call table, versioned records, pointer rules, validation and boot/malformed checks |
 | [usermode/USER-MODE](usermode/USER-MODE.md) | Ring-3 segments, user pages, entry and exit |
 | [processes/PROCESS-MODEL](processes/PROCESS-MODEL.md) | ELF64 loading, process lifecycle, address spaces, isolation and reclamation |
 | [interrupts/PAT-APIC-MMIO](interrupts/PAT-APIC-MMIO.md) | PAT/UC mapping, APIC virtual windows and controller register reads |
@@ -87,9 +87,11 @@ keeps them. A removed document is not current guidance.
 | [filesystems/FAT-FILE-READING](filesystems/FAT-FILE-READING.md) | Read-only FAT12/FAT16/FAT32 file-content streaming, chain validation policy, bounds, errors, tests, QEMU fixtures and limits |
 | [filesystems/FAT-PATH-RESOLUTION](filesystems/FAT-PATH-RESOLUTION.md) | Read-only absolute FAT path resolution, UTF-16 comparison policy, early-stop lookup, bounds, errors, tests, QEMU fixtures and limits |
 | [filesystems/FAT-MOUNT](filesystems/FAT-MOUNT.md) | Read-only FAT mount boundary, generation-checked file handles, reads, errors, tests and block-test entry evidence |
+| [filesystems/FILESYSTEM-EXPANSION-PLAN](filesystems/FILESYSTEM-EXPANSION-PLAN.md) | Storage freedom, capability levels, candidate formats, Rust libraries, boot/installer architecture, write safety, hardware, encryption and phased plan |
 | [hardware/HARDWARE](hardware/HARDWARE.md) | Hardware matrix, development machine and driver order |
 | [hardware/HARDWARE-VALIDATION-CHECKLIST](hardware/HARDWARE-VALIDATION-CHECKLIST.md) | Required physical-hardware validation beyond QEMU, with prerequisites, media/serial procedure, evidence template and failure triage |
 | [desktop/DESKTOP](desktop/DESKTOP.md) | Desktop layers, components, applications and packaging |
+| [desktop/DESKTOP-BACKGROUND-POLICY](desktop/DESKTOP-BACKGROUND-POLICY.md) | Top-bar-only persistent desktop policy, background tasks, idle services, restart and owner questions |
 | [terminal/TERMINAL-DESIGN](terminal/TERMINAL-DESIGN.md) | Native Terminal design, owner-approved decisions, prerequisites, architecture and staged plan |
 | [terminal/TERMINAL-IMPLEMENTATION](terminal/TERMINAL-IMPLEMENTATION.md) | Implemented Terminal architecture, ABI `0x0410`, ten commands (including `system`, `memory`, `processes` and `uptime`), registry, input/display services, font, build, QEMU tests and limits |
 | [FUTURE-DIRECTIONS](FUTURE-DIRECTIONS.md) | Format support levels, foreign compatibility and ports |
@@ -131,6 +133,7 @@ programming languages.
 | [development/LANGUAGE-AND-TOOLCHAIN-PLAN](development/LANGUAGE-AND-TOOLCHAIN-PLAN.md) | Language roles, statuses and adoption gates; links to the per-language pages |
 | [development/CROSS-PLATFORM-TOOLING](development/CROSS-PLATFORM-TOOLING.md) | The shared host tooling design |
 | [development/NOVA-OS-PROJECT-DECISIONS](development/NOVA-OS-PROJECT-DECISIONS.md) | Settled decisions and open questions |
+| [development/ARCHITECTURE-EXPANSION-ASSESSMENT](development/ARCHITECTURE-EXPANSION-ASSESSMENT.md) | Verified repository state, architecture expansion summary, language/Python policy, kernel boundary, installer/boot/hardware/encryption requirements and owner questions |
 | [testing/TESTING-STRATEGY](testing/TESTING-STRATEGY.md) | Test levels, evidence and QEMU policy |
 
 ## Reports
@@ -140,6 +143,7 @@ programming languages.
 | [reports/KERNEL-COMPLETION-REPORT](reports/KERNEL-COMPLETION-REPORT.md) | Current kernel foundation completion decision, evidence and owner decisions |
 | [reports/KERNEL-COMPLETION-CRITERIA](reports/KERNEL-COMPLETION-CRITERIA.md) | Kernel foundation capability inventory, boundary and criteria |
 | [reports/KERNEL-ARCHITECTURE-SCOPE](reports/KERNEL-ARCHITECTURE-SCOPE.md) | Approved uniprocessor foundation scope, deferred features and scope direction |
+| [reports/FS-1-ACCEPTANCE-REPORT](reports/FS-1-ACCEPTANCE-REPORT.md) | FS-1 identity, runtime authorization, validation, audit findings and acceptance verdict |
 | [reports/EVIDENCE-INDEX](reports/EVIDENCE-INDEX.md) | Genuine QEMU/OVMF framebuffer captures (boot and Terminal), conceptual diagrams, validation provenance and historical notes |
 | [reports/KERNEL-V1-READINESS](reports/KERNEL-V1-READINESS.md) | Kernel v1 target, subsystem inventory, evidence, gaps and conclusion |
 | [reports/PHASE-3-CLOSEOUT](reports/PHASE-3-CLOSEOUT.md) | Phase 3 review findings, evidence and limits |

@@ -10,7 +10,11 @@ the neutral session and Ctrl+Alt+Q closes it. See
 [TERMINAL-IMPLEMENTATION](../terminal/TERMINAL-IMPLEMENTATION.md),
 [PS2-MOUSE](../input/PS2-MOUSE.md) and
 [PRE-DESKTOP-MILESTONE-PLAN](../development/PRE-DESKTOP-MILESTONE-PLAN.md).
-**Last reviewed:** 2026-12-19
+**Owner policy (2026-12-21):** The only persistent desktop-facing background
+component is the top bar (dock). See
+[DESKTOP-BACKGROUND-POLICY.md](DESKTOP-BACKGROUND-POLICY.md) and D-121. The
+desktop shell remains deferred.
+**Last reviewed:** 2026-12-21
 
 This page merges the former desktop architecture, desktop components and
 application architecture documents. It describes the intended user
@@ -22,7 +26,7 @@ final branding, themes or application names.
 - A firmware framebuffer that `nova-graphics` can draw into, verified drawing
   primitives and a 5x7 text font on one 1024x768 display.
 - Kernel process/user-mode foundations: per-process address spaces, validated
-  ELF64 loading, ring-3 execution, ABI `0x0410` (calls 0-47), containment of
+  ELF64 loading, ring-3 execution, ABI `0x0410` (calls 0-51), containment of
   user faults and a timer-preemptive user scheduler with per-task x87/SSE state.
 - Signed embedded `.nexe` verification at boot against the embedded development
   trust root; startup, the applications and the window test are spawned from
@@ -60,9 +64,10 @@ There is no desktop shell, taskbar, launcher, panel, workspace UI, GPU
 acceleration, runtime display-mode switching, accessibility screen-reader
 service or TTS engine. Everything in the shell and desktop sections below is
 planned except the compositor, windowing, session and applications listed
-above. The desktop architecture interview has not begun; the desktop shell is
-explicitly out of scope until the approved pre-desktop work is complete and
-the owner approves its architecture.
+above. The desktop architecture review has started with the owner's
+background-process policy; the desktop shell is still explicitly out of scope
+until the approved pre-desktop work is complete and the owner approves its
+architecture.
 
 ![Conceptual Terminal architecture diagram](../../media/diagrams/architecture/terminal-architecture.svg)
 
@@ -79,7 +84,7 @@ Dependencies point down. A layer does not reach past the next layer.
 ```text
 applications (file manager, system monitor, settings, ...)
         |  application protocol (window, surface, input, notification)
-shell (taskbar, launcher, workspace switcher, notifications, panels)
+shell (top bar/dock; launcher, menus and panels on demand)
         |  shell service interfaces
 compositor and window manager
         |  surface, damage, present
@@ -115,11 +120,17 @@ These must exist before a desktop is usable.
 
 ## 4. Shell and built-in applications
 
-The shell is a set of clients: taskbar, launcher, workspace switcher,
-notification area and settings panels. Planned taskbar behaviour includes
-position, size, icon size, themes, auto-hide, multiple displays, clock,
-grouping, previews, notifications and a low-resource mode. These are goals,
-not features.
+Under the owner's background-process policy (D-121), the desktop shell has one
+persistent desktop-facing component: the top bar, also called the dock. It is
+one ring-3 client of the compositor. The launcher, menus, popovers,
+notification list, quick settings and any workspace overview are transient
+views that open on request and exit when dismissed; they are not resident
+processes. Planned top-bar behaviour includes position, size, icon size,
+themes, auto-hide, multiple displays, clock, grouping, previews, notifications
+and a low-resource mode. These are goals, not features. Tray and notification
+ownership, crash restart, background-task permissions, idle-service shutdown
+and background visibility are open owner questions in
+[DESKTOP-BACKGROUND-POLICY.md](DESKTOP-BACKGROUND-POLICY.md).
 
 Working names for built-in applications are examples only. Final names are not
 settled, and no mandatory "NOVA" prefix is required.

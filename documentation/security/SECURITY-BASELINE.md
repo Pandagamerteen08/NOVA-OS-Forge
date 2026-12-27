@@ -19,10 +19,11 @@ This document records engineering goals. It is not a security certification.
 - Require authorization for destructive storage operations.
 - Do not allow ordinary applications to terminate protected processes.
 
-### Implemented controls (K4.10 to K4.15, capability/IPC extension 2026-12-17)
+### Implemented controls (K4.10 to K4.15, capability/IPC extension 2026-12-17, FS-1 identity and storage authorization 2026-12-22)
 
-These controls are implemented and QEMU-tested against deterministic test
-processes. They are not a certification and do not cover general applications.
+These controls are implemented and tested against deterministic test processes
+and QEMU diagnostic fixtures unless noted otherwise. They are not a
+certification and do not cover every general application flow.
 
 - Ring 3 runs through a DPL 3 `int 0x80` gate. Kernel image and HHDM mappings
   remain supervisor-only in every process root.
@@ -108,17 +109,22 @@ processes. They are not a certification and do not cover general applications.
 - **Per-process capabilities and handles:** each process has a fixed 64-slot
   generation-tagged handle table (`kernel/src/capability.rs`, policy in
   `crates/security`). Raw handles encode `(generation << 16) | (slot + 1)`, so
-  zero is invalid and reused slots have new generations. The seven object types
+  zero is invalid and reused slots have new generations. The eight object types
   are endpoint, one-shot reply, block device, service control, shared surface,
-  audio device and network device; each has an explicit allowed-rights mask
-  (14 rights bits). Every operation validates liveness, generation, type and
-  rights. Closing invalidates the handle, reuse advances the generation, and
-  stale handles return `STATUS_STALE_HANDLE`. Only endpoints and bounded shared
-  surfaces are transferable; `duplicate_subset` intersects rights and never
-  grants more authority. Block-device, reply, service-control, audio-device
-  and network-device objects cannot be transferred by user processes. Process
-  teardown clears the table and then releases the process's IPC state; both
-  paths are idempotent.
+  audio device, network device and identity authority; each has an explicit
+  allowed-rights mask (15 rights bits, including `IDENTITY_BIND` bit 14). Every
+  operation validates liveness, generation, type and rights. Closing
+  invalidates the handle, reuse advances the generation, and stale handles
+  return `STATUS_STALE_HANDLE`. Only endpoints and bounded shared surfaces are
+  transferable; `duplicate_subset` intersects rights and never grants more
+  authority. Block-device, reply, service-control, audio-device,
+  network-device and identity-authority objects cannot be transferred by user
+  processes. Process teardown clears the handle table, removes the process
+  principal, and releases the process's IPC state; these paths are idempotent.
+  When the last process holding an `IdentityAuthority` handle exits, the kernel
+  lowers every live `User` principal to `Unauthenticated` with its PID and
+  instance preserved (`System` and already unauthenticated records stay), so
+  an accounts service restart is fail-closed.
 - **Synchronous copy-through IPC (Option A):** endpoints support one pending
   sender and one pending receiver with no persistent kernel payload buffer.
   Payloads are capped at 8192 bytes and handle-transfer lists at four
@@ -131,15 +137,141 @@ processes. They are not a certification and do not cover general applications.
   with distinct statuses. The endpoint and reply tables are bounded at 32
   entries each. Bounded shared-memory surface objects exist only for graphics
   and are validated by the display service; general shared memory and
-  asynchronous queues are not implemented.
+  asynchronous queues are not implemented. **Identity-bearing receive (call
+  48):** `SYS_IPC_RECEIVE_IDENTITY` returns the unchanged 64-byte
+  `IpcReceiveResponse` followed by the kernel-captured 72-byte `CallerIdentity`
+  in one copy. The identity is validated and captured in `prepare_sender` with
+  the pending message, so identity, payload, transferred handles and one-shot
+  reply handle cannot disagree. Error, timeout, cancellation, fault and
+  peer-death responses carry the structurally empty `CallerIdentity::EMPTY`
+  (version 1, size 72 and zero identifiers, fail-closed). The legacy 64-byte
+  `SYS_IPC_RECEIVE` and its callers are unchanged; services that need identity
+  use call 48 and fail closed when it is missing or invalid.
+- **Kernel-managed process principals and runtime storage authorization:** the
+  kernel keeps one fixed 72-byte `CallerIdentity` record per process slot
+  (`abi_version = 1`, `size = 72`, `#[repr(C)]`, with explicit reserved-zero
+  fields). Trusted kernel-started services and root images receive `System`;
+  raw `SYS_SPAWN` children of `System`/`Unauthenticated` parents receive
+  `Unauthenticated`; children of a bound `User` parent inherit its user fields
+  with a fresh process instance token; signed `.nexe` applications launched
+  by `SYS_NEXE_SPAWN` use a parent-derived principal and never gain `System`
+  from signature verification. The record is removed with the process slot;
+    stale process instances and reused PIDs cannot inherit authority. Only the
+  trusted accounts service receives a non-transferable `IdentityAuthority`
+  handle (`0x0001_0003`; the writable storage probe receives one only in the
+  `storage-write-test` build) and can bind or revoke a live target through
+  `SYS_IDENTITY_BIND` (49). A bind never creates `System`; a target `System`
+  principal can only be lowered by that same process, and another process's
+  `System` target returns `STATUS_PERMISSION`. Stale, zombie or unknown targets
+  return `STATUS_STALE_IDENTITY` (26), malformed fields/reserved words/roles
+  return `STATUS_INVALID_ARGUMENT`, and each successful bind gets a fresh
+  monotonic `session_generation`. A bind with role `None` and zero account
+  fields revokes a bound `User` principal to `Unauthenticated` while keeping
+  its PID and instance, used by accounts lock and sign-out; unlock rebinds the
+  same instance with a fresh generation. Revocation also lowers every other
+  live `User` principal that shares the revoked `session_generation` (a raw
+  child spawned during that session) to `Unauthenticated` with its own PID and
+  instance; independently bound sessions and `System` stay valid. A new bind
+  on an existing `User` target also lowers the other live `User` principals of
+  that target's previous session generation, so inherited children of the
+  earlier session lose user authority while the new binding and independently
+  bound sessions stay valid. When the
+  last process holding `IdentityAuthority` exits (for example, an accounts
+  restart), `PrincipalTable::revoke_all_users()` lowers every live `User`
+  principal to `Unauthenticated` with PID and instance preserved while `System`
+  and unauthenticated records stay unchanged; capability teardown invokes it
+  fail-closed. Only process teardown of the last holder triggers this hook: an
+  explicit early close of the `IdentityAuthority` handle does not, because no
+  current caller closes it (documented Low; code that closes the handle early
+  must add the same fail-closed revocation). `SYS_IDENTITY_INFO` (50) is a
+  self-only query. `SYS_IDENTITY_VERIFY` (51) is a System-only liveness check
+  for one known PID/instance that returns only one liveness bit, never identity
+  fields. The accounts service authorizes `OP_CREATE_OWNER` only for System
+  services, refuses System callers or cross-process preemption on sign-in,
+  requires the exact bound user identity for list, password change, lock and
+  sign-out, requires the same revoked process instance for unlock and locked
+  sign-out, restores the previous session when a bind fails, and clears a
+  stale binding when the bound process instance is dead. The storage service
+  uses call 48 for every request, validates identity against the receive
+  sender PID and fails closed (`STATUS_PERMISSION`) on missing, stale,
+  malformed or mismatched identity. The fixed `Credentials(0, 0)` shortcut is
+  removed from runtime authorization: `System` must have an explicit system
+  grant, `User` and `Administrator` need an explicit per-user grant, an
+  administrator still needs a data grant, and only `System` or an
+  authenticated `Administrator` may unmount, force-unmount, change mount grants,
+  enumerate partitions or read storage statistics. A standard user with a
+  grant cannot unmount or force-unmount. Read-only grants refuse writes;
+  per-volume flush requires write access on a writable mount; global flush
+  requires `System`/`Administrator`. UID 0 has no implicit bypass (a `User`
+  identity with UID 0 is invalid). Storage handles are tied to the full
+  opening principal: a different user/role/account is foreign
+  (`STATUS_PERMISSION`), while the same user with a new session generation,
+  session, PID or process instance is stale (`STATUS_STALE_HANDLE`). Volume
+  visibility is filtered by read grant and appended non-slot partitions are
+  administrator-only. Opcode 26 (`STORAGE_OP_MOUNT_GRANT`) is additive at
+  `ABI_RECORD_VERSION = 1` and validates nonzero UID, action, mode, label flag
+  and reserved fields before checking grant-management authority. Every
+  volume-indexed handler authenticates before mount-mode, refusal or
+  missing-slot checks, so unauthorized callers cannot distinguish mounted,
+  refused, read-only or unmounted slots; an authorized caller with only a read
+  grant on a read-only volume still gets the precise refusal or mode status
+  (`STATUS_NOT_SUPPORTED` for read-only FAT12/16 mounts and read-only media),
+  while a write request on a writable volume without a write grant remains
+  `STATUS_PERMISSION`. The legacy `VOLUMES` reply and
+  `VOLUME_ENUMERATE` keep fixed slot counts with hidden entries zeroed
+  (documented Low, accepted by the owner on 2026-12-26: an unprivileged caller can see the slot count). The storage service checks live handle
+  owners with `SYS_IDENTITY_VERIFY` before serving requests and reclaims
+  handles of dead process instances, releasing their mount lifecycle counts; a
+  dead first probe leaves a directory handle that the verifier probe confirms
+  reaped before a clean unmount. Host tests in `nova-security`,
+  `nova-accounts` and `nova-filesystem` cover principal lifecycle, revocation,
+  PID reuse without inheritance, accounts caller policy, forged/stale/malformed
+  identity records and the 15 security test categories required for FS-1:
+  authorized read, authorized write, read-only write refusal, unauthorized
+  access refusal, unauthorized unmount, unauthorized force-unmount, authorized
+  administrator operation, forged UID/PID, stale identity, PID reuse without
+  inheritance, termination/resource cleanup, grant revocation, cross-user
+  handle isolation, invalid/unsupported identity version and
+  malformed/nonzero-reserved identity. The `storage_write`
+  diagnostic identity suite exercises the real storage IPC path with System,
+  standard-user and administrator principals, grant and principal revocation,
+  cross-user and stale handles, identity verification, dead-owner reaping and
+  malformed/stale bind requests; on the same first boot the probe starts the
+  real accounts service through a test-only service-control handle and checks
+  System-only owner creation, sign-in, list, lock, unlock, sign-out and caller
+  denials against real kernel principal state. Service endpoints and
+  privileged operations use the call-48 kernel identity: the service-manager
+  registry validates caller identity and lets unauthenticated built-in apps
+  resolve only display, logging, settings, package and storage (storage still
+  enforces its own grants), while `OP_LIST`, `OP_STOP_SERVICE` and
+  non-allowlisted `OP_GET_SERVICE`/`OP_STATUS` require a valid System service
+  caller. Update and recovery require System for `OP_PROCESS`/`OP_STOP`;
+  package requires System for `OP_STOP` and mutation opcodes while read
+  operations stay available to valid callers; settings requires System for
+  `OP_RESET`, while `OP_GET`/`OP_SET`/`OP_STATUS` validate identity and remain
+  available to the unauthenticated built-in Settings app for non-security
+  settings (an explicit owner-approved decision recorded in the FS-1
+  acceptance report; approved 2026-12-26). Accounts `OP_STATUS` is an
+  intentionally unauthenticated readiness/owner-flag probe that exposes no
+  credentials or account records and grants no authorization (recorded Low,
+  accepted by the owner on 2026-12-26). Remaining limitation: there is still no OS-wide application
+  login gate and user-facing apps run unauthenticated until a session binds
+  them; storage has no process-death IPC callback and reaps dead owners during
+  request dispatch, not asynchronously at exit. Current QEMU results and
+  physical-hardware status are in the testing and hardware-validation
+  documents; physical hardware has not been tested.
 - **Hybrid storage boundary:** the kernel owns the ATA PIO transport
   (read/write/flush with geometry/LBA/bounds validation and bounded 4 KiB
   scratch buffers) and grants block capabilities only through the trusted
   service-start path. The kernel-granted trusted storage service receives
   `BLOCK_READ | BLOCK_INFO | BLOCK_WRITE` for the primary disk and owns GPT
-  discovery, FAT validation, writable FAT32 mounts on the system volume,
-  path normalization, the namespace and generation-tagged file/directory
-  handle tables. The installer receives a writable primary block handle and a
+  discovery, FAT validation, writable FAT32 and NovaFS mounts, path
+  normalization, the namespace, principal-owned generation-tagged
+  file/directory handle tables and runtime per-user mount-grant enforcement
+  using `SYS_IPC_RECEIVE_IDENTITY`. Its NovaFS credentials are derived from the
+  authenticated principal (`System` maps to the trusted service credentials
+  only after the explicit system grant is authorized; `User` maps to its
+  non-zero UID/GID). The installer receives a writable primary block handle and a
   read-only secondary source block handle. FAT12/16 mounts stay read-only and
   writes to read-only mounts are rejected. Ordinary applications receive
   endpoint capabilities only and cannot bypass the service. The storage
@@ -147,10 +279,11 @@ processes. They are not a certification and do not cover general applications.
   the storage probe: the supervisor queries `STORAGE_OP_VOLUMES` once and
   reports the real state (volumes, no device, or unavailable) without blocking
   startup. The probe itself is isolated in the `storage_probe` diagnostic test
-  with a disposable three-volume disk fixture; it checks 3 volumes, 3
-  directory enumerations, 10 reads and 21 negative checks over IPC, including
-  invalid handles, stale handles, unauthorized block access, invalid IPC
-  pointers, timeout and unauthorized service start. The disposable disk hash
+  with a disposable eight-partition FAT disk fixture; it checks 5 mounted
+  volumes, 4 directory enumerations, 10 reads and 30 negative checks over IPC,
+  plus partition states including slot-limit refusal, invalid handles, stale
+  handles, unauthorized block access, invalid IPC pointers, timeout and
+  unauthorized service start. The disposable disk hash
   is unchanged after the test. Existing block-test checks for malformed GPT/FAT
   metadata remain in place.
 - **Minimal trusted bootstrap supervisor:** a kernel-launched ring-3
@@ -190,12 +323,19 @@ dedicated idle stack), kernel mapped in every user space (no KPTI), bounded
 `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD` process calls, single-owner input services
 and blocking `SYS_KEY_READ`
 with no user sleep/timeout or general synchronization ABI, no signals/threads,
-no filesystem-backed executable loader (the read-only storage service exposes
-the file-read IPC boundary only), no writable filesystem, no shared memory, no
-MAC or user-identity model. Capability handles, object rights and per-process
+no kernel filesystem-backed executable loader (the storage service exposes the
+bounded file IPC boundary and kernel signed-container loading uses its own
+read-only GPT/FAT reader), no general mandatory-access-control model and no
+OS-wide application login gate. Kernel-managed process principals, principal
+revocation, accounts caller binding and runtime per-user storage authorization
+now exist; FS-1 writable FAT32 and NovaFS mounts
+are validated by host fault sweeps and QEMU diagnostic probes, while FAT32 is
+not journaled and NovaFS recovery evidence is limited to the tested
+previous-or-complete-new-snapshot behavior. Graphics shared memory is bounded
+to shared surfaces. Capability handles, object rights and per-process
 handle tables now exist; the legacy information calls remain open to any
-active ring-3 process, while block access and service start require explicit
-kernel-granted handles. User return
+active ring-3 process, while block, audio, network, identity-bind and
+service-start access require explicit kernel-granted handles. User return
 frames are checked for exact selectors and canonical RIP/RSP, and RFLAGS is
 sanitized (clearing NT/TF/IOPL) on syscall, resume and live timer return. The
 current
@@ -243,8 +383,10 @@ security certification and not tested on physical hardware.
   writable filesystem; neither has a write method or application file ABI.
 - Preserve device failures. A transport error keeps its failing LBA and the
   original device error, and is never reported as a malformed table.
-- Keep the storage path read-only until writes have power-loss, partial-write
-  and corruption tests.
+- Keep the FS-1 writable path limited to tested FAT32/NovaFS behavior. FAT32 is
+  not journaled and has no fsck/repair; NovaFS recovery evidence covers only
+  host fault sweeps showing the previous or complete new snapshot, not a
+  general torn-sector or physical power-loss guarantee.
 - Avoid writing to a disk before the user confirms the target.
 - Make destructive installer operations explicit.
 - Provide recovery and diagnostic paths.

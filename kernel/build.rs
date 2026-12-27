@@ -47,6 +47,7 @@ fn main() {
     let cargo = env::var("CARGO").unwrap_or_else(|_| String::from("cargo"));
     let cargo_target = env::var("TARGET").expect("target triple");
     let storage_probe_test = env::var_os("CARGO_FEATURE_STORAGE_PROBE_TEST").is_some();
+    let storage_write_test = env::var_os("CARGO_FEATURE_STORAGE_WRITE_TEST").is_some();
     assert_eq!(
         cargo_target, FREESTANDING_TARGET,
         "nova-kernel must be built for {FREESTANDING_TARGET}, not {cargo_target}; pass --target {FREESTANDING_TARGET}"
@@ -87,6 +88,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", path.display());
     }
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_STORAGE_PROBE_TEST");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_STORAGE_WRITE_TEST");
     println!("cargo:rerun-if-env-changed=NOVA_PAYLOAD_EXPORT_DIR");
     println!("cargo:rerun-if-env-changed=NOVA_SIGNED_NEXE_DIR");
     println!("cargo:rustc-check-cfg=cfg(nova_signed_nexe)");
@@ -251,11 +253,15 @@ fn main() {
         &remap,
     );
 
-    let supervisor_extra_args: &[&str] = if storage_probe_test {
-        &["--cfg", "storage_probe_test"]
-    } else {
-        &[]
-    };
+    let mut supervisor_extra_args: Vec<&str> = Vec::new();
+    if storage_probe_test {
+        supervisor_extra_args.push("--cfg");
+        supervisor_extra_args.push("storage_probe_test");
+    }
+    if storage_write_test {
+        supervisor_extra_args.push("--cfg");
+        supervisor_extra_args.push("storage_write_test");
+    }
     build_service(
         &rustc,
         &root,
@@ -266,7 +272,7 @@ fn main() {
         "supervisor.elf",
         "nova_supervisor",
         root.join("services/supervisor/src/main.rs"),
-        supervisor_extra_args,
+        &supervisor_extra_args,
         &remap,
     );
 

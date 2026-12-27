@@ -158,7 +158,9 @@ the test. The kernel has no ATA write command. Ordinary production boot attaches
 no disk and is checked for the absence of legacy `[ATA]`, `[STORAGE]`,
 `[GPT]`, `[PARTITION]` and `[FAT]` test output, and for the real no-device
 storage state reported by the supervisor. The isolated `storage_probe`
-diagnostic attaches a separate disposable three-volume disk fixture.
+diagnostic attaches a separate disposable eight-partition FAT disk fixture
+(five mounted read-only volumes, two unrecognized partitions and one slot-limit
+FAT12 partition).
 
 QEMU evidence:
 
@@ -350,10 +352,10 @@ physical hardware test. On the normal entry the neutral session uses
 - `sh scripts/unix/nova.sh boot-test --dma-test`
 - `sh scripts/unix/nova.sh build`
 - `sh scripts/unix/nova.sh boot-test --block-test`
-- The seven-test QEMU suite runs `normal`, `storage_probe`, `exception`,
-  `page_fault`, `block`, `driver` and `dma` sequentially; the production ISO is
-  used by normal, driver and DMA, and the four diagnostic tests build isolated
-  temporary images outside the repository.
+- The eight-test QEMU suite runs `normal`, `storage_probe`, `storage_write`,
+  `exception`, `page_fault`, `block`, `driver` and `dma` sequentially; the
+  production ISO is used by normal, driver and DMA, and the five diagnostic
+  tests build isolated temporary images outside the repository.
 - Ordinary production boot checks real no-device storage reporting and no
   legacy ATA/storage test markers; the isolated storage-probe test checks the
   probe summary against its disposable disk.

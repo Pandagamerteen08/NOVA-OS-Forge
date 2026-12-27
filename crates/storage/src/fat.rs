@@ -20,7 +20,10 @@
 //! The BPB layout fields (`BPB_FATSz16`, `BPB_FATSz32` and `BPB_RootEntCnt`)
 //! must then agree with that calculated variant. A volume whose BPB uses the
 //! FAT32 layout but whose cluster count says FAT12 or FAT16 is rejected, and so
-//! is a volume whose 16-bit layout produces a FAT32 cluster count.
+//! is a volume whose 16-bit layout produces a FAT32 cluster count. A non-zero
+//! `BPB_FATSz16` selects the FAT12/FAT16 layout; in that layout bytes 36..51
+//! are the extended boot parameters (drive number, boot signature, serial,
+//! label and filesystem type) and are not read as FAT32 geometry fields.
 //!
 //! All geometry arithmetic is checked in `u64`. The parser allocates nothing,
 //! uses no `unsafe`, and has no write path. It does not read FAT table
@@ -235,15 +238,8 @@ pub enum FatError<E> {
         /// The 16-bit field.
         total16: u16,
     },
-    /// Both FAT-size fields are zero.
+    /// No FAT size is present (`BPB_FATSz16` and `BPB_FATSz32` are zero).
     ZeroFatSize,
-    /// Both the 16-bit and 32-bit FAT-size fields are non-zero.
-    ContradictoryFatSize {
-        /// The 16-bit field.
-        fat16: u16,
-        /// The 32-bit field.
-        fat32: u32,
-    },
     /// The BPB layout fields disagree with the calculated FAT variant.
     VariantLayoutMismatch {
         /// The variant calculated from the data-cluster count.
@@ -376,7 +372,6 @@ impl<E> FatError<E> {
                 "the FAT32 16-bit total-sector field is not zero"
             }
             Self::ZeroFatSize => "the FAT size is zero",
-            Self::ContradictoryFatSize { .. } => "both FAT-size fields are non-zero",
             Self::VariantLayoutMismatch { .. } => {
                 "the FAT layout fields do not match the calculated FAT variant"
             }
@@ -439,6 +434,7 @@ impl<E> FatError<E> {
 ///     fsinfo: FsInfoStatus::Absent,
 ///     backup_boot_sector: BackupBootSectorStatus::Absent,
 ///     active_fat: None,
+///     volume_serial: 0,
 /// };
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -463,6 +459,7 @@ pub struct FatVolume {
     fsinfo: FsInfoStatus,
     backup_boot_sector: BackupBootSectorStatus,
     active_fat: Option<u8>,
+    volume_serial: u32,
 }
 
 impl FatVolume {
@@ -573,6 +570,13 @@ impl FatVolume {
     /// mirroring is enabled.
     pub const fn active_fat(&self) -> Option<u8> {
         self.active_fat
+    }
+
+    /// Returns the BPB volume serial, or zero when the extended boot
+    /// signature (`0x29`) is absent. Used as part of the stable volume ID,
+    /// never as the only identity.
+    pub const fn volume_serial(&self) -> u32 {
+        self.volume_serial
     }
 }
 
@@ -706,22 +710,21 @@ pub fn validate<D: BlockDevice>(
 
     let fat16 = read_u16(&boot, 22);
     let total32 = read_u32(&boot, 32);
-    let fat32 = read_u32(&boot, 36);
-    let ext_flags = read_u16(&boot, 40);
-    let fs_version = read_u16(&boot, 42);
-    let root_cluster = read_u32(&boot, 44);
-    let fsinfo_sector = read_u16(&boot, 48);
-    let backup_sector = read_u16(&boot, 50);
+    let layout_fat32 = fat16 == 0;
+    // In the FAT12/FAT16 layout, bytes 36..51 hold the extended boot
+    // parameters, not FAT32 fields. Reading BPB_FATSz32 there would treat the
+    // boot signature and volume serial as a FAT size.
+    let fat32 = if layout_fat32 { read_u32(&boot, 36) } else { 0 };
+    let ext_flags = if layout_fat32 { read_u16(&boot, 40) } else { 0 };
+    let fs_version = if layout_fat32 { read_u16(&boot, 42) } else { 0 };
+    let root_cluster = if layout_fat32 { read_u32(&boot, 44) } else { 0 };
+    let fsinfo_sector = if layout_fat32 { read_u16(&boot, 48) } else { 0 };
+    let backup_sector = if layout_fat32 { read_u16(&boot, 50) } else { 0 };
 
-    if fat16 == 0 && fat32 == 0 {
+    if layout_fat32 && fat32 == 0 {
         return Err(FatError::ZeroFatSize);
     }
 
-    if fat16 != 0 && fat32 != 0 {
-        return Err(FatError::ContradictoryFatSize { fat16, fat32 });
-    }
-
-    let layout_fat32 = fat16 == 0;
     let fat_size_sectors = if layout_fat32 {
         fat32
     } else {
@@ -939,6 +942,18 @@ pub fn validate<D: BlockDevice>(
         }
     }
 
+    let volume_serial = if layout.variant == FatVariant::Fat32 {
+        if boot[66] == 0x29 {
+            read_u32(&boot, 67)
+        } else {
+            0
+        }
+    } else if boot[38] == 0x29 {
+        read_u32(&boot, 39)
+    } else {
+        0
+    };
+
     Ok(FatVolume {
         variant: layout.variant,
         bytes_per_sector,
@@ -960,6 +975,7 @@ pub fn validate<D: BlockDevice>(
         fsinfo: fsinfo_status,
         backup_boot_sector: backup_status,
         active_fat,
+        volume_serial,
     })
 }
 
@@ -1571,6 +1587,36 @@ mod tests {
     }
 
     #[test]
+    fn volume_serial_requires_extended_boot_signature() {
+        let mut fat12 = Scenario::new(FAT12_BPB);
+        write_u32(&mut fat12.boot, 39, 0x0102_0304);
+        let (volume, _reads) = volume_of(&fat12);
+        assert_eq!(volume.volume_serial(), 0);
+        fat12.boot[38] = 0x29;
+        write_u32(&mut fat12.boot, 39, 0x0102_0304);
+        let (volume, _reads) = volume_of(&fat12);
+        assert_eq!(volume.volume_serial(), 0x0102_0304);
+
+        let mut fat16 = Scenario::new(FAT16_BPB);
+        write_u32(&mut fat16.boot, 39, 0x1234_5678);
+        let (volume, _reads) = volume_of(&fat16);
+        assert_eq!(volume.volume_serial(), 0);
+        fat16.boot[38] = 0x29;
+        write_u32(&mut fat16.boot, 39, 0x1234_5678);
+        let (volume, _reads) = volume_of(&fat16);
+        assert_eq!(volume.volume_serial(), 0x1234_5678);
+
+        let mut fat32 = Scenario::new(FAT32_BPB);
+        write_u32(&mut fat32.boot, 67, 0xdead_beef);
+        let (volume, _reads) = volume_of(&fat32);
+        assert_eq!(volume.volume_serial(), 0);
+        fat32.boot[66] = 0x29;
+        write_u32(&mut fat32.boot, 67, 0xdead_beef);
+        let (volume, _reads) = volume_of(&fat32);
+        assert_eq!(volume.volume_serial(), 0xdead_beef);
+    }
+
+    #[test]
     fn accepts_fat32_with_fsinfo_and_backup_boot_sector() {
         let (volume, reads) = volume_of(&Scenario::new(FAT32_BPB));
 
@@ -2103,15 +2149,16 @@ mod tests {
     }
 
     #[test]
-    fn rejects_contradictory_fat_size_fields() {
-        let bpb = changed_bpb(FAT12_BPB, |value| {
-            value.fat16 = 1;
-            value.fat32 = 1;
-        });
-        assert_eq!(
-            error_of(&Scenario::new(bpb)),
-            FatError::ContradictoryFatSize { fat16: 1, fat32: 1 }
-        );
+    fn fat12_and_fat16_layouts_ignore_fat32_size_bytes() {
+        let mut fat12 = Scenario::new(FAT12_BPB);
+        write_u32(&mut fat12.boot, 36, 0x0029_1234);
+        let (volume, _reads) = volume_of(&fat12);
+        assert_eq!(volume.variant(), FatVariant::Fat12);
+
+        let mut fat16 = Scenario::new(FAT16_BPB);
+        write_u32(&mut fat16.boot, 36, 0x0029_abcd);
+        let (volume, _reads) = volume_of(&fat16);
+        assert_eq!(volume.variant(), FatVariant::Fat16);
     }
 
     #[test]
@@ -2676,7 +2723,7 @@ mod tests {
 
     #[test]
     fn describes_every_error_and_region() {
-        let cases: [(FatError<TestError>, &str); 36] = [
+        let cases: [(FatError<TestError>, &str); 35] = [
             (
                 FatError::Read {
                     region: FatReadRegion::BootSector,
@@ -2747,10 +2794,6 @@ mod tests {
                 "the FAT32 16-bit total-sector field is not zero",
             ),
             (FatError::ZeroFatSize, "the FAT size is zero"),
-            (
-                FatError::ContradictoryFatSize { fat16: 1, fat32: 2 },
-                "both FAT-size fields are non-zero",
-            ),
             (
                 FatError::VariantLayoutMismatch {
                     calculated: FatVariant::Fat32,

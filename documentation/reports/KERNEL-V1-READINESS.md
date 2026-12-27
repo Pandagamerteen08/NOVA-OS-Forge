@@ -12,7 +12,7 @@
 > in [PROJECT-STATUS.md](../../PROJECT-STATUS.md) and
 > [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md). Later work through 2026-12-17 adds the
 > capability/IPC ABI `0x0410`, Terminal, trusted storage service, native startup
-> overlay, single production `NOVA OS` boot entry and isolated seven-test QEMU
+> overlay, single production `NOVA OS` boot entry and isolated eight-test QEMU
 > suite; the readiness classification is unchanged. Physical hardware
 > validation is **NOT RUN**.
 > Classification for the approved uniprocessor reference scope: **Kernel
@@ -71,9 +71,10 @@ bounded, explicitly limited feature set:
   framebuffer boot output;
 - Historical QEMU integration evidence across the then-defined six entries
   (normal, exception, page-fault, block, driver and DMA) and Windows/Linux CI;
-  the current suite defines seven sequential tests (normal, storage_probe,
-  exception, page_fault, block, driver, dma), with storage_probe isolated to a
-  temporary diagnostic image and disposable disk.
+  the current suite defines eight sequential tests (normal, storage_probe,
+  storage_write, exception, page_fault, block, driver, dma), with storage_probe
+  and storage_write isolated to temporary diagnostic images and disposable
+  disks.
 
 Deliberately deferred beyond Kernel v1: networking, audio, pointer input, USB/HID,
 GPU acceleration, compositor and desktop, SMP, IOMMU, KPTI, demand paging,

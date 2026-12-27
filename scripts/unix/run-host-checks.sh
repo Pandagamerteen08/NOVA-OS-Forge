@@ -31,6 +31,12 @@ cargo clippy -p nova-kernel --features exception-test --target x86_64-unknown-no
 echo '== Page-fault-test feature Clippy =='
 cargo clippy -p nova-kernel --features page-fault-test --target x86_64-unknown-none -- -D warnings
 
+echo '== Storage-probe-test feature Clippy =='
+cargo clippy -p nova-kernel --features storage-probe-test --target x86_64-unknown-none -- -D warnings
+
+echo '== Storage-write-test feature Clippy =='
+cargo clippy -p nova-kernel --features storage-write-test --target x86_64-unknown-none -- -D warnings
+
 python_command=
 for candidate in python3 python; do
     if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then

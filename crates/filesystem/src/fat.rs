@@ -35,8 +35,8 @@ pub mod mount;
 pub mod path;
 
 pub use directory::{
-    DirectoryEntry, DirectoryEntryError, DirectoryError, DirectorySlot, DirectorySummary, LongName,
-    LongNameError, MAX_LONG_NAME_UNITS, ShortName, long_name_checksum,
+    DirectoryEntry, DirectoryEntryError, DirectoryError, DirectoryPage, DirectorySlot,
+    DirectorySummary, LongName, LongNameError, MAX_LONG_NAME_UNITS, ShortName, long_name_checksum,
 };
 pub use file::{FileError, FileReader};
 pub use mount::{FileHandle, MAX_OPEN_FILES, MountError, ReadOnlyFatMount};

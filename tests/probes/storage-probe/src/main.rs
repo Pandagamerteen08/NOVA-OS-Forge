@@ -12,22 +12,39 @@ use core::mem::size_of;
 use core::panic::PanicInfo;
 
 use nova_syscall::storage::{
-    CloseDirReply, CloseDirRequest, CloseFileReply, CloseFileRequest, ListDirReply, ListDirRequest,
-    MountInfoReply, MountInfoRequest, OpenDirReply, OpenDirRequest, OpenFileReply, OpenFileRequest,
-    ReadFileReply, ReadFileRequest, STORAGE_OP_CLOSE, STORAGE_OP_CLOSE_DIR, STORAGE_OP_LIST_DIR,
-    STORAGE_OP_MOUNT_INFO, STORAGE_OP_OPEN, STORAGE_OP_OPEN_DIR, STORAGE_OP_READ, STORAGE_OP_STAT,
-    STORAGE_OP_VOLUMES, StatReply, StatRequest, StorageReplyHeader, StorageRequestHeader,
-    VolumesReply, VolumesRequest,
+    CloseDirReply, CloseDirRequest, CloseFileReply, CloseFileRequest, FlushVolumeRequest,
+    ListDirReply, ListDirRequest, MountInfoReply, MountInfoRequest, OpenDirReply, OpenDirRequest,
+    OpenFileReply, OpenFileRequest, ReadFileReply, ReadFileRequest, STORAGE_CAP_READ,
+    STORAGE_CAP_UNMOUNT, STORAGE_CAP_WRITE, STORAGE_ENCRYPTION_NONE, STORAGE_MOUNT_READ_ONLY,
+    STORAGE_MOUNT_READ_WRITE, STORAGE_OP_CLOSE, STORAGE_OP_CLOSE_DIR, STORAGE_OP_FLUSH_VOLUME,
+    STORAGE_OP_LIST_DIR, STORAGE_OP_MOUNT_INFO, STORAGE_OP_OPEN, STORAGE_OP_OPEN_DIR,
+    STORAGE_OP_READ, STORAGE_OP_STAT, STORAGE_OP_UNMOUNT, STORAGE_OP_VOLUME_RECORD,
+    STORAGE_OP_VOLUMES, STORAGE_REFUSAL_NONE, STORAGE_UNMOUNT_FLAG_FORCE, StatReply, StatRequest,
+    StorageReplyHeader, StorageRequestHeader, UnmountRequest, VolumeRecordReply,
+    VolumeRecordRequest, VolumesReply, VolumesRequest,
+};
+use nova_syscall::storage::{
+    PartitionEnumEntry, PartitionEnumerateReply, PartitionEnumerateRequest,
+    STORAGE_OP_PARTITION_ENUMERATE, STORAGE_PARTITION_DISCOVERED,
+    STORAGE_PARTITION_FORMAT_RECOGNIZED, STORAGE_PARTITION_FORMAT_SUPPORTED,
+    STORAGE_PARTITION_METADATA_VALIDATED, STORAGE_PARTITION_MOUNTED_RO,
+    STORAGE_PARTITION_MOUNT_FAILED, STORAGE_PARTITION_MOUNT_REFUSED,
+    STORAGE_PARTITION_MOUNT_PERMITTED, STORAGE_PARTITION_SIGNATURE_DETECTED,
+    STORAGE_PARTITION_TABLE_VALIDATED, STORAGE_REFUSAL_SLOT_LIMIT,
+    STORAGE_REFUSAL_UNRECOGNIZED, STORAGE_REFUSAL_UNSUPPORTED_FEATURE,
+    STORAGE_REFUSAL_WRITE_UNSUPPORTED, STORAGE_VOLUME_INDEX_NONE,
 };
 use nova_syscall::{
     ABI_RECORD_VERSION, BlockReadRequest, BlockReadResponse, ERROR_FAULT, EndpointCreateRequest,
     EndpointCreateResponse, HandleCloseRequest, HandleCloseResponse, HandleInfoRequest,
     HandleInfoResponse, HandleTransfer, IpcCallRequest, IpcCallResponse, MAX_IPC_PAYLOAD_BYTES,
     MAX_TRANSFER_HANDLES, OBJECT_TYPE_ENDPOINT, RIGHT_CALL, RIGHT_RECEIVE, RIGHT_SEND,
-    RIGHT_TRANSFER, RecordHeader, STATUS_FAULT, STATUS_INVALID_ARGUMENT, STATUS_INVALID_HANDLE,
-    STATUS_NOT_FOUND, STATUS_NOT_SUPPORTED, STATUS_OK, STATUS_PATH_INVALID, STATUS_PERMISSION,
-    STATUS_STALE_HANDLE, STATUS_TIMEOUT, STATUS_WRONG_TYPE, SYS_BLOCK_READ, SYS_ENDPOINT_CREATE,
-    SYS_EXIT, SYS_HANDLE_CLOSE, SYS_HANDLE_INFO, SYS_WRITE, is_error,
+    RIGHT_TRANSFER, RecordHeader, STATUS_BUSY, STATUS_FAULT, STATUS_INVALID_ARGUMENT,
+    STATUS_INVALID_HANDLE, STATUS_NO_DEVICE, STATUS_NOT_FOUND, STATUS_NOT_SUPPORTED, STATUS_OK,
+    STATUS_PATH_INVALID, STATUS_PERMISSION, STATUS_STALE_HANDLE, STATUS_TIMEOUT,
+    STATUS_WRONG_TYPE, STORAGE_FS_FAT12, STORAGE_FS_FAT16, STORAGE_FS_FAT32,
+    STORAGE_FS_UNKNOWN, SYS_BLOCK_READ, SYS_ENDPOINT_CREATE, SYS_EXIT, SYS_HANDLE_CLOSE,
+    SYS_HANDLE_INFO, SYS_WRITE, is_error,
 };
 
 const ENDPOINT_HANDLE: u64 = 0x0001_0001;
@@ -146,6 +163,8 @@ struct Probe {
     directories: u32,
     reads: u32,
     negatives: u32,
+    read_only_a: u32,
+    read_only_b: u32,
 }
 
 impl Probe {
@@ -280,8 +299,8 @@ impl Probe {
         let parsed = read_unaligned::<VolumesReply>(&reply[..size_of::<VolumesReply>()])
             .unwrap_or_else(|| fail("volume discovery reply parse failed"));
 
-        if parsed.count != 3 {
-            fail("expected three valid FAT volumes");
+        if parsed.count != 5 {
+            fail("expected five valid FAT volumes");
         }
 
         let mut fat12 = false;
@@ -289,10 +308,20 @@ impl Probe {
         let mut fat32 = false;
         for index in 0..parsed.count as usize {
             match parsed.volumes[index].fs_type {
-                nova_syscall::STORAGE_FS_FAT12 => fat12 = true,
-                nova_syscall::STORAGE_FS_FAT16 => fat16 = true,
-                nova_syscall::STORAGE_FS_FAT32 => fat32 = true,
+                STORAGE_FS_FAT12 => fat12 = true,
+                STORAGE_FS_FAT16 => fat16 = true,
+                STORAGE_FS_FAT32 => fat32 = true,
                 _ => {}
+            }
+            if matches!(
+                parsed.volumes[index].fs_type,
+                STORAGE_FS_FAT12 | STORAGE_FS_FAT16
+            ) {
+                if self.read_only_a == u32::MAX {
+                    self.read_only_a = index as u32;
+                } else if self.read_only_b == u32::MAX {
+                    self.read_only_b = index as u32;
+                }
             }
         }
         if !(fat12 && fat16 && fat32) {
@@ -300,6 +329,316 @@ impl Probe {
         }
 
         self.volumes = parsed.count;
+    }
+
+    fn expect_ok(
+        &mut self,
+        request_ptr: u64,
+        request_len: u32,
+        expected_sequence: u32,
+        message: &'static str,
+    ) {
+        let mut reply = [0u8; MAX_IPC_PAYLOAD_BYTES];
+        let (header, _) = self.storage_call(request_ptr, request_len, &mut reply);
+        if header.status != STATUS_OK || header.sequence != expected_sequence {
+            log_reply_header(&header);
+            log_text("\n");
+            fail(message);
+        }
+    }
+
+    fn volume_record(&mut self, volume: u32) -> VolumeRecordReply {
+        let sequence = self.next_sequence();
+        let request = VolumeRecordRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_VOLUME_RECORD, sequence),
+            volume_index: volume,
+            reserved: 0,
+        };
+        let mut reply = [0u8; MAX_IPC_PAYLOAD_BYTES];
+        let (header, reply_len) = self.storage_call(
+            (&request as *const VolumeRecordRequest) as u64,
+            size_of::<VolumeRecordRequest>() as u32,
+            &mut reply,
+        );
+        if header.status != STATUS_OK || header.sequence != sequence {
+            fail("volume record failed");
+        }
+        if reply_len < size_of::<VolumeRecordReply>() as u32 {
+            fail("volume record reply is short");
+        }
+        read_unaligned::<VolumeRecordReply>(&reply[..size_of::<VolumeRecordReply>()])
+            .unwrap_or_else(|| fail("volume record reply parse failed"))
+    }
+
+    fn check_volume_records(&mut self) {
+        let mut ids = [[0u8; 16]; 5];
+        for volume in 0..5u32 {
+            let record = self.volume_record(volume);
+            if record.volume_id == [0u8; 16] {
+                fail("volume record has a zero volume ID");
+            }
+            if record.mode != STORAGE_MOUNT_READ_ONLY && record.mode != STORAGE_MOUNT_READ_WRITE {
+                fail("volume record has an invalid mount mode");
+            }
+            if record.grant_mode != record.mode {
+                fail("volume record system grant does not match its mount mode");
+            }
+            if record.encryption_state != STORAGE_ENCRYPTION_NONE {
+                fail("volume record has an unexpected encryption state");
+            }
+            if record.capabilities & (STORAGE_CAP_READ | STORAGE_CAP_UNMOUNT)
+                != (STORAGE_CAP_READ | STORAGE_CAP_UNMOUNT)
+            {
+                fail("volume record is missing read or unmount capability");
+            }
+            if record.mode == STORAGE_MOUNT_READ_ONLY {
+                if record.refusal_reason == STORAGE_REFUSAL_NONE
+                    || record.capabilities & STORAGE_CAP_WRITE != 0
+                {
+                    fail("read-only volume record has an invalid refusal or write capability");
+                }
+            } else if record.refusal_reason != STORAGE_REFUSAL_NONE
+                || record.capabilities & STORAGE_CAP_WRITE == 0
+            {
+                fail("read-write volume record has a refusal or no write capability");
+            }
+            if record.first_lba == 0
+                || record.block_count == 0
+                || record.label_len > record.label.len() as u32
+            {
+                fail("volume record geometry or label length is invalid");
+            }
+            if !matches!(
+                record.fs_type,
+                STORAGE_FS_FAT12 | STORAGE_FS_FAT16 | STORAGE_FS_FAT32
+            ) {
+                fail("volume record has an unexpected filesystem type");
+            }
+            for earlier in 0..volume as usize {
+                if ids[earlier] == record.volume_id {
+                    fail("two volumes share the same volume ID");
+                }
+            }
+            ids[volume as usize] = record.volume_id;
+        }
+        let repeated = self.volume_record(0);
+        if repeated.volume_id != ids[0] {
+            fail("volume ID changed between record requests");
+        }
+    }
+
+    fn check_volume_tombstones(&mut self, first: u32, second: u32) {
+        let sequence = self.next_sequence();
+        let request = VolumesRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_VOLUMES, sequence),
+        };
+        let mut reply = [0u8; MAX_IPC_PAYLOAD_BYTES];
+        let (header, reply_len) = self.storage_call(
+            (&request as *const VolumesRequest) as u64,
+            size_of::<VolumesRequest>() as u32,
+            &mut reply,
+        );
+        if header.status != STATUS_OK || header.sequence != sequence {
+            fail("volume enumeration after unmount failed");
+        }
+        if reply_len < size_of::<VolumesReply>() as u32 {
+            fail("volume enumeration reply after unmount is short");
+        }
+        let parsed = read_unaligned::<VolumesReply>(&reply[..size_of::<VolumesReply>()])
+            .unwrap_or_else(|| fail("volume enumeration reply after unmount parse failed"));
+        if parsed.count != 5 {
+            fail("volume enumeration count changed after unmount");
+        }
+        if parsed.volumes[first as usize].fs_type != STORAGE_FS_UNKNOWN
+            || parsed.volumes[second as usize].fs_type != STORAGE_FS_UNKNOWN
+        {
+            fail("unmounted volume slot is not a zeroed tombstone");
+        }
+        for index in 0..5usize {
+            if index == first as usize || index == second as usize {
+                continue;
+            }
+            let expected_fs = match index {
+                2 => STORAGE_FS_FAT32,
+                3 | 4 => STORAGE_FS_FAT12,
+                _ => fail("unexpected mounted volume index after unmount"),
+            };
+            if parsed.volumes[index].fs_type != expected_fs {
+                fail("mounted volume changed during unmount of another volume");
+            }
+        }
+    }
+
+    fn flush_volume(&mut self, volume: u32) {
+        let sequence = self.next_sequence();
+        let request = FlushVolumeRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_FLUSH_VOLUME, sequence),
+            volume_index: volume,
+            reserved: 0,
+        };
+        self.expect_ok(
+            (&request as *const FlushVolumeRequest) as u64,
+            size_of::<FlushVolumeRequest>() as u32,
+            sequence,
+            "volume flush failed",
+        );
+    }
+
+    fn unmount(&mut self, volume: u32, flags: u32) {
+        let sequence = self.next_sequence();
+        let request = UnmountRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_UNMOUNT, sequence),
+            volume_index: volume,
+            flags,
+        };
+        self.expect_ok(
+            (&request as *const UnmountRequest) as u64,
+            size_of::<UnmountRequest>() as u32,
+            sequence,
+            "volume unmount failed",
+        );
+    }
+
+    fn unmount_tests(&mut self) {
+        if self.read_only_a == u32::MAX || self.read_only_b == u32::MAX {
+            fail("probe fixture is missing two read-only FAT volumes");
+        }
+        let normal = self.read_only_b;
+        self.flush_volume(normal);
+        self.unmount(normal, 0);
+
+        let sequence = self.next_sequence();
+        let record = VolumeRecordRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_VOLUME_RECORD, sequence),
+            volume_index: normal,
+            reserved: 0,
+        };
+        self.expect_storage_status(
+            (&record as *const VolumeRecordRequest) as u64,
+            size_of::<VolumeRecordRequest>() as u32,
+            sequence,
+            STATUS_NO_DEVICE,
+            "unmounted volume record was not rejected",
+        );
+
+        let forced = self.read_only_a;
+        let sequence = self.next_sequence();
+        let bad_flags = UnmountRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_UNMOUNT, sequence),
+            volume_index: forced,
+            flags: 2,
+        };
+        self.expect_storage_status(
+            (&bad_flags as *const UnmountRequest) as u64,
+            size_of::<UnmountRequest>() as u32,
+            sequence,
+            STATUS_INVALID_ARGUMENT,
+            "unknown unmount flag was not rejected",
+        );
+
+        let dir_handle = self.open_dir(forced, "/");
+        let sequence = self.next_sequence();
+        let busy = UnmountRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_UNMOUNT, sequence),
+            volume_index: forced,
+            flags: 0,
+        };
+        self.expect_storage_status(
+            (&busy as *const UnmountRequest) as u64,
+            size_of::<UnmountRequest>() as u32,
+            sequence,
+            STATUS_BUSY,
+            "busy volume unmount was not rejected",
+        );
+        let _ = self.volume_record(forced);
+        self.unmount(forced, STORAGE_UNMOUNT_FLAG_FORCE);
+
+        let sequence = self.next_sequence();
+        let stale_dir = ListDirRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_LIST_DIR, sequence),
+            dir_handle,
+            cookie: 0,
+            max_entries: 4,
+        };
+        self.expect_storage_status(
+            (&stale_dir as *const ListDirRequest) as u64,
+            size_of::<ListDirRequest>() as u32,
+            sequence,
+            STATUS_STALE_HANDLE,
+            "directory handle survived forced unmount",
+        );
+
+        let sequence = self.next_sequence();
+        let record = VolumeRecordRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_VOLUME_RECORD, sequence),
+            volume_index: forced,
+            reserved: 0,
+        };
+        self.expect_storage_status(
+            (&record as *const VolumeRecordRequest) as u64,
+            size_of::<VolumeRecordRequest>() as u32,
+            sequence,
+            STATUS_NO_DEVICE,
+            "forced-unmounted volume record was not rejected",
+        );
+
+        let sequence = self.next_sequence();
+        let mount_info = MountInfoRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_MOUNT_INFO, sequence),
+            volume_index: forced,
+            reserved: 0,
+        };
+        self.expect_storage_status(
+            (&mount_info as *const MountInfoRequest) as u64,
+            size_of::<MountInfoRequest>() as u32,
+            sequence,
+            STATUS_NO_DEVICE,
+            "unmounted mount info was not rejected",
+        );
+
+        let sequence = self.next_sequence();
+        let flush = FlushVolumeRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_FLUSH_VOLUME, sequence),
+            volume_index: forced,
+            reserved: 0,
+        };
+        self.expect_storage_status(
+            (&flush as *const FlushVolumeRequest) as u64,
+            size_of::<FlushVolumeRequest>() as u32,
+            sequence,
+            STATUS_NO_DEVICE,
+            "unmounted volume flush was not rejected",
+        );
+
+        let sequence = self.next_sequence();
+        let again = UnmountRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_UNMOUNT, sequence),
+            volume_index: forced,
+            flags: 0,
+        };
+        self.expect_storage_status(
+            (&again as *const UnmountRequest) as u64,
+            size_of::<UnmountRequest>() as u32,
+            sequence,
+            STATUS_NO_DEVICE,
+            "second unmount was not rejected",
+        );
+
+        let sequence = self.next_sequence();
+        let mut stat: StatRequest = zeroed();
+        stat.header = StorageRequestHeader::new(STORAGE_OP_STAT, sequence);
+        stat.volume_index = forced;
+        stat.path_len = 1;
+        stat.path[0] = b'/';
+        self.expect_storage_status(
+            (&stat as *const StatRequest) as u64,
+            size_of::<StatRequest>() as u32,
+            sequence,
+            STATUS_NO_DEVICE,
+            "stat on unmounted volume was not rejected",
+        );
+
+        self.check_volume_tombstones(forced, normal);
     }
 
     fn mount_info(&mut self, volume: u32) {
@@ -422,6 +761,207 @@ impl Probe {
         }
 
         found
+    }
+
+    fn partition_enumerate_page(
+        &mut self,
+        start_index: u32,
+        max_entries: u32,
+        reply: &mut PartitionEnumerateReply,
+    ) {
+        let sequence = self.next_sequence();
+        let request = PartitionEnumerateRequest {
+            header: StorageRequestHeader::new(STORAGE_OP_PARTITION_ENUMERATE, sequence),
+            start_index,
+            max_entries,
+        };
+        let mut buffer = [0u8; MAX_IPC_PAYLOAD_BYTES];
+        let (header, reply_len) = self.storage_call(
+            (&request as *const PartitionEnumerateRequest) as u64,
+            size_of::<PartitionEnumerateRequest>() as u32,
+            &mut buffer,
+        );
+        if header.status != STATUS_OK || header.sequence != sequence {
+            fail("partition enumeration failed");
+        }
+        if reply_len < size_of::<PartitionEnumerateReply>() as u32 {
+            fail("partition enumeration reply is short");
+        }
+        *reply = read_unaligned::<PartitionEnumerateReply>(
+            &buffer[..size_of::<PartitionEnumerateReply>()],
+        )
+        .unwrap_or_else(|| fail("partition enumeration reply parse failed"));
+    }
+
+    fn log_partition_entry(position: usize, entry: &PartitionEnumEntry) {
+        log_text("[IPC] partition position=");
+        log_number(position as u64);
+        log_text(" state=");
+        log_number(u64::from(entry.state_bits));
+        log_text(" fs=");
+        log_number(u64::from(entry.fs_type));
+        log_text(" detected=");
+        log_number(u64::from(entry.detected_fs_type));
+        log_text(" volume=");
+        log_number(u64::from(entry.volume_index));
+        log_text(" mode=");
+        log_number(u64::from(entry.mount_mode));
+        log_text(" refusal=");
+        log_number(u64::from(entry.refusal_reason));
+        log_text("\n");
+    }
+
+    fn partitions(&mut self) {
+        let mut collected = [zeroed::<PartitionEnumEntry>(); 8];
+        let mut total = 0u32;
+        let mut start = 0u32;
+        let mut pages = 0u32;
+        loop {
+            pages += 1;
+            if pages > 8 {
+                fail("partition enumeration did not terminate");
+            }
+            let mut page: PartitionEnumerateReply = zeroed();
+            self.partition_enumerate_page(start, 2, &mut page);
+            if page.reserved != 0 || page.count > 2 {
+                fail("partition enumeration page bounds are invalid");
+            }
+            for offset in page.count as usize..page.entries.len() {
+                if page.entries[offset] != zeroed::<PartitionEnumEntry>() {
+                    fail("partition enumeration tail entry is not zero padding");
+                }
+            }
+            if pages == 1 {
+                total = page.total;
+                if total != 8 {
+                    fail("expected eight discovered partitions");
+                }
+            } else if page.total != total {
+                fail("partition total changed between pages");
+            }
+            if page.next_index != start + page.count {
+                fail("partition enumeration next_index is invalid");
+            }
+            for offset in 0..page.count as usize {
+                let position = start as usize + offset;
+                if position >= collected.len() {
+                    fail("partition enumeration exceeded fixture size");
+                }
+                collected[position] = page.entries[offset];
+            }
+            start = page.next_index;
+            if page.count == 0 || start >= total {
+                break;
+            }
+        }
+        if start != 8 {
+            fail("partition enumeration did not return all eight partitions");
+        }
+
+        // Repeated enumeration must return identical records, and a tail page
+        // past the end must contain only zero padding.
+        let mut repeated: PartitionEnumerateReply = zeroed();
+        self.partition_enumerate_page(0, 8, &mut repeated);
+        if repeated.total != 8 || repeated.count != 8 || repeated.next_index != 8 {
+            fail("repeated partition enumeration count is invalid");
+        }
+        for position in 0..8usize {
+            if repeated.entries[position] != collected[position] {
+                fail("partition enumeration is not stable across requests");
+            }
+        }
+        let mut past_end: PartitionEnumerateReply = zeroed();
+        self.partition_enumerate_page(8, 4, &mut past_end);
+        if past_end.total != 8 || past_end.count != 0 || past_end.next_index != 8 {
+            fail("partition enumeration past-end page is invalid");
+        }
+        for entry in &past_end.entries {
+            if *entry != zeroed::<PartitionEnumEntry>() {
+                fail("partition enumeration past-end page is not zero padding");
+            }
+        }
+        let mut zero_limit: PartitionEnumerateReply = zeroed();
+        self.partition_enumerate_page(3, 0, &mut zero_limit);
+        if zero_limit.total != 8
+            || zero_limit.count != 0
+            || zero_limit.next_index != 3
+            || zero_limit.reserved != 0
+        {
+            fail("partition enumeration zero-limit page is invalid");
+        }
+        for entry in &zero_limit.entries {
+            if *entry != zeroed::<PartitionEnumEntry>() {
+                fail("partition enumeration zero-limit page is not zero padding");
+            }
+        }
+
+        let base = STORAGE_PARTITION_DISCOVERED | STORAGE_PARTITION_TABLE_VALIDATED;
+        let detected_bits = base
+            | STORAGE_PARTITION_SIGNATURE_DETECTED
+            | STORAGE_PARTITION_FORMAT_RECOGNIZED
+            | STORAGE_PARTITION_FORMAT_SUPPORTED;
+        let read_only_bits =
+            detected_bits | STORAGE_PARTITION_METADATA_VALIDATED | STORAGE_PARTITION_MOUNT_PERMITTED | STORAGE_PARTITION_MOUNTED_RO;
+        let slot_limit_bits =
+            detected_bits | STORAGE_PARTITION_METADATA_VALIDATED | STORAGE_PARTITION_MOUNT_REFUSED;
+        for position in 0..8usize {
+            let entry = collected[position];
+            if entry.partition_index != position as u32 {
+                fail("partition index mismatch");
+            }
+            if position < 2 {
+                if entry.state_bits != base
+                    || entry.fs_type != 0
+                    || entry.detected_fs_type != 0
+                    || entry.volume_index != STORAGE_VOLUME_INDEX_NONE
+                    || entry.mount_mode != 0
+                    || entry.refusal_reason != STORAGE_REFUSAL_UNRECOGNIZED
+                {
+                    Self::log_partition_entry(position, &entry);
+                    fail("unrecognized partition state is invalid");
+                }
+            } else if position < 7 {
+                let expected_fs = match position {
+                    2 | 5 | 6 => STORAGE_FS_FAT12,
+                    3 => STORAGE_FS_FAT16,
+                    _ => STORAGE_FS_FAT32,
+                };
+                let expected_refusal = if position == 4 {
+                    STORAGE_REFUSAL_UNSUPPORTED_FEATURE
+                } else {
+                    STORAGE_REFUSAL_WRITE_UNSUPPORTED
+                };
+                let (expected_bits, expected_mode) =
+                    (read_only_bits, STORAGE_MOUNT_READ_ONLY);
+                if entry.state_bits != expected_bits
+                    || entry.fs_type != expected_fs
+                    || entry.detected_fs_type != expected_fs
+                    || entry.volume_index != position as u32 - 2
+                    || entry.mount_mode != expected_mode
+                    || entry.refusal_reason != expected_refusal
+                {
+                    Self::log_partition_entry(position, &entry);
+                    fail("mounted FAT partition state is invalid");
+                }
+            } else if entry.state_bits != slot_limit_bits
+                || entry.fs_type != STORAGE_FS_FAT12
+                || entry.detected_fs_type != STORAGE_FS_FAT12
+                || entry.volume_index != STORAGE_VOLUME_INDEX_NONE
+                || entry.mount_mode != 0
+                || entry.refusal_reason != STORAGE_REFUSAL_SLOT_LIMIT
+                || entry.state_bits & (STORAGE_PARTITION_MOUNT_PERMITTED | STORAGE_PARTITION_MOUNT_FAILED) != 0
+            {
+                Self::log_partition_entry(position, &entry);
+                fail("slot-limit FAT partition state is invalid");
+            }
+            if entry.reserved != 0 || entry.label_len > entry.label.len() as u32 {
+                fail("partition entry reserved or label length is invalid");
+            }
+        }
+        if collected[7].state_bits & STORAGE_PARTITION_MOUNT_PERMITTED != 0 {
+            fail("slot-limit partition was reported as mount-permitted");
+        }
+        log_text("[IPC] Storage probe partitions=8 mounted=5 unrecognized=2 slot_limit=1\n");
     }
 
     fn close_dir(&mut self, dir_handle: u64) {
@@ -929,6 +1469,7 @@ impl Probe {
     fn run(&mut self) {
         self.volumes();
         self.mount_info(0);
+        self.check_volume_records();
 
         let root_expected: &[&[u8]] = &[b"SMALL.BIN", b"MULTI.BIN", b"EMPTY.BIN", b"SUBDIR"];
         self.list_expected(0, "/", root_expected);
@@ -1028,8 +1569,10 @@ impl Probe {
         }
         self.close_file(deep_handle);
 
+        self.partitions();
         self.path_and_handle_negatives();
         self.generic_ipc_tests();
+        self.unmount_tests();
     }
 }
 
@@ -1044,6 +1587,8 @@ pub extern "C" fn _start() -> ! {
         directories: 0,
         reads: 0,
         negatives: 0,
+        read_only_a: u32::MAX,
+        read_only_b: u32::MAX,
     };
     probe.run();
 

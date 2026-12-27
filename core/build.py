@@ -40,6 +40,7 @@ KNOWN_GOOD_MANIFEST_KIND = "known-good-iso"
 REQUIRED_BOOT_TESTS = (
     "normal",
     "storage_probe",
+    "storage_write",
     "exception",
     "page_fault",
     "block",
@@ -144,11 +145,13 @@ NORMAL_FORBIDDEN_MARKERS = (
     b"[TEST] Controlled CPU exception test build.",
     b"[TEST] Controlled page-fault test build.",
     b"[TEST] Storage probe test build.",
+    b"[TEST] Storage write test build.",
     b"[TEST] Triggering invalid opcode (UD2).",
     b"[TEST] Triggering page fault at ",
     b"[TEST] IST 1 stack check: PASS",
     b"[SVC] Supervisor started storage probe PID ",
     b"[IPC] Storage probe started.",
+    b"[STORAGE-WRITE] start",
 )
 
 
@@ -1026,11 +1029,13 @@ def _validate_kernel_isolation(entry, kernel):
         "page_fault": b"[TEST] Controlled page-fault test build.",
         "block": b"[ATA] Primary master probe started.",
         "storage_probe": b"[TEST] Storage probe test build.",
+        "storage_write": b"[TEST] Storage write test build.",
     }[key]
     forbidden = {
         "exception": (
             b"[TEST] Controlled page-fault test build.",
             b"[TEST] Storage probe test build.",
+            b"[TEST] Storage write test build.",
             b"[ATA] Primary master probe started.",
             b"[STORAGE] Generic read-only block reader active: ",
             b"[PARTITION]",
@@ -1039,6 +1044,7 @@ def _validate_kernel_isolation(entry, kernel):
         "page_fault": (
             b"[TEST] Controlled CPU exception test build.",
             b"[TEST] Storage probe test build.",
+            b"[TEST] Storage write test build.",
             b"[ATA] Primary master probe started.",
             b"[STORAGE] Generic read-only block reader active: ",
             b"[PARTITION]",
@@ -1048,10 +1054,21 @@ def _validate_kernel_isolation(entry, kernel):
             b"[TEST] Controlled CPU exception test build.",
             b"[TEST] Controlled page-fault test build.",
             b"[TEST] Storage probe test build.",
+            b"[TEST] Storage write test build.",
         ),
         "storage_probe": (
             b"[TEST] Controlled CPU exception test build.",
             b"[TEST] Controlled page-fault test build.",
+            b"[TEST] Storage write test build.",
+            b"[ATA] Primary master probe started.",
+            b"[STORAGE] Generic read-only block reader active: ",
+            b"[PARTITION]",
+            b"[FAT]",
+        ),
+        "storage_write": (
+            b"[TEST] Controlled CPU exception test build.",
+            b"[TEST] Controlled page-fault test build.",
+            b"[TEST] Storage probe test build.",
             b"[ATA] Primary master probe started.",
             b"[STORAGE] Generic read-only block reader active: ",
             b"[PARTITION]",
@@ -2256,7 +2273,7 @@ def promote_main(argv=None):
     parser = argparse.ArgumentParser(
         prog="nova promote-known-good",
         description=(
-            "Promote the testing candidate only after all seven required "
+            "Promote the testing candidate only after all eight required "
             "boot tests and the full suite have passed."
         ),
     )
@@ -2346,7 +2363,7 @@ def _promote_known_good():
     for name in REQUIRED_BOOT_TESTS:
         if tests.get(name) != "passed":
             raise p.ToolError("Required boot test did not pass: " + name)
-    p.ok("All seven required boot tests passed for this ISO")
+    p.ok("All eight required boot tests passed for this ISO")
 
     xorriso = p.find_xorriso()
     if not xorriso:
@@ -2443,7 +2460,7 @@ def _promote_known_good():
         "current",
         candidate_hash,
         candidate_size,
-        "Promoted from a validated testing candidate after all seven required "
+        "Promoted from a validated testing candidate after all eight required "
         "boot tests and independent ISO validation passed.",
         source_commit=manifest.get("source_commit"),
         source_dirty=manifest.get("source_dirty"),

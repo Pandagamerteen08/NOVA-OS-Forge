@@ -29,7 +29,7 @@ use core::panic::PanicInfo;
 
 use common::{
     Aligned, CONTROL_TIMEOUT_TICKS, MAX_IPC, close_handle, exit_process, ipc_call_raw,
-    ipc_receive_poll, ipc_reply_bytes, ipc_send_oneway, log_number, log_text, read_struct,
+    ipc_receive_identity_poll, ipc_reply_bytes, ipc_send_oneway, log_number, log_text, read_struct,
     service_start, uptime_millis, wait_try, yield_now,
 };
 use nova_service_manager::{
@@ -37,12 +37,13 @@ use nova_service_manager::{
     ServiceId, ServiceRuntime, TickOutcome, runtime_service_graph,
 };
 use nova_syscall::{
-    ABI_RECORD_VERSION, MAX_TRANSFER_HANDLES, RIGHT_CALL, RIGHT_SEND, RIGHT_TRANSFER,
+    ABI_RECORD_VERSION, CallerIdentity, MAX_TRANSFER_HANDLES, RIGHT_CALL, RIGHT_SEND,
+    RIGHT_TRANSFER,
     SERVICE_ID_ACCOUNTS, SERVICE_ID_AUDIO, SERVICE_ID_DEVICE_MANAGER, SERVICE_ID_DISPLAY,
     SERVICE_ID_LOGGING, SERVICE_ID_NETWORK, SERVICE_ID_PACKAGE, SERVICE_ID_RECOVERY,
     SERVICE_ID_SERVICE_MANAGER, SERVICE_ID_SETTINGS, SERVICE_ID_STORAGE, SERVICE_ID_UPDATE,
     STATUS_BUSY, STATUS_INVALID_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_FOUND, STATUS_NOT_SUPPORTED,
-    STATUS_OK, STATUS_PEER_DEAD, STATUS_STATE, STATUS_TIMEOUT,
+    STATUS_OK, STATUS_PEER_DEAD, STATUS_PERMISSION, STATUS_STATE, STATUS_TIMEOUT,
 };
 
 const CONTROL_HANDLE: u64 = 0x0001_0001;
@@ -806,11 +807,28 @@ fn handle_stop_service(reply_handle: u64, request: &RegistryRequest, now: u64) -
     }
 }
 
+/// Built-in unauthenticated applications may resolve only these services.
+///
+/// Storage, accounts, update, recovery, audio, network, device-manager and
+/// service-manager itself require a trusted System service caller through the
+/// registry. Storage still enforces its own authenticated grants for apps.
+fn app_registry_service_allowed(service_id: u32) -> bool {
+    matches!(
+        service_id,
+        SERVICE_ID_DISPLAY
+            | SERVICE_ID_LOGGING
+            | SERVICE_ID_SETTINGS
+            | SERVICE_ID_PACKAGE
+            | SERVICE_ID_STORAGE
+    )
+}
+
 fn handle_registry_request(
     reply_handle: u64,
     payload_len: usize,
     handle_count: u32,
     installed_handles: [u64; MAX_TRANSFER_HANDLES],
+    caller: &CallerIdentity,
     now: u64,
 ) {
     if payload_len != size_of::<RegistryRequest>() {
@@ -836,6 +854,11 @@ fn handle_registry_request(
         let _ = send_registry_reply(reply_handle, &request, STATUS_INVALID_ARGUMENT, 0);
         return;
     }
+    if caller.validate().is_err() {
+        let _ = send_registry_reply(reply_handle, &request, STATUS_PERMISSION, 0);
+        return;
+    }
+    let system_caller = caller.is_system_service();
     let temp_endpoint = if handle_count >= 1 {
         installed_handles[0]
     } else {
@@ -845,28 +868,42 @@ fn handle_registry_request(
         OP_GET_SERVICE => {
             if temp_endpoint == 0 {
                 let _ = send_registry_reply(reply_handle, &request, STATUS_INVALID_ARGUMENT, 0);
+            } else if !system_caller && !app_registry_service_allowed(request.arg) {
+                let _ = send_registry_reply(reply_handle, &request, STATUS_PERMISSION, 0);
             } else {
                 let _ = handle_get_service(reply_handle, &request, temp_endpoint, now);
             }
         }
         OP_STOP_SERVICE => {
-            let _ = handle_stop_service(reply_handle, &request, now);
+            if system_caller {
+                let _ = handle_stop_service(reply_handle, &request, now);
+            } else {
+                let _ = send_registry_reply(reply_handle, &request, STATUS_PERMISSION, 0);
+            }
         }
         OP_STATUS => {
-            let state = if request.arg == SERVICE_ID_STORAGE {
-                STATE_READY
+            if !system_caller && !app_registry_service_allowed(request.arg) {
+                let _ = send_registry_reply(reply_handle, &request, STATUS_PERMISSION, 0);
             } else {
-                resolve_service(request.arg, false, now).2
-            };
-            let _ = send_registry_reply(reply_handle, &request, STATUS_OK, state as u32);
+                let state = if request.arg == SERVICE_ID_STORAGE {
+                    STATE_READY
+                } else {
+                    resolve_service(request.arg, false, now).2
+                };
+                let _ = send_registry_reply(reply_handle, &request, STATUS_OK, state as u32);
+            }
         }
         OP_LIST => {
-            let count = slots()
-                .iter()
-                .filter(|slot| slot.managed && slot.state == STATE_READY)
-                .count() as u32
-                + 1;
-            let _ = send_registry_reply(reply_handle, &request, STATUS_OK, count);
+            if system_caller {
+                let count = slots()
+                    .iter()
+                    .filter(|slot| slot.managed && slot.state == STATE_READY)
+                    .count() as u32
+                    + 1;
+                let _ = send_registry_reply(reply_handle, &request, STATUS_OK, count);
+            } else {
+                let _ = send_registry_reply(reply_handle, &request, STATUS_PERMISSION, 0);
+            }
         }
         _ => {
             let _ = send_registry_reply(reply_handle, &request, STATUS_NOT_SUPPORTED, 0);
@@ -903,21 +940,22 @@ fn event_loop() -> ! {
         lifecycle_tick(now);
         boot_tick(now);
         let buffer_ptr = unsafe { core::ptr::addr_of_mut!(REQUEST_BUFFER.0).cast::<u8>() };
-        match ipc_receive_poll(ENDPOINT_HANDLE, buffer_ptr, MAX_IPC as u32, 1) {
+        match ipc_receive_identity_poll(ENDPOINT_HANDLE, buffer_ptr, MAX_IPC as u32, 1) {
             Ok(response) => {
-                if response.reply_handle == 0 {
+                if response.response.reply_handle == 0 {
                     continue;
                 }
-                let payload_len = response.payload_len as usize;
+                let payload_len = response.response.payload_len as usize;
                 if payload_len > MAX_IPC {
                     continue;
                 }
                 let now = current_time_ms(&mut fallback_ms);
                 handle_registry_request(
-                    response.reply_handle,
+                    response.response.reply_handle,
                     payload_len,
-                    response.handle_count,
-                    response.installed_handles,
+                    response.response.handle_count,
+                    response.response.installed_handles,
+                    &response.identity,
                     now,
                 );
             }

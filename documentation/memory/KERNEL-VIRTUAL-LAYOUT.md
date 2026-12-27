@@ -231,13 +231,17 @@ no heap or frame allocation:
 | `drivers::ata::CACHED_DISK` | 64 | `.data` |
 | Embedded ELF bytes (8 files) | 320,832 | `.rodata` (part of 110 pages) |
 
-The trusted storage service allocates no heap. Its state (`MOUNTS` for up to
-5 volumes, 8 open-file slots, 8 open-directory slots and the 64-entry
-directory cache) is in the ELF's `.data` (656 bytes) and `.bss` (28,672 bytes),
-inside its 29 loaded image pages. Its 4 KiB-sector-buffer parser plus the 8
-stack pages require 37 data frames. Process page-table frames are separate:
-5 frames per measured process (root plus subtrees for the loaded segments and
-stack).
+The trusted storage service allocates no heap. Its state includes `MOUNTS`
+for up to 5 volumes, 12 open-file slots, 8 open-directory slots, 128 partition
+outcomes, 5 tombstones, an 8,192-byte request buffer and the partition list;
+its old 64-entry directory cache is removed because directory pages stream
+through stack reply records. Current measured `storage_service.elf` sections
+and the sampled stack high-water are recorded in
+[STORAGE-ARCHITECTURE](../storage/STORAGE-ARCHITECTURE.md#88-verification-and-memory-budget);
+the current explicit stack is 20 pages (80 KiB). The earlier 29-page/8-stack
+figures in the measurement table above are historical. Process page-table
+frames are separate: 5 frames per measured process (root plus subtrees for the
+loaded segments and stack).
 
 ### Process and steady-service accounting (measured)
 
@@ -279,9 +283,10 @@ bytes (5.70 MiB).
   8 tasks, 128 user frames and 40 table frames per space, 4-page (16 KiB)
   default stack, 1 MiB heap, 512 KiB kernel-service image cap and 16 KiB
   `SYS_SPAWN` cap. New bounded limits are 32 handles per process, 8 endpoints,
-  8 replies, 512-byte IPC payloads, 4 transfer handles, 4 KiB block scratch,
-  5 storage volumes, 8 open files, 8 open directories, a 64-entry directory
-  cache, 128-byte paths and 256-byte read chunks.
+  8 replies, 8,192-byte IPC payloads, 4 transfer handles, 4 KiB block scratch,
+  5 storage volumes, 128 partition outcomes, 12 open files, 8 open
+  directories, no static directory cache, 128-byte paths, 256-byte legacy read
+  chunks and 4 KiB protocol-v2 read/write chunks.
 - **Minimum viable configuration:** the existing process/task/frame/table/
   heap/loader limits already cover the milestone. The only numerical stack
   change is the trusted storage service's 8-page stack: the default 16 KiB

@@ -1798,8 +1798,34 @@ pub fn spawn(image: &[u8], parent_pid: u64) -> Result<u64, SpawnError> {
         image,
         parent_pid,
         true,
+        false,
         crate::arch::x86_64::process::USER_STACK_PAGES,
     )
+}
+
+/// Creates one signed-container application with a parent-derived principal.
+///
+/// Signed containers are ordinary applications launched by a caller, not
+/// kernel-started services: the child inherits a bound user parent or stays
+/// unauthenticated, and never gains a `System` principal from verification.
+pub fn spawn_app(image: &[u8], parent_pid: u64) -> Result<u64, SpawnError> {
+    spawn_app_with_stack(
+        image,
+        parent_pid,
+        crate::arch::x86_64::process::USER_STACK_PAGES,
+    )
+}
+
+/// Creates one signed-container application with an explicit user stack size.
+///
+/// The principal rule is identical to [`spawn_app`]: the child inherits a
+/// bound user parent or stays unauthenticated and never gains `System`.
+pub fn spawn_app_with_stack(
+    image: &[u8],
+    parent_pid: u64,
+    stack_pages: usize,
+) -> Result<u64, SpawnError> {
+    spawn_inner(image, parent_pid, false, false, stack_pages)
 }
 
 /// Creates and registers one kernel-registered trusted service process.
@@ -1823,7 +1849,7 @@ pub fn spawn_service_with_stack(
     parent_pid: u64,
     stack_pages: usize,
 ) -> Result<u64, SpawnError> {
-    spawn_inner(image, parent_pid, false, stack_pages)
+    spawn_inner(image, parent_pid, false, true, stack_pages)
 }
 
 /// Shared spawn body for user `SYS_SPAWN` and kernel-registered service starts.
@@ -1831,6 +1857,7 @@ fn spawn_inner(
     image: &[u8],
     parent_pid: u64,
     accounted: bool,
+    trusted_system: bool,
     stack_pages: usize,
 ) -> Result<u64, SpawnError> {
     if !active() {
@@ -1869,8 +1896,13 @@ fn spawn_inner(
         return Err(SpawnError::TaskFull);
     };
 
-    let (handle, loaded) = crate::process::create_child_with_stack(image, parent_pid, stack_pages)
-        .map_err(SpawnError::Process)?;
+    let (handle, loaded) = crate::process::create_child_with_stack_and_trust(
+        image,
+        parent_pid,
+        stack_pages,
+        trusted_system,
+    )
+    .map_err(SpawnError::Process)?;
 
     // Test-only hook: the blocked-descendant cleanup test grants keyboard
     // ownership to the spawned child so its SYS_KEY_READ enters a real
