@@ -21,7 +21,7 @@
   "repository": "Pandagamerteen08/NOVA-OS-Forge",
   "schema": 1,
   "validation": {
-    "conclusion": null,
+    "conclusion": "success",
     "head_sha": "3ff533885225059e41df4e4886125de0bf87dbb2",
     "jobs": {
       "freebsd_advisory": {
@@ -35,14 +35,14 @@
         "status": "completed"
       },
       "host_macos": {
-        "conclusion": null,
+        "conclusion": "success",
         "name": "Host checks (macos-latest)",
-        "status": "in_progress"
+        "status": "completed"
       },
       "host_windows": {
-        "conclusion": null,
+        "conclusion": "success",
         "name": "Host checks (windows-latest)",
-        "status": "in_progress"
+        "status": "completed"
       },
       "qemu_linux": {
         "conclusion": "success",
@@ -50,13 +50,13 @@
         "status": "completed"
       },
       "qemu_windows": {
-        "conclusion": null,
+        "conclusion": "success",
         "name": "Consolidated QEMU boot validation (Windows)",
-        "status": "in_progress"
+        "status": "completed"
       }
     },
     "run_id": 52187034153,
-    "status": "in_progress",
+    "status": "completed",
     "workflow": "NOVA OS Validation"
   }
 }
