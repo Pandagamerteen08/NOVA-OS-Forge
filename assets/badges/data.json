@@ -25,19 +25,19 @@
     "head_sha": "3ff533885225059e41df4e4886125de0bf87dbb2",
     "jobs": {
       "freebsd_advisory": {
-        "conclusion": null,
+        "conclusion": "success",
         "name": "FreeBSD tooling check",
-        "status": "in_progress"
+        "status": "completed"
       },
       "host_linux": {
-        "conclusion": null,
+        "conclusion": "success",
         "name": "Host checks (ubuntu-latest)",
-        "status": "in_progress"
+        "status": "completed"
       },
       "host_macos": {
         "conclusion": null,
         "name": "Host checks (macos-latest)",
-        "status": "queued"
+        "status": "in_progress"
       },
       "host_windows": {
         "conclusion": null,
@@ -45,9 +45,9 @@
         "status": "in_progress"
       },
       "qemu_linux": {
-        "conclusion": null,
+        "conclusion": "success",
         "name": "Consolidated QEMU boot validation (Linux)",
-        "status": "in_progress"
+        "status": "completed"
       },
       "qemu_windows": {
         "conclusion": null,
@@ -56,7 +56,7 @@
       }
     },
     "run_id": 52187034153,
-    "status": "queued",
+    "status": "in_progress",
     "workflow": "NOVA OS Validation"
   }
 }
