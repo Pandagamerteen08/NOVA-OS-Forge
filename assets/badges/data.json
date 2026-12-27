@@ -1,10 +1,10 @@
 {
   "languages": {
     "Linker Script": 30628,
-    "PowerShell": 9518,
-    "Python": 762690,
-    "Rust": 7165975,
-    "Shell": 4693
+    "PowerShell": 9674,
+    "Python": 796498,
+    "Rust": 7621537,
+    "Shell": 4993
   },
   "metrics": {
     "forks": 0,
