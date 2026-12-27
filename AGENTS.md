@@ -61,8 +61,8 @@ Monitor, Package Manager and Help applications.
   reviewed commit support.
 - Not implemented at runtime: the desktop shell (top bar/dock, launcher,
   panels, workspaces), GPU acceleration, SMP, IOMMU/KPTI enforcement, demand
-  paging, copy-on-write, a general VFS and kernel file syscalls, AHCI/NVMe
-  drivers, package install/remove/rollback transactions, kernel-image delivery
+  paging, copy-on-write, a general VFS and kernel file syscalls, VirtIO block,
+  AHCI/NVMe and USB mass-storage drivers, package install/remove/rollback transactions, kernel-image delivery
   through updates, a separate recovery environment, an OS-wide application
   login gate (accounts binds and authorizes caller sessions, but user-facing
   apps run unauthenticated until bound), an accessibility screen-reader/TTS
@@ -71,7 +71,10 @@ Monitor, Package Manager and Help applications.
   end-to-end installer-to-disk flow with installed-disk boot, and service-level
   A/B boot-entry switching with rollback are implemented; Limine has no
   boot-attempt counter, so a failed candidate kernel still needs the boot menu
-  or recovery. A design document or folder does not make a subsystem exist.
+  or recovery. Permission revocation also does not retract an already queued
+  in-flight IPC message; the identity is captured at send time and the receiver
+  does not re-read the current role at delivery (unfixed follow-up I-1). A
+  design document or folder does not make a subsystem exist.
 
 ## Engineering expectations
 

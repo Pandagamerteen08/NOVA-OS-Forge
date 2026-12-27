@@ -151,7 +151,13 @@ certification and do not cover every general application flow.
   peer-death responses carry the structurally empty `CallerIdentity::EMPTY`
   (version 1, size 72 and zero identifiers, fail-closed). The legacy 64-byte
   `SYS_IPC_RECEIVE` and its callers are unchanged; services that need identity
-  use call 48 and fail closed when it is missing or invalid.
+  use call 48 and fail closed when it is missing or invalid. The service-manager
+  closes all transferred registry handles on every reply and exit path,
+  including one-way and oversized requests (`crates/service-manager/src/handles.rs`,
+  unit-tested; follow-up I-2). **Known residual limit (unfixed, I-1):**
+  permission revocation does not retract an already queued in-flight IPC
+  message; identity is captured at send time and the receiver does not re-read
+  the current role at delivery.
 - **Kernel-managed process principals and runtime storage authorization:** the
   kernel keeps one fixed 72-byte `CallerIdentity` record per process slot
   (`abi_version = 1`, `size = 72`, `#[repr(C)]`, with explicit reserved-zero

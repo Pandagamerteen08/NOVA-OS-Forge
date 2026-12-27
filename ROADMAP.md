@@ -14,12 +14,18 @@ GitHub Actions run `52036619416` passed all six jobs. Later commits
 touch only `assets/badges/`. On 2026-12-27 the FS-1 follow-up L-9 (explicit
 close of the last `IdentityAuthority` handle now revokes live `User`
 principals) and I-2 (service-manager closes transferred handles on every
-registry exit path) were fixed with regression tests, and documentation was
-consolidated. **The pre-desktop gate is not met:** FS-2 (exFAT and further
-languages) is not started, and the D-144 storage drivers (VirtIO block, AHCI
-SATA, NVMe, USB mass storage) are not implemented, along with accessibility/
-localization runtime, package transactions and a separately bootable recovery
-environment. Physical hardware remains **NOT RUN**.
+registry exit path) were fixed with regression tests, a bounded storage-
+discovery retry fixed the `boot-switch` startup race (`a4e6d0e`), and
+documentation was consolidated. The clean candidate `008f84a4...` built from
+`a4e6d0e` (`source_dirty: false`) passed the eight boot tests and all eleven
+runtime acceptance scenarios; the local commits are not yet CI-verified.
+**The pre-desktop gate is not met:** FS-2 (exFAT and further languages) is not
+started, the D-144 storage drivers (VirtIO block, AHCI SATA, NVMe, USB mass
+storage) are not implemented, and accessibility/localization runtime, package
+transactions, a separately bootable recovery environment, production
+signing-key separation and the queued-IPC revocation window (an already queued
+message keeps its send-time identity and is not re-authorized at delivery)
+remain open. Physical hardware remains **NOT RUN**.
 
 The approved pre-desktop stack is now implemented to varying degrees and
 tracked by runtime acceptance (`core/runtime_acceptance.py`: `logging`, `ui`,

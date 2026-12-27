@@ -9,10 +9,15 @@ authenticated storage service, kernel process principals and additive calls
 48-51. The later FS-1 follow-ups L-9 (explicit last-`IdentityAuthority` handle
 close now revokes live user principals fail-closed) and I-2 (the service
 manager now closes every transferred registry handle on every exit path) are
-fixed in the following change set with tests. FS-2 (exFAT) has not started, and
-the D-144 storage-hardware order (VirtIO block, AHCI, NVMe, USB mass storage)
-remains unimplemented; therefore the pre-desktop acceptance gate is **not yet
-met**. The rest of this note is the historical 2026-12-20 progress record.
+fixed in commits `bcee31b`, `5f0319a` and `a4e6d0e` (the last adds a bounded
+storage-discovery retry that fixes the `boot-switch` startup race) with tests.
+The clean candidate `008f84a4...` built from `a4e6d0e` (`source_dirty: false`)
+passed the eight boot tests and all eleven runtime acceptance scenarios. FS-2
+(exFAT) has not started, the D-144 storage-hardware order (VirtIO block, AHCI,
+NVMe, USB mass storage) remains unimplemented, and the queued-IPC revocation
+window (an already queued message keeps its send-time identity and is not
+re-authorized at delivery) remains open; therefore the pre-desktop acceptance
+gate is **not yet met**. The rest of this note is the historical 2026-12-20 progress record.
 **Historical progress note (2026-12-20):** Limine A/B boot-entry switching between two separate kernel
 files on the ESP, with service-level rollback, is implemented and verified in
 QEMU/OVMF. Installed systems receive a generated two-entry Limine configuration on the ESP

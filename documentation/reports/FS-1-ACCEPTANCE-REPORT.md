@@ -743,6 +743,12 @@ handle now revokes all live `User` principals and the `storage_write` marker is
 `[IDENTITY] revoked live user principals after authority handle close: 1`.
 Informational I-2 was also fixed: the service-manager closes all transferred
 registry handles on every exit path, with unit tests in
-`crates/service-manager/src/handles.rs`. The pre-desktop gate remains unmet
+`crates/service-manager/src/handles.rs`. Follow-up commit `a4e6d0e` adds a
+bounded storage-discovery retry that fixes the `boot-switch` startup race. The
+clean candidate `008f84a4fd685c9a65b7b3ebf564d12da65a4399ecec5f02672805cbf41d194f`
+(21,870,592 bytes) built from `a4e6d0e` with `source_dirty: false` passed the
+eight boot tests and all eleven runtime acceptance scenarios; the local commits
+await CI verification after push. The queued-IPC revocation window (I-1) remains
+open. The pre-desktop gate remains unmet
 (FS-2 and the D-144 storage drivers are not implemented); physical hardware
 remains **NOT RUN**.
