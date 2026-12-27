@@ -27,12 +27,12 @@
       "freebsd_advisory": {
         "conclusion": null,
         "name": "FreeBSD tooling check",
-        "status": "queued"
+        "status": "in_progress"
       },
       "host_linux": {
         "conclusion": null,
         "name": "Host checks (ubuntu-latest)",
-        "status": "queued"
+        "status": "in_progress"
       },
       "host_macos": {
         "conclusion": null,
@@ -56,7 +56,7 @@
       }
     },
     "run_id": 52147126646,
-    "status": "queued",
+    "status": "in_progress",
     "workflow": "NOVA OS Validation"
   }
 }
