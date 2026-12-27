@@ -21,13 +21,18 @@ documentation was consolidated. The final clean candidate `76b390a2...` built fr
 acceptance scenarios; GitHub Actions run `52147126646` for `0cd8bad` passed all
 six jobs, and the later badge-only `[skip ci]` commits touch only
 `assets/badges/`.
+The 2026-12-27 I-1 closure follow-up (`07e4c1b`) makes queued IPC messages
+carry the sender's current authority: the kernel resolves the sender principal
+and revalidates queued handle transfers at delivery, with delivery-identity
+host tests and the QEMU `storage_write` queued-IPC fixture. The same commit
+adds deterministic host tests for the `find_writable_volume` retry bounds
+(`DiscoveryRetry`). Its clean candidate `bebbec0c...` replaces `76b390a2...`,
+which is preserved as `nova-os-uefi-previous.iso`.
 **The pre-desktop gate is not met:** FS-2 (exFAT and further languages) is not
 started, the D-144 storage drivers (VirtIO block, AHCI SATA, NVMe, USB mass
 storage) are not implemented, and accessibility/localization runtime, package
-transactions, a separately bootable recovery environment, production
-signing-key separation and the queued-IPC revocation window (an already queued
-message keeps its send-time identity and is not re-authorized at delivery)
-remain open. Physical hardware remains **NOT RUN**.
+transactions, a separately bootable recovery environment and production
+signing-key separation remain open. Physical hardware remains **NOT RUN**.
 
 The approved pre-desktop stack is now implemented to varying degrees and
 tracked by runtime acceptance (`core/runtime_acceptance.py`: `logging`, `ui`,

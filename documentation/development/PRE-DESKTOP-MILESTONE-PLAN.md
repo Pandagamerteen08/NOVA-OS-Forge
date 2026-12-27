@@ -1,24 +1,36 @@
 # NOVA OS Pre-Desktop Milestone Plan and Decision Register
 
 **Status:** Approved by owner on 2026-12-17. Implementation proceeds in the
-approved dependency sequence. **Progress note (2026-12-27, superseding earlier
-notes):** FS-1 is committed on `main` as `f1471a05896a6a9769a3613645355e78ae8d01c6`
-(2026-12-26); GitHub Actions run `52036619416` passed all six jobs for that
-commit. FS-1 added bounded runtime FAT32 and NovaFS read/write behind the
-authenticated storage service, kernel process principals and additive calls
-48-51. The later FS-1 follow-ups L-9 (explicit last-`IdentityAuthority` handle
-close now revokes live user principals fail-closed) and I-2 (the service
-manager now closes every transferred registry handle on every exit path) are
-fixed in commits `bcee31b`, `5f0319a` and `a4e6d0e` (the last adds a bounded
-storage-discovery retry that fixes the `boot-switch` startup race) with tests.
-The final clean candidate `76b390a2...` built from `0cd8bad` (`source_dirty: false`)
-passed the eight boot tests and all eleven runtime acceptance scenarios;
-GitHub Actions run `52147126646` for `0cd8bad` passed all six jobs. FS-2
-(exFAT) has not started, the D-144 storage-hardware order (VirtIO block, AHCI,
-NVMe, USB mass storage) remains unimplemented, and the queued-IPC revocation
-window (an already queued message keeps its send-time identity and is not
-re-authorized at delivery) remains open; therefore the pre-desktop acceptance
-gate is **not yet met**. The rest of this note is the historical 2026-12-20 progress record.
+approved dependency sequence. **Progress note (2026-12-27, I-1 closure
+follow-up; supersedes earlier notes):** FS-1 is committed on `main` as
+`f1471a05896a6a9769a3613645355e78ae8d01c6` (2026-12-26); GitHub Actions run
+`52036619416` passed all six jobs for that commit. FS-1 added bounded runtime
+FAT32 and NovaFS read/write behind the authenticated storage service, kernel
+process principals and additive calls 48-51. The later FS-1 follow-ups L-9
+(explicit last-`IdentityAuthority` handle close revokes live user principals
+fail-closed) and I-2 (the service manager closes every transferred registry
+handle on every exit path) are fixed in commits `bcee31b`, `5f0319a` and
+`a4e6d0e` (the last adds a bounded storage-discovery retry that fixes the
+`boot-switch` startup race) with tests. Commit `07e4c1b` closes I-1: the
+kernel resolves the sender's current principal at IPC delivery
+(`nova_security::principal::delivery_identity`) and revalidates every queued
+handle transfer against the sender's live handle table before installing it,
+so a principal revoked, rebound or lowered while a message was queued cannot
+exercise its earlier authority. Host tests in `nova-security` and a test-only
+helper service exercised by the QEMU `storage_write` fixture cover the queued
+call with a transferred endpoint. The same commit extracts the
+`find_writable_volume` retry bounds into the host-tested `DiscoveryRetry`
+state machine in `crates/service-manager/src/discovery.rs` (five tests) and
+fixes the storage-architecture alt text and pull-request template wording.
+The clean candidate `bebbec0c...` (21,901,312 bytes) built from `07e4c1b`
+(`source_dirty: false`) replaces the prior candidate `76b390a2...`, which is
+preserved as `nova-os-uefi-previous.iso`. FS-2 (exFAT) has not started, the
+D-144 storage-hardware order (VirtIO block, AHCI, NVMe, USB mass storage)
+remains unimplemented, and accessibility/localization runtime, package
+transactions, a separately bootable recovery environment and production
+signing-key separation remain open; therefore the pre-desktop acceptance gate
+is **not yet met**. The rest of this note is the historical 2026-12-20
+progress record.
 **Historical progress note (2026-12-20):** Limine A/B boot-entry switching between two separate kernel
 files on the ESP, with service-level rollback, is implemented and verified in
 QEMU/OVMF. Installed systems receive a generated two-entry Limine configuration on the ESP

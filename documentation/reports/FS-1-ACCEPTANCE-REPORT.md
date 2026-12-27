@@ -177,12 +177,15 @@ and pre-delivery errors. Identity is never taken from request bytes.
   holding `IdentityAuthority` exits, capability teardown lowers every live
   `User` principal to `Unauthenticated` with PID/instance preserved before the
   exiting process record is removed, so an accounts restart is fail-closed.
-- **Delivery:** `prepare_sender` captures and validates the sender principal
-  with the pending message. Call 48 delivers payload, transferred handles,
-  one-shot reply handle and identity atomically. If the response copy or
-  handle installation fails, installed handles and the reply object roll back.
-  Closing or transferring endpoints or reply handles never changes the recorded
-  sender identity. The accounts service holds the non-transferable
+- **Delivery:** `prepare_sender` validates the sender principal and binds the
+  pending message to that process instance; delivery resolves the sender's
+  current principal again (`delivery_identity`, added by the 2026-12-27 I-1
+  follow-up) and revalidates every queued handle transfer against the sender's
+  live table before installing it. Call 48 delivers payload, transferred
+  handles, one-shot reply handle and the current identity atomically. If the
+  response copy or handle installation fails, installed handles and the reply
+  object roll back. Closing or transferring endpoints or reply handles never
+  changes the sender identity. The accounts service holds the non-transferable
   `IdentityAuthority` (`0x0001_0003`, slot 2); the storage probe holds it, a
   test-only `ServiceControl` capability and a transferable storage endpoint
   only in the `storage-write-test` diagnostic image.
