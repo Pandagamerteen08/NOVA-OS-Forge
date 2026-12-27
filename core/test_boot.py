@@ -3838,6 +3838,23 @@ def _check_storage_write(args, qemu, run_temp, iso, report_dir):
             "storage_write boot1: role-none bind revoked the user principal to "
             "Unauthenticated, denied storage, and rebound with a fresh session generation"
         )
+    if (
+        "[STORAGE-WRITE] queued ipc revocation=pass identity=unauthenticated "
+        "transfer=pass generation=advanced"
+        not in serial1
+    ):
+        p.failed(
+            "storage_write boot1 did not verify that revoking a queued IPC sender "
+            "delivers its current identity and revalidates queued handle transfers."
+        )
+        missing.append("storage_write boot1 queued IPC revocation")
+    else:
+        p.ok(
+            "storage_write boot1: a sender revoked while its call was queued "
+            "delivered the current unauthenticated identity, the queued transferred "
+            "endpoint was revalidated and installed, and handle generation advanced on "
+            "slot reuse"
+        )
     accounts_bootstrap = STORAGE_WRITE_ACCOUNTS_BOOTSTRAP.search(serial1)
     accounts = STORAGE_WRITE_ACCOUNTS.search(serial1)
     if (

@@ -145,19 +145,42 @@ certification and do not cover every general application flow.
   asynchronous queues are not implemented. **Identity-bearing receive (call
   48):** `SYS_IPC_RECEIVE_IDENTITY` returns the unchanged 64-byte
   `IpcReceiveResponse` followed by the kernel-captured 72-byte `CallerIdentity`
-  in one copy. The identity is validated and captured in `prepare_sender` with
-  the pending message, so identity, payload, transferred handles and one-shot
-  reply handle cannot disagree. Error, timeout, cancellation, fault and
+  in one copy. The identity is validated and recorded in `prepare_sender` when
+  the message is queued, and resolved again at delivery time from the live
+  principal table (`nova_security::principal::delivery_identity`, called by
+  `kernel/src/ipc.rs::delivery_sender_identity`), so identity, payload,
+  transferred handles and one-shot reply handle cannot disagree. Error, timeout, cancellation, fault and
   peer-death responses carry the structurally empty `CallerIdentity::EMPTY`
   (version 1, size 72 and zero identifiers, fail-closed). The legacy 64-byte
   `SYS_IPC_RECEIVE` and its callers are unchanged; services that need identity
   use call 48 and fail closed when it is missing or invalid. The service-manager
   closes all transferred registry handles on every reply and exit path,
   including one-way and oversized requests (`crates/service-manager/src/handles.rs`,
-  unit-tested; follow-up I-2). **Known residual limit (unfixed, I-1):**
-  permission revocation does not retract an already queued in-flight IPC
-  message; identity is captured at send time and the receiver does not re-read
-  the current role at delivery.
+  unit-tested; follow-up I-2). **Queued-message revocation (I-1 closed,
+  2026-12-27):** a receiver authorizes against the sender's current authority,
+  not its send-time snapshot. `deliver_message` calls `delivery_identity`
+  with the send-time identity and the sender's live principal; a principal
+  revoked, rebound or lowered while the message was queued is delivered with
+  its current fields (a revoked user arrives as `Unauthenticated` with its
+  PID and instance preserved), and a missing principal, invalid record or
+  different process instance (PID reuse) fails closed with `STATUS_PEER_DEAD`.
+  Every queued handle transfer is revalidated against the sender's live handle
+  table before any reply object or receiver handle is installed; a closed,
+  revoked or replaced source handle fails the delivery with
+  `STATUS_STALE_HANDLE` and installs nothing. The send-time record now only
+  binds a queued message to one process instance. Host tests in
+  `nova-security` (`delivery_identity_reports_a_principal_revoked_while_queued`,
+  `delivery_identity_reports_rebound_and_lowered_current_authority`,
+  `delivery_identity_fails_closed_for_dead_or_reused_senders`) cover the
+  policy, and the QEMU `storage_write` boot fixture starts a test-only helper
+  service that binds itself as a standard user, queues a call with a
+  transferred endpoint, is revoked while the call is queued, and must deliver
+  the current unauthenticated identity with the endpoint revalidated and the
+  handle generation advanced on slot reuse (`[STORAGE-WRITE] queued ipc
+  revocation=pass identity=unauthenticated transfer=pass
+  generation=advanced`). A revoked sender's already queued request is not
+  aborted; it is delivered with current authority, so receiver authorization
+  fails closed.
 - **Kernel-managed process principals and runtime storage authorization:** the
   kernel keeps one fixed 72-byte `CallerIdentity` record per process slot
   (`abi_version = 1`, `size = 72`, `#[repr(C)]`, with explicit reserved-zero

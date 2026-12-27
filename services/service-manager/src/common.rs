@@ -1323,30 +1323,24 @@ pub fn storage_create(endpoint: u64, volume: u32, path: &str) -> Result<(), i32>
 /// transient statuses within a bounded 15-second window instead of treating
 /// the service as having no writable storage for the rest of the boot.
 pub fn find_writable_volume(endpoint: u64) -> Option<u32> {
-    let start = uptime_millis();
-    let mut retries = 0u32;
+    let mut retry = nova_service_manager::discovery::DiscoveryRetry::new(uptime_millis());
     let volumes = loop {
         match storage_volumes(endpoint) {
             Ok(volumes) => break volumes,
-            Err(status)
-                if (status == nova_syscall::STATUS_BUSY
+            Err(status) => {
+                let transient = status == nova_syscall::STATUS_BUSY
                     || status == nova_syscall::STATUS_STATE
-                    || status == nova_syscall::STATUS_TIMEOUT)
-                    && retries < 64 =>
-            {
-                retries += 1;
-                let expired = match (start, uptime_millis()) {
-                    (Some(start), Some(now)) => now.saturating_sub(start) >= 15_000,
-                    _ => retries >= 16,
-                };
-                if expired {
-                    return None;
-                }
-                for _ in 0..64 {
-                    yield_now();
+                    || status == nova_syscall::STATUS_TIMEOUT;
+                match retry.on_failure(transient, uptime_millis()) {
+                    nova_service_manager::discovery::DiscoveryDecision::Retry => {
+                        for _ in 0..nova_service_manager::discovery::DISCOVERY_YIELD_STRIDES {
+                            yield_now();
+                        }
+                    }
+                    nova_service_manager::discovery::DiscoveryDecision::GiveUp
+                    | nova_service_manager::discovery::DiscoveryDecision::Stop => return None,
                 }
             }
-            Err(_) => return None,
         }
     };
     let count = volumes.count.min(MAX_STORAGE_VOLUMES as u32);

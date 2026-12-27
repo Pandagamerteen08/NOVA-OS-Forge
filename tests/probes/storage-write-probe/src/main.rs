@@ -53,18 +53,21 @@ use nova_syscall::storage::{
     WriteFileRequest,
 };
 use nova_syscall::{
-    ABI_RECORD_VERSION, CallerIdentity, HandleCloseRequest, HandleCloseResponse, HandleTransfer,
+    ABI_RECORD_VERSION, CallerIdentity, EndpointCreateRequest, EndpointCreateResponse,
+    HandleCloseRequest, HandleCloseResponse, HandleInfoRequest, HandleInfoResponse, HandleTransfer,
     IdentityBindRequest, IdentityBindResponse, IdentityInfoRequest, IdentityInfoResponse,
     IdentityVerifyRequest, IdentityVerifyResponse, IpcCallRequest, IpcCallResponse,
-    MAX_IPC_PAYLOAD_BYTES, MAX_TRANSFER_HANDLES,
+    IpcReceiveIdentityResponse, IpcReceiveRequest, IpcReplyRequest, IpcReplyResponse,
+    MAX_IPC_PAYLOAD_BYTES, MAX_TRANSFER_HANDLES, OBJECT_TYPE_ENDPOINT,
     PRINCIPAL_KIND_SYSTEM, PRINCIPAL_KIND_UNAUTHENTICATED, PRINCIPAL_KIND_USER,
     PRINCIPAL_ROLE_ADMINISTRATOR, PRINCIPAL_ROLE_NONE, PRINCIPAL_ROLE_SERVICE,
-    PRINCIPAL_ROLE_STANDARD, RecordHeader, SERVICE_ID_ACCOUNTS, STATUS_BUSY,
-    STATUS_INVALID_ARGUMENT, STATUS_IO, STATUS_NAME_TOO_LONG, STATUS_NO_DEVICE, STATUS_NOT_FOUND,
-    STATUS_OK, STATUS_PERMISSION, STATUS_STALE_CONTINUATION, STATUS_STALE_HANDLE,
-    STATUS_STALE_IDENTITY, SYS_EXIT, SYS_HANDLE_CLOSE, SYS_IDENTITY_BIND, SYS_IDENTITY_INFO,
-    SYS_IDENTITY_VERIFY, SYS_IPC_CALL, SYS_SERVICE_START, SYS_WRITE, ServiceStartRequest,
-    ServiceStartResponse,
+    PRINCIPAL_ROLE_STANDARD, RIGHT_CALL, RIGHT_RECEIVE, RIGHT_SEND, RecordHeader,
+    SERVICE_ID_ACCOUNTS, STATUS_BUSY, STATUS_INVALID_ARGUMENT, STATUS_IO, STATUS_NAME_TOO_LONG,
+    STATUS_NO_DEVICE, STATUS_NOT_FOUND, STATUS_OK, STATUS_PERMISSION,
+    STATUS_STALE_CONTINUATION, STATUS_STALE_HANDLE, STATUS_STALE_IDENTITY, SYS_ENDPOINT_CREATE,
+    SYS_EXIT, SYS_HANDLE_CLOSE, SYS_HANDLE_INFO, SYS_IDENTITY_BIND, SYS_IDENTITY_INFO,
+    SYS_IDENTITY_VERIFY, SYS_IPC_CALL, SYS_IPC_RECEIVE_IDENTITY, SYS_IPC_REPLY, SYS_SERVICE_START,
+    SYS_WAIT, SYS_WRITE, SYS_YIELD, ServiceStartRequest, ServiceStartResponse,
     is_error,
 };
 
@@ -83,6 +86,9 @@ const STREAM_BYTES: usize = 36_000;
 const APPEND_BYTES: usize = 512;
 const PERSISTED_BYTES: usize = STREAM_BYTES + APPEND_BYTES;
 const CONTROL_HANDLE: u64 = 0x0001_0003;
+/// Test-only service identifier served only by the `storage-write-test` kernel.
+const IPC_QUEUE_TEST_SERVICE_ID: u32 = 0xF001;
+const PAYLOAD_MAGIC: u32 = 0x5149_5043;
 const ACCOUNT_MAGIC: u32 = 0x4143_4354;
 const ACCOUNT_VERSION: u32 = 1;
 const ACCOUNT_OP_STATUS: u32 = 1;
@@ -134,6 +140,16 @@ struct AccountReply {
 fn account_reply_text(reply: &AccountReply) -> &str {
     let len = (reply.text_len as usize).min(ACCOUNT_MAX_TEXT);
     core::str::from_utf8(&reply.text[..len]).unwrap_or("")
+}
+
+/// Payload exchanged with the queued-IPC regression helper.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct QueuePayload {
+    magic: u32,
+    kind: u32,
+    sender_instance: u64,
+    sender_generation: u64,
 }
 
 #[inline]
@@ -581,6 +597,11 @@ impl Probe {
         self.call(pointer, size_of::<T>() as u32)
     }
 
+    fn received_bytes(&self, len: u32) -> &'static [u8] {
+        let pointer = unsafe { core::ptr::addr_of!(REQUEST_BUFFER.0).cast::<u8>() };
+        unsafe { core::slice::from_raw_parts(pointer, len as usize) }
+    }
+
     fn reply_bytes(&self, len: u32) -> &'static [u8] {
         let pointer = unsafe { core::ptr::addr_of!(REPLY_BUFFER.0).cast::<u8>() };
         unsafe { core::slice::from_raw_parts(pointer, len as usize) }
@@ -709,6 +730,318 @@ impl Probe {
             fail("handle close syscall failed");
         }
         response.header.status
+    }
+
+    fn create_endpoint(&mut self) -> u64 {
+        let request = EndpointCreateRequest {
+            header: RecordHeader::new(size_of::<EndpointCreateRequest>() as u32),
+            flags: 0,
+            reserved: 0,
+        };
+        let mut response: EndpointCreateResponse = zeroed();
+        let result = unsafe {
+            syscall4(
+                SYS_ENDPOINT_CREATE,
+                (&request as *const EndpointCreateRequest) as u64,
+                size_of::<EndpointCreateRequest>() as u64,
+                (&mut response as *mut EndpointCreateResponse) as u64,
+                size_of::<EndpointCreateResponse>() as u64,
+            )
+        };
+        if is_error(result)
+            || response.header.version != ABI_RECORD_VERSION
+            || response.header.status != STATUS_OK
+            || response.endpoint_handle == 0
+        {
+            log_status("endpoint create status", response.header.status);
+            fail("endpoint create failed");
+        }
+        response.endpoint_handle
+    }
+
+    fn close_raw_handle(&mut self, handle: u64) -> i32 {
+        let request = HandleCloseRequest {
+            header: RecordHeader::new(size_of::<HandleCloseRequest>() as u32),
+            handle,
+            reserved: 0,
+        };
+        let mut response: HandleCloseResponse = zeroed();
+        let result = unsafe {
+            syscall4(
+                SYS_HANDLE_CLOSE,
+                (&request as *const HandleCloseRequest) as u64,
+                size_of::<HandleCloseRequest>() as u64,
+                (&mut response as *mut HandleCloseResponse) as u64,
+                size_of::<HandleCloseResponse>() as u64,
+            )
+        };
+        if is_error(result) || response.header.version != ABI_RECORD_VERSION {
+            fail("raw handle close syscall failed");
+        }
+        response.header.status
+    }
+
+    fn handle_info_raw(&mut self, handle: u64) -> (i32, HandleInfoResponse) {
+        let request = HandleInfoRequest {
+            header: RecordHeader::new(size_of::<HandleInfoRequest>() as u32),
+            handle,
+        };
+        let mut response: HandleInfoResponse = zeroed();
+        let result = unsafe {
+            syscall4(
+                SYS_HANDLE_INFO,
+                (&request as *const HandleInfoRequest) as u64,
+                size_of::<HandleInfoRequest>() as u64,
+                (&mut response as *mut HandleInfoResponse) as u64,
+                size_of::<HandleInfoResponse>() as u64,
+            )
+        };
+        if is_error(result) || response.header.version != ABI_RECORD_VERSION {
+            fail("handle info syscall failed");
+        }
+        (response.header.status, response)
+    }
+
+    fn receive_identity(&mut self, endpoint: u64, timeout_ticks: u64) -> IpcReceiveIdentityResponse {
+        let payload_ptr = unsafe { core::ptr::addr_of_mut!(REQUEST_BUFFER.0).cast::<u8>() as u64 };
+        let request = IpcReceiveRequest {
+            header: RecordHeader::new(size_of::<IpcReceiveRequest>() as u32),
+            flags: 0,
+            reserved: 0,
+            endpoint_handle: endpoint,
+            payload_ptr,
+            payload_len: MAX_IPC_PAYLOAD_BYTES as u32,
+            reserved2: 0,
+            timeout_ticks,
+        };
+        let mut response: IpcReceiveIdentityResponse = zeroed();
+        let result = unsafe {
+            syscall4(
+                SYS_IPC_RECEIVE_IDENTITY,
+                (&request as *const IpcReceiveRequest) as u64,
+                size_of::<IpcReceiveRequest>() as u64,
+                (&mut response as *mut IpcReceiveIdentityResponse) as u64,
+                size_of::<IpcReceiveIdentityResponse>() as u64,
+            )
+        };
+        if is_error(result) {
+            fail("receive identity syscall failed");
+        }
+        response
+    }
+
+    fn reply_empty(&mut self, reply_handle: u64) -> i32 {
+        let request = IpcReplyRequest {
+            header: RecordHeader::new(size_of::<IpcReplyRequest>() as u32),
+            flags: 0,
+            reserved: 0,
+            reply_handle,
+            payload_ptr: 0,
+            payload_len: 0,
+            reserved2: 0,
+        };
+        let mut response: IpcReplyResponse = zeroed();
+        let result = unsafe {
+            syscall4(
+                SYS_IPC_REPLY,
+                (&request as *const IpcReplyRequest) as u64,
+                size_of::<IpcReplyRequest>() as u64,
+                (&mut response as *mut IpcReplyResponse) as u64,
+                size_of::<IpcReplyResponse>() as u64,
+            )
+        };
+        if is_error(result) || response.header.version != ABI_RECORD_VERSION {
+            fail("reply syscall failed");
+        }
+        response.header.status
+    }
+
+    /// Regression for I-1: a sender that has queued a call is revoked before
+    /// the receiver takes the message. The delivered identity must be the
+    /// sender's current (lowered) principal, not the send-time snapshot, and
+    /// the queued handle transfer must be revalidated against the live table.
+    fn queued_ipc_revocation_test(&mut self) {
+        let queue_endpoint = self.create_endpoint();
+        let request = ServiceStartRequest {
+            header: RecordHeader::new(size_of::<ServiceStartRequest>() as u32),
+            service_id: IPC_QUEUE_TEST_SERVICE_ID,
+            flags: 0,
+            control_handle: CONTROL_HANDLE,
+            arg_handle: queue_endpoint,
+            reserved: 0,
+        };
+        let mut start_response: ServiceStartResponse = zeroed();
+        let result = unsafe {
+            syscall4(
+                SYS_SERVICE_START,
+                (&request as *const ServiceStartRequest) as u64,
+                size_of::<ServiceStartRequest>() as u64,
+                (&mut start_response as *mut ServiceStartResponse) as u64,
+                size_of::<ServiceStartResponse>() as u64,
+            )
+        };
+        if is_error(result)
+            || start_response.header.version != ABI_RECORD_VERSION
+            || start_response.header.status != STATUS_OK
+            || start_response.pid == 0
+            || start_response.endpoint_handle != 0
+        {
+            log_status("queued ipc helper start status", start_response.header.status);
+            fail("queued ipc helper start failed");
+        }
+        let helper_pid = start_response.pid;
+
+        // The helper binds itself as a standard user before its bootstrap
+        // message, so this delivery still reports the bound user principal.
+        let first = self.receive_identity(queue_endpoint, 3000);
+        if first.response.header.version != ABI_RECORD_VERSION
+            || first.response.header.status != STATUS_OK
+            || first.response.sender_pid != helper_pid
+            || first.response.reply_handle != 0
+            || first.response.handle_count != 0
+            || first.response.payload_len as usize != size_of::<QueuePayload>()
+        {
+            log_status("queued ipc bootstrap status", first.response.header.status);
+            fail("queued ipc bootstrap receive invalid");
+        }
+        let bootstrap = read_unaligned::<QueuePayload>(
+            &self.received_bytes(first.response.payload_len)[..size_of::<QueuePayload>()],
+        )
+        .unwrap_or_else(|| fail("queued ipc bootstrap payload parse failed"));
+        if bootstrap.magic != PAYLOAD_MAGIC
+            || bootstrap.kind != 1
+            || bootstrap.sender_instance == 0
+            || bootstrap.sender_generation == 0
+        {
+            fail("queued ipc bootstrap payload invalid");
+        }
+        if first.identity.principal_kind != PRINCIPAL_KIND_USER
+            || first.identity.role != PRINCIPAL_ROLE_STANDARD
+            || first.identity.sender_pid != helper_pid
+            || first.identity.sender_instance != bootstrap.sender_instance
+            || first.identity.account_id != 1
+            || first.identity.uid != 1000
+            || first.identity.gid != 1000
+            || first.identity.session_id != 1
+            || first.identity.session_generation != bootstrap.sender_generation
+        {
+            fail("queued ipc bootstrap identity was not the bound user");
+        }
+
+        // Let the helper issue its second, blocking call. Timing does not
+        // matter: the revocation below always happens before this process
+        // calls receive, so delivery resolves the principal after revocation.
+        for _ in 0..2 {
+            let _ = unsafe { syscall4(SYS_YIELD, 0, 0, 0, 0) };
+        }
+
+        // Revoke the helper's principal while its call is queued.
+        let (status, generation) = self.identity_bind_raw(
+            helper_pid,
+            bootstrap.sender_instance,
+            PRINCIPAL_ROLE_NONE,
+            0,
+            0,
+            0,
+            0,
+            0,
+        );
+        if status != STATUS_OK || generation != 0 {
+            log_status("queued ipc revoke status", status);
+            fail("queued ipc revocation while queued failed");
+        }
+
+        // Receive the queued call. Delivery must report the current revoked
+        // identity, never the send-time user authority.
+        let second = self.receive_identity(queue_endpoint, 3000);
+        if second.response.header.version != ABI_RECORD_VERSION
+            || second.response.header.status != STATUS_OK
+            || second.response.sender_pid != helper_pid
+            || second.response.reply_handle == 0
+            || second.response.handle_count != 1
+            || second.response.payload_len as usize != size_of::<QueuePayload>()
+        {
+            log_status("queued ipc call status", second.response.header.status);
+            fail("queued ipc call receive invalid");
+        }
+        let queued = read_unaligned::<QueuePayload>(
+            &self.received_bytes(second.response.payload_len)[..size_of::<QueuePayload>()],
+        )
+        .unwrap_or_else(|| fail("queued ipc call payload parse failed"));
+        if queued.magic != PAYLOAD_MAGIC
+            || queued.kind != 2
+            || queued.sender_instance != bootstrap.sender_instance
+        {
+            fail("queued ipc call payload invalid");
+        }
+        if second.identity.principal_kind != PRINCIPAL_KIND_UNAUTHENTICATED
+            || second.identity.role != PRINCIPAL_ROLE_NONE
+            || second.identity.sender_pid != helper_pid
+            || second.identity.sender_instance != bootstrap.sender_instance
+            || second.identity.account_id != 0
+            || second.identity.uid != 0
+            || second.identity.gid != 0
+            || second.identity.session_id != 0
+            || second.identity.session_generation != 0
+        {
+            fail("queued ipc delivery reported stale authority");
+        }
+
+        // The queued transferred endpoint was revalidated against the
+        // sender's live handle table and installed with the requested rights.
+        let transferred = second.response.installed_handles[0];
+        let (info_status, info) = self.handle_info_raw(transferred);
+        if info_status != STATUS_OK
+            || info.object_type != OBJECT_TYPE_ENDPOINT
+            || info.rights != (RIGHT_SEND | RIGHT_RECEIVE | RIGHT_CALL)
+            || info.object_id == 0
+        {
+            log_status("queued ipc transferred handle status", info_status);
+            fail("queued ipc transferred endpoint invalid");
+        }
+
+        // Closing the transferred handle makes it stale; a new endpoint reuses
+        // the slot with an advanced handle generation value.
+        let close_status = self.close_raw_handle(transferred);
+        if close_status != STATUS_OK {
+            log_status("queued ipc transferred close status", close_status);
+            fail("queued ipc transferred handle close failed");
+        }
+        let (stale_status, _) = self.handle_info_raw(transferred);
+        if stale_status != STATUS_STALE_HANDLE {
+            log_status("queued ipc stale handle status", stale_status);
+            fail("queued ipc closed handle was not stale");
+        }
+        let replacement = self.create_endpoint();
+        let (replacement_status, replacement_info) = self.handle_info_raw(replacement);
+        if replacement_status != STATUS_OK
+            || replacement_info.object_type != OBJECT_TYPE_ENDPOINT
+            || (replacement & 0xffff) != (transferred & 0xffff)
+            || (replacement >> 16) <= (transferred >> 16)
+        {
+            fail("queued ipc handle generation did not advance on slot reuse");
+        }
+        if self.close_raw_handle(replacement) != STATUS_OK {
+            fail("queued ipc replacement endpoint close failed");
+        }
+
+        // Reply to the helper so its blocked call completes, then reap it.
+        let reply_status = self.reply_empty(second.response.reply_handle);
+        if reply_status != STATUS_OK {
+            log_status("queued ipc reply status", reply_status);
+            fail("queued ipc helper reply failed");
+        }
+        let exit_status = unsafe { syscall4(SYS_WAIT, helper_pid, 0, 0, 0) };
+        if is_error(exit_status) || exit_status != 0 {
+            log_status("queued ipc helper exit", exit_status as u32 as i32);
+            fail("queued ipc helper exit was not zero");
+        }
+        if self.close_raw_handle(queue_endpoint) != STATUS_OK {
+            fail("queued ipc queue endpoint close failed");
+        }
+        log_text(
+            "[STORAGE-WRITE] queued ipc revocation=pass identity=unauthenticated transfer=pass generation=advanced\n",
+        );
     }
 
     fn identity_bind_raw(
@@ -2532,6 +2865,7 @@ impl Probe {
         self.partition_tests();
         self.stats_tests();
         self.accounts_runtime_tests();
+        self.queued_ipc_revocation_test();
 
         log_text("[STORAGE-WRITE] PASS volumes=2 streams=");
         log_number(streams);

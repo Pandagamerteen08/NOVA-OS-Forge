@@ -29,6 +29,12 @@ pub static STORAGE_PROBE_ELF: &[u8] =
 pub static STORAGE_WRITE_PROBE_ELF: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/storage_write_probe.elf"));
 
+/// Development-only helper for the queued-IPC revocation regression run by
+/// the writable storage probe.
+#[cfg(feature = "storage-write-test")]
+pub static IPC_QUEUE_PROBE_ELF: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/ipc_queue_probe.elf"));
+
 /// Development-only negative signed-container probe.
 #[cfg(feature = "storage-probe-test")]
 pub static NEXE_PROBE_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/nexe_probe.elf"));

@@ -59,7 +59,7 @@ administrator still needs a data grant. No new filesystem format is enabled;
 FAT12/FAT16 stay read-only, FS-2 has not started, and FAT32/NovaFS runtime
 behavior is otherwise unchanged.
 
-[![NOVA OS storage: read-only ATA and FAT](../../assets/badges/static/storage-read-only.svg)](STORAGE-ARCHITECTURE.md)
+[![NOVA OS storage: writable ATA and FAT](../../assets/badges/static/storage-read-only.svg)](STORAGE-ARCHITECTURE.md)
 [![NOVA OS filesystem: FAT12, FAT16 and FAT32](../../assets/badges/static/filesystem-fat.svg)](../filesystems/FAT-DIRECTORIES.md)
 [![NOVA OS validation status](../../assets/badges/generated/validation-overall.svg)](https://github.com/Pandagamerteen08/NOVA-OS-Forge/actions/workflows/rust-check.yml)
 

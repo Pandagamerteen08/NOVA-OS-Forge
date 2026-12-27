@@ -355,6 +355,37 @@ impl<const N: usize> Default for PrincipalTable<N> {
     }
 }
 
+/// Failure when resolving the identity of a queued IPC sender at delivery.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeliveryIdentityError {
+    /// The sender process no longer exists, its record is invalid, or its PID
+    /// now belongs to a different process instance.
+    PeerDead,
+}
+
+/// Resolves the identity that a receiver must authorize for a queued message.
+///
+/// The receiver must see the sender's authority at delivery time, not the
+/// send-time snapshot: a principal revoked, rebound or lowered while the
+/// message was queued is returned with its current fields. A missing record,
+/// an invalid current record, or a different process instance (PID reuse)
+/// fails closed.
+pub fn delivery_identity(
+    send_time: &CallerIdentity,
+    current: Option<&CallerIdentity>,
+) -> Result<CallerIdentity, DeliveryIdentityError> {
+    let current = current.ok_or(DeliveryIdentityError::PeerDead)?;
+    if send_time.sender_pid == 0
+        || send_time.sender_instance == 0
+        || current.validate().is_err()
+        || current.sender_pid != send_time.sender_pid
+        || current.sender_instance != send_time.sender_instance
+    {
+        return Err(DeliveryIdentityError::PeerDead);
+    }
+    Ok(*current)
+}
+
 /// Returns true when the record is a valid `System` service principal.
 pub fn is_system_service(identity: &CallerIdentity) -> bool {
     identity.is_system_service()
@@ -892,6 +923,129 @@ mod tests {
                 1
             ),
             Err(PrincipalError::StaleIdentity)
+        );
+    }
+
+    #[test]
+    fn delivery_identity_reports_a_principal_revoked_while_queued() {
+        let mut table = PrincipalTable::<16>::new();
+        table.create_trusted(0, 1).expect("authority");
+        let target = table.create_child(1, 5, None).expect("target");
+        let bound = table
+            .bind_user(
+                1,
+                1,
+                5,
+                target.sender_instance,
+                PRINCIPAL_ROLE_STANDARD,
+                3,
+                1000,
+                1000,
+                1,
+            )
+            .expect("bind");
+        // The sender queued its message while it held the user principal.
+        let send_time = table.get_valid(1).expect("send-time record");
+        assert_eq!(send_time.principal_kind, PRINCIPAL_KIND_USER);
+        // The authority revokes the sender before the receiver takes it.
+        let revoked = table
+            .revoke_user(1, 1, 5, target.sender_instance)
+            .expect("revoke");
+        let delivered =
+            delivery_identity(&send_time, table.get_valid(1).as_ref()).expect("current identity");
+        assert_eq!(delivered, revoked);
+        assert!(is_unauthenticated(&delivered));
+        assert_eq!(delivered.sender_pid, bound.sender_pid);
+        assert_eq!(delivered.sender_instance, bound.sender_instance);
+        assert_eq!(delivered.session_generation, 0);
+        assert_ne!(delivered, send_time);
+    }
+
+    #[test]
+    fn delivery_identity_reports_rebound_and_lowered_current_authority() {
+        let mut table = PrincipalTable::<16>::new();
+        table.create_trusted(0, 1).expect("authority");
+        let target = table.create_child(1, 5, None).expect("target");
+        let first = table
+            .bind_user(
+                1,
+                1,
+                5,
+                target.sender_instance,
+                PRINCIPAL_ROLE_ADMINISTRATOR,
+                3,
+                1001,
+                1001,
+                1,
+            )
+            .expect("admin bind");
+        let send_time = table.get_valid(1).expect("send-time record");
+        // A second bind while the message is queued replaces the authority.
+        let second = table
+            .bind_user(
+                1,
+                1,
+                5,
+                target.sender_instance,
+                PRINCIPAL_ROLE_STANDARD,
+                3,
+                1000,
+                1000,
+                2,
+            )
+            .expect("standard rebind");
+        let delivered =
+            delivery_identity(&send_time, table.get_valid(1).as_ref()).expect("current identity");
+        assert_eq!(delivered, second);
+        assert!(delivered.session_generation > first.session_generation);
+        assert_eq!(delivered.role, PRINCIPAL_ROLE_STANDARD);
+        assert_eq!(delivered.uid, 1000);
+        // Closing the last authority lowers every live user before delivery.
+        assert_eq!(table.revoke_all_users(), 1);
+        let lowered =
+            delivery_identity(&send_time, table.get_valid(1).as_ref()).expect("lowered identity");
+        assert!(is_unauthenticated(&lowered));
+        assert_eq!(lowered.sender_instance, target.sender_instance);
+    }
+
+    #[test]
+    fn delivery_identity_fails_closed_for_dead_or_reused_senders() {
+        let mut table = PrincipalTable::<16>::new();
+        table.create_trusted(0, 1).expect("authority");
+        let target = table.create_child(1, 5, None).expect("target");
+        let send_time = table.get_valid(1).expect("send-time record");
+        // A removed principal (sender torn down) cannot deliver.
+        assert!(table.remove(1).is_some());
+        assert_eq!(
+            delivery_identity(&send_time, table.get_valid(1).as_ref()),
+            Err(DeliveryIdentityError::PeerDead)
+        );
+        // A new process in the same slot and PID gets a new instance token.
+        let reused = table.create_child(1, 5, None).expect("reused");
+        assert_ne!(reused.sender_instance, target.sender_instance);
+        assert_eq!(
+            delivery_identity(&send_time, table.get_valid(1).as_ref()),
+            Err(DeliveryIdentityError::PeerDead)
+        );
+        // A different PID with the old instance token is also stale.
+        let mut mismatched = reused;
+        mismatched.sender_pid = target.sender_pid.wrapping_add(1);
+        mismatched.sender_instance = target.sender_instance;
+        assert_eq!(
+            delivery_identity(&send_time, Some(&mismatched)),
+            Err(DeliveryIdentityError::PeerDead)
+        );
+        // An invalid current record fails closed.
+        let mut invalid = reused;
+        invalid.reserved0 = 1;
+        assert_eq!(
+            delivery_identity(&send_time, Some(&invalid)),
+            Err(DeliveryIdentityError::PeerDead)
+        );
+        // A zero send-time record is never deliverable.
+        assert_eq!(
+            delivery_identity(&CallerIdentity::EMPTY, Some(&reused)),
+            Err(DeliveryIdentityError::PeerDead)
         );
     }
 

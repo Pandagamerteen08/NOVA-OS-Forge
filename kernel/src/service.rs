@@ -35,6 +35,11 @@ use crate::drivers::ata;
 /// read-only source payload disk on the primary ATA slave.
 const BLOCK_DEVICE_ATA_SECONDARY: u32 = 2;
 
+/// Test-only service identifier for the queued-IPC regression helper in the
+/// `storage-write-test` diagnostic image. Production kernels reject it.
+#[cfg(feature = "storage-write-test")]
+const SERVICE_ID_IPC_QUEUE_PROBE: u32 = 0xF001;
+
 /// Maps a block capability object identifier to a primary-channel ATA drive.
 fn block_drive(object_id: u32) -> Option<u8> {
     match object_id {
@@ -1239,6 +1244,38 @@ pub fn syscall_service_start(pid: u64, req: &ServiceStartRequest, resp_ptr: u64)
                     return Err(STATUS_STATE);
                 }
 
+                response.pid = child_pid;
+                response.endpoint_handle = 0;
+                Ok(())
+            }
+            // Test-only helper for the storage-write probe's queued-IPC
+            // revocation regression. It receives the caller's send/call
+            // endpoint in slot 0 and a non-transferable IdentityAuthority
+            // handle in slot 1 so it can bind itself as a user before it
+            // blocks in a call. Production kernels reject this identifier.
+            #[cfg(feature = "storage-write-test")]
+            SERVICE_ID_IPC_QUEUE_PROBE => {
+                let arg =
+                    duplicate_endpoint_arg(pid, req.arg_handle, Rights::SEND.union(Rights::CALL))?;
+                let child_pid = crate::user_sched::spawn_service_with_stack(
+                    crate::service_images::IPC_QUEUE_PROBE_ELF,
+                    pid,
+                    16,
+                )
+                .map_err(spawn_error_status)?;
+                if capability::install(child_pid, arg.object_type, arg.object_id, arg.rights)
+                    .is_err()
+                    || capability::install(
+                        child_pid,
+                        ObjectType::IdentityAuthority,
+                        1,
+                        Rights::IDENTITY_BIND,
+                    )
+                    .is_err()
+                {
+                    cleanup_child_endpoint(child_pid, None);
+                    return Err(STATUS_STATE);
+                }
                 response.pid = child_pid;
                 response.endpoint_handle = 0;
                 Ok(())

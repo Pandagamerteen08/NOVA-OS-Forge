@@ -1130,7 +1130,9 @@ impl CallerIdentity {
 pub struct IpcReceiveIdentityResponse {
     /// Original receive response prefix.
     pub response: IpcReceiveResponse,
-    /// Identity snapshot of the sender captured before the sender blocked.
+    /// Sender identity resolved at delivery time from the live principal
+    /// table, so a principal revoked, rebound or lowered while the message was
+    /// queued is reported with its current fields.
     pub identity: CallerIdentity,
 }
 

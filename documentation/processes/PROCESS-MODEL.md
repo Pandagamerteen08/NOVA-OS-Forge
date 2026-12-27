@@ -266,10 +266,16 @@ Principal rules:
   and locked sign-out, and restores the previous session if a bind fails.
 - **Spoofing and delivery.** Services obtain identity only from the kernel.
   `SYS_IPC_RECEIVE_IDENTITY` (48) returns the 64-byte `IpcReceiveResponse`
-  followed by the 72-byte `CallerIdentity` in one copy. The kernel captures and
-  validates the sender identity in `prepare_sender` when the message is queued
-  and stores it with that pending message, so identity, payload, transferred
-  handles and one-shot reply handle cannot disagree. Error, timeout,
+  followed by the 72-byte `CallerIdentity` in one copy. The kernel validates
+  the sender identity in `prepare_sender` when the message is queued and binds
+  the pending message to that process instance; at delivery it re-reads the
+  sender's current principal (`nova_security::principal::delivery_identity`)
+  and returns that identity, so a principal revoked, rebound or lowered while
+  the message was queued is reported with its current fields and a dead sender
+  or reused instance fails closed. Every queued handle transfer is revalidated
+  against the sender's live handle table before installation, so identity,
+  payload, transferred handles and one-shot reply handle cannot disagree.
+  Error, timeout,
   cancellation and peer-death responses carry the structurally empty
   `CallerIdentity::EMPTY` (version 1, size 72 and zero identifiers,
   fail-closed). The old

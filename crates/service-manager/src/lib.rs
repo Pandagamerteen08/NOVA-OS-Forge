@@ -12,6 +12,7 @@
 extern crate std;
 
 pub mod broker;
+pub mod discovery;
 pub mod graph;
 pub mod handles;
 pub mod ids;

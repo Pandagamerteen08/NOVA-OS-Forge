@@ -71,9 +71,11 @@ Monitor, Package Manager and Help applications.
   end-to-end installer-to-disk flow with installed-disk boot, and service-level
   A/B boot-entry switching with rollback are implemented; Limine has no
   boot-attempt counter, so a failed candidate kernel still needs the boot menu
-  or recovery. Permission revocation also does not retract an already queued
-  in-flight IPC message; the identity is captured at send time and the receiver
-  does not re-read the current role at delivery (unfixed follow-up I-1). A
+  or recovery. Queued IPC messages carry the sender's current authority: the
+  kernel resolves the sender principal and revalidates every queued handle
+  transfer at delivery, so a principal revoked, rebound or lowered while a
+  message was queued cannot exercise its earlier authority (I-1 closed; host
+  policy tests and the QEMU `storage_write` queued-IPC fixture). A
   design document or folder does not make a subsystem exist.
 
 ## Engineering expectations

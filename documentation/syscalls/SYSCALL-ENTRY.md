@@ -493,12 +493,19 @@ sender identity.
 - **`SYS_IPC_RECEIVE_IDENTITY` (48)** takes the same 48-byte
   `IpcReceiveRequest` as call 21 and returns a 136-byte
   `IpcReceiveIdentityResponse`: the unchanged 64-byte `IpcReceiveResponse`
-  followed by the 72-byte `CallerIdentity`. The kernel captures the validated
-  sender identity in `prepare_sender` at send/call time and stores it with the
-  pending message, so delivery cannot disagree with the sender that queued it.
-  The payload, transferred handles, one-shot reply handle and identity are
-  delivered atomically; if the response copy fails, installed handles and the
-  reply object are rolled back. Timeout, cancellation, fault, peer death and
+  followed by the 72-byte `CallerIdentity`. The kernel validates the sender
+  identity in `prepare_sender` at send/call time and binds the pending message
+  to that process instance; at delivery it re-reads the sender's current
+  principal from the live principal table and returns that identity, so a
+  principal revoked, rebound or lowered while the message was queued is
+  reported with its current fields. A missing principal or a different process
+  instance (PID reuse) fails closed with `STATUS_PEER_DEAD`, and every queued
+  handle transfer is revalidated against the sender's live handle table before
+  any handle is installed (a closed, revoked or replaced source handle fails
+  closed with `STATUS_STALE_HANDLE`). Identity is never read from message
+  bytes. The payload, transferred handles, one-shot reply handle and identity
+  are delivered atomically; if the response copy fails, installed handles and
+  the reply object are rolled back. Timeout, cancellation, fault, peer death and
   pre-delivery error responses return the structurally empty
   `CallerIdentity::EMPTY` (version 1, size 72 and zero identifiers,
   fail-closed) with the status in the response prefix. A

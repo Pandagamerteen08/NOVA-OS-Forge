@@ -320,7 +320,7 @@ High findings and the following open items:
 | Low L-2 | Accounts `OP_STATUS` is an unauthenticated status probe. | **Owner-approved (2026-12-26) and documented.** It returns readiness and owner-state flags plus signed-in/locked state flags and an account count; it exposes no credentials, password material or account records, grants no authorization, and setup/status flows use it. It remains a Low; restricting it is deferred until a login UI or session owner needs a stricter probe. |
 | Low L-3 | Documentation drift: `STORAGE-ARCHITECTURE.md` reported stack 51,856 instead of 51,872/11,975 samples; `PROJECT-STATUS.md` said 48 calls 0-47; this report lacked dedicated application-identity, volume-enumeration and filesystem-boundary sections and misquoted `tools/README.md` lines 52-53 (DMA is on line 54). | **Fixed.** Stack figures, syscall count and the protected-file quote (now lines 52-54) are corrected; sections 11-14 add the dedicated reviews. The owner approved the protected `tools/README.md` correction on 2026-12-26 and it is now applied (`eight` tests with `storage_write` after `storage_probe`, lines 52-54). |
 | Low L-4 | Existing documented product limits: FAT32 is not journaled and has no fsck/repair; NovaFS recovery is host fault-sweep tested but has no QEMU multi-boundary crash suite; five-slot volume table; request-driven dead-owner reaping; one accounts session controller; no quotas; CI and physical hardware NOT RUN. | **Documented and dispositioned.** See sections 10 and 13; none blocks FS-1 acceptance within the stated guarantees. |
-| Informational I-1 | IPC sender identity is captured when a message is queued; revoking a principal or closing an endpoint does not retract an already queued in-flight message. | **Recorded; residual risk, not fully closed (pre-desktop security follow-up).** The kernel validates the captured identity structurally and checks the sender PID/instance is live when delivering, but it does not re-read the current role after revocation. Revocation keeps PID/instance, so a request queued while bound can still present its pre-revocation role to a receiver that dispatches it later; grants and handle ownership are still rechecked at dispatch. Closing this needs current-identity refresh at delivery and/or a current-role query available to receivers. |
+| Informational I-1 | IPC sender identity was captured when a message was queued; revoking a principal did not retract an already queued in-flight message. | **Closed (2026-12-27 follow-up).** The kernel now resolves the sender's current principal at delivery (`nova_security::principal::delivery_identity`; `deliver_message` in `kernel/src/ipc.rs`) and revalidates every queued handle transfer against the sender's live handle table before installing it. A principal revoked, rebound or lowered while a message is queued is delivered with its current fields (revoked user → `Unauthenticated` with PID/instance preserved); a missing principal or reused process instance fails closed with `STATUS_PEER_DEAD`, and an invalid queued transfer fails with `STATUS_STALE_HANDLE` and installs nothing. Host tests cover the policy and the QEMU `storage_write` fixture covers the real queued-call sequence with a transferred endpoint; see [SECURITY-BASELINE.md](../security/SECURITY-BASELINE.md). |
 
 ### Pass 3: pre-commit change-set review (2026-12-26)
 
@@ -498,8 +498,11 @@ empty state.` because apps start unauthenticated.
   not journaled and has no fsck/repair; NovaFS recovery guarantees are
   host-sweep-tested within section 13's boundaries; FS-2 has not started and no
   foreign filesystem is enabled.
-- Informational: revocation does not retract an already queued in-flight IPC
-  message; receivers authorize at dispatch from the captured identity.
+- Informational (later closed): at this pass revocation did not retract an
+  already queued in-flight IPC message; receivers authorized at dispatch from
+  the captured identity. The 2026-12-27 follow-up resolves the sender's current
+  principal and revalidates queued handle transfers at delivery (see the I-1
+  row in section 15).
 - Low (not reachable with current code): the fail-closed last-holder
   revocation runs on process teardown of the last `IdentityAuthority` holder.
   An explicit early close of that handle would not trigger it; no current
@@ -749,7 +752,7 @@ final clean candidate `76b390a220a7284ed65c59c827c7a0275852644031181f3579937250d
 (21,870,592 bytes) built from `0cd8bad` with `source_dirty: false` passed the
 eight boot tests and all eleven runtime acceptance scenarios; GitHub Actions
 run `52147126646` for `0cd8bad` passed all six jobs. The earlier candidate
-`008f84a4...` built from `a4e6d0e` is preserved as `nova-os-uefi-previous.iso`. The queued-IPC revocation window (I-1) remains
-open. The pre-desktop gate remains unmet
-(FS-2 and the D-144 storage drivers are not implemented); physical hardware
-remains **NOT RUN**.
+`008f84a4...` built from `a4e6d0e` is preserved as `nova-os-uefi-previous.iso`. The queued-IPC revocation window (I-1) is closed by the
+2026-12-27 follow-up (delivery-time identity refresh and queued-transfer
+revalidation). The pre-desktop gate remains unmet (FS-2 and the D-144 storage
+drivers are not implemented); physical hardware remains **NOT RUN**.

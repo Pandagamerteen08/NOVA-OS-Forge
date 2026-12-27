@@ -10,6 +10,7 @@
 
 use core::mem::size_of;
 
+use nova_security::principal::delivery_identity;
 use nova_security::{Capability, Handle, ObjectType, Rights};
 use nova_syscall::{
     CallerIdentity, ERROR_FAULT, HandleCloseRequest, HandleCloseResponse, HandleInfoRequest,
@@ -31,15 +32,25 @@ pub const MAX_ENDPOINTS: usize = 32;
 /// Maximum live one-shot reply objects in the kernel.
 pub const MAX_REPLIES: usize = 32;
 
+/// One queued handle transfer, revalidated at delivery time.
+#[derive(Clone, Copy)]
+struct TransferCap {
+    /// Sender handle at send time; it must still be held at delivery.
+    source: Handle,
+    /// Object and rights subset validated at send time.
+    capability: Capability,
+}
+
 /// Runtime validated sender message.
 #[derive(Clone, Copy)]
 struct SenderMsg {
     pid: u64,
-    /// Kernel-captured sender identity at the start of the send or call.
+    /// Send-time identity, kept only to bind the queued message to one
+    /// process instance. The delivered identity is re-read at delivery.
     identity: CallerIdentity,
     payload_ptr: u64,
     payload_len: u32,
-    transfers: [Option<Capability>; MAX_TRANSFER_HANDLES],
+    transfers: [Option<TransferCap>; MAX_TRANSFER_HANDLES],
     handle_count: u32,
     is_call: bool,
     deadline: u64,
@@ -332,7 +343,10 @@ fn prepare_sender(
             Rights::from_bits(descriptor.rights),
         )
         .map_err(capability::error_status)?;
-        *slot = Some(capability);
+        *slot = Some(TransferCap {
+            source: to_handle(descriptor.handle),
+            capability,
+        });
     }
 
     let identity = crate::principal::identity_for_pid(pid).ok_or(STATUS_STATE)?;
@@ -355,16 +369,46 @@ fn prepare_sender(
     })
 }
 
+/// Returns the sender identity that a receiver must authorize against.
+///
+/// The receiver must see the sender's current authority, not the send-time
+/// snapshot: a principal revoked, rebound or lowered while the message was
+/// queued is reported with its current fields, and a missing principal or a
+/// different process instance (PID reuse) fails closed.
+fn delivery_sender_identity(sender: &SenderMsg) -> Result<CallerIdentity, i32> {
+    let current = crate::principal::identity_for_pid(sender.pid);
+    delivery_identity(&sender.identity, current.as_ref()).map_err(|_| STATUS_PEER_DEAD)
+}
+
+/// Revalidates one queued handle transfer against the sender's live table.
+///
+/// A transfer descriptor carries only authority the sender still holds; a
+/// closed, revoked or replaced source handle invalidates the queued transfer
+/// fail-closed.
+fn delivery_transfer(sender_pid: u64, transfer: &TransferCap) -> Result<Capability, i32> {
+    let live = capability::require(
+        sender_pid,
+        transfer.source,
+        transfer.capability.object_type,
+        transfer.capability.rights,
+    )
+    .map_err(|_| STATUS_STALE_HANDLE)?;
+    if live.object_id != transfer.capability.object_id {
+        return Err(STATUS_STALE_HANDLE);
+    }
+    Ok(transfer.capability)
+}
+
 /// Delivers one sender message directly into the receiver's address space.
 ///
 /// Both full ranges are validated before any object or handle is installed or
-/// any byte is copied. On a copy failure every object installed by this call is
-/// rolled back, so neither process observes a partial message. The receiver
-/// response record is written on success.
+/// any byte is copied. The sender's current principal and every queued handle
+/// transfer are revalidated at delivery time, so authority revoked while the
+/// message was queued cannot be exercised through it. On a copy failure every
+/// object installed by this call is rolled back, so neither process observes a
+/// partial message. The receiver response record is written on success.
 fn deliver_message(sender: &SenderMsg, receiver: ReceiverMsg) -> Result<Option<u32>, i32> {
-    if sender.identity.validate().is_err() || sender.identity.sender_pid != sender.pid {
-        return Err(STATUS_STATE);
-    }
+    let identity = delivery_sender_identity(sender)?;
     let sender_space = crate::process::space(sender.pid).ok_or(STATUS_PEER_DEAD)?;
     let receiver_space = crate::process::space(receiver.pid).ok_or(STATUS_PEER_DEAD)?;
 
@@ -385,6 +429,24 @@ fn deliver_message(sender: &SenderMsg, receiver: ReceiverMsg) -> Result<Option<u
     let free = capability::free_slots(receiver.pid).ok_or(STATUS_PEER_DEAD)?;
     if free < needed {
         return Err(STATUS_TABLE_FULL);
+    }
+
+    // Revalidate every queued handle transfer against the sender's live table
+    // before a reply object or receiver handle is installed.
+    let mut validated_transfers = [None; MAX_TRANSFER_HANDLES];
+    let mut validated_count = 0usize;
+    for (index, slot) in sender
+        .transfers
+        .iter()
+        .take(sender.handle_count as usize)
+        .enumerate()
+    {
+        let transfer = slot.ok_or(STATUS_STATE)?;
+        validated_transfers[index] = Some(delivery_transfer(sender.pid, &transfer)?);
+        validated_count += 1;
+    }
+    if validated_count != sender.handle_count as usize {
+        return Err(STATUS_STATE);
     }
 
     let mut installed_handles = [0u64; MAX_TRANSFER_HANDLES];
@@ -419,15 +481,10 @@ fn deliver_message(sender: &SenderMsg, receiver: ReceiverMsg) -> Result<Option<u
         reply_handle = handle.raw();
     }
 
-    for cap in sender
-        .transfers
-        .iter()
-        .take(sender.handle_count as usize)
-        .flatten()
-    {
+    for cap in validated_transfers.iter().take(validated_count).flatten() {
         match capability::install(receiver.pid, cap.object_type, cap.object_id, cap.rights) {
             Ok(handle) => {
-                installed_caps[installed_count] = Some((handle, cap));
+                installed_caps[installed_count] = Some((handle, *cap));
                 installed_handles[installed_count] = handle.raw();
                 installed_count += 1;
             }
@@ -474,10 +531,7 @@ fn deliver_message(sender: &SenderMsg, receiver: ReceiverMsg) -> Result<Option<u
     };
 
     let write_ok = if receiver.wants_identity {
-        let full = IpcReceiveIdentityResponse {
-            response,
-            identity: sender.identity,
-        };
+        let full = IpcReceiveIdentityResponse { response, identity };
         write_user(receiver.pid, receiver.resp_ptr, &full).is_ok()
     } else {
         write_user(receiver.pid, receiver.resp_ptr, &response).is_ok()

@@ -26,7 +26,7 @@
 
 - [ ] README or other documentation is updated, or no update is needed
 - [ ] No secrets, tokens or private data are included
-- [ ] The ten task scripts in `scripts/windows/` still work on Windows, or this pull request explains why they changed
+- [ ] The Windows launcher `scripts/windows/nova.ps1` and the nine task scripts in `scripts/windows/` still work on Windows, or this pull request explains why they changed
 
 ## Related issue
 
