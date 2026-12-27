@@ -745,10 +745,11 @@ Informational I-2 was also fixed: the service-manager closes all transferred
 registry handles on every exit path, with unit tests in
 `crates/service-manager/src/handles.rs`. Follow-up commit `a4e6d0e` adds a
 bounded storage-discovery retry that fixes the `boot-switch` startup race. The
-clean candidate `008f84a4fd685c9a65b7b3ebf564d12da65a4399ecec5f02672805cbf41d194f`
-(21,870,592 bytes) built from `a4e6d0e` with `source_dirty: false` passed the
-eight boot tests and all eleven runtime acceptance scenarios; the local commits
-await CI verification after push. The queued-IPC revocation window (I-1) remains
+final clean candidate `76b390a220a7284ed65c59c827c7a0275852644031181f3579937250d715318e`
+(21,870,592 bytes) built from `0cd8bad` with `source_dirty: false` passed the
+eight boot tests and all eleven runtime acceptance scenarios; GitHub Actions
+run `52147126646` for `0cd8bad` passed all six jobs. The earlier candidate
+`008f84a4...` built from `a4e6d0e` is preserved as `nova-os-uefi-previous.iso`. The queued-IPC revocation window (I-1) remains
 open. The pre-desktop gate remains unmet
 (FS-2 and the D-144 storage drivers are not implemented); physical hardware
 remains **NOT RUN**.

@@ -11,8 +11,9 @@ close now revokes live user principals fail-closed) and I-2 (the service
 manager now closes every transferred registry handle on every exit path) are
 fixed in commits `bcee31b`, `5f0319a` and `a4e6d0e` (the last adds a bounded
 storage-discovery retry that fixes the `boot-switch` startup race) with tests.
-The clean candidate `008f84a4...` built from `a4e6d0e` (`source_dirty: false`)
-passed the eight boot tests and all eleven runtime acceptance scenarios. FS-2
+The final clean candidate `76b390a2...` built from `0cd8bad` (`source_dirty: false`)
+passed the eight boot tests and all eleven runtime acceptance scenarios;
+GitHub Actions run `52147126646` for `0cd8bad` passed all six jobs. FS-2
 (exFAT) has not started, the D-144 storage-hardware order (VirtIO block, AHCI,
 NVMe, USB mass storage) remains unimplemented, and the queued-IPC revocation
 window (an already queued message keeps its send-time identity and is not

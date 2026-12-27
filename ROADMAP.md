@@ -16,9 +16,11 @@ close of the last `IdentityAuthority` handle now revokes live `User`
 principals) and I-2 (service-manager closes transferred handles on every
 registry exit path) were fixed with regression tests, a bounded storage-
 discovery retry fixed the `boot-switch` startup race (`a4e6d0e`), and
-documentation was consolidated. The clean candidate `008f84a4...` built from
-`a4e6d0e` (`source_dirty: false`) passed the eight boot tests and all eleven
-runtime acceptance scenarios; the local commits are not yet CI-verified.
+documentation was consolidated. The final clean candidate `76b390a2...` built from `0cd8bad`
+(`source_dirty: false`) passed the eight boot tests and all eleven runtime
+acceptance scenarios; GitHub Actions run `52147126646` for `0cd8bad` passed all
+six jobs, and the later badge-only `[skip ci]` commits touch only
+`assets/badges/`.
 **The pre-desktop gate is not met:** FS-2 (exFAT and further languages) is not
 started, the D-144 storage drivers (VirtIO block, AHCI SATA, NVMe, USB mass
 storage) are not implemented, and accessibility/localization runtime, package
