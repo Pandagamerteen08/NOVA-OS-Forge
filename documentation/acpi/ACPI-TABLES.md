@@ -85,7 +85,7 @@ normal kernel.
 
 ## Tests
 
-`nova-acpi` has 45 host tests, 25 of them new in D3.1:
+`nova-acpi` has 47 host tests; 25 of them were added in D3.1:
 
 - Table view: field reads, overflow, missing field, wrong signature, length
   beyond the buffer.

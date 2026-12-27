@@ -3872,16 +3872,20 @@ def _check_storage_write(args, qemu, run_temp, iso, report_dir):
             "storage_write boot1: storage reaped the dead first-probe directory handle "
             "before the verifier probe, and the volume cleanly unmounted"
         )
-    if "[IDENTITY] revoked live user principals after authority exit: 1" not in serial1:
+    if (
+        "[IDENTITY] revoked live user principals after authority handle close: 1" not in serial1
+        or "[STORAGE-WRITE] authority handle close revoke=pass" not in serial1
+    ):
         p.failed(
             "storage_write boot1 did not revoke a live user principal when the last "
-            "IdentityAuthority holder exited."
+            "IdentityAuthority handle was closed explicitly."
         )
-        missing.append("storage_write boot1 last-authority user revocation")
+        missing.append("storage_write boot1 last-authority handle-close revocation")
     else:
         p.ok(
-            "storage_write boot1: kernel lowered a bound user principal when the last "
-            "IdentityAuthority holder exited"
+            "storage_write boot1: kernel immediately lowered a bound user principal when "
+            "the last IdentityAuthority handle was closed explicitly, rejected a stale "
+            "second close and kept storage fail-closed"
         )
     if STORAGE_WRITE_PARTITIONS_LINE not in serial1:
         p.failed("storage_write boot1 did not verify partition enumeration after unmount.")

@@ -26,8 +26,9 @@ schedule and after validation runs for pushes to `main`; no percentage is
 hardcoded.
 
 The current tracked source inventory is detected as Rust, Python, PowerShell,
-Shell and Linker Script. Rust inline/global assembly is part of Rust source;
-there are no standalone assembly, C, C++ or shader source files. The vendored
+Shell and Linker Script; Linker Script is a build descriptor, not a programming
+language. Rust inline/global assembly is part of Rust source; there are no
+standalone assembly, C, C++ or shader source files. The vendored
 Limine C source and Makefile, documentation, configuration, generated badge
 SVGs and media data are excluded by `.gitattributes`; see
 [`LANGUAGE-AND-TOOLCHAIN-PLAN.md`](../development/LANGUAGE-AND-TOOLCHAIN-PLAN.md)

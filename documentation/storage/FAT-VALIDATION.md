@@ -509,8 +509,9 @@ remains read-only with no write method; the separate writer lives in
   32 KiB are accepted.
 - Only one or two FAT copies are accepted.
 - The QEMU test uses a disposable image and emulated ATA, not physical hardware.
-- The FAT parser is compiled into the kernel only through the `block-test`
-  feature.
+- The read-only FAT parser is compiled into ordinary boot through the kernel's
+  signed disk-backed `.nexe` loader; the `block-test` diagnostic entry compiles
+  the full ATA/GPT/FAT test path.
 
 ## 15. Writable FAT32 crash-consistency assessment (2026-12-22)
 

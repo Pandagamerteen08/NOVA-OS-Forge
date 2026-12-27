@@ -53,16 +53,18 @@ use nova_syscall::storage::{
     WriteFileRequest,
 };
 use nova_syscall::{
-    ABI_RECORD_VERSION, CallerIdentity, HandleTransfer, IdentityBindRequest, IdentityBindResponse,
-    IdentityInfoRequest, IdentityInfoResponse, IdentityVerifyRequest, IdentityVerifyResponse,
-    IpcCallRequest, IpcCallResponse, MAX_IPC_PAYLOAD_BYTES, MAX_TRANSFER_HANDLES,
+    ABI_RECORD_VERSION, CallerIdentity, HandleCloseRequest, HandleCloseResponse, HandleTransfer,
+    IdentityBindRequest, IdentityBindResponse, IdentityInfoRequest, IdentityInfoResponse,
+    IdentityVerifyRequest, IdentityVerifyResponse, IpcCallRequest, IpcCallResponse,
+    MAX_IPC_PAYLOAD_BYTES, MAX_TRANSFER_HANDLES,
     PRINCIPAL_KIND_SYSTEM, PRINCIPAL_KIND_UNAUTHENTICATED, PRINCIPAL_KIND_USER,
     PRINCIPAL_ROLE_ADMINISTRATOR, PRINCIPAL_ROLE_NONE, PRINCIPAL_ROLE_SERVICE,
     PRINCIPAL_ROLE_STANDARD, RecordHeader, SERVICE_ID_ACCOUNTS, STATUS_BUSY,
     STATUS_INVALID_ARGUMENT, STATUS_IO, STATUS_NAME_TOO_LONG, STATUS_NO_DEVICE, STATUS_NOT_FOUND,
     STATUS_OK, STATUS_PERMISSION, STATUS_STALE_CONTINUATION, STATUS_STALE_HANDLE,
-    STATUS_STALE_IDENTITY, SYS_EXIT, SYS_IDENTITY_BIND, SYS_IDENTITY_INFO, SYS_IDENTITY_VERIFY,
-    SYS_IPC_CALL, SYS_SERVICE_START, SYS_WRITE, ServiceStartRequest, ServiceStartResponse,
+    STATUS_STALE_IDENTITY, SYS_EXIT, SYS_HANDLE_CLOSE, SYS_IDENTITY_BIND, SYS_IDENTITY_INFO,
+    SYS_IDENTITY_VERIFY, SYS_IPC_CALL, SYS_SERVICE_START, SYS_WRITE, ServiceStartRequest,
+    ServiceStartResponse,
     is_error,
 };
 
@@ -685,6 +687,28 @@ impl Probe {
             fail("identity info response invalid");
         }
         response.identity
+    }
+
+    fn close_authority_handle(&mut self) -> i32 {
+        let request = HandleCloseRequest {
+            header: RecordHeader::new(size_of::<HandleCloseRequest>() as u32),
+            handle: IDENTITY_AUTHORITY_HANDLE,
+            reserved: 0,
+        };
+        let mut response: HandleCloseResponse = zeroed();
+        let result = unsafe {
+            syscall4(
+                SYS_HANDLE_CLOSE,
+                (&request as *const HandleCloseRequest) as u64,
+                size_of::<HandleCloseRequest>() as u64,
+                (&mut response as *mut HandleCloseResponse) as u64,
+                size_of::<HandleCloseResponse>() as u64,
+            )
+        };
+        if is_error(result) || response.header.version != ABI_RECORD_VERSION {
+            fail("handle close syscall failed");
+        }
+        response.header.status
     }
 
     fn identity_bind_raw(
@@ -2717,10 +2741,42 @@ impl Probe {
             if status != STATUS_OK || _leaked_dir_handle == 0 {
                 fail("cleanup fixture open dir failed");
             }
-            // Bind a user principal before exit so the kernel last-authority
-            // teardown hook is exercised with one live user record.
-            let _ = self.bind_self(PRINCIPAL_ROLE_STANDARD, 1000);
-            log_text("[STORAGE-WRITE] cleanup fixture bound user; exiting\n");
+            // Bind a user principal, then explicitly close the last
+            // IdentityAuthority handle while this process keeps running. The
+            // kernel must immediately lower the live user principal and
+            // reject a second close, proving the explicit-close fail-closed
+            // path rather than only process teardown.
+            let bound = self.bind_self(PRINCIPAL_ROLE_STANDARD, 1000);
+            let close_status = self.close_authority_handle();
+            if close_status != STATUS_OK {
+                log_status("authority handle close status", close_status);
+                fail("authority handle close failed");
+            }
+            let lowered = self.identity_info();
+            if lowered.principal_kind != PRINCIPAL_KIND_UNAUTHENTICATED
+                || lowered.role != PRINCIPAL_ROLE_NONE
+                || lowered.sender_pid != bound.sender_pid
+                || lowered.sender_instance != bound.sender_instance
+                || lowered.account_id != 0
+                || lowered.uid != 0
+                || lowered.gid != 0
+                || lowered.session_id != 0
+                || lowered.session_generation != 0
+            {
+                fail("closing the last authority handle did not lower the user principal");
+            }
+            let (status, _) = self.volume_record(0);
+            if status != STATUS_PERMISSION {
+                log_status("revoked volume record status", status);
+                fail("storage did not fail closed after the authority handle closed");
+            }
+            let repeat = self.close_authority_handle();
+            if repeat != STATUS_STALE_HANDLE {
+                log_status("authority handle second close status", repeat);
+                fail("second close of the authority handle was not stale");
+            }
+            log_text("[STORAGE-WRITE] authority handle close revoke=pass\n");
+            log_text("[STORAGE-WRITE] cleanup fixture revoked user; exiting\n");
             exit_process(42);
         } else {
             log_status("cleanup marker stat status", marker_status);

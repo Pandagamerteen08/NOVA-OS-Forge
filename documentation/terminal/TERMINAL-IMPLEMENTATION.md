@@ -14,11 +14,14 @@ application, not a kernel command interpreter.
 
 **Date:** 2026-12-18 (original 2026-12-16).
 
-**Scope boundary:** This document describes what is implemented in the source
-tree and exercised by the QEMU harness. It does not claim a desktop,
-compositor, window manager, USB HID input, external command loading, or
-physical-hardware validation. The owner-approved product decisions are recorded
-in [TERMINAL-DESIGN.md](TERMINAL-DESIGN.md).
+**Scope boundary:** This document describes the Terminal as implemented in the
+source tree and exercised by the QEMU harness. The Terminal itself is a
+full-screen application and does not implement or claim window integration,
+external command loading or physical-hardware validation. The system's
+compositor, window manager, xHCI USB HID input and signed disk-backed `.nexe`
+loading exist separately and are documented elsewhere; there is no desktop
+shell or taskbar. The owner-approved product decisions are recorded in
+[TERMINAL-DESIGN.md](TERMINAL-DESIGN.md).
 
 [![NOVA Terminal: 10 native commands](../../assets/badges/static/terminal-native.svg)](TERMINAL-IMPLEMENTATION.md)
 [![NOVA OS security: validated syscall boundary](../../assets/badges/static/security-boundary.svg)](../syscalls/SYSCALL-ENTRY.md)
@@ -877,17 +880,20 @@ the filesystem and executable-loading interfaces exist.
   without rewriting the parser or registry, but tabs and multi-session UI do
   not exist. Ctrl+Alt+T focuses/notices the existing session rather than
   toggling or creating tabs.
-- **No external commands:** all commands are built into the Terminal ELF; no
-  disk-backed executable loading, pipes, redirection, scripting, background
-  jobs, variables or globbing exist.
-- **No desktop integration:** no compositor, window manager, taskbar,
-  launcher, application icon, focus protocol or mouse/pointer support exists.
-  The kernel surface is the full-screen display path and its bounded present
-  boundary is reusable later.
-- **Input scope:** PS/2 scan-code set 1 i8042 only; US ASCII layout mapping in
-  the Terminal; one-process keyboard consumption; no keyboard repeat
-  generation in the driver (typematic T repeats are suppressed for the
-  shortcut); Ctrl+C/L, paste, clipboard, non-ASCII input and mouse are absent.
+- **No external commands:** all commands are built into the Terminal ELF; the
+  Terminal has no external-command loader, pipes, redirection, scripting,
+  background jobs, variables or globbing. Signed disk-backed `.nexe` loading
+  exists for system components and applications, not for Terminal commands.
+- **No desktop integration:** the Terminal remains full-screen on its own
+  kernel surface outside the compositor window mode; no desktop shell,
+  taskbar, launcher or workspace exists. The display service and software
+  compositor/window manager serve windowed applications and focus routing.
+- **Input scope:** the Terminal consumes the single-owner keyboard service
+  (PS/2 scan-code set 1 i8042 and xHCI USB HID keyboard on the system input
+  path); US ASCII layout mapping in the Terminal; one-process keyboard
+  consumption; no keyboard repeat generation in the driver (typematic T
+  repeats are suppressed for the shortcut); Ctrl+C/L, paste, clipboard,
+  Terminal mouse editing, non-ASCII input and layout translation are absent.
   Queue overflow drops the newest event safely; ownership provides single-owner
   filtering only, with no multiple per-process queues or per-event backpressure
   in the MVP.
@@ -911,19 +917,21 @@ the filesystem and executable-loading interfaces exist.
   when the neutral session exits with status `42` on Ctrl+Alt+T; Ctrl+Alt+Q
   exits Terminal cleanly and the supervisor restarts the neutral session.
   Terminal failure does not stop the supervisor or kernel. There is no
-  launcher grid, app service manager, persistent storage or AC power action
-  yet. Block/exception/page-fault test builds do not launch the session or
-  Terminal. A full service manager and recovery environment remain future
-  approved work.
+  launcher grid, desktop shell or Terminal power action yet. The service
+  manager, persistent FAT32/NovaFS storage, installer, setup, accounts, update
+  and recovery services exist; a separately bootable recovery environment
+  remains future approved work. Block/exception/page-fault test builds do not
+  launch the session or Terminal.
 - **Security boundary:** syscall user pointers are range-validated and copied
   through page tables; surface bounds and input queue sizes are kernel-owned;
   a single-owner surface, keyboard and pointer capability is bound to the
-  active process record and checked on every relevant syscall. There is no
-  general multi-surface or per-client capability table, no multiple-input-device
-  focus routing, and no general IPC handle passing from the session yet; those
-  belong with the compositor milestone. `SYS_WRITE` remains a bounded raw serial
-  diagnostic call, not a terminal device. No kernel command interpreter exists.
-- **Validation scope:** QEMU/OVMF TCG only; physical hardware, USB HID, SMP and
-  other display modes are not validated. The neutral-session cursor and
-  explicit Terminal handoff are local QEMU results, not physical-hardware
-  evidence.
+  active process record and checked on every relevant syscall. The system
+  compositor and display service own a separate bounded shared-surface table,
+  window focus and input routing and IPC handle transfer. `SYS_WRITE` remains a
+  bounded raw serial diagnostic call, not a terminal device. No kernel command
+  interpreter exists.
+- **Validation scope:** QEMU/OVMF TCG only; physical hardware, SMP and other
+  display modes are not validated. The xHCI USB HID input path and focused
+  window input are verified by the separate `usb` and `window` QEMU acceptance
+  scenarios. The neutral-session cursor and explicit Terminal handoff are local
+  QEMU results, not physical-hardware evidence.

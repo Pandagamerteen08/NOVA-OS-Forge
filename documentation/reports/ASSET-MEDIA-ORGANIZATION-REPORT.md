@@ -98,11 +98,13 @@ remain under `assets/badges/`, not under `media/`.
 
 ## 3. Evidence classification and limits
 
-- The four screenshots under `media/screenshots/` are genuine QEMU/OVMF
-  framebuffer captures from the clean candidate ISO built from `1af5432`
-  (23,191,552 bytes, SHA-256
-  `48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). They are
-  not physical-hardware evidence.
+- This 2026-12-17 report records the four screenshots then present, all
+genuine QEMU/OVMF framebuffer captures from the clean candidate ISO built from
+`1af5432` (23,191,552 bytes, SHA-256
+`48e07d2617e620007a59ae850a08f57baad8a05791c6e732f7811f37c66b4d2a`). The
+current evidence index records five screenshots and their exact provenance;
+`EVIDENCE-INDEX.md` is authoritative. QEMU captures are not physical-hardware
+evidence.
 - The six conceptual diagrams are original NOVA vector artwork under CC BY 4.0.
   They explain implemented systems or limits and do not claim runtime proof.
 - The complete logs, test outputs and six rendered log-excerpt PNGs were

@@ -121,7 +121,7 @@ Promotion needs explicit owner approval.
 ## Formatting
 
 Run `sh scripts/unix/nova.sh format`. Rust formatting is part of the build gate. A
-pull request with unformatted Rust fails CI.
+change with unformatted Rust fails CI.
 
 Markdown files use the tracked `.markdownlint-cli2.jsonc` configuration. With
 Node.js and npx available, run `npx --yes markdownlint-cli2@0.24.2`. CI runs this
@@ -129,16 +129,18 @@ check on Ubuntu.
 
 ## Contribution workflow
 
-1. Create a branch from `main`. Use a name such as `feat/pci-ecam` or
-   `fix/graphics-clip`.
+1. Work directly on `main`. Do not create another branch unless the owner
+   explicitly approves one (decision D-111).
 2. Make one coherent change. Do not mix unrelated work.
 3. Run the smallest set of checks that covers the change.
 4. Commit with a conventional prefix: `feat:`, `fix:`, `docs:`, `refactor:`,
-   `test:`, `build:` or `chore:`.
-5. Open a pull request against `main`. Describe what changed, why, what you
-   tested, and what you could not test.
+   `test:`, `build:` or `chore:`. Describe what changed, why, what you tested,
+   and what you could not test.
+5. Push the validated commit directly to `main` (or let the owner or
+   coordinator push when they assigned that action). Do not open a pull
+   request as an automatic workflow requirement.
 
-## Pull request expectations
+## Review expectations
 
 - The change matches its description and touches no unrelated file.
 - Formatting, compilation, Clippy and tests pass for the host and for
@@ -146,14 +148,13 @@ check on Ubuntu.
 - `sh scripts/unix/nova.sh verify` passes.
 - Protected paths are unchanged: `tools/`, `licenses/`, `LICENSE`,
   `Cargo.lock` unless a dependency change is intended.
-- The pull request reports each check as PASS, FAIL or NOT RUN. Do not report
-  NOT RUN as PASS.
+- The report of the change lists each check as PASS, FAIL or NOT RUN. Do not
+  report NOT RUN as PASS.
 
 ## Commit expectations
 
 The subject line says what changed. The body says why. Do not commit build
-output, credentials, editor state, or generated reports. Do not force-push a
-branch that other people reviewed.
+output, credentials, editor state, or generated reports. Do not force-push.
 
 ## Reporting bugs
 

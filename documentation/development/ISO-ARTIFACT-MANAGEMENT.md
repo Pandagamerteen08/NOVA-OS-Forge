@@ -1,7 +1,7 @@
 # NOVA OS ISO and Release-Artifact Management
 
 **Status:** Active policy for local bootable ISO artifacts.
-**Last verified:** 2026-12-18.
+**Last verified:** 2026-12-27 (artifact layout and protection rules unchanged; current candidate/evidence are in [PROJECT-STATUS.md](../../PROJECT-STATUS.md)).
 **Scope:** Local `build/` artifacts, the testing-to-known-good promotion path
 and the separated production/testing/known-good layout. ISO files are untracked
 and are not committed to Git.

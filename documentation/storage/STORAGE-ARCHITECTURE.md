@@ -14,16 +14,16 @@ partition view is in [PARTITION-VIEW.md](PARTITION-VIEW.md), FAT metadata is in
 [FAT-TABLE-AND-CHAINS](../filesystems/FAT-TABLE-AND-CHAINS.md), the mount
 boundary is in [FAT-MOUNT](../filesystems/FAT-MOUNT.md), and the QEMU evidence
 is in [hardware/DEVICE-DRIVERS](../hardware/DEVICE-DRIVERS.md).
-**Updated 2026-12-17:** ordinary boot includes the read-only ATA transport in
-the kernel, but access is restricted to the trusted ring-3 storage service
-behind a kernel-granted read-only block capability. Ordinary applications use
-the versioned storage-service IPC protocol and never receive block handles.
+**Updated 2026-12-17 (partly superseded by FS-1):** ordinary boot includes the
+ATA transport in the kernel. The trusted ring-3 storage service receives
+`BLOCK_READ|BLOCK_INFO|BLOCK_WRITE`; ordinary applications use the versioned
+storage-service IPC protocol and never receive block handles.
 The production supervisor queries the service over IPC and reports its real
 state (including no device) without blocking startup; it never launches the
 storage probe. The probe runs only in the isolated `storage_probe` diagnostic
 test with a disposable eight-partition FAT disk fixture (five mounted volumes). See
 [Ring-3 storage service and ordinary-boot access](#32-ring-3-storage-service-and-ordinary-boot-access-2026-12-17).
-**Last reviewed:** 2026-12-15
+**Last reviewed:** 2026-12-27
 
 **Updated 2026-12-21:** Runtime storage now includes a writable FAT32 system
 volume, bounded NovaFS mounts and protocol-v2 writes through the trusted ring-3
@@ -146,7 +146,9 @@ may use SATA or PCIe/NVMe.
 one geometry and a one-block read. `BlockReader` stores that geometry and
 checks capacity, request ranges, transfer limits, buffer length and buffer
 alignment before it calls the transport. All capacity arithmetic is checked.
-The crate does not allocate and has no write method.
+The crate does not allocate. `BlockDevice`/`BlockReader` stay read-only; a
+separate `WritableBlockDevice` trait and bounded GPT writer (`gpt_write`) exist
+for the installer and the runtime FAT32/NovaFS write paths.
 
 The ATA PIO transport in `kernel/src/drivers/ata.rs` implements the contract
 in ordinary and `block-test` builds. The test entry reads its first, middle and
@@ -209,8 +211,8 @@ returning at most the bytes left in the current logical sector. A failed read
 leaves the offset unchanged; a stale or full handle is rejected explicitly. It has no raw-device access, no caching, no write method and no writable VFS.
 The kernel block test exercises all three mounts; see
 [FAT-MOUNT.md](../filesystems/FAT-MOUNT.md). Ordinary boot now exposes
-read-only file access through the storage-service IPC protocol described
-below.
+bounded read access plus grant-controlled bounded writes through the
+storage-service IPC protocol described below.
 
 `nova_filesystem::fat::FatTable` consumes the same view and validated volume.
 It selects copy 0 for FAT12, FAT16 and mirrored FAT32, and the validated active
@@ -244,10 +246,10 @@ no block handle.
 
 | Layer | Owner | Responsibility |
 | --- | --- | --- |
-| Block transport | Kernel | Read-only ATA PIO, geometry/LBA/bounds checks, 4 KiB static scratch buffer, capability checks |
-| Storage capability | Kernel | `BlockDevice` handle with `BLOCK_READ`/`BLOCK_INFO` on ordinary boot (plus `BLOCK_WRITE` for the trusted storage service and, during installation, the trusted installer's target disk) |
-| Storage/filesystem service | Trusted ring-3 process | GPT parsing, FAT12/16/32 validation, mount table, path normalization, namespace, generation-tagged file/directory handles, versioned IPC replies |
-| Ordinary clients | Ring-3 applications | Endpoint capability only; bounded read-only requests over synchronous copy-through IPC |
+| Block transport | Kernel | ATA PIO read/write/flush, geometry/LBA/bounds checks, 4 KiB static scratch buffer, capability checks |
+| Storage capability | Kernel | `BlockDevice` handle with `BLOCK_READ`/`BLOCK_INFO`/`BLOCK_WRITE` for the trusted storage service and, during installation, the trusted installer's target disk (the secondary ATA disk stays read-only) |
+| Storage/filesystem service | Trusted ring-3 process | GPT parsing, FAT12/16/32 validation, bounded FAT32/NovaFS mounts, mount table, per-user authorization, path normalization, generation-tagged handles, versioned IPC replies |
+| Ordinary clients | Ring-3 applications | Endpoint capability only; bounded read requests and grant-authorized bounded writes over synchronous copy-through IPC |
 
 ### Kernel boundary
 
@@ -256,7 +258,10 @@ in ABI `0x0410`. They require a live `BlockDevice` handle and the matching
 right; invalid type, missing rights, malformed geometry, out-of-range LBAs,
 oversized requests and invalid user buffers fail without changing state. One
 read is capped at `MAX_BLOCK_READ_BYTES = 4096` bytes. The kernel copies through
-its single 4 KiB scratch buffer and the ATA transport has no write operation.
+its 4 KiB scratch buffer. The runtime ATA PIO transport also supports bounded
+writes and cache flush behind `BLOCK_WRITE`, used only by the trusted storage
+service and the installer (QEMU-verified by `storage_write` and runtime
+acceptance); the `block-test` entry itself remains read-only.
 
 On ordinary boot the kernel starts a minimal ring-3 supervisor from an
 embedded ELF with one `ServiceControl` handle. The supervisor starts the
@@ -268,7 +273,8 @@ send/call endpoint handle to the supervisor. The production supervisor queries
 the startup overlay (volumes, no device, or unavailable), and continues even
 when storage is absent, timed out or malformed. It never launches or waits for
 the storage probe. After the overlay exits cleanly, the supervisor starts the
-Terminal. Neither the supervisor nor Terminal receives a block handle.
+neutral session; Terminal opens only on explicit request. Neither the
+supervisor nor Terminal receives a block handle.
 
 The probe source remains under `tests/probes/storage-probe/`. The probe service
 ID and launch path exist only when the kernel is compiled with the
@@ -289,13 +295,16 @@ to 128 GPT partitions on the ATA primary device and mounts up to
 use the bounded FAT readers/writer, and NovaFS is tried on a bounded 16 MiB
 partition view when FAT validation fails. Format support is gated by the
 trusted format registry; only FAT12, FAT16, FAT32 and NovaFS are enabled, and
-no foreign format is parsed or mounted. exFAT, NTFS, FAT variants, ext2/3/4,
-XFS and NovaFS signatures are matched as untrusted hints; unrecognized or
-disabled partitions remain visible but are never mounted or modified. The
-protocol records live in `crates/syscall/src/storage.rs` and define opcodes
-1-25: the original volume, directory, file and flush operations (1-18),
-`VOLUME_RECORD` (19), `FLUSH_VOLUME` (20), `UNMOUNT` (21), `VOLUME_ENUMERATE`
-(22), `PARTITION_ENUMERATE` (23), `LIST_DIR_V2` (24) and `STORAGE_STATS` (25).
+no foreign format is parsed or mounted. exFAT and NTFS OEM identifiers, ext2/3/4
+and XFS signatures are matched as untrusted hints; FAT12/16/32 and NovaFS are the
+enabled validated formats. Unrecognized or disabled partitions remain visible
+but are never mounted or modified. The protocol records live in
+`crates/syscall/src/storage.rs` and define opcodes 1-25 plus the additive FS-1
+opcode 26 (`MOUNT_GRANT`): the original volume, directory, file and flush
+operations (1-18), `VOLUME_RECORD` (19), `FLUSH_VOLUME` (20), `UNMOUNT` (21),
+`VOLUME_ENUMERATE` (22), `PARTITION_ENUMERATE` (23), `LIST_DIR_V2` (24) and
+`STORAGE_STATS` (25). Runtime per-user disk quotas are not enforced (the
+`TempQuota` policy in `crates/filesystem` is host-tested only).
 `VOLUME_ENUMERATE` keeps mounted/tombstone entries in its first `VOLUME_COUNT`
 slots and appends non-slot partitions up to five entries; an unmounted
 tombstone keeps its saved ID, geometry, partition index, filesystem type and
@@ -416,22 +425,24 @@ read-only and serves bounded file handles. The designs and limits are in
 [FAT-PATH-RESOLUTION](../filesystems/FAT-PATH-RESOLUTION.md) and
 [FAT-MOUNT.md](../filesystems/FAT-MOUNT.md).
 
-Potential later read/write support:
+Implemented bounded read/write: FAT32 and NovaFS (FS-1). Potential later
+read/write support:
 
-- FAT variants, including FAT32.
-- exFAT.
+- FAT12 and FAT16 (currently mounted read-only).
+- exFAT (FS-2, not started).
 - NTFS, subject to implementation and compatibility limits.
-- NOVA filesystem, developed independently.
+- Later official formats from D-124 (ext2/3/4 and conditional Btrfs/XFS).
 
 Filesystem support must be tested for correctness, recovery, permissions,
 large volumes and power loss. Read-only support must be labelled separately
 from full read/write support. Metadata validation is not mounting, and a
 read-only mount boundary is not a writable filesystem or a general VFS.
 
-NOVA filesystem research topics: crash consistency or journaling, metadata and
-data checksums, permissions and ownership, compression, snapshots, encryption,
-copy-on-write, allocation strategy, repair tools, and large-volume limits.
-These are topics, not features.
+NovaFS now implements checksummed copy-on-write nodes, dual superblocks,
+permissions and ownership, `fsync`/`verify` and a bounded 16 MiB model. Remaining
+NovaFS research topics: journaling, compression, snapshots, encryption,
+allocation strategy, repair tools, large-volume limits and a QEMU multi-boundary
+crash suite. These are topics, not features.
 
 **Filesystem expansion review (2026-12-21):** The owner approved storage
 freedom principles (D-123): users choose a filesystem independently per

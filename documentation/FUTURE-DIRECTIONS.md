@@ -419,9 +419,12 @@ its licence entries exist.
 
 ### 3.16 Native formats
 
-Native formats are proposals, not specifications. The names `.nexe`, `.nlib`
-and `.npkg` are placeholders. Native documents use a family document model:
-text, sheet, slides, media. No native audio, video or font format is planned.
+The native container formats `.nexe`, `.nlib`, `.ndrv` and `.npkg` are adopted
+versioned NOVA formats (D-100/Q-003): `.nexe` and `.npkg` have implemented
+paths, `.nlib` is static-only and `.ndrv` is defined for the trusted driver
+manager. Native document formats are still proposals; native documents use a
+family document model: text, sheet, slides, media. No native audio, video or
+font format is planned.
 
 ### 3.17 What version 1 does not claim
 

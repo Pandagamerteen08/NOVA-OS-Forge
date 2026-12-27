@@ -100,10 +100,10 @@ containers pass build signature validation, but their signed spawn path was not
 exercised on the clean ISO because the fixtures carry the setup-complete marker
 and the installer needs two attached disks. The ring-3 supervisor, storage,
 audio, network, runtime-log, update, recovery, display, settings, accounts,
-package and other trusted services remain embedded service images. There is no
-runtime disk-backed `.nexe` loader yet; the ISO copies are verified packaging
-artifacts, not a second boot path on the ISO. On installed disks the kernel
-loads disk-backed signed `.nexe` files from the booted slot directory
+package and other trusted services remain embedded service images. The ISO
+itself does not use a disk-backed `.nexe` path; its copies are verified
+packaging artifacts, not a second boot path on the ISO. On installed disks the
+kernel loads disk-backed signed `.nexe` files from the booted slot directory
 (`/slots/a` or `/slots/b`) first, then the base `/system` path.
 The storage probe is not embedded in the production kernel and is compiled only
 in the isolated `storage-probe-test` diagnostic build. The ISO also contains ISO9660, Rock Ridge, Joliet and El Torito
@@ -158,6 +158,7 @@ The diagnostic definitions live in `core/project.py::DIAGNOSTIC_ENTRIES`:
 | Diagnostic key | Kernel feature | Extra QEMU input |
 | --- | --- | --- |
 | `storage_probe` | `storage-probe-test` | Disposable eight-partition FAT disk fixture (five mounted, two unrecognized, one slot-limit) |
+| `storage_write` | `storage-write-test` | Disposable FAT32+NovaFS disk with three boots (stream/verify, reboot persistence, `blkdebug` flush-fault) |
 | `exception` | `exception-test` | None |
 | `page_fault` | `page-fault-test` | None |
 | `block` | `block-test` | Disposable read-only GPT/FAT disk on an i440fx machine |

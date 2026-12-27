@@ -1218,6 +1218,26 @@ pub fn handle_closed(pid: u64, capability: Capability) {
         ObjectType::SharedSurface => {
             crate::shared_surface::free_unreferenced();
         }
+        ObjectType::IdentityAuthority => {
+            // Fail closed when the last identity authority handle is closed
+            // explicitly, exactly as process teardown of the last holder
+            // does: no live process may keep a user session without an
+            // authority. The check runs after `capability::remove` already
+            // invalidated this handle.
+            let revoked = crate::capability::revoke_users_without_authority(capability.object_id);
+            if revoked != 0 {
+                // Safety: serial output is initialized before processes run
+                // and this single-core syscall path runs with interrupts
+                // disabled.
+                unsafe {
+                    crate::serial::write_string(
+                        "[IDENTITY] revoked live user principals after authority handle close: ",
+                    );
+                    crate::write_number(revoked as u64);
+                    crate::serial::write_string("\n");
+                }
+            }
+        }
         _ => {}
     }
 }

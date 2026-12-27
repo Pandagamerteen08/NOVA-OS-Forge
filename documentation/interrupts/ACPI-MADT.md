@@ -99,8 +99,8 @@ topology markers.
 - `crates/acpi/src/rsdp.rs`: RSDP validation.
 - `crates/acpi/src/sdt.rs`: table header and RSDT/XSDT parsing.
 - `crates/acpi/src/madt.rs`: MADT parsing and topology.
-- `crates/acpi/src/tests.rs`: 20 host tests for valid, truncated and corrupt
-  tables.
+- `crates/acpi/src/tests.rs`: host tests for the ACPI tables, including MADT
+  valid, truncated and corrupt cases (the crate now has 47 host tests).
 - `kernel/src/arch/x86_64/acpi.rs`: HHDM reads, memory-map checks, page-table
   checks and boot report.
 - `crates/boot-protocol/src/lib.rs`: Limine RSDP request.

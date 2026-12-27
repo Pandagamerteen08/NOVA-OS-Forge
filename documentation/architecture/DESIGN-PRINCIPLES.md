@@ -26,9 +26,9 @@ state, boot protocols, exception entry, context switching, or architecture
 specific instructions.
 
 C and C++ may be used for justified low-level interoperability or components
-whose requirements make them preferable. C# is accepted for development tools
-and selected userland applications after a compatible runtime exists. It is
-not a kernel dependency.
+whose requirements make them preferable; they remain under evaluation and are
+not adopted. C# is not adopted (see the language plan and language index) and
+is not a kernel dependency.
 
 ## 3. Architecture boundaries
 

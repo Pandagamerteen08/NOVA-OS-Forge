@@ -1,11 +1,15 @@
-# NOVA OS Evidence Index (2026-12-26)
+# NOVA OS Evidence Index (2026-12-27)
 
-**Status:** Current index of genuine visual evidence, with the 2026-12-26 FS-1
-pre-commit candidate and validation provenance recorded below; visual
-screenshots remain from the 2026-12-17/18 QEMU captures. Historical candidate
-and CI values remain labeled as history. The candidate manifest, checksum and
-validation record under `build/testing/` are authoritative for the latest
-rebuild.
+**Status:** Current index of genuine visual evidence. FS-1 is committed at
+`f1471a05896a6a9769a3613645355e78ae8d01c6` and GitHub Actions run `52036619416`
+passed all six jobs; the later badge-only `[skip ci]` commits (`5b00cc0`,
+`b630667`, `d3ff785`) touch only `assets/badges/` and are not CI-validated code
+changes. The 2026-12-27 assignment fixed FS-1 follow-ups L-9 and I-2 and
+consolidated documentation; its clean committed-source candidate and QEMU
+provenance are recorded below once built. Visual screenshots remain from the
+2026-12-17/18 QEMU captures. Historical candidate and CI values remain labeled
+as history. The candidate manifest, checksum and validation record under
+`build/testing/` are authoritative for the latest rebuild.
 **Scope:** QEMU/OVMF visual evidence and the recorded validation provenance for
 the approved uniprocessor reference scope. This is not physical-hardware
 evidence and not a release-readiness claim. Evidence labels are defined in
@@ -101,4 +105,4 @@ evidence.
 - [TERMINAL-IMPLEMENTATION.md](../terminal/TERMINAL-IMPLEMENTATION.md) —
   Terminal commands, ABI `0x0410` and screenshot integration.
 
-[Back to top](#nova-os-evidence-index-2026-12-26)
+[Back to top](#nova-os-evidence-index-2026-12-27)

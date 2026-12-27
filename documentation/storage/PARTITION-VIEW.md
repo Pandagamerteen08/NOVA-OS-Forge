@@ -195,9 +195,11 @@ so a serial log can name both the partition block and the device block.
 - The view stores four small fields: the transport, two `Geometry` values and
   the first LBA. It allocates nothing.
 - `no_std`, no `unsafe`, no recursion and no interior mutability.
-- No write method exists on the view, and `BlockDevice` has none.
+- No write method exists on the read-only view. The separate
+  `WritableBlockDevice` path is used by the installer and the storage service.
 - `into_inner` is not exposed by the view. The generic `BlockRange` exposes it
-  because it makes no partition claim and the transport stays read-only.
+  because it makes no partition claim and the read-only transport stays
+  read-only.
 
 ## 8. Host tests
 
@@ -287,11 +289,12 @@ reported geometry; see [FAT-VALIDATION.md](FAT-VALIDATION.md).
 
 ## 10. Ordinary-boot isolation
 
-The partition view is compiled into the kernel only through the `block-test`
-feature, together with the ATA transport, FAT validator and FAT table layer. The build rejects a
-normal kernel that contains `[ATA]`, `[GPT]`, `[PARTITION]`, `[FAT]` or the
-storage reader marker. The boot harness rejects those prefixes on every
-non-block entry.
+The read-only partition view is compiled into ordinary boot through the
+kernel's signed disk-backed `.nexe` loader (first FAT32 GPT partition), and the
+`block-test` diagnostic entry additionally compiles the full ATA/GPT/FAT test
+path and its legacy markers. The build rejects a normal kernel that contains
+`[ATA]`, `[GPT]`, `[PARTITION]`, `[FAT]` or the storage reader marker. The boot
+harness rejects those prefixes on every non-block entry.
 
 ## 11. Explicit limitations
 

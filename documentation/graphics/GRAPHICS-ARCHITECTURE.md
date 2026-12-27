@@ -41,26 +41,37 @@ What exists today, and nothing more:
 
 *Conceptual diagram of the kernel-owned display surface, single-owner present check and the Terminal's bounded presentation path. It is not a screenshot.*
 
-What does not exist: a compositor-owned surface table, multiple surfaces or
-clients, back buffers, alpha blending, damage tracking, multiple displays,
-rotation handling, a compositor, a window manager, any GPU driver, and any
-graphics API backend. No Vulkan, OpenGL or OpenCL code exists.
+The graphical foundation now also includes the trusted ring-3 display service
+(`services/display`), the host-tested software compositor and window manager
+(`crates/compositor`), bounded shared-memory surface objects
+(`SYS_SHARED_SURFACE_*` in ABI `0x0410`), window create/map/unmap/configure/
+commit/close with stacking, clipping, focus routing and damaged-rectangle
+presentation, and the two-window graphical test application under `tests/apps`.
+The `window` and `ui` runtime acceptance scenarios exercise two clients,
+resize/move/focus/input, timer redraw and clean close on QEMU/OVMF. The
+semantic accessibility layer in `crates/ui` is window-level only.
+
+What does not exist: GPU drivers or acceleration, Vulkan/OpenGL/OpenCL,
+multiple displays, runtime modesetting, rotation, mixed-DPI scaling validation,
+compositor crash recovery, accessibility tree delivery over IPC, and the
+desktop shell (taskbar, launcher, panels, workspaces). The firmware linear
+framebuffer is the only output backend; no hardware cursor exists.
 
 Details and limits: [`../../PROJECT-STATUS.md`](../../PROJECT-STATUS.md) and
 the `nova-graphics` public API.
 
 ## Planned technologies
 
-None of the following is implemented.
+Not implemented (planned or research only):
 
-- Firmware UEFI Graphics Output Protocol framebuffer for early display.
 - Vulkan.
 - OpenGL.
 - OpenGL ES.
 - OpenCL compute where appropriate.
 - GLSL shader language.
 - SPIR-V intermediate representation.
-- Software rendering fallback.
+
+The Limine linear framebuffer and the software 2D compositor are implemented.
 
 EGL may be evaluated for suitable OpenGL/OpenGL ES context management.
 

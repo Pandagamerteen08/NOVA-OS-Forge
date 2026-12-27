@@ -2,12 +2,17 @@
 
 > **Historical snapshot note:** Candidate ISO and CI values in this report
 > describe the kernel-foundation completion pass at `6bc1900`. They are not the
-> current `build/testing/` artifact. Later work adds the capability/IPC ABI
-> `0x0410`, native Terminal, trusted storage service, startup overlay, single
-> production `NOVA OS` boot entry and isolated eight-test QEMU suite; the
-> classification is unchanged. See [PROJECT-STATUS.md](../../PROJECT-STATUS.md)
-> and [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md) for current candidate and
-> validation evidence.
+> current `build/testing/` artifact. Sections 2-3 describe the 2026-12-16
+> `6bc1900` pass and their "no writable filesystem / no network, audio, mouse"
+> statements are historical. Later work adds the capability/IPC ABI `0x0410`,
+> native Terminal, trusted storage service, startup overlay, PS/2 mouse, xHCI
+> USB HID, HDA audio, VirtIO-net, single production `NOVA OS` boot entry,
+> isolated eight-test QEMU suite, signed disk-backed `.nexe` loading and FS-1
+> writable FAT32/NovaFS with process principals; the classification is
+> unchanged. See [PROJECT-STATUS.md](../../PROJECT-STATUS.md),
+> [FS-1-ACCEPTANCE-REPORT.md](FS-1-ACCEPTANCE-REPORT.md) and
+> [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md) for current candidate and validation
+> evidence.
 
 **Status:** Kernel-foundation completion record for the approved uniprocessor
 reference scope. The classification is unchanged by later Terminal, badge and

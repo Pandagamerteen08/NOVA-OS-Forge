@@ -30,9 +30,12 @@ core/
   media.py          visual-only media asset, index and reference validation
   test.py           host-side workspace tests
   test_boot.py      QEMU boot test and serial marker checks
+  runtime_acceptance.py  one-ISO runtime acceptance scenarios
+  runtime_logs.py   application runtime log layout, extraction and boot summary helper
   verify.py         repository structure and reference checks
   vm.py             graphical QEMU session
   test_build.py     shared build tooling tests
+  test_runtime_logs.py  runtime log helper tests
   test_badges.py    custom badge generator, state mapping and SVG safety tests
   test_language_classification.py  .gitattributes language classification tests
   test_links.py     link-checker tests
@@ -171,8 +174,8 @@ before this document claims support.
    `nova verify`, `nova links`, `nova badges --check` and shared-tooling
    tests. Ubuntu also runs Markdown lint.
    Clippy runs on the host workspace, the freestanding workspace and the
-   `block-test`, `exception-test`, `page-fault-test` and `storage-probe-test`
-   kernel features.
+   `block-test`, `exception-test`, `page-fault-test`, `storage-probe-test` and
+   `storage-write-test` kernel features.
 2. **QEMU boot validation (Windows)**: builds the production ISO (single
    `NOVA OS` entry and normal kernel) and runs the full eight-test QEMU suite
    with the shared Python harness and marker file. Normal, driver and DMA boot

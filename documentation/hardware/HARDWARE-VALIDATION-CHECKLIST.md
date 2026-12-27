@@ -17,7 +17,7 @@ hardware support. The current software classification and evidence are in
 | --- | --- |
 | Implemented and host-tested (2026-12-26 FS-1 pre-commit review and candidate rebuild) | **PASS** — 2,063 workspace tests across 70 test suites (35 unit-test binaries and 35 doc-test suites), 11 devtools tests, 174 Python tooling tests (1 skipped), 32-badge check, formatting, host/freestanding and all five kernel-feature Clippy variants, `nova verify` (125 Markdown files), `nova links`, Markdown lint (125 files), `git diff --check`, and the new `rebinding_a_user_parent_lowers_previous_generation_children` host test; logs `commit-host-checks.log`, `commit-devtools.log`, `commit-storage-clippy.log` under `D:\Nova OS logs\final-evidence-identity`. |
 | Implemented and QEMU-tested (2026-12-26 FS-1 pre-commit candidate, uncommitted) | **PASS (dirty tree, unpromoted candidate)** — candidate ISO `36c4506d798112b308db2111462b8735fdcde509e040f69f26b1ec41d3fd9782` (21,164,032 bytes, `source_dirty: true`, commit `d51b31d9048b677953151c7c81380d4352c66884`) passed all eight sequential boot tests (`normal`, `storage_probe`, `storage_write`, `exception`, `page_fault`, `block`, `driver`, `dma`) in `commit-boot-suite` with the default 180 s timeout, including the kernel last-authority revocation marker in `storage_write`, and all eleven runtime acceptance scenarios in `commit-acceptance`; evidence under `D:\Nova OS logs\final-evidence-identity`. |
-| CI-verified (2026-12-26 FS-1 pre-commit candidate) | **NOT RUN** — CI for the uncommitted tree has no GitHub Actions run. |
+| CI-verified (2026-12-26 FS-1 pre-commit tree; historical) | **NOT RUN for that uncommitted tree.** The committed FS-1 tree at `f1471a05` passed GitHub Actions run `52036619416` with all six jobs successful; later `[skip ci]` badge-refresh commits are not CI-validated code changes. |
 | Implemented and host-tested (2026-12-23 FS-1 final independent re-audit; historical record) | **PASS** — 2,062 workspace tests across 70 test binaries, 11 devtools tests, 173 Python tooling tests (1 skipped), 32-badge check, formatting, host/freestanding and all five kernel-feature Clippy variants, `nova verify` (124 Markdown files), `nova links`, Markdown lint (125 files), `git diff --check`, and final-audit `is_system_service`/`revoke_all_users` host tests; logs `reaudit-host-checks.log` and `reaudit-devtools.log`. |
 | Implemented and QEMU-tested (2026-12-23 FS-1 final independent re-audit, uncommitted; historical record) | **PASS (dirty tree, unpromoted candidate)** — candidate ISO `fc8ef656967e40135e575f39aaefec82d9445e75fb89896439f64558f4f220c8` (21,166,080 bytes, `source_dirty: true`, commit `d51b31d9048b677953151c7c81380d4352c66884`) passed all eight sequential boot tests (`normal`, `storage_probe`, `storage_write`, `exception`, `page_fault`, `block`, `driver`, `dma`) in `reaudit-boot-suite`, including the kernel last-authority revocation marker in `storage_write`, and all eleven runtime acceptance scenarios in `reaudit-acceptance`; evidence under `D:\Nova OS logs\final-evidence-identity`. |
 | CI-verified (2026-12-23 FS-1 final independent re-audit; historical record) | **NOT RUN** — the changes were uncommitted and had no GitHub Actions run. |
@@ -34,7 +34,7 @@ hardware support. The current software classification and evidence are in
 | CI-verified (2026-12-21 FS-1 work) | **NOT RUN** — the FS-1 changes are uncommitted and have no GitHub Actions run. The earlier 2026-12-20 record follows. |
 | CI-verified (2026-12-20 record) | **PASS (at `8663b9d`)** — GitHub Actions run `50689112789` passed all six jobs: consolidated QEMU boot validation on Windows and Linux, host checks on Ubuntu, macOS and Windows, and the blocking FreeBSD tooling check. The workflow uses the `NOVA_DEV_SIGNING_KEY` secret for the development signing key. Earlier runs `50651989010` (`6acd7ba`), `50558720001` (`74a722a`), `50557330125` (`8a5c550`), `50201312949` (`4f60b4c`) and `49893573628` (`1e72a6b`) are historical. |
 | Physically hardware-tested | **NOT RUN** — every checklist item below is open. |
-| Deliberately deferred / not implemented at runtime | A separately bootable recovery environment, automatic fallback for a candidate kernel that fails before the update service runs (Limine has no boot-attempt counter or fallback entry), package install/remove/rollback transactions, an OS-wide application login gate (accounts binds and authorizes caller sessions, but user-facing apps run unauthenticated until bound), accessibility service/TTS/scaling/localization, IPv6 runtime support, AHCI/NVMe drivers, selectable installation profiles, production/development key separation and revocation enforcement, GPU acceleration, desktop shell (taskbar, launcher, panels, workspaces), SMP, IOMMU, KPTI, demand paging/CoW, general VFS and kernel file syscalls, signals and threads. |
+| Deliberately deferred / not implemented at runtime | A separately bootable recovery environment, automatic fallback for a candidate kernel that fails before the update service runs (Limine has no boot-attempt counter or fallback entry), package install/remove/rollback transactions, an OS-wide application login gate (accounts binds and authorizes caller sessions, but user-facing apps run unauthenticated until bound), accessibility service/TTS/scaling/localization, IPv6 runtime support, FS-2/exFAT and official foreign-format read/write and formatting, VirtIO block, AHCI/NVMe/USB mass-storage drivers (D-144), selectable installation profiles, production/development key separation and revocation enforcement, GPU acceleration, desktop shell (taskbar, launcher, panels, workspaces), SMP, IOMMU, KPTI, demand paging/CoW, general VFS and kernel file syscalls, signals and threads. |
 
 ## Test record header
 
@@ -173,9 +173,11 @@ a result against an unrecorded binary.
 ### P7. PS/2 pointer and other input boundaries
 
 - Test with a real PS/2 mouse or a PS/2-to-USB adapter that presents an i8042
-  auxiliary device. Record whether firmware exposes the mouse through i8042 or
-  only through USB HID. USB HID is not implemented; a USB-only mouse is a
-  documented unsupported-platform limitation, not a pass.
+  auxiliary device, and separately with a real USB HID keyboard and mouse.
+  Record whether firmware exposes the mouse through i8042 or only through USB
+  HID. xHCI USB HID keyboard/mouse with disconnect/re-attach is implemented and
+  QEMU-verified (`usb` scenario); physical USB HID and PS/2 validation remain
+  **NOT RUN**.
 - Verify i8042 auxiliary detection, reset/self-test, IntelliMouse wheel
   negotiation when available, IRQ12 through I/O APIC GSI12 to vector `0x62`,
   movement, left/right/middle buttons, wheel, invalid-packet handling and cursor
@@ -189,23 +191,26 @@ a result against an unrecorded binary.
   physical capture, and explicit notes for any unsupported PS/2 or USB HID
   device.
 
-### P8. ATA PIO read-only storage on physical controllers
+### P8. ATA PIO storage on physical controllers (read and write)
 
 - Use a disposable test disk or USB/IDE adapter on the legacy primary channel
-  supported by the firmware and the block-test entry. Record controller mode
-  (IDE/legacy vs AHCI-only), drive model, firmware and reported capacity.
-- Boot the `block` entry only. Record IDENTIFY model/capacity/sector size,
+  supported by the firmware. Record controller mode (IDE/legacy vs AHCI-only),
+  drive model, firmware and reported capacity.
+- Boot the `block` entry and record IDENTIFY model/capacity/sector size,
   first/middle/last sector checksums, out-of-range and empty-read rejections,
   the complete GPT/partition/FAT/mount results and `Read-only test complete; no
-  write command issued.`
-- Confirm the disposable image hash is unchanged after boot. Verify that the
-  normal entry does not touch ATA ports or emit `[ATA]`, `[STORAGE]`, `[GPT]`,
-  `[PARTITION]` or `[FAT]`.
+  write command issued.` Confirm the disposable image hash is unchanged.
+- Separately validate the runtime ATA PIO write path on disposable media
+  through the storage service: create, write, append, flush, unmount and reboot
+  with FAT32 and bounded NovaFS persistence, plus a failed-flush fault case if
+  the setup allows it. QEMU already covers this in `storage_write`; physical
+  write validation is **NOT RUN**.
 - Record any timeout, bus hang, BIOS-assisted translation or controller quirk.
   Machines with AHCI-only storage are untested and must be recorded as blocked
   for this version, not passed.
 - Expected evidence: ATA capacity and model, sector checksums matching the host
-  image, bounds rejections, storage/FAT results and before/after media hash.
+  image, bounds rejections, storage/FAT results and before/after media hash, and
+  the write-persistence results for the runtime path.
 
 ### P9. GPT and FAT media on real devices
 
@@ -235,9 +240,15 @@ a result against an unrecorded binary.
 - Verify the NOVA boot screen renders without corruption and that the liveness
   markers appear in serial. Record any firmware that provides no linear
   framebuffer.
+- Verify the ring-3 display service and compositor on real hardware: neutral
+  session, explicit Terminal launch/close, the two-window test (two windows,
+  resize/move/focus/keyboard/pointer input, redraw and clean close) and clear
+  recovery from an application fault. Software composition exists and is
+  QEMU-verified (`window` scenario); GPU acceleration, runtime modesetting,
+  multiple displays and compositor crash recovery do not exist.
 - Expected evidence: `[GRAPHICS]` resolution/pitch/bpp lines, a photo or captured
-  screenshot of the boot screen and a note that no GPU acceleration, modesetting
-  or compositor exists.
+  screenshot of the boot screen and session, and the compositor/window-test
+  serial markers.
 
 ### P11. Shutdown, halt and reboot behavior
 
@@ -247,8 +258,10 @@ a result against an unrecorded binary.
   and reaches its controlled halt (`[BOOT] CPU entering halt state.`) without
   resets or interrupt storms.
 - Verify reset power-cycle behavior manually and record whether the machine
-  requires a cold power cycle. Do not claim ACPI shutdown or reboot support; this
-  kernel version has a controlled halt only.
+  requires a cold power cycle. `SYS_POWER` implements ACPI S5 shutdown and QEMU
+  8042 restart fallback behind `ServiceControl`; it is not exercised by a
+  user-facing action or a QEMU acceptance scenario and is **NOT RUN** on
+  physical hardware. Do not claim validated ACPI shutdown or reboot support.
 - Expected evidence: final serial lines, observation duration (at least five
   minutes for a halt soak) and any firmware reset/wake behavior.
 

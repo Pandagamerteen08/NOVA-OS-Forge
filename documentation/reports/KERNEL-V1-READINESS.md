@@ -1,10 +1,11 @@
 # NOVA OS Kernel v1 Readiness Report
 
 > **Current status note (2026-12-16):** This document is the historical Kernel
-> v1 closeout record at `fa12b84` (CI run `49605510010`). It is superseded for
-> current status by [KERNEL-COMPLETION-REPORT.md](KERNEL-COMPLETION-REPORT.md),
-> [KERNEL-COMPLETION-CRITERIA.md](KERNEL-COMPLETION-CRITERIA.md) and
-> [EVIDENCE-INDEX.md](EVIDENCE-INDEX.md). At the historical completion pass at
+> v1 closeout record at `fa12b84` (CI run `49605510010`). It is a historical
+> record; current status is in [PROJECT-STATUS.md](../../PROJECT-STATUS.md) and
+> [FS-1-ACCEPTANCE-REPORT.md](FS-1-ACCEPTANCE-REPORT.md), with the kernel
+> decision and criteria in [KERNEL-COMPLETION-REPORT.md](KERNEL-COMPLETION-REPORT.md)
+> and [KERNEL-COMPLETION-CRITERIA.md](KERNEL-COMPLETION-CRITERIA.md). At the historical completion pass at
 > `6bc1900` on top of `55b5b81`, local host checks passed (1,087 workspace
 > tests), the six-entry QEMU suite passed against the clean candidate ISO from
 > `6bc1900`, and all six CI jobs passed in run `49692611748`. Those candidate

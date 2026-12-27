@@ -48,7 +48,9 @@ mouse drivers, an xHCI USB HID driver, a bounded logging core wired to a COM1
 boot diagnostic channel and an interrupt-safe locked bootstrap heap. QEMU-verified
 runtime drivers cover ATA PIO, PS/2 input, xHCI USB HID, Intel HDA audio,
 VirtIO-net and the framebuffer. It has no general driver model, IOMMU, kernel
-VFS, AHCI/NVMe driver, disk-backed executable loader, SMP or desktop shell.
+VFS, AHCI/NVMe driver, VirtIO block or USB mass-storage driver, SMP or desktop
+shell. Signed disk-backed `.nexe` loading is implemented through the kernel's
+bounded read-only GPT/FAT reader.
 
 GDT, TSS and IDT are implemented, activated, and validated by reading the live
 processor state back. A controlled `UD2` test produces a real invalid-opcode
@@ -84,8 +86,10 @@ yield/wait paths are contained as user faults. Bounded `SYS_SPAWN`, `SYS_WAIT`,
 `SYS_YIELD` and `SYS_GETPPID` calls exist for the fixed task/process table;
 parent exit or fault reaps descendants and failed cleanup is queued and retried.
 There is no SMP, KPTI, demand paging, copy-on-write, signal, thread API, general
-process service, filesystem-backed ELF loader, kernel file syscall or POSIX
-environment. ABI `0x0410` defines additive calls 17-47: per-process
+process service, general filesystem-backed ELF loader, kernel file syscall or POSIX
+environment. ABI `0x0410` defines additive calls 17-51 (calls 48-51 add kernel
+process identity, liveness verification, custody binding and call-48 sender
+identity): per-process
 generation-tagged handles, explicit object types/rights, bounded synchronous
 copy-through IPC (Option A), block read/write/flush, trusted-service start,
 input polling, graphics shared surfaces, power actions, in-memory verified
@@ -182,9 +186,11 @@ normal kernel image is 1,060 pages (4.14 MiB), including the embedded ELF file
 bytes in `.rodata`; the 1 MiB heap is 256 separately allocated frames, not part
 of `.bss`. The measured allocator baseline is 280 frames and the normal steady
 state with supervisor, storage service and Terminal is 398 frames. The default
-user stack stays 4 pages (16 KiB); only the trusted storage service receives an
-explicit 8-page (32 KiB) stack. No process, task, frame, table, heap or loader
-limit was increased.
+user stack stays 4 pages (16 KiB). The 2026-12-17 measurement gave only the
+trusted storage service an explicit 8-page (32 KiB) stack; FS-1 raised the
+storage-service stack to 20 pages (80 KiB) with about 30 KiB margin, and other
+trusted services also have explicit stacks. No process, task, frame, table,
+heap or loader limit was increased.
 
 Do not assume the HHDM maps every physical address. Every physical-memory access must be checked against the memory map and actual mapping coverage. NOVA translates an address only through the K3.2 walker and its checked HHDM reader. That walk is read-only and is not page-table ownership, mapping or unmapping.
 
@@ -202,7 +208,7 @@ GPU implementation depends on memory management, PCI discovery, resource ownersh
 
 ## 9. Storage, services and user space
 
-Storage work begins with safe block-device abstractions and disposable disk images. GPT validation, a bounded partition view, FAT12/FAT16/FAT32 metadata/table/directory/file/path layers and a validated FAT mount boundary with bounded file handles are implemented in `nova-storage` and `nova-filesystem` and exercised through emulated ATA. The approved hybrid architecture is implemented: the kernel owns the ATA PIO transport (primary master and slave, reads, writes and cache flush), geometry/bounds checks and block capability enforcement; a trusted ring-3 storage service owns GPT/FAT parsing, mounts, path normalization and file/directory handles; ordinary applications use the versioned storage-service IPC protocol and never receive raw block handles. The runtime system volume is writable FAT32 and holds runtime logs, settings, accounts, the package database and the setup marker. There is no kernel VFS, general kernel file syscall, NovaFS runtime filesystem or disk-backed `.nexe` loader. Physical-disk power-loss and corruption behaviour is not validated.
+Storage work begins with safe block-device abstractions and disposable disk images. GPT validation, a bounded partition view, FAT12/FAT16/FAT32 metadata/table/directory/file/path layers and a validated FAT mount boundary with bounded file handles are implemented in `nova-storage` and `nova-filesystem` and exercised through emulated ATA. The approved hybrid architecture is implemented: the kernel owns the ATA PIO transport (primary master and slave, reads, writes and cache flush), geometry/bounds checks and block capability enforcement; a trusted ring-3 storage service owns GPT/FAT parsing, mounts, path normalization and file/directory handles; ordinary applications use the versioned storage-service IPC protocol and never receive raw block handles. The runtime system volume is writable FAT32 and holds runtime logs, settings, accounts, the package database and the setup marker. FS-1 adds bounded NovaFS runtime read/write behind the authenticated storage service and signed disk-backed `.nexe` loading through the kernel's own read-only GPT/FAT reader. There is no kernel VFS, general kernel file syscall or general filesystem-backed ELF loader. Physical-disk power-loss and corruption behaviour is not validated.
 
 Processes, user mode, syscalls, scheduling, enforcement, ELF loading and a
 bounded two-process preemptive user scheduler now exist as a tested foundation.
@@ -283,7 +289,7 @@ targets ATA PIO disks only.
 | 1     | First boot and framebuffer                                | Baseline complete                                                                    |
 | 2     | CPU foundations, memory management, exceptions/interrupts | Complete through K4; maintenance continues                                           |
 | 3     | ACPI, PCI, device resources and drivers                   | Complete in QEMU through D3.6; general driver model and ACPI namespace remain        |
-| 4     | Storage and core services                                 | Writable FAT32 runtime volume verified; VFS/disk-backed loader pending               |
+| 4     | Storage and core services                                 | Writable FAT32/NovaFS; disk-backed `.nexe` loader; VFS, FS-2, D-144 pending          |
 | 5     | Display abstraction, compositor and GPU                   | Software compositor/window manager and two-window test; no shell, no GPU             |
 | 6     | Desktop environment                                       | Planned; desktop shell locked until pre-desktop review                               |
 | 7     | Applications and SDK                                      | Partial: Terminal, Files, Settings, System Monitor, Package Manager, Help, setup     |

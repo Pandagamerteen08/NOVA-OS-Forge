@@ -32,10 +32,14 @@ CI result.
 - Keep current evidence separate from history and plans. A design document does
   not make a subsystem implemented.
 
-## Current state (2026-12-17)
+## Historical state (2026-12-17)
 
-Local host verification is **host-tested** for the declared single-processor
-x86-64 QEMU profile. The 2026-12-17 stabilization commit
+This section records the 2026-12-17 stabilization measurement. Current
+candidate and validation evidence are in
+[PROJECT-STATUS.md](../../PROJECT-STATUS.md) and
+[EVIDENCE-INDEX.md](../reports/EVIDENCE-INDEX.md). Local host verification is
+**host-tested** for the declared single-processor x86-64 QEMU profile. The
+2026-12-17 stabilization commit
 `606de54701898a11af4f5f0883afc753a04b5429` defines a seven-test QEMU suite:
 `normal`, `driver` and `dma` use the production ISO, and `storage_probe`,
 `exception`, `page_fault` and `block` build isolated temporary diagnostic
@@ -43,7 +47,8 @@ images outside the repository. The clean candidate ISO (10,110,976 bytes,
 SHA-256 `c1c4d839deebbcb70e82a45326402b62bdc760fa72d76176d48087dd24f2bd04`,
 `source_dirty: false`) passed all seven tests. Local host checks passed: 1,757
 workspace tests across 70 test binaries, 138 Python tooling tests, formatting,
-host/freestanding and four kernel-feature Clippy configurations, `nova verify`,
+host/freestanding and four kernel-feature Clippy configurations (the current
+harness runs five including `storage-write-test`), `nova verify`,
 links, badge check and Markdown lint. CI results for the pushed stabilization
 commit are checked in GitHub Actions and recorded in
 [PROJECT-STATUS.md](../../PROJECT-STATUS.md). Historical 2026-12-16 results
@@ -64,8 +69,8 @@ RUN; QEMU/OVMF evidence does not prove physical hardware. For the uniprocessor
 reference scope used in the recorded validation, the classification is **Kernel
 foundation complete for the uniprocessor reference scope, physical hardware
 validation outstanding**; the kernel is **not release-ready**. The document's
-mixed approval/recommendation wording for the architecture scope report remains
-open as Q-013 in
+mixed approval/recommendation wording for the architecture scope report was
+resolved as Q-013 in
 [NOVA-OS-PROJECT-DECISIONS.md](NOVA-OS-PROJECT-DECISIONS.md).
 
 The reference scope and deferred features used for the recorded validation are

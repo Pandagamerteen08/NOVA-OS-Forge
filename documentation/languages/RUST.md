@@ -36,8 +36,9 @@ configuration and continuous integration.
 
 Cargo builds the workspace, the host-testable crates and the freestanding
 kernel. `.cargo/config.toml` and the linker scripts define the target and link
-layout, and the kernel build script builds the static ring-3 Terminal image
-from the shared Terminal crate. Host checks and tests exclude the freestanding
+layout, and the kernel build script builds the static ring-3 user-space images
+(Terminal, trusted services, applications and probes) from their sources and
+shared crates. Host checks and tests exclude the freestanding
 kernel where required; the freestanding check covers the kernel target. No
 external package manager or managed runtime is part of the kernel build.
 
@@ -75,7 +76,9 @@ work also has dedicated host and QEMU tests. See the
 ## Current limitations
 
 Rust is implemented, but NOVA is still an experimental pre-1.0 OS. There is no
-stable syscall ABI or stable kernel programming interface, no dynamic loading
+stable ABI guarantee across releases; the current ABI `0x0410` is versioned and
+additive with 52 calls (0-51). There is no stable kernel programming
+interface, no dynamic loading
 for native applications, no general application runtime, and no SMP support.
 Unsafe Rust is limited to documented low-level operations, but no formal proof
 or complete memory-safety verification exists.

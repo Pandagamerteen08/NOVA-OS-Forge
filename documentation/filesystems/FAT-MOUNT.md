@@ -30,6 +30,8 @@ BlockDevice -> PartitionView -> ReadOnlyFatMount
 | Read | `read(handle, out)` reopens and revalidates the entry, skips the stored offset with `FileReader::skip`, and reads at most the bytes remaining in the current logical sector |
 | Close | `close(handle)` invalidates the slot; the generation increments when the slot is reused |
 | Query | `file_offset(handle)` and `file_size(handle)` require a live handle |
+| Path and directory queries | `resolve_path`, `enumerate_directory_path` and `enumerate_directory_path_from` validate and list directory paths read-only |
+| Bound reads | `read_at` and `read_stream_at` read bounded ranges without changing the stored handle offset |
 | Count | `open_file_count()` returns the live slot count |
 | Capacity | `MAX_OPEN_FILES = 8` |
 
@@ -95,9 +97,10 @@ boot.
 
 - Read-only; there is no write, create, delete, rename, truncate, repair,
   format or FAT-copy comparison.
-- No VFS, directory enumeration on the mount, permissions, ownership,
-  timestamps, caching, descriptor inheritance, path namespace or process file
-  table. A handle is only a bounded crate-local value.
+- No VFS, permissions, ownership, timestamps, caching, descriptor
+  inheritance, path namespace or process file table. Path lookup and directory
+  enumeration are provided; the unified namespace remains host-tested policy
+  only. A handle is only a bounded crate-local value.
 - Each read reopens the file and skips the stored offset. This is
   `O(offset)` I/O amplification per call and the mount caches no data.
 - One `read` call stops at the end of the current logical sector even when the
@@ -105,11 +108,12 @@ boot.
 - At most eight open handles per mount and one mount per validated partition
   view.
 - The exhaustive block-test integration is compiled into the temporary
-  `block-test` diagnostic image. Ordinary production boot includes the
-  read-only ATA transport only behind the trusted storage service; a diskless
-  normal QEMU boot reports the real no-device state and emits no legacy FAT
-  test markers. The storage probe is isolated in the `storage_probe`
-  diagnostic test.
+  `block-test` diagnostic image. Ordinary production boot uses the read-only
+  FAT mount through the kernel's signed disk-backed `.nexe` loader and, for
+  runtime file access, through the trusted storage service; a diskless normal
+  QEMU boot reports the real no-device state and emits no legacy FAT test
+  markers. The storage probe is isolated in the `storage_probe` diagnostic
+  test.
 - QEMU emulated ATA only; no physical hardware validation.
 
 [Back to top](#read-only-fat-mount-and-file-handles)

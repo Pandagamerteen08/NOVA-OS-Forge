@@ -730,3 +730,18 @@ Informational dispositions are accepted, and no Critical, High or Medium finding
 is open. CI and physical hardware remain **NOT RUN** at authoring. Promotion
 still needs a separate owner-approved step; nothing in this review authorizes
 promotion or FS-2.
+
+## Post-acceptance note (2026-12-27)
+
+The historical record above is unchanged. After this report, the reviewed FS-1
+change set was committed on `main` as `f1471a05896a6a9769a3613645355e78ae8d01c6`
+and pushed; GitHub Actions run `52036619416` passed all six jobs. L-9, recorded
+here as an accepted Low, was later fixed as directed by the 2026-12-27 owner
+assignment (decision D-149): explicit close of the last `IdentityAuthority`
+handle now revokes all live `User` principals and the `storage_write` marker is
+`[IDENTITY] revoked live user principals after authority handle close: 1`.
+Informational I-2 was also fixed: the service-manager closes all transferred
+registry handles on every exit path, with unit tests in
+`crates/service-manager/src/handles.rs`. The pre-desktop gate remains unmet
+(FS-2 and the D-144 storage drivers are not implemented); physical hardware
+remains **NOT RUN**.

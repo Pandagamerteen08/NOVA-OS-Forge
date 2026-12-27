@@ -344,9 +344,10 @@ K3.4 close-out QEMU boot on 2026-12-12:
 - The K4.4 normal boot has 667 image leaves: 68 text, 13 rodata, 1 boot data
   and 585 data. It owns 17 switch frames after the APIC window is added. These
   are current values, not a replacement for the K3.4 record.
-- Workspace tests at K3.4: 367 passed, 0 failed. The current `nova-memory`
-  crate has 251 passing host tests, including the original heap tests and the
-  new marker-bitmap, size-mismatch and range-overflow tests.
+- Workspace tests at K3.4: 367 passed, 0 failed. At the K3.4 pass,
+  `nova-memory` had 251 passing host tests, including the original heap tests
+  and the new marker-bitmap, size-mismatch and range-overflow tests (the crate
+  has grown since; run `cargo test -p nova-memory` for the current count).
 
 ## Limits
 

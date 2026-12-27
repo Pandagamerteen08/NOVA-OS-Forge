@@ -346,7 +346,11 @@ caller. Closing a reply handle cancels the pending call: the caller wakes with
 `IpcCallResponse::status = STATUS_CANCELED`, or the reply object is dropped
 without a wakeup when the caller is already dead. Closing the last handle of an
 endpoint or shared surface frees the object when no mappings or waiters
-remain; endpoint waiters wake with `STATUS_PEER_DEAD`. Closing an
+remain; endpoint waiters wake with `STATUS_PEER_DEAD`. Closing the last
+`IdentityAuthority` handle lowers every live `User` principal to
+`Unauthenticated` fail-closed (the same result as last-holder process teardown)
+and logs `[IDENTITY] revoked live user principals after authority handle
+close: N`. The authority is non-transferable. Closing an
 already-closed raw handle returns `STATUS_INVALID_HANDLE` or
 `STATUS_STALE_HANDLE` per the generation table.
 
@@ -1188,7 +1192,10 @@ NOVA-ELF-A
   device inventory, non-blocking child wait, embedded assets and hardware
   randomness; calls 48-51 add identity-bearing receive, identity bind/revoke,
   self-identity query and System-only instance liveness verification with
-  additive ABI `0x0410` and per-record `CallerIdentity` version 1. There is no general shared memory outside the bounded graphics
+  additive ABI `0x0410` and per-record `CallerIdentity` version 1. Closing the
+  last `IdentityAuthority` handle explicitly through `SYS_HANDLE_CLOSE` (17)
+  or exiting its last holder revokes every live `User` principal fail-closed.
+  There is no general shared memory outside the bounded graphics
   surface object, no asynchronous message queue, no kernel file syscall and no
   general VFS; file access is the storage-service protocol carried over IPC.
 - Kernel tables are bounded static memory: 64 handle slots per process, 32

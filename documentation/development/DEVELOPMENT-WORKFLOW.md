@@ -76,9 +76,10 @@ linker flavor supplied by the `x86_64-unknown-none` target specification. See
 5. Run the tests: `sh scripts/unix/nova.sh test`.
 6. Build and boot: `sh scripts/unix/nova.sh build`, then
    `sh scripts/unix/nova.sh boot-test --all`. The production ISO has one
-   `NOVA OS` entry; the suite runs `normal`, `storage_probe`, `exception`,
-   `page_fault`, `block`, `driver` and `dma` sequentially and builds the four
-   diagnostic images under a temporary directory outside the repository.
+   `NOVA OS` entry; the suite runs `normal`, `storage_probe`, `storage_write`,
+   `exception`, `page_fault`, `block`, `driver` and `dma` sequentially and
+   builds the five diagnostic images under a temporary directory outside the
+   repository.
 7. Verify structure and links: `sh scripts/unix/nova.sh verify` and
    `sh scripts/unix/nova.sh links`.
 8. Run the Python shared-tooling tests:

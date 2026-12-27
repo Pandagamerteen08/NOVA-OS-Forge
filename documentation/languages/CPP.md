@@ -34,8 +34,9 @@ Any C++ runtime policy must be explicit.
 There is no C++ build integration. Cargo builds the Rust workspace and kernels.
 `.gitattributes` classifies common C++ extensions for potential future source,
 but that recognition is classification only and does not add a build step or
-support. Header classification must be handled explicitly if C++ is ever
-adopted, because `.h` currently maps to C for classification.
+support. `.hpp`, `.hh` and `.hxx` headers map to C++ classification while `.h`
+maps to C; headers are interfaces, not a separate language category. Header
+classification must be handled explicitly if C++ is ever adopted.
 
 ## Runtime requirements
 

@@ -186,18 +186,20 @@ original bounded self-test only.
 
 ## 6. Limits
 
-- Emulated PS/2 keyboard through the i8042 controller only; no USB HID,
-  serial console input, virtual keyboard or physical hardware validation.
+- Emulated PS/2 keyboard through the i8042 controller only; this document's
+  path has no serial console input or virtual keyboard and no physical hardware
+  validation. USB HID keyboard input exists separately through xHCI and is
+  QEMU-verified by the `usb` scenario.
 - Scan-code set 1 only. There is no keyboard-layout translation, character
   encoding, typematic repeat generation, LED control or key remapping.
-- A PS/2 mouse driver exists (see [PS2-MOUSE](PS2-MOUSE.md)), but there is no
-  USB HID driver, no general device manager, no desktop input router and no
-  per-process focused input queues. The MVP has one global keyboard queue and
-  one global pointer queue with a single kernel-granted owner PID for the
-  neutral session or Terminal. A spawned child cannot read the queue because
-  `SYS_KEY_READ`, `SYS_INPUT_POLL` and `input_wait` check ownership and return
-  permission errors. Multiple simultaneous input clients and focus switching
-  belong to the compositor/input-router milestone.
+- A PS/2 mouse driver exists (see [PS2-MOUSE](PS2-MOUSE.md)); xHCI USB HID
+  input, the device-manager catalog/service and focused window input through
+  the ring-3 display service also exist. The legacy single-owner path has one
+  global keyboard queue and one global pointer queue with a single
+  kernel-granted owner PID for the neutral session or Terminal. A spawned
+  child cannot read that queue because `SYS_KEY_READ`, `SYS_INPUT_POLL` and
+  `input_wait` check ownership and return permission errors. No per-process
+  legacy PS/2 queues, keyboard layout translation or hotplug exist.
 - One handler, one fixed-capacity keyboard queue and one fixed-capacity
   pointer queue; each queue drops the newest event on overflow and counts it.
   Character translation uses a fixed US layout for printable punctuation;
@@ -207,10 +209,10 @@ original bounded self-test only.
   manual or physical boot without injection the first-byte wait skips after
   2 seconds and boot continues cleanly; the harness still requires the passed
   marker on the next QEMU validation run.
-- Input ownership is a single-owner capability for the neutral-session and
-  Terminal lifecycle and is released on exit, fault and cleanup. There is no
-  per-process queue or capability transfer API yet; a future compositor can
-  extend the owner fields to a table of focused input clients.
+- Legacy input ownership is a single-owner capability for the neutral-session
+  and Terminal lifecycle and is released on exit, fault and cleanup. Window
+  focus routing uses the separate display-service input path; there is no
+  per-process legacy PS/2 queue or input capability transfer API.
 - Single processor only; no interrupt affinity or shared IRQ lines.
 
 ## 7. Code

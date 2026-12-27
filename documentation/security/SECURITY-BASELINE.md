@@ -121,10 +121,15 @@ certification and do not cover every general application flow.
   network-device and identity-authority objects cannot be transferred by user
   processes. Process teardown clears the handle table, removes the process
   principal, and releases the process's IPC state; these paths are idempotent.
-  When the last process holding an `IdentityAuthority` handle exits, the kernel
-  lowers every live `User` principal to `Unauthenticated` with its PID and
-  instance preserved (`System` and already unauthenticated records stay), so
-  an accounts service restart is fail-closed.
+  When the last `IdentityAuthority` handle is closed explicitly through
+  `SYS_HANDLE_CLOSE`, or its last holder process exits, the kernel lowers every
+  live `User` principal to `Unauthenticated` with its PID and instance
+  preserved (`System` and already unauthenticated records stay), so an
+  accounts service restart or explicit authority close is fail-closed. The
+  `storage_write` regression closes the authority handle explicitly while the
+  holder is still running and requires the immediate lowering, a stale second
+  close and the `[IDENTITY] revoked live user principals after authority handle
+  close: 1` marker.
 - **Synchronous copy-through IPC (Option A):** endpoints support one pending
   sender and one pending receiver with no persistent kernel payload buffer.
   Payloads are capped at 8192 bytes and handle-transfer lists at four
@@ -179,11 +184,9 @@ certification and do not cover every general application flow.
   last process holding `IdentityAuthority` exits (for example, an accounts
   restart), `PrincipalTable::revoke_all_users()` lowers every live `User`
   principal to `Unauthenticated` with PID and instance preserved while `System`
-  and unauthenticated records stay unchanged; capability teardown invokes it
-  fail-closed. Only process teardown of the last holder triggers this hook: an
-  explicit early close of the `IdentityAuthority` handle does not, because no
-  current caller closes it (documented Low; code that closes the handle early
-  must add the same fail-closed revocation). `SYS_IDENTITY_INFO` (50) is a
+  and unauthenticated records stay unchanged; capability teardown and explicit
+  `SYS_HANDLE_CLOSE` of the last authority handle both invoke it fail-closed
+  through the shared kernel helper `revoke_users_without_authority`. `SYS_IDENTITY_INFO` (50) is a
   self-only query. `SYS_IDENTITY_VERIFY` (51) is a System-only liveness check
   for one known PID/instance that returns only one liveness bit, never identity
   fields. The accounts service authorizes `OP_CREATE_OWNER` only for System
@@ -323,9 +326,10 @@ dedicated idle stack), kernel mapped in every user space (no KPTI), bounded
 `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD` process calls, single-owner input services
 and blocking `SYS_KEY_READ`
 with no user sleep/timeout or general synchronization ABI, no signals/threads,
-no kernel filesystem-backed executable loader (the storage service exposes the
-bounded file IPC boundary and kernel signed-container loading uses its own
-read-only GPT/FAT reader), no general mandatory-access-control model and no
+no general VFS, kernel file syscall or arbitrary filesystem executable loader
+(the storage service exposes the bounded file IPC boundary, and signed
+`.nexe` disk loading uses the kernel's own bounded read-only GPT/FAT reader
+after signature and purpose verification), no general mandatory-access-control model and no
 OS-wide application login gate. Kernel-managed process principals, principal
 revocation, accounts caller binding and runtime per-user storage authorization
 now exist; FS-1 writable FAT32 and NovaFS mounts

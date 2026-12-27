@@ -8,11 +8,25 @@ D-123 to D-146, the desktop background policy and corrections to existing
 planning documents. Owner answers Q-014 to Q-036 are recorded; filesystem,
 boot, driver, encryption and desktop implementation wait for phased design,
 owner-approved scope and tests.
-**Last updated:** 2026-12-21
+**Last updated:** 2026-12-27 (historical-status note added; assessment text is the 2026-12-21 record).
+
+**Post-assessment status (2026-12-27):** FS-1 was committed on `main` as
+`f1471a05896a6a9769a3613645355e78ae8d01c6` (2026-12-26) and its validation run
+`52036619416` passed all six jobs. FS-1 adds bounded runtime FAT32 and NovaFS
+read/write behind the authenticated storage service, kernel process
+principals and additive calls 48-51. FS-2 (exFAT) has not started; the storage
+hardware order in D-144 (VirtIO block, AHCI, NVMe, USB mass storage) is not
+implemented. This document remains the historical assessment and rationale
+for Q-014 to Q-036; current capability evidence is in
+[FILESYSTEM-EXPANSION-PLAN.md](../filesystems/FILESYSTEM-EXPANSION-PLAN.md),
+[STORAGE-ARCHITECTURE.md](../storage/STORAGE-ARCHITECTURE.md) and
+[PROJECT-STATUS.md](../../PROJECT-STATUS.md).
 
 **Baseline:** remote `main` at
 `d51b31d9048b677953151c7c81380d4352c66884`, inspected 2026-12-21. The
-working tree changes from this assessment are not committed or pushed.
+working-tree changes from this assessment were later committed as FS-1
+(`f1471a0`); the runtime capability statements below describe the 2026-12-21
+snapshot unless marked otherwise.
 
 This document answers the architecture expansion request: verified repository
 state, owner-approved storage-freedom principles, current filesystem and
@@ -73,18 +87,20 @@ The short current capability position is:
 | --- | --- | --- |
 | FAT12, FAT16 | Validated; mounted read-only | Host, QEMU block-test and storage-probe evidence. No write or format path. |
 | FAT32 | Validated; mounted read-only and read/write; formattable by the installer for the ESP only | Bounded writer: ASCII names up to 64 bytes, depth 16, generated 8.3 aliases, no real-clock timestamps, permissions, fsck or power-loss suite. Runtime FAT32 system volume is writable. |
-| NovaFS | Validated; mounted read/write; formattable by the installer on system, recovery and data partitions | Bounded model: first 16 MiB, 128 KiB files, 16 entries per directory, 8 path components. No runtime namespace service, quotas, encryption or QEMU crash-consistency suite. |
-| exFAT, NTFS, ext2/3/4, Btrfs, XFS, UDF, HFS+, APFS, ZFS, ReFS, F2FS, ISO 9660 | Not detected, parsed or mounted at runtime | F-01's proposed detection of exFAT/NTFS/ext4 is not implemented. A non-FAT partition is tried as NovaFS and then skipped. |
+| NovaFS | Validated; mounted read/write; formattable by the installer on system, recovery and data partitions | Bounded model: first 16 MiB, 128 KiB files, 16 entries per directory, 8 path components. No unified runtime namespace service, quotas, encryption or QEMU crash-consistency suite. FS-1 (2026-12-26) added bounded NovaFS runtime read/write behind the storage service. |
+| exFAT, NTFS, ext2/3/4, Btrfs, XFS, UDF, HFS+, APFS, ZFS, ReFS, F2FS, ISO 9660 | Signature detection hints only (exFAT, NTFS, ext2/3/4, XFS); never mounted, parsed or modified | exFAT uses the 8-byte OEM identifier `EXFAT` padded with spaces; FAT variants and NovaFS are enabled validated formats, not hints. Non-matching partitions are tried as NovaFS only when a valid NovaFS superblock is present and are otherwise skipped. |
 
-Current storage-service limits, verified against `services/storage` and
-`crates/syscall` on 2026-12-21: 5 volumes, 128-byte paths, 64-byte directory
-names, 4 entries per listing reply, 12 open files, 8 open directories, 64 cached
-directory entries, 4 KiB protocol-v2 read/write chunks and an 8,192-byte IPC
-payload ceiling (`MAX_IPC_PAYLOAD_BYTES`). The service is `no_std`,
-allocation-free and statically sized, with an 8-page (32 KiB) stack. It mounts matching FAT or NovaFS partitions and
-mounts FAT32 writable automatically when the block handle is writable. There is
-no general VFS, per-user storage permission enforcement, per-volume mount
-grant or encryption yet.
+Storage-service limits as verified on 2026-12-21 (historical snapshot; FS-1
+changed the stack, grants, limits and handler behavior; current values are in
+[STORAGE-ARCHITECTURE.md](../storage/STORAGE-ARCHITECTURE.md)): 5 volumes,
+128-byte paths, 64-byte directory names, 4 entries per listing reply, 12 open
+files, 8 open directories, 64 cached directory entries, 4 KiB protocol-v2
+read/write chunks and an 8,192-byte IPC payload ceiling
+(`MAX_IPC_PAYLOAD_BYTES`). The service is `no_std`, allocation-free and
+statically sized. On 2026-12-21 it had an 8-page (32 KiB) stack; FS-1 uses a
+20-page (80 KiB) stack, enforces per-user storage authorization and mount
+grants, and exposes additive `MOUNT_GRANT` (opcode 26). There is still no
+general VFS or encryption.
 
 Approved official list (D-124, Q-014 option A): FAT12, FAT16, FAT32, exFAT,
 NTFS, ext2, ext3, ext4 and NovaFS as long-term official targets with genuine
@@ -1250,11 +1266,15 @@ validation gates.
   index, decision register (D-121 to D-146, Q-014 to Q-036), language plan
   Python-growth section, desktop background policy, and corrections to the
   desktop, storage, process-model, repository-structure and agent documents.
-- The changes are not committed or pushed. Local and remote `main` were both
-  `d51b31d9048b677953151c7c81380d4352c66884` when verified on 2026-12-21.
-- No new filesystem capability is implemented or claimed. No desktop shell
-  exists. No physical-hardware, external Windows/Linux mount or real removable
-  media validation was performed.
+- The assessment changes were documentation only and were not committed on
+  2026-12-21; the later FS-1 commit `f1471a0` (2026-12-26) committed the
+  runtime work described in the post-assessment note. Local and remote `main`
+  were both `d51b31d9048b677953151c7c81380d4352c66884` when verified on
+  2026-12-21.
+- At assessment time no new filesystem capability was implemented or claimed.
+  FS-2 and every format beyond FAT12/16/32 and NovaFS remain unimplemented. No
+  desktop shell exists. No physical-hardware, external Windows/Linux mount or
+  real removable media validation was performed.
 - Library maturity claims are dated 2026-12-21; check crates.io, GitHub and
   licences again and inspect source before adoption. Downloads and stars are
   not security evidence.

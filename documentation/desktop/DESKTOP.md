@@ -29,9 +29,10 @@ final branding, themes or application names.
   ELF64 loading, ring-3 execution, ABI `0x0410` (calls 0-51), containment of
   user faults and a timer-preemptive user scheduler with per-task x87/SSE state.
 - Signed embedded `.nexe` verification at boot against the embedded development
-  trust root; startup, the applications and the window test are spawned from
-  verified payloads. Loading a signed `.nexe` from the installed system is not
-  implemented yet.
+  trust root, plus signed disk-backed `.nexe` loading from the installed system
+  through the kernel's bounded read-only GPT/FAT reader (booted slot preferred;
+  tampered disk files rejected without fallback). Production/development key
+  separation and revocation enforcement are not implemented yet.
 - PS/2 keyboard and mouse services over i8042 IRQ1/IRQ12 with bounded queues,
   modifier-aware key events and pointer polling syscalls, plus an xHCI USB HID
   driver for boot keyboards and mice. The `usb` acceptance scenario exercises
@@ -52,13 +53,14 @@ final branding, themes or application names.
   with its own NOVA command language and ten built-in commands), Files,
   Settings, System Monitor, Package Manager and Help. First-run setup and the
   installer are ring-3 services with embedded signed containers; recovery is a
-  ring-3 service. The installer's full write path and installed-disk boot are
-  not yet verified, and package install/remove/update/rollback transactions are
-  not implemented (Package Manager lists packages and history).
-- A writable FAT32 runtime system volume through the trusted ring-3 storage
-  service for runtime logs, settings, accounts and the package database,
-  alongside the read-only GPT/FAT stack. There is no kernel VFS or application
-  file syscall.
+  ring-3 service. The `install` acceptance scenario verifies the installer's
+  full write path, 40-file read-back and installed-disk boot. Package
+  install/remove/update/rollback transactions are not implemented (Package
+  Manager lists packages and history).
+- Writable FAT32 and bounded NovaFS runtime volumes through the trusted ring-3
+  storage service for runtime logs, settings, accounts, the package database
+  and installed system slots, with per-user storage authorization; FAT12/FAT16
+  remain read-only. There is no kernel VFS or application file syscall.
 
 There is no desktop shell, taskbar, launcher, panel, workspace UI, GPU
 acceleration, runtime display-mode switching, accessibility screen-reader

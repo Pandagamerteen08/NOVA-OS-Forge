@@ -32,6 +32,7 @@ use common::{
     ipc_receive_identity_poll, ipc_reply_bytes, ipc_send_oneway, log_number, log_text, read_struct,
     service_start, uptime_millis, wait_try, yield_now,
 };
+use nova_service_manager::handles::{close_received_handles, received_handle_count};
 use nova_service_manager::{
     AttemptOutcome, FailureReason, LifecycleState, RUNTIME_BOOT_ORDER, RUNTIME_ON_DEMAND_SERVICES,
     ServiceId, ServiceRuntime, TickOutcome, runtime_service_graph,
@@ -823,11 +824,35 @@ fn app_registry_service_allowed(service_id: u32) -> bool {
     )
 }
 
+/// Handles one registry request and closes every received transferred handle.
+///
+/// All request validation and dispatch runs in `dispatch_registry_request`;
+/// this outer path always closes the received handles afterwards, including
+/// malformed-request early returns and any extra transferred handles beyond
+/// the single temporary endpoint argument, so none stays installed until the
+/// service exits.
 fn handle_registry_request(
     reply_handle: u64,
     payload_len: usize,
     handle_count: u32,
     installed_handles: [u64; MAX_TRANSFER_HANDLES],
+    caller: &CallerIdentity,
+    now: u64,
+) {
+    let received = received_handle_count(handle_count, MAX_TRANSFER_HANDLES);
+    let temp_endpoint = if received >= 1 {
+        installed_handles[0]
+    } else {
+        0
+    };
+    dispatch_registry_request(reply_handle, payload_len, temp_endpoint, caller, now);
+    let _ = close_received_handles(&installed_handles, received, close_handle);
+}
+
+fn dispatch_registry_request(
+    reply_handle: u64,
+    payload_len: usize,
+    temp_endpoint: u64,
     caller: &CallerIdentity,
     now: u64,
 ) {
@@ -859,11 +884,6 @@ fn handle_registry_request(
         return;
     }
     let system_caller = caller.is_system_service();
-    let temp_endpoint = if handle_count >= 1 {
-        installed_handles[0]
-    } else {
-        0
-    };
     match request.opcode {
         OP_GET_SERVICE => {
             if temp_endpoint == 0 {
@@ -908,9 +928,6 @@ fn handle_registry_request(
         _ => {
             let _ = send_registry_reply(reply_handle, &request, STATUS_NOT_SUPPORTED, 0);
         }
-    }
-    if temp_endpoint != 0 {
-        close_handle(temp_endpoint);
     }
 }
 

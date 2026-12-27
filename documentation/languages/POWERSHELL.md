@@ -13,8 +13,8 @@ the kernel, ISO image, Terminal or NOVA user-space runtime.
 
 PowerShell scripts in `scripts/windows/` provide the Windows entry points and
 convenience launchers for building, testing, checking the environment,
-formatting, running QEMU, verifying the project, cleaning disposable build
-directories and reporting host toolchains. `nova.ps1` discovers Python and
+formatting, running QEMU, verifying the project and cleaning disposable build
+directories; `nova env` and build metadata report host toolchains. `nova.ps1` discovers Python and
 forwards to the shared `core/cli.py`; all other Windows scripts are thin
 wrappers over `nova.ps1` and the shared Python tooling. No task logic is
 duplicated in PowerShell.

@@ -14,8 +14,8 @@ not Bash, POSIX shell or a Linux shell clone.
 
 Shell scripts in `scripts/unix/` provide POSIX entry points and helper commands
 for building, testing, checking the workspace, formatting, running QEMU,
-verifying the repository, cleaning disposable build directories and reporting
-host toolchains. Most delegate to `nova.sh` and the shared Python tooling in
+verifying the repository and cleaning disposable build directories; `nova env`
+and build metadata report host toolchains. Most delegate to `nova.sh` and the shared Python tooling in
 `core/`; `run-host-checks.sh` invokes Cargo, Python and Git directly for the
 host gate, and `check-all.sh` orchestrates `run-host-checks.sh` and the
 repository checks.

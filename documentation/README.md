@@ -133,14 +133,14 @@ programming languages.
 | [development/LANGUAGE-AND-TOOLCHAIN-PLAN](development/LANGUAGE-AND-TOOLCHAIN-PLAN.md) | Language roles, statuses and adoption gates; links to the per-language pages |
 | [development/CROSS-PLATFORM-TOOLING](development/CROSS-PLATFORM-TOOLING.md) | The shared host tooling design |
 | [development/NOVA-OS-PROJECT-DECISIONS](development/NOVA-OS-PROJECT-DECISIONS.md) | Settled decisions and open questions |
-| [development/ARCHITECTURE-EXPANSION-ASSESSMENT](development/ARCHITECTURE-EXPANSION-ASSESSMENT.md) | Verified repository state, architecture expansion summary, language/Python policy, kernel boundary, installer/boot/hardware/encryption requirements and owner questions |
+| [development/ARCHITECTURE-EXPANSION-ASSESSMENT](development/ARCHITECTURE-EXPANSION-ASSESSMENT.md) | Historical 2026-12-21 architecture expansion assessment, resolved owner question rationale, language/Python policy, kernel boundary and installer/boot/hardware/encryption requirements |
 | [testing/TESTING-STRATEGY](testing/TESTING-STRATEGY.md) | Test levels, evidence and QEMU policy |
 
 ## Reports
 
 | Document | What it answers |
 | --- | --- |
-| [reports/KERNEL-COMPLETION-REPORT](reports/KERNEL-COMPLETION-REPORT.md) | Current kernel foundation completion decision, evidence and owner decisions |
+| [reports/KERNEL-COMPLETION-REPORT](reports/KERNEL-COMPLETION-REPORT.md) | Kernel foundation completion decision and historical 2026-12-16 evidence and owner decisions |
 | [reports/KERNEL-COMPLETION-CRITERIA](reports/KERNEL-COMPLETION-CRITERIA.md) | Kernel foundation capability inventory, boundary and criteria |
 | [reports/KERNEL-ARCHITECTURE-SCOPE](reports/KERNEL-ARCHITECTURE-SCOPE.md) | Approved uniprocessor foundation scope, deferred features and scope direction |
 | [reports/FS-1-ACCEPTANCE-REPORT](reports/FS-1-ACCEPTANCE-REPORT.md) | FS-1 identity, runtime authorization, validation, audit findings and acceptance verdict |

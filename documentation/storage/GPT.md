@@ -2,8 +2,9 @@
 
 **Status:** Phase 4 items 2 and 4 are implemented, host-tested and
 QEMU-verified. The parser publishes partitions only through a bounded,
-caller-owned list, so a partial table is never reported as a valid one. GPT
-recovery writes and general writable storage do not exist. GPT itself does not
+caller-owned list, so a partial table is never reported as a valid one. This
+read-only validator has no GPT write or repair path; the installer has a
+separate bounded GPT creation writer (`crates/storage/src/gpt_write.rs`). GPT itself does not
 mount; this parser feeds the bounded partition view in
 [PARTITION-VIEW.md](PARTITION-VIEW.md), which in turn feeds read-only FAT
 metadata validation in [FAT-VALIDATION.md](FAT-VALIDATION.md) and the separate
@@ -356,11 +357,13 @@ harness reject `[GPT]`, `[PARTITION]` and `[FAT]` output from ordinary boot.
 
 ## 12. Explicit limitations
 
-- No GPT writes, repair, restore, promotion or backup reconstruction.
+- This validator has no GPT write, repair, restore, promotion or backup
+  reconstruction; GPT creation is the separate installer `gpt_write` path.
 - No hybrid MBR support and no MBR-only partition fallback.
 - GPT does not mount, open directories or access files. The bounded partition
   view, FAT validators and read-only mount boundary are separate layers above
-  it; see [FAT-MOUNT](../filesystems/FAT-MOUNT.md). There is no write path.
+  it; see [FAT-MOUNT](../filesystems/FAT-MOUNT.md). The read-only layers have no
+  write path.
 - No interpretation of partition-type semantics, attribute bits or entry
   extension bytes.
 - No support for GPT revision other than 1.0.
@@ -368,7 +371,9 @@ harness reject `[GPT]`, `[PARTITION]` and `[FAT]` output from ordinary boot.
 - No support for more than 128 populated partitions or more than 4096 scanned
   entries in this milestone.
 - No physical-hardware validation. All runtime evidence is from QEMU.
-- The parser is compiled into the kernel only through the `block-test` feature.
-  Ordinary boot does not invoke it.
+- The parser is compiled into ordinary boot through the kernel's signed
+  disk-backed `.nexe` loader, which reads the first FAT32 GPT partition
+  read-only before services start; the `block-test` diagnostic entry exercises
+  the full validation path and its markers.
 
 [Back to top](#read-only-gpt-validation)

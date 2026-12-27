@@ -158,18 +158,18 @@ trusted storage service its 8-page stack; ordinary `SYS_SPAWN` and all other
 processes use the default 4-page stack. `MAX_IMAGE_BYTES = 512 KiB` for kernel
 service loading; `SYS_SPAWN` keeps its existing 16 KiB cap.
 
-**Stage E status (partial):** the trusted ring-3 storage service now owns the
-read-only mount, namespace and bounded file-read IPC interface (open, read,
-close, stat, directory listing). The isolated `storage_probe` diagnostic test
-exercises that interface with a disposable disk; the production supervisor only
-queries real volume state and reports no-device/unavailable gracefully. The
-kernel still has no executable loader that consumes that interface. A secure
-disk-backed loader still needs a kernel/trusted path that streams a bounded
-ELF image from the service over IPC (or a trusted loader service), keeps the
-current `nova-elf` validation, W^X, address-space isolation and 512 KiB image
-cap, and grants only explicitly authorized object capabilities to the loaded
-process; the open filesystem protocol alone does not grant execution
-authority. No disk-backed execution is claimed.
+**Stage E status (disk-backed signed `.nexe` loading implemented):** the kernel
+loads signed `.nexe` containers from the installed system through its own
+bounded read-only GPT/FAT reader in `kernel/src/nexe.rs` (`load_disk_backed`),
+not through the storage-service file-read IPC. It verifies the container
+signature, purpose and name against the embedded development trust root,
+prefers the booted slot directory (`/slots/a` or `/slots/b`), rejects a present
+but tampered or malformed disk file with no fallback to the embedded copy, and
+falls back to the embedded copy only when the disk file is absent. The
+`install` and `disk-nexe` acceptance scenarios exercise this path. A general
+arbitrary filesystem ELF loader, kernel file syscall and VFS do not exist; the
+storage-service file IPC remains a separate bounded interface, and signature
+verification never grants `System`.
 
 ## Lifecycle
 
@@ -525,12 +525,17 @@ preemption counts vary per run.
   clear IF, a blocked task abandons that stack, and the only interrupt-enabled
   kernel sequence is the contiguous `sti; hlt; cli` on the dedicated 16 KiB
   idle stack when no ready task exists.
-- No loader from a filesystem; all spawned/service images come from
-  embedded or user-supplied in-memory bytes. The read-only FAT mount and
-  storage-service file-read protocol exist in ordinary boot (see
-  [STORAGE-ARCHITECTURE](../storage/STORAGE-ARCHITECTURE.md)), but there is no
-  kernel file syscall and no filesystem-backed ELF loader; Stage E remains
-  boundary-only.
+- No general filesystem-backed ELF loader; service and application images
+  come from embedded bytes or verified signed disk-backed `.nexe` containers
+  loaded by the kernel's bounded read-only GPT/FAT reader (first FAT32 GPT
+  partition; absent disk file falls back to the embedded copy, tampered file
+  is rejected). The storage-service file-read protocol is separate; there is
+  no kernel file syscall and no general VFS.
+- Closing the last `IdentityAuthority` handle explicitly through
+  `SYS_HANDLE_CLOSE`, or exiting its last holder process, lowers every live
+  `User` principal to `Unauthenticated` fail-closed; see
+  [SECURITY-BASELINE](../security/SECURITY-BASELINE.md) and
+  [SYSCALL-ENTRY](../syscalls/SYSCALL-ENTRY.md).
 - No dynamic linking, shared libraries, ASLR, demand paging or copy-on-write.
 - Bounded `SYS_SPAWN`/`SYS_WAIT`/`SYS_YIELD`/`SYS_GETPPID` exist for the current user task table; there are no signals, threads, priorities or a general application process service. Per-task x87/SSE state is saved/restored eagerly; AVX and wider state remain disabled.
 - The kernel is mapped in every user space. KPTI is not implemented.

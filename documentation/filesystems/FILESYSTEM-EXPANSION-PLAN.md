@@ -3,7 +3,9 @@
 **Status:** Read-only architecture assessment, research record and
 owner-approved policy plan. No exFAT, NTFS, ext2/ext3/ext4, Btrfs, XFS, UDF,
 HFS+, APFS, ZFS, ReFS, F2FS or ISO 9660 runtime support is implemented.
-Phase FS-1 implementation is complete on the local tree as of 2026-12-22:
+Phase FS-1 implementation is complete: it was committed on `main` as
+`f1471a05896a6a9769a3613645355e78ae8d01c6` on 2026-12-26 and GitHub Actions run
+`52036619416` passed all six jobs. It adds:
 stable volume IDs with fail-closed duplicate rejection, mount records and
 modes, mount grants with runtime per-user enforcement, bounded
 path/component/depth checks, 4 KiB streaming read/write, static cache budgets,
@@ -26,7 +28,7 @@ recorded as D-124 to D-146 in
 [NOVA-OS-PROJECT-DECISIONS.md](../development/NOVA-OS-PROJECT-DECISIONS.md), on
 2026-12-21. No format is advertised above the capability level that tests
 prove, and policy approval does not implement runtime behavior.
-**Last updated:** 2026-12-22
+**Last updated:** 2026-12-27 (post-commit status and code-verified capability matrix; FS-2 has not started)
 
 This plan covers filesystem freedom, format research, the minimal-kernel
 boundary, boot and installer choices, write safety, storage hardware, optional
@@ -124,7 +126,7 @@ official support list.
   the storage service on every boot and to the installer for the selected
   target disk during installation. The secondary ATA disk receives only
   `BLOCK_READ|BLOCK_INFO` (no write) for the installer. The target-disk grant
-  covers the whole disk, not one partition, and needs review in FS-1/FS-7.
+  covers the whole disk, not one partition, and needs review in FS-7.
 - The only filesystem code in the normal kernel build is the read-only GPT/FAT
   reader in `kernel/src/nexe.rs`, using shared `nova-storage` and
   `nova-filesystem` crates. It scans the first FAT32 GPT partition on the
@@ -146,7 +148,32 @@ official support list.
 | FAT16 | Mounted read-only | Same layers and evidence as FAT12. No write or format path. |
 | FAT32 | Mounted read/write, bounded; formattable by installer for the ESP only | Writable writer accepts FAT32 only, ASCII names up to 64 bytes, generated unique 8.3 aliases, ordered data-then-directory writes, FAT and directory flushes; the service caps paths at 128 bytes, components at 64 bytes and 16 components. Host snapshot tests and the `storage_write` QEMU test cover streaming 36,512-byte files in 4 KiB chunks, per-volume and global flush, failed flush, forced-unmount refusal while dirty, unmount after writes, 71-entry paged directory enumeration and reboot persistence. The 2026-12-22 host fault-injection sweep interrupts every write and flush boundary for create, long-name create, mkdir, extend, rewrite, truncate, rename, delete and flush; a fresh mount and the unrelated `/CANARY.TXT` survive. FAT32 is **not journaled**: interruption inside an in-place metadata update can leave stale size/chain linkage, orphaned clusters or both names after rename; no fsck/repair or torn-sector/power-loss media suite exists. Used for the ESP and writable runtime system volume. |
 | NovaFS | Mounted read/write, bounded; formattable by installer on system, recovery and data partitions | Bounded 4 KiB model: first 16 MiB, at most 4,096 blocks, 128 KiB files, 16 entries per directory, 8 path components, 63 UTF-8 name bytes, 240-byte paths; the service caps paths at 128 bytes and 16 components. Checksummed copy-on-write nodes, dual superblocks, `fsync` and `verify`. Host tests and the `storage_write` QEMU test cover bounded streaming writes, flush success/failure, dirty forced-unmount refusal, 16-entry paged directory enumeration and reboot persistence. The 2026-12-22 fault sweep interrupts every write and flush call for create, mkdir, extend, rewrite, 10 KB write, truncate, delete, rename and `fsync`; the previous or complete new generation recovers and passes `verify` and `fsck` with the unrelated canary intact. No production namespace service, quotas, encryption, QEMU multi-boundary crash suite or repair tool exists yet. |
-| exFAT, NTFS, ext2/3/4, Btrfs, XFS, UDF, HFS+, APFS, ZFS, ReFS, F2FS, ISO 9660 | Not validated, mounted or parsed at runtime; some signatures are reported as untrusted detection hints only | A partition matching the 8-byte exFAT or NTFS OEM identifiers (padded with spaces), FAT variants, ext2/3/4 (superblock magic and feature bits) or XFS (`XFSB`) gets only a `detected_fs_type` hint and a `FORMAT_RECOGNIZED`/`FORMAT_DISABLED` state with refusal `UNSUPPORTED_FORMAT`; it is never mounted, formatted or written. Other partitions are tried as FAT then NovaFS and, if that fails, remain visible as `UNRECOGNIZED` with `fs_type = 0`. F-01's proposed foreign implementation is not started. |
+| exFAT, NTFS, ext2/3/4, Btrfs, XFS, UDF, HFS+, APFS, ZFS, ReFS, F2FS, ISO 9660 | Not validated, mounted or parsed at runtime; some signatures are reported as untrusted detection hints only | A partition matching the 8-byte exFAT or NTFS OEM identifiers (padded with spaces), ext2/3/4 (superblock magic and feature bits) or XFS (`XFSB`) gets only a `detected_fs_type` hint and a `FORMAT_RECOGNIZED`/`FORMAT_DISABLED` state with refusal `UNSUPPORTED_FORMAT`; it is never mounted, formatted or written. Enabled formats are tried as FAT then NovaFS; if that fails, the partition remains visible as `UNRECOGNIZED` with `fs_type = 0`. exFAT has only the signature hint: no boot-sector validation, mount, read/write, format or recovery exists (FS-2 has not started). |
+
+### 2.2.1 Complete capability matrix (code-verified, 2026-12-27)
+
+| Capability | FAT12 / FAT16 | FAT32 | NovaFS | exFAT / NTFS / ext2-4 / XFS | Other formats |
+| --- | --- | --- | --- | --- | --- |
+| Detection | FAT BPB recognized | FAT32 BPB recognized | `NOVAFS01` magic recognized | Untrusted signature hint only (8-byte exFAT or NTFS OEM identifiers, ext superblock, `XFSB`) | Unrecognized (`fs_type=0`) |
+| Validation / mount | Metadata validated; mounted read-only | Metadata validated; mounted read/write, bounded | Validated; mounted read/write, bounded; corrupt metadata mounts read-only-corrupt and refuses use | Never mounted, parsed or modified (`FORMAT_DISABLED`) | Never mounted |
+| Read, stat, list, path | Yes (UTF-16 LFN read; exact UTF-16 compare, ASCII-only folding) | Yes | Yes (UTF-8 exact bytes, 63-byte names) | No | No |
+| Create, mkdir, write, append, truncate | No | Yes, bounded: ASCII names <=64 bytes, paths <=128 bytes, depth 16, unique 8.3 alias + VFAT LFN entries | Yes, bounded: 4 KiB blocks, <=16 MiB (4096 blocks), file <=128 KiB, directory <=16 entries, 8 path components, 63-byte UTF-8 name, 240-byte path | No | No |
+| Delete / rename | No | Yes within one volume; delete/mkdir bounded; directory removal only when empty | Yes, including cross-directory rename; permissions checked | No | No |
+| Metadata, permissions, ownership, timestamps | Read-only basic entry fields; no write metadata | `is_directory`, `size`, `first_cluster` only; fixed date constants, no clock timestamps, permissions or ownership | uid/gid/mode (owner/group/other r/w, no UID-0 bypass), inode IDs, caller-supplied times, owner-only chmod | No | No |
+| Unicode / long names | Read: UTF-16 LFN (<=255 units) validated; no normalization | Write: ASCII only, LFN <=64 bytes; read: UTF-16 LFN | UTF-8 <=63 bytes, exact byte compare; no Unicode normalization | No | No |
+| Large files / volumes | Read paths bounded by geometry | u32 sizes up to free clusters; bounded writer only | Hard caps 128 KiB/file, 16 MiB model | No | No |
+| Error recovery / crash consistency | Read-only | Ordered data-then-metadata writes, mirrored FAT flush, dirty flag; not journaled; host fault sweep preserves a canary but torn metadata can leave stale size/chain linkage, orphaned clusters or both rename names; no fsck/repair; no automatic repair | Checksummed COW nodes, dual superblocks, `verify`/`fsck`, `fsync`; previous-or-new generation recovers in host sweep; read-only corrupt mount; no auto-repair; no QEMU multi-boundary crash suite | n/a | n/a |
+| Flush / unmount | Read-only; unmount tombstone via service | Per-volume/global flush; clean/forced unmount with dirty-state refusal; writes persisted across reboot (QEMU) | Same service lifecycle; `fsync` plus service flush/unmount | n/a | n/a |
+| Formatting | No format path | `WritableFat32::format`; installer ESP creation only | `NovaFs::format`; installer system/recovery/data partitions only (bounded 16 MiB model) | No; registry `enabled=false` | No |
+| Host tests | Yes (FAT validation and read-only layers) | Yes (writer, fault sweep, LFN, metadata, paging) | Yes (operations, permissions, fault sweep, verify/fsck, backup) | Malformed/signature/registry tests only | Recognition/refusal tests |
+| QEMU integration | `block-test` read-only; `storage_probe` read-only fixture | `storage_write` (3 boots); installer/update/recovery scenarios | `storage_write` (3 boots); installer/update/recovery scenarios | None | None |
+| Physical hardware | NOT RUN | NOT RUN | NOT RUN | NOT RUN | NOT RUN |
+
+Current limits not shown as features: no per-user disk quota is enforced (only
+host-tested `TempQuota` policy); no hot-plug or removal path; no encryption; no
+label-edit opcode; no journaling or repair for FAT; no general VFS; the storage
+service has no runtime format opcode for arbitrary partitions; FAT12/FAT16 and
+NovaFS write metadata timestamps are static or caller-supplied.
 
 ### 2.3 Current storage-service and protocol limits
 

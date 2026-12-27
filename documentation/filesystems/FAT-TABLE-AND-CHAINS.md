@@ -229,8 +229,9 @@ page-fault boots emit no `[FAT]` marker.
 - The QEMU test uses synthetic tables and emulated ATA, not physical hardware.
 - The FIFO traversal is bounded by the validated cluster count. It reports a
   traversal limit for cycles rather than identifying the cycle members.
-- The filesystem parser is compiled into the kernel only through the
-  `block-test` feature.
+- The read-only filesystem parser is compiled into ordinary boot through the
+  kernel's signed disk-backed `.nexe` loader; the `block-test` diagnostic entry
+  compiles the full ATA/GPT/FAT test path.
 - Read-only file-content access, path resolution and the mount boundary are
   implemented in [FAT-FILE-READING](FAT-FILE-READING.md),
   [FAT-PATH-RESOLUTION](FAT-PATH-RESOLUTION.md) and

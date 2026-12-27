@@ -127,24 +127,24 @@ pre-desktop mouse/session source tree. Physical hardware remains untested.
 
 ## 7. Limits
 
-- PS/2 i8042 auxiliary port only; no USB HID/xHCI stack, no serial mouse and
-  no physical hardware validation. QEMU PS/2 injection is the only runtime
-  input source tested.
-- No general device manager integration, hotplug, device disconnect detection,
-  periodic re-probe, reset/recovery loop or write path to the controller after
-  initialization. A mouse that fails at boot is reported absent and requires
-  a reboot to retry.
-- One global pointer owner and one fixed-capacity queue; no per-client input
-  routing, focus changes, pointer capture, multiple simultaneous pointer
-  clients or capability-transfer API. Those belong to the future compositor
-  and input-router milestone.
+- This PS/2 path is i8042 auxiliary port only; no serial mouse, touchpad or
+  PS/2 hotplug, and no physical hardware validation. QEMU PS/2 injection is
+  the only runtime source tested for this path. USB HID mouse input exists
+  separately through xHCI, with QEMU disconnect/re-attach in the `usb`
+  scenario.
+- No general device-manager hotplug model beyond USB HID re-attach, periodic
+  PS/2 re-probe, reset/recovery loop or controller write path after
+  initialization. A PS/2 mouse that fails at boot is reported absent and
+  requires a reboot to retry.
+- The legacy pointer path has one global owner and one fixed-capacity queue;
+  windowed pointer routing, focus changes and drag capture are handled by the
+  ring-3 display service and software compositor, not by the legacy queue.
 - No scrollback, horizontal wheel, high-resolution wheel, multi-touch,
-  touchpad gestures, pointer acceleration or hardware cursor. The cursor is
-  a software-drawn full-screen surface element in the single full-screen
-  session.
-- No compositor or window manager exists; the session owns the full-screen
-  surface. Pointer input has not been routed to Terminal editing or a GUI
-  toolkit.
+  touchpad gestures, pointer acceleration or hardware cursor. The neutral
+  session draws a software cursor; Terminal has no mouse editing support.
+- A software compositor and window manager exist for windowed applications
+  (QEMU `window` scenario); the Terminal itself remains full-screen and
+  non-windowed, and no desktop shell exists.
 - One processor only; no interrupt affinity or shared IRQ-line handling.
 
 [Back to top](#ps2-mouse-input-and-pointer-path)

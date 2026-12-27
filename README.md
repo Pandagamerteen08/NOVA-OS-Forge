@@ -213,9 +213,9 @@ No other architecture is supported. RISC-V is not a current project plan. See
 
 Limine is a separate bootloader. It is not part of the NOVA kernel. The
 production ISO contains only that normal entry and kernel. The storage-probe,
-exception, page-fault and block tests build isolated temporary single-entry
-diagnostic images outside the repository; the normal, driver and DMA tests
-use the production ISO. See the [boot plan](documentation/boot/BOOT-PLAN.md).
+storage-write, exception, page-fault and block tests build isolated temporary
+single-entry diagnostic images outside the repository; the normal, driver and
+DMA tests use the production ISO. See the [boot plan](documentation/boot/BOOT-PLAN.md).
 
 [Back to top](#nova-os)
 
@@ -427,8 +427,8 @@ and availability flags. It is not a runtime capture.*
   (volumes, mounts, directories, stat, open, read, write, create, remove,
   flush, close). A normal boot with no disk reports the real no-device state
   and continues; the storage probe runs only in its isolated diagnostic test.
-  There is no kernel VFS, kernel file syscall interface, general permission
-  model, filesystem repair or FAT copy comparison. NovaFS is a bounded format
+  There is no kernel VFS, kernel file syscall interface, general per-file
+  permission model, filesystem repair or FAT copy comparison. NovaFS is a bounded format
   with a 128 KiB per-file slot limit; formatting, streaming writes and
   read-back verification run on the installed SystemA, SystemB, Recovery and
   Data partitions in the `install` scenario, and the isolated `storage_write`

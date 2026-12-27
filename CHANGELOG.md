@@ -67,8 +67,12 @@ usable general-purpose OS. Physical-hardware verification is outstanding.
   `fc8ef656...` is preserved under
   `D:\Nova OS logs\final-evidence-identity\prior-candidate-fc8ef656\`; the
   attempt-1 rebuild `d6f3baab...` (`nova-os-uefi-previous.iso`) is not a
-  validated candidate. CI is **NOT RUN** for the uncommitted tree and physical
-  hardware is **NOT RUN**; the candidate is unpromoted.
+  validated candidate. CI was **NOT RUN** for that uncommitted tree at
+  authoring; the committed FS-1 tree at `f1471a05` later passed GitHub Actions
+  run `52036619416` with all six jobs successful, and the following badge-only
+  `[skip ci]` commits (`5b00cc0`, `b630667`, `d3ff785`) touch only
+  `assets/badges/`. Physical hardware is **NOT RUN**; the candidate is
+  unpromoted.
 
 ### FS-1 owner closeout (2026-12-26, documentation-only, uncommitted)
 

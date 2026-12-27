@@ -1,10 +1,13 @@
 # NOVA OS Hardware and Drivers
 
 **Status:** Tracking template and research record. QEMU validation exists for
-PCI resources, one `edu` driver, constrained DMA and one read-only ATA path. No
-physical-hardware driver is supported; the firmware framebuffer remains the
-only display path.
-**Last reviewed:** 2026-12-12
+PCI resources, one `edu` driver, constrained DMA, ATA PIO read/write/flush
+behind the storage service, PS/2 keyboard and mouse, xHCI USB HID keyboard and
+mouse, Intel HDA playback, VirtIO-net and the firmware framebuffer with the
+ring-3 software compositor. No physical-hardware driver is validated and no
+GPU acceleration exists. VirtIO block, AHCI SATA, NVMe and USB mass storage
+are not implemented (D-144 pre-desktop order).
+**Last reviewed:** 2026-12-27
 
 This page merges the former hardware matrix, development laptop record and
 hardware and driver research. It is not a compatibility claim.
@@ -86,7 +89,11 @@ Safety rules until NOVA has its own display path and a tested recovery path:
 | Input | USB HID, PS/2 where applicable | Keyboard and pointer tests |
 
 Listing a category does not mean every device that uses the standard works.
-Record the exact model, revision and firmware.
+Record the exact model, revision and firmware. Current state: legacy ATA PIO
+(read/write, QEMU), PS/2 and xHCI USB HID input (QEMU), Intel HDA playback
+(QEMU), VirtIO-net IPv4 (QEMU), firmware framebuffer plus software compositor
+(QEMU). Not implemented: SATA/AHCI, NVMe, USB mass storage, VirtIO block, USB
+audio/network, Wi-Fi, Bluetooth, vendor GPU and any physical-hardware driver.
 
 ## 5. Driver prerequisites and order
 

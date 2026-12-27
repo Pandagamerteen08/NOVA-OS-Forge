@@ -96,8 +96,8 @@ pub fn release_process(pid: u64) -> usize {
 
     // Fail closed when the last identity authority exits (for example, an
     // accounts service restart): no live process may keep a user session.
-    if held_authority && !has_any_handle(ObjectType::IdentityAuthority, 1) {
-        let revoked = crate::principal::revoke_all_users();
+    if held_authority {
+        let revoked = revoke_users_without_authority(1);
         if revoked != 0 {
             // Safety: serial output is initialized before processes run and
             // this single-core teardown path runs with interrupts disabled.
@@ -238,6 +238,18 @@ pub fn has_object_rights_for_process(
             .table
             .has_object_rights(object_type, object_id, rights)
     }
+}
+
+/// Lowers every live `User` principal when no process holds an
+/// `IdentityAuthority` handle for `object_id` any more.
+///
+/// Shared by explicit `SYS_HANDLE_CLOSE` handling and last-holder process
+/// teardown so both close paths fail closed in the same way.
+pub fn revoke_users_without_authority(object_id: u32) -> usize {
+    if object_id == 0 || has_any_handle(ObjectType::IdentityAuthority, object_id) {
+        return 0;
+    }
+    crate::principal::revoke_all_users()
 }
 
 /// Returns true when any process table still holds a handle for an object.

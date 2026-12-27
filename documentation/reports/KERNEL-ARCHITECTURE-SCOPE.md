@@ -22,6 +22,13 @@ features below deferred.
 
 ## 1. Approved initial platform scope
 
+> **Current-status note (2026-12-27):** Section 1 is the 2026-12-16 scope
+> baseline. Later work adds signed disk-backed `.nexe` loading through the
+> kernel's bounded read-only GPT/FAT reader, bounded NovaFS runtime read/write
+> behind the storage service (FS-1), PS/2 mouse, xHCI USB HID, HDA audio and
+> VirtIO-net. The approved uniprocessor scope and the deferred features in this
+> report are unchanged; current evidence is in `PROJECT-STATUS.md`.
+
 The current implementation is a uniprocessor x86-64 kernel. It runs one active
 user task per process, loads static `ET_EXEC` images eagerly into bounded
 address spaces, gives each process a fixed 16 KiB stack, and uses a bitmap

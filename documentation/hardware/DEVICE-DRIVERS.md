@@ -1,8 +1,15 @@
 # Device drivers, interrupts, DMA and block reads
 
-This document records D3.4, D3.5 and D3.6 plus the later PS/2 keyboard driver.
-These are bounded QEMU demonstrations, not a general driver model, IOMMU
-implementation or storage stack.
+This document records D3.4, D3.5 and D3.6 plus later driver milestones. The
+D3.4-D3.6 entries are bounded QEMU demonstrations, not a general driver model
+or IOMMU implementation. Current QEMU-verified runtime drivers: ATA PIO
+read/write/flush behind the trusted storage service, PS/2 keyboard and mouse,
+xHCI USB HID keyboard/mouse with disconnect/re-attach, Intel HDA playback and
+VirtIO-net (IPv4 DHCP/ARP/ICMP/DNS/UDP/TCP); e1000e is library/catalog only and
+not acceptance-covered. The firmware framebuffer feeds the ring-3
+display/compositor service. **Not implemented (D-144 pre-desktop order):**
+VirtIO block, AHCI SATA, NVMe and USB mass storage; all are reported as
+unsupported.
 
 ## Status
 
@@ -289,10 +296,12 @@ independently; see [FAT-MOUNT.md](../filesystems/FAT-MOUNT.md).
 
 Limits: one controller, one master, LBA28, one sector per command, polling,
 no hotplug, no error recovery, one bounded partition view at a time per
-transport, no VFS or application file interface (the read-only mount and handle
-layer exists only in the `block-test` build), no general file descriptor table,
-no FAT copy comparison or repair, no write path and no physical hardware. GPT
-revision 1.0 only.
+transport, no VFS or application file interface (the read-only mount boundary
+runs in `block-test` and in the kernel's disk-backed `.nexe` loader), no
+general file descriptor table, no FAT copy comparison or repair, and no
+physical hardware. This `block` diagnostic entry is read-only; runtime ATA PIO
+write and flush exist behind the trusted storage service and are QEMU-verified
+by `storage_write` and runtime acceptance. GPT revision 1.0 only.
 
 ## PS/2 keyboard driver (IRQ1)
 
@@ -318,24 +327,29 @@ zero unsupported bytes, zero queue overflows and released modifiers. Local
 QEMU normal boot on 2026-12-15 observed eight IRQs, eight bytes and the expected
 A/B/Shift+X sequence. QEMU normal boot on 2026-12-18 also injects mouse
 movement, left/right buttons, reverse movement and wheel; the session logs
-ordered pointer events and repaints the software cursor. This is emulated
-PS/2 input only; there is no USB HID/xHCI, general device manager, hotplug,
-layout translation, multi-client event delivery, focus routing, compositor or
-physical hardware test. On the normal entry the neutral session uses
-`SYS_INPUT_POLL` and the Terminal uses blocking `SYS_KEY_READ`. See
+ordered pointer events and repaints the software cursor. PS/2 input is
+emulated only. xHCI USB HID keyboard and mouse with disconnect/re-attach are
+implemented and QEMU-tested by the `usb` scenario; the ring-3 display service,
+software compositor and window manager route focused input to windows.
+Remaining limits: no general dynamic driver model, no PS/2 hotplug, no
+keyboard layout translation, no per-process legacy queues and no physical
+hardware test. On the normal entry the neutral session uses `SYS_INPUT_POLL`
+and the Terminal uses blocking `SYS_KEY_READ`. See
 [PS2-KEYBOARD.md](../input/PS2-KEYBOARD.md) and
 [PS2-MOUSE.md](../input/PS2-MOUSE.md).
 
 ## Tests and commands
 
-- `nova-storage`: 159 host tests for geometry, capacity, bounds, alignment,
+- `nova-storage`: host tests for geometry, capacity, bounds, alignment,
   transport errors, GPT structures, CRC32, recovery, partition validation and
-  FAT12/FAT16/FAT32 volume validation.
-- `nova-filesystem`: 121 host tests for packed FAT12, FAT16 and FAT32 entry
+  FAT12/FAT16/FAT32 volume validation (163 tests in the current tree; run
+  `cargo test -p nova-storage -- --list` to confirm).
+- `nova-filesystem`: host tests for packed FAT12, FAT16 and FAT32 entry
   decoding, copy selection, marker classes, exact reads, bounded chains, short
   and long-name root and subdirectory enumeration, malformed long-name
-  rejection, file-content streaming, absolute path resolution and the
-  read-only mount/handle layer.
+  rejection, file-content streaming, absolute path resolution, the read-only
+  mount/handle layer, FAT32/NovaFS writers and crash sweeps (191 tests in the
+  current tree).
 - `nova-input`: keyboard and mouse host tests (run `cargo test -p nova-input`
   for the current exact count) for scan-code decoding, modifiers, bounded key
   queues, pointer packet decoding, buttons, wheel, invalid packets and bounded
@@ -343,11 +357,11 @@ physical hardware test. On the normal entry the neutral session uses
 - `nova-logging`: 23 host tests for levels, filtering, bounded buffers and sink
   contracts; the kernel COM1 sink is verified on boot (see
   [KERNEL-LOGGING.md](../logging/KERNEL-LOGGING.md)).
-- `nova-drivers`: 60 host tests across PCI, framework, DMA and ATA.
-- Workspace host suite: 879 tests at the path-resolution baseline plus the new
-  filesystem, input, logging and memory tests; run
-  `cargo test --workspace --exclude nova-kernel` for the current total and see
-  [KERNEL-V1-READINESS.md](../reports/KERNEL-V1-READINESS.md).
+- `nova-drivers`: 127 host tests across PCI, framework, DMA, ATA, xHCI and HDA
+  in the current tree.
+- Workspace host suite: run `cargo test --workspace --exclude nova-kernel` for
+  the current total; 2,063 tests passed at the 2026-12-26 FS-1 record and the
+  current status is in [PROJECT-STATUS.md](../../PROJECT-STATUS.md).
 - `sh scripts/unix/nova.sh boot-test --driver-test`
 - `sh scripts/unix/nova.sh boot-test --dma-test`
 - `sh scripts/unix/nova.sh build`
@@ -365,15 +379,16 @@ physical hardware test. On the normal entry the neutral session uses
 - General driver support from one QEMU device.
 - DMA isolation without an IOMMU.
 - Bus-master safety for arbitrary devices.
-- Storage support from one read-only ATA path or one GPT validator.
+- Storage drivers beyond ATA PIO and one GPT validator: no VirtIO block,
+  AHCI, NVMe or USB mass storage (D-144 pre-desktop order).
 - A general VFS, general file descriptors or an application-facing filesystem
   interface; the validated read-only FAT mount and bounded handles are a
   filesystem layer verified in the block-test build, not an application ABI.
 - FAT copy comparison, repair or recovery.
-- Input beyond emulated PS/2 scan-code set 1 keyboard and PS/2 mouse,
-  including USB HID/xHCI, general device-manager matching, hotplug/disconnect
-  recovery, keyboard layout translation, multi-client event delivery, focus
-  routing, compositor pointer routing or physical hardware validation.
+- Input beyond keyboard and pointer fundamentals: xHCI USB HID and focused
+  window input exist, but there is no general device-manager hotplug model
+  beyond USB HID re-attach, no keyboard layout translation, no per-process
+  legacy input queues and no physical-hardware validation.
 - Physical-hardware validation.
 
 [Back to top](#device-drivers-interrupts-dma-and-block-reads)

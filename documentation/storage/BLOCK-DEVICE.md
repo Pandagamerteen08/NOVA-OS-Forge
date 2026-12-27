@@ -19,7 +19,9 @@ VFS, application file interface or write path exists.
 It validates geometry and every read before a transport touches a device. It
 does not contain ATA, PCI or architecture-specific code.
 
-The crate is `no_std` and does not allocate. It has no write interface.
+The crate is `no_std` and does not allocate. `BlockDevice` and `BlockReader`
+are read-only. A separate `WritableBlockDevice` trait, a bounded GPT writer
+(`gpt_write`) and the FAT32/NovaFS writers support the runtime write paths.
 
 ## API
 
@@ -178,27 +180,32 @@ selects a FAT copy, decodes representative entries and validates bounded
 chains, including malformed cases, through `nova_filesystem::fat`; see
 [FAT-TABLE-AND-CHAINS.md](../filesystems/FAT-TABLE-AND-CHAINS.md).
 
-## Why read-only
+## Read-only boundary and runtime write path
 
-The existing ATA path is PIO and has no write command. Writes need
-power-loss, partial-write, cache and corruption tests before they can be
-exposed. The interface therefore has no write method. A future write API must
-be reviewed separately.
+The generic reader remains read-only by design. The original 2026-12-15 ATA
+PIO transport had no write command; ATA PIO read, write and flush are now
+implemented behind the separate `WritableBlockDevice` path used by the trusted
+storage service (QEMU-verified by `storage_write` and runtime acceptance) and
+by the installer for its selected target disk. The `block-test` diagnostic
+entry stays read-only.
 
 ## Limitations
 
 - 512-byte to 4096-byte logical blocks only.
-- One ATA primary master in QEMU; no SATA/AHCI, NVMe or USB backend yet.
+- ATA PIO primary master (and read-only installer source slave) in QEMU; no
+  SATA/AHCI, NVMe, USB mass storage or VirtIO block backend yet.
 - One sector per ATA command in the current transport.
 - No IOMMU, cache maintenance or DMA storage path.
 - GPT revision 1.0 only, through the separate read-only validator in
-  [GPT.md](GPT.md). No MBR-only or hybrid-MBR fallback.
+  [GPT.md](GPT.md); the installer has a separate bounded GPT creation path.
+  No MBR-only or hybrid-MBR fallback.
 - One partition view at a time per transport; see
   [PARTITION-VIEW.md](PARTITION-VIEW.md).
 - Read-only FAT metadata, table/chain validation, directory/path/file layers
-  and a read-only mount with bounded handles. No VFS, application file
-  interface, writable mount or FAT copy repair.
-- No write support, GPT repair, recovery or hotplug.
+  and a read-only mount with bounded handles. Runtime bounded FAT32 and NovaFS
+  read/write exist behind the storage service; FAT12/FAT16 remain read-only.
+  No general VFS or application file interface; no FAT copy repair.
+- No GPT repair, filesystem repair, recovery or hotplug.
 - No physical-hardware validation.
 
 ## Next step
@@ -208,8 +215,8 @@ resolution and a validated mount with bounded handles now build on this block
 layer; see [FAT-DIRECTORIES](../filesystems/FAT-DIRECTORIES.md),
 [FAT-PATH-RESOLUTION](../filesystems/FAT-PATH-RESOLUTION.md) and
 [FAT-MOUNT](../filesystems/FAT-MOUNT.md). The next storage work is outside the
-read-only block layer: a general VFS/application file interface and
-filesystem-backed ELF loading, while still adding no write path without the
-required corruption and power-loss validation.
+read-only block layer: a general VFS/application file interface, the D-144
+storage drivers, FS-2 (exFAT) and filesystem repair, with ordered write and
+crash-consistency validation for each new write path.
 
 [Back to top](#read-only-block-device-abstraction)

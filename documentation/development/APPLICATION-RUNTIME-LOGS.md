@@ -1,9 +1,10 @@
 # Application Runtime Log Policy
 
-**Status:** Owner-approved policy and repository layout, with the ring-3
-logging service and Settings/client implementation present in source. Clean-ISO
-runtime checks, boot-summary wiring and host mirroring are still pending; this
-page does not claim those runtime checks have passed yet.
+**Status:** Owner-approved policy and repository layout, implemented in the
+ring-3 logging service and Settings/client and verified by the `logging` and
+`ui` runtime acceptance scenarios on the QEMU/OVMF candidate ISO, with
+clean-ISO runtime-log extraction and in-repository host mirroring. This page
+does not claim physical-hardware validation.
 
 **Approval date:** 2026-12-18.
 
