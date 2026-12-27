@@ -31,7 +31,14 @@ validation is still outstanding.
 The kernel foundation was complete for the approved uniprocessor QEMU profile
 (commit `6bc19008116324b8854e82af48b2cd521c7b78e5`, CI run `49692611748`).
 
-| Area | What exists now | Limit for a terminal |
+**Historical snapshot (2026-12-16 Kernel v1 baseline; superseded by later
+milestones).** The table below records what existed before FS-1 and the
+pre-desktop runtime work; it is not the current state. See
+[TERMINAL-IMPLEMENTATION.md](TERMINAL-IMPLEMENTATION.md) and
+[PROJECT-STATUS.md](../../PROJECT-STATUS.md) for persistent services, ABI
+`0x0410`, writable storage and the signed disk-backed `.nexe` loader.
+
+| Area | What existed at this snapshot | Limit for a terminal at this snapshot |
 | --- | --- | --- |
 | Framebuffer and text | `nova-graphics` validates a 32-bit RGB Limine framebuffer, clips primitives, provides a 5x7 bitmap font and text measurement, and draws the kernel boot screen (`kernel/src/main.rs`). | The `Display` value is local to boot and is dropped. No user process can map or draw to the framebuffer. The font folds lowercase to uppercase and defines only `A–Z`, `0–9`, space and `: - . / _`; other characters render as `?`. |
 | Keyboard input | `nova-input` decodes PS/2 scan-code set 1, tracks Shift/Ctrl/Alt/Caps Lock and queues up to 64 events. `kernel/src/drivers/keyboard.rs` initializes i8042, routes IRQ1 to vector `0x61` and runs a boot self-test. | The self-test releases its IRQ route and tears down the controller before boot halts. No key event reaches user space. `KeyEvent` has no modifier snapshot, and no blocking input wait exists. F10 is decoded (`0x44` → `KeyCode::F10`), including in host tests. Fn is not a PS/2 scan-code key in this decoder. |

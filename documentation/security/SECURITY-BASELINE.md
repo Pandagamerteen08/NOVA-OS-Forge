@@ -255,8 +255,9 @@ certification and do not cover every general application flow.
   available to the unauthenticated built-in Settings app for non-security
   settings (an explicit owner-approved decision recorded in the FS-1
   acceptance report; approved 2026-12-26). Accounts `OP_STATUS` is an
-  intentionally unauthenticated readiness/owner-flag probe that exposes no
-  credentials or account records and grants no authorization (recorded Low,
+  intentionally unauthenticated probe that exposes readiness/owner-state,
+  signed-in/locked flags and an account count but no credentials or account
+  records, and grants no authorization (recorded Low,
   accepted by the owner on 2026-12-26). Remaining limitation: there is still no OS-wide application
   login gate and user-facing apps run unauthenticated until a session binds
   them; storage has no process-death IPC callback and reaps dead owners during

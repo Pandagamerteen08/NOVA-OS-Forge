@@ -87,7 +87,7 @@ The short current capability position is:
 | --- | --- | --- |
 | FAT12, FAT16 | Validated; mounted read-only | Host, QEMU block-test and storage-probe evidence. No write or format path. |
 | FAT32 | Validated; mounted read-only and read/write; formattable by the installer for the ESP only | Bounded writer: ASCII names up to 64 bytes, depth 16, generated 8.3 aliases, no real-clock timestamps, permissions, fsck or power-loss suite. Runtime FAT32 system volume is writable. |
-| NovaFS | Validated; mounted read/write; formattable by the installer on system, recovery and data partitions | Bounded model: first 16 MiB, 128 KiB files, 16 entries per directory, 8 path components. No unified runtime namespace service, quotas, encryption or QEMU crash-consistency suite. FS-1 (2026-12-26) added bounded NovaFS runtime read/write behind the storage service. |
+| NovaFS | Validated; mounted read/write; formattable by the installer on system, recovery and data partitions | Bounded model: first 16 MiB, 128 KiB files, 16 entries per directory, 8 path components. Bounded runtime namespace operations behind the storage service (FS-1, 2026-12-26); no general VFS, quotas, encryption or QEMU crash-consistency suite. |
 | exFAT, NTFS, ext2/3/4, Btrfs, XFS, UDF, HFS+, APFS, ZFS, ReFS, F2FS, ISO 9660 | Signature detection hints only (exFAT, NTFS, ext2/3/4, XFS); never mounted, parsed or modified | exFAT uses the 8-byte OEM identifier `EXFAT` padded with spaces; FAT variants and NovaFS are enabled validated formats, not hints. Non-matching partitions are tried as NovaFS only when a valid NovaFS superblock is present and are otherwise skipped. |
 
 Storage-service limits as verified on 2026-12-21 (historical snapshot; FS-1

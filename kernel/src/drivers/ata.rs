@@ -5,8 +5,9 @@
 //! kernel grants write access only through the trusted storage service and
 //! only against the boot-selected disk; host disks are never touched.
 
-// The read-only transport API is consumed by the kernel storage capability in
-// ordinary builds and by the dedicated block-test report. Keeping the module
+// The ATA PIO read path is consumed by the kernel read-only block reader and the
+// dedicated block-test report; the write/flush path is granted only to the
+// trusted storage service. Keeping the module
 // compiled in both configurations without duplicating the PIO code means one
 // of the two consumers may not reference the public transport in a given build.
 #![cfg_attr(not(feature = "block-test"), allow(dead_code))]
@@ -101,7 +102,7 @@ pub const ATA_SLAVE: u8 = 1;
 /// Number of primary-channel devices with cached geometry.
 const DRIVE_COUNT: usize = 2;
 
-/// Geometry of the read-only primary-master transport.
+/// Geometry of the primary-master ATA PIO transport.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BlockGeometry {
@@ -275,7 +276,8 @@ pub fn read_blocks(lba: u64, count: u32, out: &mut [u8]) -> Result<(), &'static 
 /// The request is validated against the device geometry and the output slice
 /// before any hardware command is issued. Blocks are read one at a time into
 /// a 512-byte stack buffer; data is copied to `out` only after that sector's
-/// read succeeds. No write command exists in this transport.
+/// read succeeds. Separate write/flush helpers exist for the trusted storage
+/// service and are not reachable through this read-only helper.
 #[allow(dead_code)]
 pub fn read_blocks_for(
     drive: u8,

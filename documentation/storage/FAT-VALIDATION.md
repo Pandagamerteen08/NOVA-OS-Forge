@@ -350,8 +350,8 @@ untrusted data.
 
 ## 12. Host tests
 
-`cargo test -p nova-storage` runs 156 unit tests and 3 `compile_fail`
-doctests: 159 tests in total. The FAT module adds 67 unit tests. The other unit
+`cargo test -p nova-storage` ran 159 tests at the FS-1 record (163 in the
+current tree): 156 unit tests and 3 `compile_fail` doctests. The FAT module adds 67 unit tests. The other unit
 tests are 13 block-device, 43 GPT, 21 partition-view and 12 generic-range
 tests.
 

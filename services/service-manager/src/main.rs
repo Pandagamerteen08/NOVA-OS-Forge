@@ -32,7 +32,9 @@ use common::{
     ipc_receive_identity_poll, ipc_reply_bytes, ipc_send_oneway, log_number, log_text, read_struct,
     service_start, uptime_millis, wait_try, yield_now,
 };
-use nova_service_manager::handles::{close_received_handles, received_handle_count};
+use nova_service_manager::handles::{
+    close_received_handles, close_undispatched, received_handle_count,
+};
 use nova_service_manager::{
     AttemptOutcome, FailureReason, LifecycleState, RUNTIME_BOOT_ORDER, RUNTIME_ON_DEMAND_SERVICES,
     ServiceId, ServiceRuntime, TickOutcome, runtime_service_graph,
@@ -960,10 +962,22 @@ fn event_loop() -> ! {
         match ipc_receive_identity_poll(ENDPOINT_HANDLE, buffer_ptr, MAX_IPC as u32, 1) {
             Ok(response) => {
                 if response.response.reply_handle == 0 {
+                    let _ = close_undispatched(
+                        None,
+                        &response.response.installed_handles,
+                        response.response.handle_count,
+                        close_handle,
+                    );
                     continue;
                 }
                 let payload_len = response.response.payload_len as usize;
                 if payload_len > MAX_IPC {
+                    let _ = close_undispatched(
+                        Some(response.response.reply_handle),
+                        &response.response.installed_handles,
+                        response.response.handle_count,
+                        close_handle,
+                    );
                     continue;
                 }
                 let now = current_time_ms(&mut fallback_ms);

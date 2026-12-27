@@ -6,7 +6,9 @@ The QEMU fixture and harness update is `3291643`. This is a read-only
 filesystem-layer capability below the roadmap's desktop phases. The resolver
 itself mounts no volume and has no VFS, path namespace, file descriptor table or
 permissions model; a separate validated mount boundary with bounded handles now
-uses it in [FAT-MOUNT.md](FAT-MOUNT.md). There is no write path.
+uses it in [FAT-MOUNT.md](FAT-MOUNT.md). This read-only reader layer has no
+write path; runtime FAT32 and NovaFS writers live in the trusted storage
+service.
 
 ## 1. Purpose and architecture
 
@@ -195,8 +197,9 @@ diagnostics.
 
 ## 7. Host tests
 
-`cargo test -p nova-filesystem` runs 107 tests; 14 are new path tests (93 were
-present after the file-reading milestone). Tests use the real validated path
+`cargo test -p nova-filesystem` had 107 tests at this milestone (191 tests in
+the current tree); 14 were new path tests (93 were present after the
+file-reading milestone). Tests use the real validated path
 `BlockReader -> gpt::parse -> PartitionView -> fat::validate -> FatTable` with
 recorded block reads.
 
@@ -348,7 +351,8 @@ Limits:
 
 A read-only mount boundary and file-handle layer now exist in
 [FAT-MOUNT.md](FAT-MOUNT.md): `ReadOnlyFatMount` binds one validated volume to
-bounded handles with explicit lifetimes, still with no write path, no general
+bounded handles with explicit lifetimes, still with no write path in this
+read-only layer, no general
 VFS and no application loading. It is exercised on the block-test entry across
 FAT12, FAT16 and FAT32. Still outside that layer: a VFS, application-facing
 file ABI, filesystem-backed ELF loading and any writable filesystem.

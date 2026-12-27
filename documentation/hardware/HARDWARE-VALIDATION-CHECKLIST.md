@@ -227,6 +227,11 @@ a result against an unrecorded binary.
 - Test at least one intentionally corrupted chain or backup GPT header on a
   separate disposable image and record the typed rejection; no repair is
   expected.
+- Separately validate physical runtime writes on disposable FAT32 and NovaFS
+  media through the storage service: create, write, flush, unmount, reboot and
+  read back the files, with per-user grant denial and dirty-unmount refusal.
+  QEMU already covers this in `storage_write`; physical validation is **NOT
+  RUN**.
 - Expected evidence: complete `[GPT]`, `[PARTITION]`, `[FAT]` and mount lines,
   independent host checksum comparison, unchanged image hash and unsupported
   media notes (large >2 TB disks, non-512-byte sectors, MBR-only layouts remain
@@ -252,11 +257,12 @@ a result against an unrecorded binary.
 
 ### P11. Shutdown, halt and reboot behavior
 
-- Confirm the normal path reaches the Terminal prompt and remains responsive
-  without unexpected resets or interrupt storms on the target machine. After
-  Terminal exit/fault or test completion, confirm the kernel reports cleanup
-  and reaches its controlled halt (`[BOOT] CPU entering halt state.`) without
-  resets or interrupt storms.
+- Confirm the normal path reaches the neutral session (not an automatic
+  Terminal), Ctrl+Alt+T opens Terminal and Ctrl+Alt+Q returns to the session,
+  and the machine remains responsive without unexpected resets or interrupt
+  storms. After a contained Terminal or test fault, confirm the kernel reports
+  cleanup and the supervisor recovers or halts as designed without resets or
+  interrupt storms.
 - Verify reset power-cycle behavior manually and record whether the machine
   requires a cold power cycle. `SYS_POWER` implements ACPI S5 shutdown and QEMU
   8042 restart fallback behind `ServiceControl`; it is not exercised by a

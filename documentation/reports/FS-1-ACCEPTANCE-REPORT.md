@@ -317,10 +317,10 @@ High findings and the following open items:
 | Medium M-A | Unauthenticated built-in applications could obtain privileged service endpoints from the service-manager registry, and update/recovery/package/settings handlers did not check caller identity. An unauthenticated app could stop update/recovery/package/display, trigger update/recovery cycles, modify settings or inspect managed service endpoints. | **Fixed and retested.** The registry uses call 48, validates the identity record and applies the System/allowlist policy described in section 1; update, recovery and package require System for privileged operations and settings requires System for `OP_RESET`. `CallerIdentity::is_system_service()` is shared by services. Host tests, the 8-test QEMU boot suite and all 11 runtime scenarios were rerun on the rebuilt candidate; the `ui`, `logging`, `window` and package paths confirm built-in apps still resolve their needed services while privileged operations are denied. |
 | Medium M-B | Accounts `BOUND_CALLER`/session state was process-local while live kernel `User` principals survived an accounts service restart, losing the single-session invariant and leaving old session storage authority alive. | **Fixed and retested.** `PrincipalTable::revoke_all_users()` lowers every live `User` principal to `Unauthenticated` with PID/instance preserved; kernel capability teardown invokes it when the last process holding `IdentityAuthority` (object 1) exits, fail-closed on accounts restart, leaving `System`/unauthenticated records unchanged. Host test `revoke_all_users_lowers_every_user_and_keeps_system_and_unauthenticated` passes; the QEMU `storage_write` cleanup fixture binds a standard user and exits, and `core/test_boot.py` verifies the kernel log `[IDENTITY] revoked live user principals after authority exit: 1`. |
 | Low L-1 | Legacy `VOLUMES`/`VOLUME_ENUMERATE` keep a fixed five-slot count with hidden zeroed entries. | **Owner-approved (2026-12-26) and documented for FS-1.** See section 12 for bounds, ambiguity, information-disclosure assessment and the additive versioned-enumeration compatibility plan. No existing interface changed. |
-| Low L-2 | Accounts `OP_STATUS` is an unauthenticated status probe. | **Owner-approved (2026-12-26) and documented.** It returns only readiness/owner-created status flags; it exposes no credentials, password material or account records, grants no authorization, and setup/status flows use it. It remains a Low; restricting it is deferred until a login UI or session owner needs a stricter probe. |
+| Low L-2 | Accounts `OP_STATUS` is an unauthenticated status probe. | **Owner-approved (2026-12-26) and documented.** It returns readiness and owner-state flags plus signed-in/locked state flags and an account count; it exposes no credentials, password material or account records, grants no authorization, and setup/status flows use it. It remains a Low; restricting it is deferred until a login UI or session owner needs a stricter probe. |
 | Low L-3 | Documentation drift: `STORAGE-ARCHITECTURE.md` reported stack 51,856 instead of 51,872/11,975 samples; `PROJECT-STATUS.md` said 48 calls 0-47; this report lacked dedicated application-identity, volume-enumeration and filesystem-boundary sections and misquoted `tools/README.md` lines 52-53 (DMA is on line 54). | **Fixed.** Stack figures, syscall count and the protected-file quote (now lines 52-54) are corrected; sections 11-14 add the dedicated reviews. The owner approved the protected `tools/README.md` correction on 2026-12-26 and it is now applied (`eight` tests with `storage_write` after `storage_probe`, lines 52-54). |
 | Low L-4 | Existing documented product limits: FAT32 is not journaled and has no fsck/repair; NovaFS recovery is host fault-sweep tested but has no QEMU multi-boundary crash suite; five-slot volume table; request-driven dead-owner reaping; one accounts session controller; no quotas; CI and physical hardware NOT RUN. | **Documented and dispositioned.** See sections 10 and 13; none blocks FS-1 acceptance within the stated guarantees. |
-| Informational I-1 | IPC sender identity is captured when a message is queued; revoking a principal or closing an endpoint does not retract an already queued in-flight message. | **Recorded, no bypass found.** Receivers validate the captured identity against current authorization when they process the request; storage rechecks live identity and grants at dispatch. Future descriptor revocation is out of FS-1 scope. |
+| Informational I-1 | IPC sender identity is captured when a message is queued; revoking a principal or closing an endpoint does not retract an already queued in-flight message. | **Recorded; residual risk, not fully closed (pre-desktop security follow-up).** The kernel validates the captured identity structurally and checks the sender PID/instance is live when delivering, but it does not re-read the current role after revocation. Revocation keeps PID/instance, so a request queued while bound can still present its pre-revocation role to a receiver that dispatches it later; grants and handle ownership are still rechecked at dispatch. Closing this needs current-identity refresh at delivery and/or a current-role query available to receivers. |
 
 ### Pass 3: pre-commit change-set review (2026-12-26)
 
@@ -563,16 +563,17 @@ empty state.` because apps start unauthenticated.
 
 ## 12. Volume enumeration assessment
 
-- **Legacy interfaces:** `STORAGE_OP_VOLUMES` returns `VOLUME_COUNT` fixed at
-  five slots with hidden entries zeroed; `STORAGE_OP_VOLUME_ENUMERATE` returns
-  up to five fixed-slot entries, zeroing hidden slots and appending non-slot
-  partitions for authorized administrators while capacity remains. The
-  underlying volume table is fixed at five slots and the installer layout has
+- **Legacy interfaces:** `STORAGE_OP_VOLUMES` returns `reply.count` equal to
+  the current mounted-slot count (0 to 5) inside a fixed five-entry array with
+  unused entries zeroed; `STORAGE_OP_VOLUME_ENUMERATE` returns the mounted and
+  tombstone entries first, then appends non-slot partitions for authorized
+  administrators while the five-entry capacity remains. The underlying volume
+  table is fixed at five slots and the installer layout has
   five partitions; no valid granted volume can become inaccessible because
   every granted volume keeps its stable slot index and access through
   `VOLUME_RECORD` and file/directory operations regardless of enumeration.
 - **Ambiguity and bounds:** an authorized caller can infer that the slot table
-  has five entries (a documented Low); a zeroed entry is indistinguishable
+  has a fixed five-entry array with the current mounted count in `reply.count` (a documented Low); a zeroed entry is indistinguishable
   from an empty or unauthorized slot. This does not leak volume contents,
   labels, identities or grants, and unauthorized callers are denied before
   mount-mode or slot checks. Requests are bounded to the fixed record and

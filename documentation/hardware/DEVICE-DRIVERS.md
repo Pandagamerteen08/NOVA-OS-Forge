@@ -5,8 +5,9 @@ D3.4-D3.6 entries are bounded QEMU demonstrations, not a general driver model
 or IOMMU implementation. Current QEMU-verified runtime drivers: ATA PIO
 read/write/flush behind the trusted storage service, PS/2 keyboard and mouse,
 xHCI USB HID keyboard/mouse with disconnect/re-attach, Intel HDA playback and
-VirtIO-net (IPv4 DHCP/ARP/ICMP/DNS/UDP/TCP); e1000e is library/catalog only and
-not acceptance-covered. The firmware framebuffer feeds the ring-3
+VirtIO-net (IPv4 DHCP/ARP/ICMP/DNS/UDP/TCP); the e1000e runtime fallback is
+wired in `kernel/src/hardware.rs` but is not acceptance-covered (the `network`
+scenario uses VirtIO-net). The firmware framebuffer feeds the ring-3
 display/compositor service. **Not implemented (D-144 pre-desktop order):**
 VirtIO block, AHCI SATA, NVMe and USB mass storage; all are reported as
 unsupported.
@@ -144,10 +145,11 @@ issued. The ATA layer repeats its own LBA and count checks, so a direct call
 cannot bypass the hardware limits. The interface is portable and has no ATA
 types; see [BLOCK-DEVICE.md](../storage/BLOCK-DEVICE.md).
 
-The read-only ATA transport is present in the production kernel, but only the
-trusted ring-3 storage service receives a block capability; the production
-supervisor queries the service's real volume state and reports no device
-without failing startup. Legacy ATA report strings are compiled only for the
+The ATA PIO transport (read/write/flush and read-only helpers) is present in
+the production kernel; only the trusted ring-3 storage service receives the
+writable block capability, and the kernel's disk-backed `.nexe` loader uses the
+read-only path. The production supervisor queries the service's real volume
+state and reports no device without failing startup. Legacy ATA report strings are compiled only for the
 `block-test` feature. The exhaustive block-test diagnostic builds a temporary
 single-entry image outside the repository and attaches a disposable disk;
 only that diagnostic probes the primary channel for ATA/GPT/FAT checks.
@@ -161,7 +163,9 @@ for the selected sectors, boots the temporary block-test diagnostic image on an
 i440fx machine, compares the serial checksums and verifies that the complete
 image SHA-256 is unchanged. The three FAT volumes also contain deterministic
 table data for the read-only entry and chain checks. The image is deleted after
-the test. The kernel has no ATA write command. Ordinary production boot attaches
+the test. The `block-test` entry issues no ATA write command and its disk hash
+stays unchanged; runtime ATA PIO writes are verified separately by
+`storage_write`. Ordinary production boot attaches
 no disk and is checked for the absence of legacy `[ATA]`, `[STORAGE]`,
 `[GPT]`, `[PARTITION]` and `[FAT]` test output, and for the real no-device
 storage state reported by the supervisor. The isolated `storage_probe`

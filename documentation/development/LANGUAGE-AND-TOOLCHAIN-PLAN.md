@@ -326,7 +326,7 @@ GitHub's language statistics.
 | L2.2 | Implement K3.3 page-table ownership, allocation, mapping and unmapping in Rust | Complete and QEMU-verified (K3.3) |
 | L2.3 | Implement K3.4 kernel virtual address space, protection boundaries and heap in Rust | Complete and QEMU-verified (K3.4) |
 | L3 | ACPI and PCI discovery in Rust, including AML table consumption | ACPI/PCI and table discovery implemented and QEMU-verified; AML interpretation not implemented |
-| L4 | Native driver/resource framework in Rust | Partially implemented (bounded QEMU `edu` driver, MSI/DMA, ATA PIO read/write/flush, PS/2 keyboard and mouse, xHCI USB HID, HDA audio, VirtIO-net/e1000e and resource claims); general dynamic driver framework and D-144 storage drivers remain future |
+| L4 | Native driver/resource framework in Rust | Partially implemented (bounded QEMU `edu` driver, MSI/DMA, ATA PIO read/write/flush, PS/2 keyboard and mouse, xHCI USB HID, HDA audio, VirtIO-net, e1000e runtime fallback not acceptance-covered, and resource claims); general dynamic driver framework and D-144 storage drivers remain future |
 | L5 | Evaluate a C or C++ integration only if a real driver or library requires it | Under evaluation (conditional; not adopted) |
 | L6 | Evaluate shader tooling when a GPU backend is justified | Not adopted; later (requires approved GPU backend) |
 | L7 | Evaluate application runtimes after user space and ABI exist | Not adopted; long-term (requires approved runtime) |

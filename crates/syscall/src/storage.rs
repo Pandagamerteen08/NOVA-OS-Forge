@@ -1,4 +1,4 @@
-//! Versioned client protocol for the trusted read-only storage service.
+//! Versioned client protocol for the trusted storage service (read-only FAT12/16; bounded read/write FAT32 and NovaFS).
 //!
 //! These records travel as bounded IPC payloads between ordinary clients and
 //! the ring-3 storage/filesystem service. The kernel does not parse them: it

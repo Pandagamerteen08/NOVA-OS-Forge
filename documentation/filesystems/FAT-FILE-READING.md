@@ -6,8 +6,9 @@ checker are in `89f974e`. Path-based opening now builds on this layer through
 `open_file_path*`; see [FAT-PATH-RESOLUTION.md](FAT-PATH-RESOLUTION.md). This
 is a read-only filesystem submilestone below the roadmap's desktop phases. This
 file layer itself does not mount a volume; the separate validated read-only
-mount boundary is [FAT-MOUNT.md](FAT-MOUNT.md). No VFS exists and no write path
-exists.
+mount boundary is [FAT-MOUNT.md](FAT-MOUNT.md). No VFS exists; this read-only
+layer has no write path (runtime FAT32 and NovaFS writers live in the trusted
+storage service).
 
 ## 1. Purpose and architecture
 

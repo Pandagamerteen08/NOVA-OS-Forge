@@ -153,10 +153,12 @@ verification. They cover:
 - Capacity overflow and transport errors.
 - Returning the wrapped transport through `into_inner`.
 
-`cargo test -p nova-storage` runs 159 tests in total: 13 for this layer, 43 for
-GPT, 21 for the partition view, 12 for the generic bounded range and 67 for FAT
-validation, plus three `compile_fail` doctests that prove a caller cannot build
-a `PartitionEntry`, reach a range-based `PartitionView` or fabricate a `FatVolume`. `cargo test -p nova-filesystem` now runs 121 tests covering packed
+`cargo test -p nova-storage` ran 159 tests in total at the FS-1 record (163 in
+the current tree): 13 for this layer, 43 for GPT, 21 for the partition view, 12
+for the generic bounded range and 67 for FAT validation, plus three
+`compile_fail` doctests that prove a caller cannot build a `PartitionEntry`,
+reach a range-based `PartitionView` or fabricate a `FatVolume`. At that record
+`cargo test -p nova-filesystem` ran 121 tests (191 in the current tree) covering packed
 FAT12, FAT16 and FAT32 entry decoding, copy selection, exact reads, marker
 classes, bounded chains, directories, long names, file reading, path resolution
 and the read-only mount/handle layer.

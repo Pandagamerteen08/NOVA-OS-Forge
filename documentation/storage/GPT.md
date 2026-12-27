@@ -271,7 +271,7 @@ at the last LBA. The parser does not reconstruct, rewrite or promote a copy.
 
 ## 10. Host tests
 
-`cargo test -p nova-storage` runs 159 tests: 13 block-device, 43 GPT, 21
+`cargo test -p nova-storage` ran 159 tests at the FS-1 record (163 in the current tree): 13 block-device, 43 GPT, 21
 partition-view, 12 generic-range and 67 FAT-validation tests, plus three
 `compile_fail` doctests. The GPT tests include:
 

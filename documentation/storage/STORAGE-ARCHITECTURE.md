@@ -155,8 +155,9 @@ in ordinary and `block-test` builds. The test entry reads its first, middle and
 last sector through `BlockReader`; it does not use a separate test-only read
 path. The legacy ATA report strings are compiled only in `block-test` so
 ordinary normal-boot output preserves its no-legacy-ATA-marker assertions. On
-ordinary boot the read-only transport is reachable only through the trusted
-storage service described below; ordinary applications never get a block
+ordinary boot the ATA PIO transport (read/write/flush for the trusted storage
+service, read-only for the kernel's disk-backed `.nexe` loader) is reachable
+only through kernel-granted handles; ordinary applications never get a block
 handle. A normal QEMU boot attaches no disk, so the service reports no device
 and startup continues with `Storage service: no device.`, `Storage service
 volumes: 0` and `Supervisor storage state: no device.`.
@@ -305,8 +306,8 @@ operations (1-18), `VOLUME_RECORD` (19), `FLUSH_VOLUME` (20), `UNMOUNT` (21),
 `VOLUME_ENUMERATE` (22), `PARTITION_ENUMERATE` (23), `LIST_DIR_V2` (24) and
 `STORAGE_STATS` (25). Runtime per-user disk quotas are not enforced (the
 `TempQuota` policy in `crates/filesystem` is host-tested only).
-`VOLUME_ENUMERATE` keeps mounted/tombstone entries in its first `VOLUME_COUNT`
-slots and appends non-slot partitions up to five entries; an unmounted
+`VOLUME_ENUMERATE` returns the `VOLUME_COUNT` mounted/tombstone entries first
+and appends non-slot partitions while the five-entry capacity remains; an unmounted
 tombstone keeps its saved ID, geometry, partition index, filesystem type and
 label, reports `mode = STORAGE_MOUNT_NONE`, `mounted = 0`,
 `refusal_reason = STORAGE_REFUSAL_UNMOUNTED` and zero capabilities.
@@ -909,8 +910,9 @@ global ABI `VERSION_VALUE = 0x0410` and `ABI_RECORD_VERSION = 1` are not bumped
    refusal or mode status (`STATUS_NOT_SUPPORTED` for read-only FAT12/16
    mounts and read-only media); a write request on a writable volume without
    a write grant remains `STATUS_PERMISSION`. The legacy `VOLUMES` reply and
-   `VOLUME_ENUMERATE` keep fixed slot counts with hidden entries zeroed
-   (documented Low: an unprivileged caller can see the slot count).
+   `VOLUME_ENUMERATE` report the current mounted-slot count in `reply.count`
+   with unused entries of the fixed five-entry array zeroed (documented Low:
+   an unprivileged caller can see the mounted-slot count).
 5. **Handle ownership, reaping and stale protection.** File and directory
    handles store the complete opening `CallerIdentity`. A different principal,
    account, UID, GID or role gets `STATUS_PERMISSION`; the same user with a
@@ -1049,10 +1051,10 @@ by the QEMU probe evidence.
   reaps handles of dead process instances with `SYS_IDENTITY_VERIFY` at request
   dispatch, not through an asynchronous process-death callback; accounts has a
   single active session controller; user-facing apps run unauthenticated until
-  a session binds them and there is no OS-wide application login gate; there
-  is no per-user disk quota. The legacy `VOLUMES` reply keeps a fixed slot
-  count with hidden entries zeroed, so an authorized volume-enumeration caller
-  can still observe the fixed count (recorded Low). Legacy clients that use
+  a session binds them and there is no OS-wide application login gate;   there is no per-user disk quota. The legacy `VOLUMES` reply reports the
+  current mounted-slot count in `reply.count` inside a fixed five-entry array
+  with unused entries zeroed, so an authorized volume-enumeration caller can
+  still observe the mounted-slot count (recorded Low). Legacy clients that use
   `SYS_IPC_RECEIVE` instead of call 48 are unauthenticated and fail closed for
   storage. The kernel remains the trusted computing base for principal records,
   and physical hardware has not been tested.

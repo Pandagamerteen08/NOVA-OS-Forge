@@ -3,7 +3,8 @@
 **Status:** Implemented in `nova-filesystem`, host-tested and locally
 QEMU-verified on the block-test entry on 2026-12-15. The mount is a bounded
 read-only layer. It is not a VFS, has no write path and has no application
-syscall interface.
+syscall interface; runtime FAT32 and NovaFS writes live in the trusted
+storage service.
 
 ## 1. Purpose
 
