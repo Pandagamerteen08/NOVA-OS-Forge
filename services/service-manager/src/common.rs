@@ -1317,8 +1317,38 @@ pub fn storage_create(endpoint: u64, volume: u32, path: &str) -> Result<(), i32>
 /// (FAT32 or NovaFS) and ensures `/system` exists. The storage service owns
 /// the authority on mount writability, so services do not race with extra
 /// write/remove probes at boot; every real write still reports its failure.
+///
+/// Services start concurrently and can hit a busy, slow or briefly timed-out
+/// storage endpoint while it is still serving another startup request. Retry
+/// transient statuses within a bounded 15-second window instead of treating
+/// the service as having no writable storage for the rest of the boot.
 pub fn find_writable_volume(endpoint: u64) -> Option<u32> {
-    let volumes = storage_volumes(endpoint).ok()?;
+    let start = uptime_millis();
+    let mut retries = 0u32;
+    let volumes = loop {
+        match storage_volumes(endpoint) {
+            Ok(volumes) => break volumes,
+            Err(status)
+                if (status == nova_syscall::STATUS_BUSY
+                    || status == nova_syscall::STATUS_STATE
+                    || status == nova_syscall::STATUS_TIMEOUT)
+                    && retries < 64 =>
+            {
+                retries += 1;
+                let expired = match (start, uptime_millis()) {
+                    (Some(start), Some(now)) => now.saturating_sub(start) >= 15_000,
+                    _ => retries >= 16,
+                };
+                if expired {
+                    return None;
+                }
+                for _ in 0..64 {
+                    yield_now();
+                }
+            }
+            Err(_) => return None,
+        }
+    };
     let count = volumes.count.min(MAX_STORAGE_VOLUMES as u32);
     let mut index = 0u32;
     while index < count {
