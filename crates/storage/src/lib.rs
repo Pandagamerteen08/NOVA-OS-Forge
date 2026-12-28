@@ -30,6 +30,7 @@
 #[cfg(test)]
 extern crate std;
 
+pub mod exfat;
 pub mod fat;
 pub mod gpt;
 pub mod gpt_write;

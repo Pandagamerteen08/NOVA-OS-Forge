@@ -226,8 +226,12 @@ const fn descriptor(
 
 /// Registered formats in stable [`FormatId`] order.
 ///
-/// Only FAT12/16/32 and NovaFS are enabled. All other official targets stay
-/// disabled until FS-2 and later phases pass their audit and acceptance gates.
+/// Only FAT12/16/32 and NovaFS are enabled. exFAT records level `Validated`
+/// for the host-tested bounded boot-region parser and library reader/writer in
+/// `nova_filesystem::exfat`, but stays disabled: it has no storage-service
+/// mount, grant, authorization or QEMU path yet, so it is not advertised as
+/// mountable. All other official targets stay disabled until their phases pass
+/// their audit and acceptance gates.
 pub const FORMATS: [FormatDescriptor; 12] = [
     descriptor(
         FormatId::Unknown,
@@ -281,11 +285,14 @@ pub const FORMATS: [FormatDescriptor; 12] = [
         ROLE_SYSTEM | ROLE_RECOVERY | ROLE_DATA,
     ),
     descriptor(
+        // Host-tested: boot-region validation plus bounded root-directory
+        // reader/writer in nova_filesystem::exfat. Disabled: not wired to the
+        // storage service and no QEMU evidence yet.
         FormatId::ExFat,
         "exFAT",
         true,
         false,
-        CapabilityLevel::NotImplemented,
+        CapabilityLevel::Validated,
         0,
         0,
     ),
@@ -416,9 +423,17 @@ mod tests {
         assert!(is_enabled(FormatId::Fat32));
         assert!(is_enabled(FormatId::NovaFs));
 
+        let exfat = descriptor_for(FormatId::ExFat);
+        assert!(!exfat.enabled, "exFAT must stay disabled at runtime");
+        assert_eq!(exfat.level, CapabilityLevel::Validated);
+        assert!(!exfat.mounted_read_only());
+        assert!(!exfat.mounted_read_write());
+        assert_eq!(exfat.format_roles, 0);
+        assert!(!exfat.supports_role(ROLE_DATA));
+        assert!(!is_enabled_code(FormatId::ExFat.code()));
+
         for id in [
             FormatId::Unknown,
-            FormatId::ExFat,
             FormatId::Ntfs,
             FormatId::Ext2,
             FormatId::Ext3,

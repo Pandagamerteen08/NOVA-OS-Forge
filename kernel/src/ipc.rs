@@ -11,7 +11,7 @@
 use core::mem::size_of;
 
 use nova_security::principal::delivery_identity;
-use nova_security::{Capability, Handle, ObjectType, Rights};
+use nova_security::{Capability, Handle, ObjectType, Rights, delivery_transfer as transfer_policy};
 use nova_syscall::{
     CallerIdentity, ERROR_FAULT, HandleCloseRequest, HandleCloseResponse, HandleInfoRequest,
     HandleInfoResponse, HandleTransfer, IpcCallRequest, IpcCallResponse, IpcCancelRequest,
@@ -374,7 +374,11 @@ fn prepare_sender(
 /// The receiver must see the sender's current authority, not the send-time
 /// snapshot: a principal revoked, rebound or lowered while the message was
 /// queued is reported with its current fields, and a missing principal or a
-/// different process instance (PID reuse) fails closed.
+/// different process instance (PID reuse) fails closed. The revocation and
+/// rebind cases are exercised at runtime by the `storage_write` fixture; the
+/// `STATUS_PEER_DEAD` branch is defense-in-depth: a sender blocked in the
+/// rendezvous call cannot exit before delivery, so the QEMU fixture does not
+/// reach it. The portable policy is host-tested in `nova_security::principal`.
 fn delivery_sender_identity(sender: &SenderMsg) -> Result<CallerIdentity, i32> {
     let current = crate::principal::identity_for_pid(sender.pid);
     delivery_identity(&sender.identity, current.as_ref()).map_err(|_| STATUS_PEER_DEAD)
@@ -384,19 +388,19 @@ fn delivery_sender_identity(sender: &SenderMsg) -> Result<CallerIdentity, i32> {
 ///
 /// A transfer descriptor carries only authority the sender still holds; a
 /// closed, revoked or replaced source handle invalidates the queued transfer
-/// fail-closed.
+/// fail-closed. The kernel lookup is joined to the portable policy in
+/// `nova_security::delivery_transfer`, which host tests cover directly. This
+/// runtime rejection is defense-in-depth: a sender blocked in the rendezvous
+/// call cannot close handles or exit before delivery, so the QEMU fixture does
+/// not reach it and the label stays honest.
 fn delivery_transfer(sender_pid: u64, transfer: &TransferCap) -> Result<Capability, i32> {
     let live = capability::require(
         sender_pid,
         transfer.source,
         transfer.capability.object_type,
         transfer.capability.rights,
-    )
-    .map_err(|_| STATUS_STALE_HANDLE)?;
-    if live.object_id != transfer.capability.object_id {
-        return Err(STATUS_STALE_HANDLE);
-    }
-    Ok(transfer.capability)
+    );
+    transfer_policy(&transfer.capability, live).map_err(|_| STATUS_STALE_HANDLE)
 }
 
 /// Delivers one sender message directly into the receiver's address space.

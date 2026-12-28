@@ -22,12 +22,17 @@
 //! volume IDs, aliases, removable-media policy and per-user temporary quotas.
 //! [`volume`] defines volume identity derivation, mount records/modes, mount
 //! grants, refusal/error classes and safe unmount/flush lifecycle policy.
-//! [`format_registry`] is the format-registry seam; only FAT12/16/32 and
-//! NovaFS are enabled. FAT remains read-only in this crate.
+//! [`exfat`] adds a bounded host-tested exFAT reader/writer for the FS-2
+//! first stage: validated boot regions, root-directory files, ASCII names and
+//! contiguous small-file writes. It is not wired to the storage service yet;
+//! the registry keeps exFAT disabled. [`format_registry`] is the
+//! format-registry seam; only FAT12/16/32 and NovaFS are enabled. FAT remains
+//! read-only for FAT12/16 in this crate.
 
 pub mod authorization;
 pub mod backup;
 pub mod discovery;
+pub mod exfat;
 pub mod fat;
 pub mod fat_write;
 pub mod format_registry;

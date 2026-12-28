@@ -499,8 +499,10 @@ empty state.` because apps start unauthenticated.
 - Legacy `VOLUMES` and `VOLUME_ENUMERATE` keep fixed slot counts with hidden
   zeroed entries (Low L-1; section 12). FAT12/FAT16 remain read-only; FAT32 is
   not journaled and has no fsck/repair; NovaFS recovery guarantees are
-  host-sweep-tested within section 13's boundaries; FS-2 has not started and no
-  foreign filesystem is enabled.
+  host-sweep-tested within section 13's boundaries; at this FS-1 closeout no
+  foreign filesystem was enabled. Current status: FS-2 has a bounded
+  host-tested exFAT library stage; exFAT remains disabled in the registry and
+  no foreign filesystem is runtime-enabled (see [EXFAT-DESIGN.md](../filesystems/EXFAT-DESIGN.md)).
 - Informational (later closed): at this pass revocation did not retract an
   already queued in-flight IPC message; receivers authorized at dispatch from
   the captured identity. The 2026-12-27 follow-up resolves the sender's current

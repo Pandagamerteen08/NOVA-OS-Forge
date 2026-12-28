@@ -3838,6 +3838,17 @@ def _check_storage_write(args, qemu, run_temp, iso, report_dir):
             "storage_write boot1: role-none bind revoked the user principal to "
             "Unauthenticated, denied storage, and rebound with a fresh session generation"
         )
+    if "[STORAGE-WRITE] queued ipc gate=busy" not in serial1:
+        p.failed(
+            "storage_write boot1 did not prove with a kernel-observable gate that "
+            "the helper's call was queued before revocation."
+        )
+        missing.append("storage_write boot1 queued IPC gate")
+    else:
+        p.ok(
+            "storage_write boot1: the endpoint reported STATUS_BUSY to the probe "
+            "send, proving the helper's call was queued before revocation"
+        )
     if (
         "[STORAGE-WRITE] queued ipc revocation=pass identity=unauthenticated "
         "transfer=pass generation=advanced"
@@ -3854,6 +3865,22 @@ def _check_storage_write(args, qemu, run_temp, iso, report_dir):
             "delivered the current unauthenticated identity, the queued transferred "
             "endpoint was revalidated and installed, and handle generation advanced on "
             "slot reuse"
+        )
+    if (
+        "[STORAGE-WRITE] queued ipc delivery-rejections=defense-in-depth "
+        "policy-tested peer-dead,stale-handle runtime=not-exercised"
+        not in serial1
+    ):
+        p.failed(
+            "storage_write boot1 did not print the honest label for the "
+            "STATUS_PEER_DEAD and STATUS_STALE_HANDLE delivery rejection paths."
+        )
+        missing.append("storage_write boot1 queued IPC rejection label")
+    else:
+        p.ok(
+            "storage_write boot1: the queued-IPC fixture labelled the peer-dead and "
+            "stale-handle delivery rejections as defense-in-depth with portable "
+            "policy tests and no runtime exercise"
         )
     accounts_bootstrap = STORAGE_WRITE_ACCOUNTS_BOOTSTRAP.search(serial1)
     accounts = STORAGE_WRITE_ACCOUNTS.search(serial1)

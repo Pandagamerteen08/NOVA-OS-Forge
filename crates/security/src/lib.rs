@@ -265,6 +265,40 @@ impl CapabilityError {
     }
 }
 
+/// Failure when revalidating a queued handle transfer at delivery.
+///
+/// The kernel resolves the sender's live capability at delivery time; this
+/// portable decision covers both a rejected lookup (closed, revoked or
+/// replaced source handle) and a live handle that now names a different
+/// object (slot reuse).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeliveryTransferError {
+    /// The sender no longer holds the source handle or it names another
+    /// object, so the queued transfer installs nothing.
+    StaleHandle,
+}
+
+/// Revalidates one queued handle transfer against the sender's live lookup.
+///
+/// `expected` is the capability captured at send time. `live` is the result
+/// of the sender's current handle-table lookup for the source handle with the
+/// same object type and rights. The transfer is valid only when that live
+/// capability still names the same object; everything else fails closed.
+///
+pub fn delivery_transfer(
+    expected: &Capability,
+    live: Result<Capability, CapabilityError>,
+) -> Result<Capability, DeliveryTransferError> {
+    let live = live.map_err(|_| DeliveryTransferError::StaleHandle)?;
+    if expected.object_id == 0
+        || live.object_type != expected.object_type
+        || live.object_id != expected.object_id
+    {
+        return Err(DeliveryTransferError::StaleHandle);
+    }
+    Ok(*expected)
+}
+
 /// One handle-table slot.
 #[derive(Clone, Copy)]
 struct HandleSlot {
@@ -987,5 +1021,57 @@ mod tests {
 
         assert_eq!(table.capacity(), 3);
         assert!(table.is_empty());
+    }
+
+    #[test]
+    fn delivery_transfer_rejects_a_stale_or_replaced_source_handle() {
+        let expected = Capability {
+            object_type: ObjectType::Endpoint,
+            object_id: 4,
+            rights: Rights::SEND.union(Rights::TRANSFER),
+        };
+        // The source handle is still live and names the same object.
+        assert_eq!(delivery_transfer(&expected, Ok(expected)), Ok(expected));
+        // A closed, revoked or replaced source handle fails lookup.
+        for error in [
+            CapabilityError::StaleHandle,
+            CapabilityError::InvalidHandle,
+            CapabilityError::WrongType,
+            CapabilityError::InsufficientRights,
+        ] {
+            assert_eq!(
+                delivery_transfer(&expected, Err(error)),
+                Err(DeliveryTransferError::StaleHandle)
+            );
+        }
+        // A reused handle slot that now names another endpoint fails closed.
+        let replaced = Capability {
+            object_type: ObjectType::Endpoint,
+            object_id: 5,
+            rights: expected.rights,
+        };
+        assert_eq!(
+            delivery_transfer(&expected, Ok(replaced)),
+            Err(DeliveryTransferError::StaleHandle)
+        );
+        // A different object type is never a valid queued transfer.
+        let other_type = Capability {
+            object_type: ObjectType::Reply,
+            object_id: 4,
+            rights: Rights::REPLY,
+        };
+        assert_eq!(
+            delivery_transfer(&expected, Ok(other_type)),
+            Err(DeliveryTransferError::StaleHandle)
+        );
+        // A zero object identifier is never deliverable.
+        let zero = Capability {
+            object_id: 0,
+            ..expected
+        };
+        assert_eq!(
+            delivery_transfer(&zero, Ok(expected)),
+            Err(DeliveryTransferError::StaleHandle)
+        );
     }
 }

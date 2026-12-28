@@ -22,15 +22,27 @@ call with a transferred endpoint. The same commit extracts the
 `find_writable_volume` retry bounds into the host-tested `DiscoveryRetry`
 state machine in `crates/service-manager/src/discovery.rs` (five tests) and
 fixes the storage-architecture alt text and pull-request template wording.
-The clean candidate `bebbec0c...` (21,901,312 bytes) built from `07e4c1b`
-(`source_dirty: false`) replaces the prior candidate `76b390a2...`, which is
-preserved as `nova-os-uefi-previous.iso`. FS-2 (exFAT) has not started, the
-D-144 storage-hardware order (VirtIO block, AHCI, NVMe, USB mass storage)
-remains unimplemented, and accessibility/localization runtime, package
-transactions, a separately bootable recovery environment and production
-signing-key separation remain open; therefore the pre-desktop acceptance gate
-is **not yet met**. The rest of this note is the historical 2026-12-20
-progress record.
+The `07e4c1b` candidate `bebbec0c...` (21,901,312 bytes) passed all eight boot
+tests and all eleven runtime acceptance scenarios; its validation record
+already names the clean `07e4c1b` source; the follow-up clean rebuild from the
+ixture-and-FS-2 commit records `source_dirty: false` once the boot suite and
+runtime acceptance finish (final hash in the changelog and candidate
+validation record). The prior candidate `76b390a2...` is archived under
+`D:/Nova OS logs/nova-preserved-isos` before the rebuild. The queued-IPC
+fixture uses a kernel-observable gate (the probe polls the endpoint and
+observes `STATUS_BUSY` before revocation) instead of scheduler yields for
+ordering; after a probe timeout it yields once for fairness. The
+`STATUS_PEER_DEAD` and `STATUS_STALE_HANDLE` kernel rejection paths stay
+labelled as defense-in-depth with portable policy tests. FS-2 (exFAT) has its first
+bounded stage: [EXFAT-DESIGN.md](../filesystems/EXFAT-DESIGN.md),
+`nova_storage::exfat` boot validation and `nova_filesystem::exfat` bounded
+root-directory reader/writer with host tests; exFAT stays disabled in the
+format registry and is not mountable at runtime. The D-144 storage-hardware
+order (VirtIO block, AHCI, NVMe, USB mass storage) remains unimplemented, and
+accessibility/localization runtime, package transactions, a separately
+bootable recovery environment and production signing-key separation remain
+open; therefore the pre-desktop acceptance gate is **not yet met**. The rest
+of this note is the historical 2026-12-20 progress record.
 **Historical progress note (2026-12-20):** Limine A/B boot-entry switching between two separate kernel
 files on the ESP, with service-level rollback, is implemented and verified in
 QEMU/OVMF. Installed systems receive a generated two-entry Limine configuration on the ESP

@@ -56,8 +56,12 @@ serving requests. Opcode 26 (`STORAGE_OP_MOUNT_GRANT`) lets `System` or an
 authenticated `Administrator` set or revoke per-user grants. The fixed
 runtime credential shortcut is removed; UID 0 has no bypass and an
 administrator still needs a data grant. No new filesystem format is enabled;
-FAT12/FAT16 stay read-only, FS-2 has not started, and FAT32/NovaFS runtime
-behavior is otherwise unchanged.
+FAT12/FAT16 stay read-only, FS-2 has a bounded host-tested library stage
+(exFAT boot validation and bounded root-directory reader/writer, registry
+level `Validated` with `enabled = false`; see
+[EXFAT-DESIGN.md](../filesystems/EXFAT-DESIGN.md)) with no storage-service
+mount or QEMU path yet, and FAT32/NovaFS runtime behavior is otherwise
+unchanged.
 
 [![NOVA OS storage: writable ATA and FAT](../../assets/badges/static/storage-read-only.svg)](STORAGE-ARCHITECTURE.md)
 [![NOVA OS filesystem: FAT12, FAT16 and FAT32](../../assets/badges/static/filesystem-fat.svg)](../filesystems/FAT-DIRECTORIES.md)

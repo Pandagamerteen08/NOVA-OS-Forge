@@ -8,15 +8,17 @@ D-123 to D-146, the desktop background policy and corrections to existing
 planning documents. Owner answers Q-014 to Q-036 are recorded; filesystem,
 boot, driver, encryption and desktop implementation wait for phased design,
 owner-approved scope and tests.
-**Last updated:** 2026-12-27 (historical-status note added; assessment text is the 2026-12-21 record).
+**Last updated:** 2026-12-28 (historical-status note added; assessment text is the 2026-12-21 record).
 
-**Post-assessment status (2026-12-27):** FS-1 was committed on `main` as
+**Post-assessment status (2026-12-28):** FS-1 was committed on `main` as
 `f1471a05896a6a9769a3613645355e78ae8d01c6` (2026-12-26) and its validation run
 `52036619416` passed all six jobs. FS-1 adds bounded runtime FAT32 and NovaFS
 read/write behind the authenticated storage service, kernel process
-principals and additive calls 48-51. FS-2 (exFAT) has not started; the storage
-hardware order in D-144 (VirtIO block, AHCI, NVMe, USB mass storage) is not
-implemented. This document remains the historical assessment and rationale
+principals and additive calls 48-51. FS-2 (exFAT) has a bounded host-tested
+library stage (boot validation and bounded root-directory reader/writer;
+registry disabled, no runtime mount; [EXFAT-DESIGN.md](../filesystems/EXFAT-DESIGN.md));
+the storage hardware order in D-144 (VirtIO block, AHCI, NVMe, USB mass
+storage) is not implemented. This document remains the historical assessment and rationale
 for Q-014 to Q-036; current capability evidence is in
 [FILESYSTEM-EXPANSION-PLAN.md](../filesystems/FILESYSTEM-EXPANSION-PLAN.md),
 [STORAGE-ARCHITECTURE.md](../storage/STORAGE-ARCHITECTURE.md) and

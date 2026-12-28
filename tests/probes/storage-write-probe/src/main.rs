@@ -58,16 +58,18 @@ use nova_syscall::{
     IdentityBindRequest, IdentityBindResponse, IdentityInfoRequest, IdentityInfoResponse,
     IdentityVerifyRequest, IdentityVerifyResponse, IpcCallRequest, IpcCallResponse,
     IpcReceiveIdentityResponse, IpcReceiveRequest, IpcReplyRequest, IpcReplyResponse,
+    IpcSendRequest, IpcSendResponse,
     MAX_IPC_PAYLOAD_BYTES, MAX_TRANSFER_HANDLES, OBJECT_TYPE_ENDPOINT,
     PRINCIPAL_KIND_SYSTEM, PRINCIPAL_KIND_UNAUTHENTICATED, PRINCIPAL_KIND_USER,
     PRINCIPAL_ROLE_ADMINISTRATOR, PRINCIPAL_ROLE_NONE, PRINCIPAL_ROLE_SERVICE,
     PRINCIPAL_ROLE_STANDARD, RIGHT_CALL, RIGHT_RECEIVE, RIGHT_SEND, RecordHeader,
     SERVICE_ID_ACCOUNTS, STATUS_BUSY, STATUS_INVALID_ARGUMENT, STATUS_IO, STATUS_NAME_TOO_LONG,
     STATUS_NO_DEVICE, STATUS_NOT_FOUND, STATUS_OK, STATUS_PERMISSION,
-    STATUS_STALE_CONTINUATION, STATUS_STALE_HANDLE, STATUS_STALE_IDENTITY, SYS_ENDPOINT_CREATE,
-    SYS_EXIT, SYS_HANDLE_CLOSE, SYS_HANDLE_INFO, SYS_IDENTITY_BIND, SYS_IDENTITY_INFO,
-    SYS_IDENTITY_VERIFY, SYS_IPC_CALL, SYS_IPC_RECEIVE_IDENTITY, SYS_IPC_REPLY, SYS_SERVICE_START,
-    SYS_WAIT, SYS_WRITE, SYS_YIELD, ServiceStartRequest, ServiceStartResponse,
+    STATUS_STALE_CONTINUATION, STATUS_STALE_HANDLE, STATUS_STALE_IDENTITY, STATUS_TIMEOUT,
+    SYS_ENDPOINT_CREATE, SYS_EXIT, SYS_HANDLE_CLOSE, SYS_HANDLE_INFO, SYS_IDENTITY_BIND,
+    SYS_IDENTITY_INFO, SYS_IDENTITY_VERIFY, SYS_IPC_CALL, SYS_IPC_RECEIVE_IDENTITY,
+    SYS_IPC_REPLY, SYS_IPC_SEND, SYS_SERVICE_START, SYS_WAIT, SYS_WRITE, SYS_YIELD,
+    ServiceStartRequest, ServiceStartResponse,
     is_error,
 };
 
@@ -802,6 +804,42 @@ impl Probe {
         (response.header.status, response)
     }
 
+    /// Sends an empty one-way probe message with a short timeout. Returns the
+    /// kernel status: `STATUS_BUSY` proves another sender (the helper's call)
+    /// is already queued on the endpoint; `STATUS_TIMEOUT` means this probe
+    /// held the pending-sender slot until the timeout removed it again.
+    fn probe_send_status(&mut self, endpoint: u64, timeout_ticks: u64) -> i32 {
+        let request = IpcSendRequest {
+            header: RecordHeader::new(size_of::<IpcSendRequest>() as u32),
+            flags: 0,
+            handle_count: 0,
+            endpoint_handle: endpoint,
+            payload_ptr: 0,
+            payload_len: 0,
+            reserved: 0,
+            timeout_ticks,
+            transfers: [HandleTransfer {
+                handle: 0,
+                rights: 0,
+                reserved: 0,
+            }; MAX_TRANSFER_HANDLES],
+        };
+        let mut response: IpcSendResponse = zeroed();
+        let result = unsafe {
+            syscall4(
+                SYS_IPC_SEND,
+                (&request as *const IpcSendRequest) as u64,
+                size_of::<IpcSendRequest>() as u64,
+                (&mut response as *mut IpcSendResponse) as u64,
+                size_of::<IpcSendResponse>() as u64,
+            )
+        };
+        if is_error(result) || response.header.version != ABI_RECORD_VERSION {
+            fail("probe send syscall failed");
+        }
+        response.header.status
+    }
+
     fn receive_identity(&mut self, endpoint: u64, timeout_ticks: u64) -> IpcReceiveIdentityResponse {
         let payload_ptr = unsafe { core::ptr::addr_of_mut!(REQUEST_BUFFER.0).cast::<u8>() as u64 };
         let request = IpcReceiveRequest {
@@ -928,12 +966,32 @@ impl Probe {
             fail("queued ipc bootstrap identity was not the bound user");
         }
 
-        // Let the helper issue its second, blocking call. Timing does not
-        // matter: the revocation below always happens before this process
-        // calls receive, so delivery resolves the principal after revocation.
-        for _ in 0..2 {
+        // Kernel-observable gate: the endpoint accepts one pending sender.
+        // Poll with short empty sends. While the helper has not yet queued its
+        // call, our probe send claims the sender slot and times out
+        // (`STATUS_TIMEOUT`); once the helper's call is queued, our probe send
+        // returns `STATUS_BUSY`. Only this process and the helper hold handles
+        // for the endpoint, and this process is executing, so `STATUS_BUSY`
+        // proves the helper's call is queued in the kernel before revocation.
+        // After a probe timeout, yield once so the helper can run and claim the
+        // free sender slot; the yield is fairness only, not the ordering proof.
+        let mut gate_attempts = 0u32;
+        loop {
+            let status = self.probe_send_status(queue_endpoint, 1);
+            if status == STATUS_BUSY {
+                break;
+            }
+            if status != STATUS_TIMEOUT {
+                log_status("queued ipc gate status", status);
+                fail("queued ipc gate returned an unexpected status");
+            }
+            gate_attempts += 1;
+            if gate_attempts >= 500 {
+                fail("queued ipc gate timed out before the call was queued");
+            }
             let _ = unsafe { syscall4(SYS_YIELD, 0, 0, 0, 0) };
         }
+        log_text("[STORAGE-WRITE] queued ipc gate=busy\n");
 
         // Revoke the helper's principal while its call is queued.
         let (status, generation) = self.identity_bind_raw(
@@ -1041,6 +1099,9 @@ impl Probe {
         }
         log_text(
             "[STORAGE-WRITE] queued ipc revocation=pass identity=unauthenticated transfer=pass generation=advanced\n",
+        );
+        log_text(
+            "[STORAGE-WRITE] queued ipc delivery-rejections=defense-in-depth policy-tested peer-dead,stale-handle runtime=not-exercised\n",
         );
     }
 

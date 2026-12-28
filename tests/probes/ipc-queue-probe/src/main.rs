@@ -23,8 +23,9 @@ use nova_syscall::{
     IdentityBindRequest, IdentityBindResponse, IdentityInfoRequest, IdentityInfoResponse,
     IpcCallRequest, IpcCallResponse, IpcSendRequest, IpcSendResponse, MAX_TRANSFER_HANDLES,
     PRINCIPAL_ROLE_STANDARD, RIGHT_CALL, RIGHT_RECEIVE, RIGHT_SEND,
-    RecordHeader, STATUS_OK, SYS_ENDPOINT_CREATE, SYS_EXIT, SYS_GETPID, SYS_IDENTITY_BIND,
-    SYS_IDENTITY_INFO, SYS_IPC_CALL, SYS_IPC_SEND, SYS_WRITE, is_error,
+    RecordHeader, STATUS_BUSY, STATUS_OK, SYS_ENDPOINT_CREATE, SYS_EXIT, SYS_GETPID,
+    SYS_IDENTITY_BIND, SYS_IDENTITY_INFO, SYS_IPC_CALL, SYS_IPC_SEND, SYS_WRITE, SYS_YIELD,
+    is_error,
 };
 
 const ARG_ENDPOINT_HANDLE: u64 = 0x0001_0001;
@@ -304,22 +305,36 @@ fn main() -> ! {
         reply_capacity: REPORT_BYTES as u32,
         reserved2: 0,
     };
+    // The probe polls the endpoint with a short send to observe when this call
+    // is queued. If its probe send wins the pending-sender slot first, this
+    // call returns STATUS_BUSY synchronously; yield and retry until it wins the
+    // slot. The probe then sees STATUS_BUSY, which proves this call is queued.
+    let mut attempts = 0u32;
     let mut call_response: IpcCallResponse = zeroed();
-    let result = unsafe {
-        syscall4(
-            SYS_IPC_CALL,
-            (&queued_call as *const IpcCallRequest) as u64,
-            size_of::<IpcCallRequest>() as u64,
-            (&mut call_response as *mut IpcCallResponse) as u64,
-            size_of::<IpcCallResponse>() as u64,
-        )
-    };
-    if is_error(result)
-        || call_response.header.version != ABI_RECORD_VERSION
-        || call_response.header.status != STATUS_OK
-        || call_response.reply_len as usize > REPORT_BYTES
-    {
-        fail("queued call");
+    loop {
+        let result = unsafe {
+            syscall4(
+                SYS_IPC_CALL,
+                (&queued_call as *const IpcCallRequest) as u64,
+                size_of::<IpcCallRequest>() as u64,
+                (&mut call_response as *mut IpcCallResponse) as u64,
+                size_of::<IpcCallResponse>() as u64,
+            )
+        };
+        if is_error(result) || call_response.header.version != ABI_RECORD_VERSION {
+            fail("queued call");
+        }
+        if call_response.header.status == STATUS_BUSY && attempts < 1000 {
+            attempts += 1;
+            let _ = unsafe { syscall4(SYS_YIELD, 0, 0, 0, 0) };
+            continue;
+        }
+        if call_response.header.status != STATUS_OK
+            || call_response.reply_len as usize > REPORT_BYTES
+        {
+            fail("queued call");
+        }
+        break;
     }
     log_text("[IPC-QUEUE] helper completed\n");
     exit_process(0)
