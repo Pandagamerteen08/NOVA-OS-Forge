@@ -10,8 +10,8 @@
     "forks": 0,
     "last_commit": {
       "date": "2026-12-29",
-      "sha": "de5057218c1c374efd104361e0887e9d661db9c2",
-      "short": "de50572"
+      "sha": "d22b720b5c7ef20c21d018ae17b2a5e0efa77444",
+      "short": "d22b720"
     },
     "license": "GPL-3.0",
     "open_issues": 0,
@@ -22,41 +22,41 @@
   "schema": 1,
   "validation": {
     "conclusion": null,
-    "head_sha": "de5057218c1c374efd104361e0887e9d661db9c2",
+    "head_sha": "d22b720b5c7ef20c21d018ae17b2a5e0efa77444",
     "jobs": {
       "freebsd_advisory": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "FreeBSD tooling check",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (ubuntu-latest)",
-        "status": "completed"
+        "status": "queued"
       },
       "host_macos": {
         "conclusion": null,
         "name": "Host checks (macos-latest)",
-        "status": "in_progress"
+        "status": "queued"
       },
       "host_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (windows-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "qemu_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Linux)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "qemu_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Windows)",
-        "status": "completed"
+        "status": "in_progress"
       }
     },
-    "run_id": 52619506721,
-    "status": "in_progress",
+    "run_id": 52638724689,
+    "status": "queued",
     "workflow": "NOVA OS Validation"
   }
 }
