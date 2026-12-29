@@ -3850,6 +3850,21 @@ def _check_storage_write(args, qemu, run_temp, iso, report_dir):
             "send, proving the helper's call was queued before revocation"
         )
     if (
+        "[STORAGE-WRITE] queued ipc call-busy=pass" not in serial1
+        or "[STORAGE-WRITE] queued ipc call-retry=pass" not in serial1
+    ):
+        p.failed(
+            "storage_write boot1 did not verify the STATUS_BUSY call-retry contract "
+            "for the runtime logging race."
+        )
+        missing.append("storage_write boot1 queued IPC busy retry")
+    else:
+        p.ok(
+            "storage_write boot1: a concurrent call on the occupied endpoint "
+            "reported STATUS_BUSY without delivery, and the retried call cleared "
+            "BUSY after the receiver drained the pending sender"
+        )
+    if (
         "[STORAGE-WRITE] queued ipc revocation=pass identity=unauthenticated "
         "transfer=pass generation=advanced"
         not in serial1

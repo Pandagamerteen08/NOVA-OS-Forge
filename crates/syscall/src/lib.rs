@@ -1875,6 +1875,44 @@ pub const fn is_valid_exit_status(status: u64) -> bool {
     !is_error(status)
 }
 
+/// Maximum number of `STATUS_BUSY` retries for one client IPC call.
+pub const IPC_BUSY_RETRY_LIMIT: u32 = 200;
+
+/// Returns true when a synchronous IPC call that failed with `status` should
+/// be retried after a yield.
+///
+/// A kernel endpoint accepts one pending sender at a time. A second caller
+/// receives `STATUS_BUSY` immediately and its message is not delivered, so a
+/// yield and retry is safe: it cannot duplicate a delivered message. Every
+/// other status, including `STATUS_TIMEOUT` (a delivered call may still be
+/// processed by the peer), is never retried.
+pub const fn should_retry_ipc_busy(status: i32, attempts: u32) -> bool {
+    status == STATUS_BUSY && attempts < IPC_BUSY_RETRY_LIMIT
+}
+
+/// Runs one synchronous IPC call with bounded `STATUS_BUSY` retries.
+///
+/// `call` performs the syscall and returns the peer status as `Result<bytes,
+/// status>`. `yield_now` yields the calling task so the receiver can drain
+/// its pending sender and the retry can succeed. The first result that is not
+/// a retryable `STATUS_BUSY` is returned.
+pub fn ipc_call_retry_busy<C, Y>(mut call: C, mut yield_now: Y) -> Result<usize, i32>
+where
+    C: FnMut() -> Result<usize, i32>,
+    Y: FnMut(),
+{
+    let mut attempts = 0u32;
+    loop {
+        match call() {
+            Err(status) if should_retry_ipc_busy(status, attempts) => {
+                attempts += 1;
+                yield_now();
+            }
+            other => return other,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2665,5 +2703,68 @@ mod extension_tests {
         assert_eq!(core::ptr::addr_of!(response.rights) as usize - base, 12);
         assert_eq!(core::ptr::addr_of!(response.object_id) as usize - base, 16);
         assert_eq!(core::ptr::addr_of!(response.reserved) as usize - base, 20);
+    }
+
+    #[test]
+    fn ipc_busy_retry_policy_retries_only_busy_within_the_limit() {
+        assert!(should_retry_ipc_busy(STATUS_BUSY, 0));
+        assert!(should_retry_ipc_busy(STATUS_BUSY, IPC_BUSY_RETRY_LIMIT - 1));
+        assert!(!should_retry_ipc_busy(STATUS_BUSY, IPC_BUSY_RETRY_LIMIT));
+        for status in [
+            STATUS_OK,
+            STATUS_TIMEOUT,
+            STATUS_PEER_DEAD,
+            STATUS_IO,
+            STATUS_INVALID_ARGUMENT,
+        ] {
+            assert!(!should_retry_ipc_busy(status, 0));
+        }
+    }
+
+    #[test]
+    fn ipc_call_retry_busy_retries_busy_and_returns_the_first_success() {
+        let results = [Err(STATUS_BUSY), Err(STATUS_BUSY), Ok(7usize)];
+        let mut cursor = 0usize;
+        let mut yields = 0u32;
+        let outcome = ipc_call_retry_busy(
+            || {
+                let value = results[cursor];
+                cursor += 1;
+                value
+            },
+            || yields += 1,
+        );
+        assert_eq!(outcome, Ok(7));
+        assert_eq!(cursor, 3);
+        assert_eq!(yields, 2);
+    }
+
+    #[test]
+    fn ipc_call_retry_busy_stops_at_the_limit_and_never_retries_timeout() {
+        let mut calls = 0u32;
+        let mut yields = 0u32;
+        let outcome = ipc_call_retry_busy(
+            || {
+                calls += 1;
+                Err(STATUS_BUSY)
+            },
+            || yields += 1,
+        );
+        assert_eq!(outcome, Err(STATUS_BUSY));
+        assert_eq!(calls, IPC_BUSY_RETRY_LIMIT + 1);
+        assert_eq!(yields, IPC_BUSY_RETRY_LIMIT);
+
+        let mut timeout_calls = 0u32;
+        let mut timeout_yields = 0u32;
+        let timed_out = ipc_call_retry_busy(
+            || {
+                timeout_calls += 1;
+                Err(STATUS_TIMEOUT)
+            },
+            || timeout_yields += 1,
+        );
+        assert_eq!(timed_out, Err(STATUS_TIMEOUT));
+        assert_eq!(timeout_calls, 1);
+        assert_eq!(timeout_yields, 0);
     }
 }

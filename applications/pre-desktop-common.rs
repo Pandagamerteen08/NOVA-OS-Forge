@@ -20,10 +20,10 @@ use nova_syscall::{
     EndpointCreateRequest, EndpointCreateResponse, HandleCloseRequest, HandleCloseResponse,
     HandleTransfer, IpcCallRequest, IpcCallResponse, IpcReceiveRequest, IpcReceiveResponse,
     MAX_TRANSFER_HANDLES, RIGHT_SEND, RIGHT_SURFACE_MAP, RIGHT_SURFACE_READ, RIGHT_TRANSFER,
-    RecordHeader, STATUS_OK, SYS_ENDPOINT_CREATE, SYS_EXIT, SYS_HANDLE_CLOSE, SYS_IPC_CALL,
-    SYS_IPC_RECEIVE, SYS_SHARED_SURFACE_CREATE, SYS_SHARED_SURFACE_UNMAP, SYS_WRITE,
-    SharedSurfaceCreateRequest, SharedSurfaceCreateResponse, SharedSurfaceUnmapRequest,
-    SharedSurfaceUnmapResponse, is_error,
+    RecordHeader, STATUS_INVALID_ARGUMENT, STATUS_OK, SYS_ENDPOINT_CREATE, SYS_EXIT,
+    SYS_HANDLE_CLOSE, SYS_IPC_CALL, SYS_IPC_RECEIVE, SYS_SHARED_SURFACE_CREATE,
+    SYS_SHARED_SURFACE_UNMAP, SYS_WRITE, SharedSurfaceCreateRequest, SharedSurfaceCreateResponse,
+    SharedSurfaceUnmapRequest, SharedSurfaceUnmapResponse, ipc_call_retry_busy, is_error,
 };
 use nova_terminal::font::{FONT_WIDTH, glyph};
 
@@ -166,15 +166,20 @@ pub fn close_handle(handle: u64) {
     let _ = record_call(SYS_HANDLE_CLOSE, &request, &mut response);
 }
 
-/// One synchronous bounded IPC call on an endpoint handle.
-pub fn call_endpoint(
+/// One synchronous bounded IPC call on an endpoint handle, returning the
+/// kernel or peer status.
+///
+/// A `STATUS_BUSY` result means the endpoint already has a pending sender and
+/// this message was not delivered; callers that must not lose a message use
+/// [`call_endpoint_retry_busy`].
+fn call_endpoint_status(
     endpoint: u64,
     payload: &[u8],
     transfers: &[(u64, u32)],
     reply: &mut [u8],
-) -> Option<usize> {
+) -> Result<usize, i32> {
     if endpoint == 0 || reply.is_empty() || transfers.len() > MAX_TRANSFER_HANDLES {
-        return None;
+        return Err(STATUS_INVALID_ARGUMENT);
     }
     let mut transfer_array = zeroed::<[HandleTransfer; MAX_TRANSFER_HANDLES]>();
     for (index, (handle, rights)) in transfers.iter().enumerate() {
@@ -208,14 +213,43 @@ pub fn call_endpoint(
             size_of::<IpcCallResponse>() as u64,
         )
     };
-    if is_error(result)
-        || response.header.version != nova_syscall::ABI_RECORD_VERSION
-        || response.header.status != STATUS_OK
-        || response.reply_len as usize > reply.len()
-    {
-        return None;
+    if is_error(result) {
+        return Err(STATUS_INVALID_ARGUMENT);
     }
-    Some(response.reply_len as usize)
+    if response.header.version != nova_syscall::ABI_RECORD_VERSION {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    if response.header.status != STATUS_OK {
+        return Err(response.header.status);
+    }
+    if response.reply_len as usize > reply.len() {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    Ok(response.reply_len as usize)
+}
+
+/// One synchronous bounded IPC call on an endpoint handle.
+pub fn call_endpoint(
+    endpoint: u64,
+    payload: &[u8],
+    transfers: &[(u64, u32)],
+    reply: &mut [u8],
+) -> Option<usize> {
+    call_endpoint_status(endpoint, payload, transfers, reply).ok()
+}
+
+/// One synchronous bounded IPC call that yields and retries while the
+/// endpoint reports `STATUS_BUSY` (another sender is pending).
+pub fn call_endpoint_retry_busy(
+    endpoint: u64,
+    payload: &[u8],
+    transfers: &[(u64, u32)],
+    reply: &mut [u8],
+) -> Result<usize, i32> {
+    ipc_call_retry_busy(
+        || call_endpoint_status(endpoint, payload, transfers, reply),
+        yield_now,
+    )
 }
 
 /// Resolves one service endpoint through the service-manager registry.
@@ -250,7 +284,7 @@ pub fn registry_get_service(service_id: u32) -> Option<u64> {
     request[20..24].copy_from_slice(&0u32.to_le_bytes());
 
     let mut reply = [0u8; 32];
-    let Some(reply_len) = call_endpoint(
+    let Ok(reply_len) = call_endpoint_retry_busy(
         REGISTRY_HANDLE,
         &request,
         &[(temp_handle, RIGHT_SEND | RIGHT_TRANSFER)],
@@ -354,7 +388,7 @@ fn runtime_logging_endpoint() -> u64 {
             return handle;
         }
         attempts += 1;
-        if attempts >= 8 {
+        if attempts >= 64 {
             return 0;
         }
         yield_now();
@@ -408,7 +442,10 @@ pub fn runtime_log(component: &str, level: u8, message: &str) {
         )
     };
     let mut reply = [0u8; 64];
-    if call_endpoint(endpoint, request_bytes, &[], &mut reply).is_none() {
+    // The endpoint has one pending-sender slot. Another process calling the
+    // logging service at the same time makes this call return STATUS_BUSY
+    // without delivering the record, so yield and retry before giving up.
+    if call_endpoint_retry_busy(endpoint, request_bytes, &[], &mut reply).is_err() {
         // The logging service may have stopped; resolve it again next time.
         unsafe {
             *core::ptr::addr_of_mut!(RUNTIME_LOG_ENDPOINT) = 0;

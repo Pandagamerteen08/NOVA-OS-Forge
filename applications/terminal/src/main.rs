@@ -22,12 +22,13 @@ use nova_syscall::{
     IpcReceiveResponse, KEY_EVENT_BYTES, KeyEventRecord, MAX_PROCESS_SNAPSHOT, MAX_TRANSFER_HANDLES,
     MEMORY_FLAG_FRAMES, MEMORY_FLAG_HEAP, MEMORY_INFO_BYTES, MODIFIER_ALT, MODIFIER_CAPS_LOCK,
     MODIFIER_CTRL, MODIFIER_SHIFT, MemoryInfo, PROCESS_SNAPSHOT_BYTES, ProcessInfo, ProcessSnapshot,
-    RIGHT_SEND, RIGHT_TRANSFER, RecordHeader, SERVICE_ID_LOGGING, STATUS_OK, SYS_ENDPOINT_CREATE,
-    SYS_EXIT, SYS_GETPID, SYS_HANDLE_CLOSE, SYS_IPC_CALL, SYS_IPC_RECEIVE, SYS_KEY_READ,
-    SYS_MEMORY_INFO, SYS_PROCESS_INFO, SYS_SURFACE_INFO, SYS_SURFACE_PRESENT, SYS_SYSTEM_INFO,
-    SYS_UPTIME_INFO, SYS_VERSION, SYS_WRITE, SURFACE_FORMAT_XRGB8888, SURFACE_INFO_BYTES,
-    SURFACE_PRESENT_BYTES, SYSTEM_INFO_BYTES, SurfaceInfo, SurfacePresent, SystemInfo,
-    UPTIME_INFO_BYTES, UptimeInfo, VERSION_VALUE, is_error,
+    RIGHT_SEND, RIGHT_TRANSFER, RecordHeader, SERVICE_ID_LOGGING, STATUS_INVALID_ARGUMENT,
+    STATUS_OK, SYS_ENDPOINT_CREATE, SYS_EXIT, SYS_GETPID, SYS_HANDLE_CLOSE, SYS_IPC_CALL,
+    SYS_IPC_RECEIVE, SYS_KEY_READ, SYS_MEMORY_INFO, SYS_PROCESS_INFO, SYS_SURFACE_INFO,
+    SYS_SURFACE_PRESENT, SYS_SYSTEM_INFO, SYS_UPTIME_INFO, SYS_VERSION, SYS_WRITE, SYS_YIELD,
+    SURFACE_FORMAT_XRGB8888, SURFACE_INFO_BYTES, SURFACE_PRESENT_BYTES, SYSTEM_INFO_BYTES,
+    SurfaceInfo, SurfacePresent, SystemInfo, UPTIME_INFO_BYTES, UptimeInfo, VERSION_VALUE,
+    ipc_call_retry_busy, is_error,
 };
 use nova_terminal::font::{FONT_HEIGHT, FONT_WIDTH, glyph};
 use nova_terminal::screen::{ATTR_ACCENT, ATTR_DEFAULT, ATTR_DIM, ATTR_ERROR};
@@ -210,12 +211,12 @@ fn log_zeroed<T: Copy>() -> T {
     unsafe { MaybeUninit::<T>::zeroed().assume_init() }
 }
 
-fn terminal_ipc_call(
+fn terminal_ipc_call_status(
     endpoint: u64,
     payload: &[u8],
     transfer: (u64, u32),
     reply: &mut [u8],
-) -> Option<usize> {
+) -> Result<usize, i32> {
     let mut transfers = [HandleTransfer {
         handle: 0,
         rights: 0,
@@ -254,14 +255,42 @@ fn terminal_ipc_call(
             size_of::<IpcCallResponse>() as u64,
         )
     };
-    if is_error(result)
-        || response.header.version != ABI_RECORD_VERSION
-        || response.header.status != STATUS_OK
-        || response.reply_len as usize > reply.len()
-    {
-        return None;
+    if is_error(result) {
+        return Err(STATUS_INVALID_ARGUMENT);
     }
-    Some(response.reply_len as usize)
+    if response.header.version != ABI_RECORD_VERSION {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    if response.header.status != STATUS_OK {
+        return Err(response.header.status);
+    }
+    if response.reply_len as usize > reply.len() {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    Ok(response.reply_len as usize)
+}
+
+fn terminal_ipc_call(
+    endpoint: u64,
+    payload: &[u8],
+    transfer: (u64, u32),
+    reply: &mut [u8],
+) -> Option<usize> {
+    terminal_ipc_call_status(endpoint, payload, transfer, reply).ok()
+}
+
+fn terminal_ipc_call_retry_busy(
+    endpoint: u64,
+    payload: &[u8],
+    transfer: (u64, u32),
+    reply: &mut [u8],
+) -> Result<usize, i32> {
+    ipc_call_retry_busy(
+        || terminal_ipc_call_status(endpoint, payload, transfer, reply),
+        || {
+            let _ = unsafe { syscall4(SYS_YIELD, 0, 0, 0, 0) };
+        },
+    )
 }
 
 fn close_log_handle(handle: u64) {
@@ -313,7 +342,7 @@ fn registry_logging_endpoint() -> Option<u64> {
     request[12..16].copy_from_slice(&1u32.to_le_bytes());
     request[16..20].copy_from_slice(&SERVICE_ID_LOGGING.to_le_bytes());
     let mut reply = [0u8; 32];
-    let Some(reply_len) = terminal_ipc_call(
+    let Ok(reply_len) = terminal_ipc_call_retry_busy(
         REGISTRY_HANDLE,
         &request,
         (temp, RIGHT_SEND | RIGHT_TRANSFER),
@@ -408,7 +437,9 @@ fn runtime_log_terminal(level: u8, message: &str) {
         )
     };
     let mut reply = [0u8; 64];
-    if terminal_ipc_call(endpoint, request_bytes, (0, 0), &mut reply).is_none() {
+    // The logging endpoint accepts one pending sender. A concurrent log call
+    // returns STATUS_BUSY without delivering this record, so yield and retry.
+    if terminal_ipc_call_retry_busy(endpoint, request_bytes, (0, 0), &mut reply).is_err() {
         unsafe {
             *(&raw mut TERMINAL_LOG_ENDPOINT) = 0;
         }

@@ -35,16 +35,18 @@ use nova_syscall::{
     SERVICE_ID_PACKAGE_MANAGER, SERVICE_ID_SERVICE_MANAGER, SERVICE_ID_SESSION,
     SERVICE_ID_SETTINGS_APP, SERVICE_ID_SETUP, SERVICE_ID_STARTUP, SERVICE_ID_STORAGE,
     SERVICE_ID_SYSTEM_MONITOR, SERVICE_ID_TERMINAL, SERVICE_ID_WINDOW_TEST, STATUS_NOT_FOUND,
-    STATUS_OK, STATUS_TIMEOUT, SYS_EXIT, SYS_INPUT_STATUS, SYS_IPC_CALL, SYS_IPC_SEND,
-    SYS_SERVICE_START, SYS_WAIT, SYS_WRITE, ServiceStartRequest, ServiceStartResponse, is_error,
+    STATUS_INVALID_ARGUMENT, STATUS_OK, STATUS_TIMEOUT, SYS_EXIT, SYS_INPUT_STATUS, SYS_IPC_CALL,
+    SYS_IPC_SEND, SYS_SERVICE_START, SYS_WAIT, SYS_WRITE, ServiceStartRequest, ServiceStartResponse,
+    ipc_call_retry_busy, is_error,
 };
 #[cfg(not(any(storage_probe_test, storage_write_test)))]
 use nova_syscall::{
     EndpointCreateRequest, EndpointCreateResponse, HandleCloseRequest, HandleCloseResponse,
     IpcReceiveRequest, IpcReceiveResponse, MAX_STORAGE_VOLUMES, RIGHT_SEND, RIGHT_TRANSFER,
-    SERVICE_ID_INSTALLER, STATUS_INVALID_ARGUMENT, STATUS_IO, STATUS_NO_DEVICE,
-    SYS_ENDPOINT_CREATE, SYS_HANDLE_CLOSE, SYS_IPC_RECEIVE, SYS_YIELD,
+    SERVICE_ID_INSTALLER, STATUS_IO, STATUS_NO_DEVICE, SYS_ENDPOINT_CREATE, SYS_HANDLE_CLOSE,
+    SYS_IPC_RECEIVE,
 };
+use nova_syscall::SYS_YIELD;
 
 const CONTROL_HANDLE: u64 = 0x0001_0001;
 
@@ -345,17 +347,17 @@ fn read_unaligned<T: Copy>(bytes: &[u8]) -> Option<T> {
 /// Bounded one-request/one-reply IPC helper for supervisor control traffic.
 /// Diagnostic builds do not use it, but keeping it unconditional lets the
 /// shared logging helper build in every configuration.
-fn ipc_call_payload(
+fn ipc_call_payload_status(
     endpoint_handle: u64,
     payload: &[u8],
     reply: &mut [u8],
     timeout_ticks: u64,
-) -> Option<usize> {
+) -> Result<usize, i32> {
     if endpoint_handle == 0
         || payload.len() > MAX_IPC_PAYLOAD_BYTES
         || reply.len() > MAX_IPC_PAYLOAD_BYTES
     {
-        return None;
+        return Err(STATUS_INVALID_ARGUMENT);
     }
     let call = IpcCallRequest {
         header: RecordHeader::new(size_of::<IpcCallRequest>() as u32),
@@ -389,17 +391,30 @@ fn ipc_call_payload(
             size_of::<IpcCallResponse>() as u64,
         )
     };
-    if is_error(result)
-        || response.header.version != ABI_RECORD_VERSION
-        || response.header.status != STATUS_OK
-    {
-        return None;
+    if is_error(result) {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    if response.header.version != ABI_RECORD_VERSION {
+        return Err(STATUS_INVALID_ARGUMENT);
+    }
+    if response.header.status != STATUS_OK {
+        return Err(response.header.status);
     }
     let length = response.reply_len as usize;
     if length > reply.len() {
-        return None;
+        return Err(STATUS_INVALID_ARGUMENT);
     }
-    Some(length)
+    Ok(length)
+}
+
+/// Bounded one-request/one-reply IPC helper for supervisor control traffic.
+fn ipc_call_payload(
+    endpoint_handle: u64,
+    payload: &[u8],
+    reply: &mut [u8],
+    timeout_ticks: u64,
+) -> Option<usize> {
+    ipc_call_payload_status(endpoint_handle, payload, reply, timeout_ticks).ok()
 }
 
 /// Creates one empty temporary endpoint handle for a registry reply transfer.
@@ -607,7 +622,14 @@ fn supervisor_log(endpoint: u64, component: &str, level: u8, message: &str) {
     let bytes = unsafe {
         core::slice::from_raw_parts((&raw const request) as *const u8, size_of::<LogRequest>())
     };
-    let _ = ipc_call_payload(endpoint, bytes, &mut reply, 500);
+    // The logging endpoint has one pending-sender slot. A concurrent caller
+    // gets STATUS_BUSY without delivery, so yield and retry before dropping.
+    let _ = ipc_call_retry_busy(
+        || ipc_call_payload_status(endpoint, bytes, &mut reply, 500),
+        || {
+            let _ = unsafe { syscall4(SYS_YIELD, 0, 0, 0, 0) };
+        },
+    );
 }
 
 #[cfg(not(any(storage_probe_test, storage_write_test)))]

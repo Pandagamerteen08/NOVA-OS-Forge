@@ -840,6 +840,46 @@ impl Probe {
         response.header.status
     }
 
+    /// Issues one synchronous call with an empty payload and reply. Returns
+    /// the kernel status: `STATUS_BUSY` proves another sender (the helper's
+    /// call) already occupies the endpoint's single pending-sender slot;
+    /// `STATUS_TIMEOUT` proves the slot was free, this call claimed it, and
+    /// its one-tick deadline removed it again.
+    fn probe_call_status(&mut self, endpoint: u64, timeout_ticks: u64) -> i32 {
+        let request = IpcCallRequest {
+            header: RecordHeader::new(size_of::<IpcCallRequest>() as u32),
+            flags: 0,
+            handle_count: 0,
+            endpoint_handle: endpoint,
+            payload_ptr: 0,
+            payload_len: 0,
+            reserved: 0,
+            timeout_ticks,
+            transfers: [HandleTransfer {
+                handle: 0,
+                rights: 0,
+                reserved: 0,
+            }; MAX_TRANSFER_HANDLES],
+            reply_ptr: 0,
+            reply_capacity: 0,
+            reserved2: 0,
+        };
+        let mut response: IpcCallResponse = zeroed();
+        let result = unsafe {
+            syscall4(
+                SYS_IPC_CALL,
+                (&request as *const IpcCallRequest) as u64,
+                size_of::<IpcCallRequest>() as u64,
+                (&mut response as *mut IpcCallResponse) as u64,
+                size_of::<IpcCallResponse>() as u64,
+            )
+        };
+        if is_error(result) || response.header.version != ABI_RECORD_VERSION {
+            fail("probe call syscall failed");
+        }
+        response.header.status
+    }
+
     fn receive_identity(&mut self, endpoint: u64, timeout_ticks: u64) -> IpcReceiveIdentityResponse {
         let payload_ptr = unsafe { core::ptr::addr_of_mut!(REQUEST_BUFFER.0).cast::<u8>() as u64 };
         let request = IpcReceiveRequest {
@@ -993,6 +1033,17 @@ impl Probe {
         }
         log_text("[STORAGE-WRITE] queued ipc gate=busy\n");
 
+        // Regression for the UI runtime-logging race: the helper's queued
+        // call occupies the endpoint's single pending-sender slot, so a
+        // concurrent call must report STATUS_BUSY without delivery. The
+        // shared client helper retries only this status after a yield.
+        let call_busy = self.probe_call_status(queue_endpoint, 1);
+        if call_busy != STATUS_BUSY {
+            log_status("queued ipc call busy status", call_busy);
+            fail("queued ipc call did not report STATUS_BUSY while a sender was pending");
+        }
+        log_text("[STORAGE-WRITE] queued ipc call-busy=pass\n");
+
         // Revoke the helper's principal while its call is queued.
         let (status, generation) = self.identity_bind_raw(
             helper_pid,
@@ -1044,6 +1095,16 @@ impl Probe {
         {
             fail("queued ipc delivery reported stale authority");
         }
+
+        // Receiving the helper's call drained the pending-sender slot, so the
+        // retried call no longer sees STATUS_BUSY: it enters the send path and
+        // completes with its own one-tick timeout status.
+        let retry_status = self.probe_call_status(queue_endpoint, 1);
+        if retry_status != STATUS_TIMEOUT {
+            log_status("queued ipc call retry status", retry_status);
+            fail("queued ipc call retry did not clear STATUS_BUSY after receive");
+        }
+        log_text("[STORAGE-WRITE] queued ipc call-retry=pass\n");
 
         // The queued transferred endpoint was revalidated against the
         // sender's live handle table and installed with the requested rights.

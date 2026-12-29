@@ -1560,14 +1560,27 @@ pub fn send_runtime_log(
         dropped: 0,
         reserved: 0,
     };
-    let reply_len = ipc_call_raw(
-        endpoint,
-        &request as *const RuntimeLogRequest as *const u8,
-        size_of::<RuntimeLogRequest>() as u32,
-        &mut reply as *mut RuntimeLogReply as *mut u8,
-        size_of::<RuntimeLogReply>() as u32,
-        500,
-    )?;
+    // The logging endpoint has one pending-sender slot. A concurrent caller
+    // gets STATUS_BUSY without delivery, so yield and retry in that case.
+    let mut busy_attempts = 0u32;
+    let reply_len = loop {
+        match ipc_call_raw(
+            endpoint,
+            &request as *const RuntimeLogRequest as *const u8,
+            size_of::<RuntimeLogRequest>() as u32,
+            &mut reply as *mut RuntimeLogReply as *mut u8,
+            size_of::<RuntimeLogReply>() as u32,
+            500,
+        ) {
+            Err(status)
+                if nova_syscall::should_retry_ipc_busy(status, busy_attempts) =>
+            {
+                busy_attempts += 1;
+                yield_now();
+            }
+            other => break other?,
+        }
+    };
     if reply_len as usize != size_of::<RuntimeLogReply>() {
         return Err(nova_syscall::STATUS_INVALID_ARGUMENT);
     }
