@@ -398,13 +398,24 @@ fn runtime_log_terminal(level: u8, message: &str) {
         if cached != 0 {
             cached
         } else {
-            match registry_logging_endpoint() {
-                Some(handle) => {
-                    *(&raw mut TERMINAL_LOG_ENDPOINT) = handle;
-                    handle
+            // The logging service may still be registering during early
+            // boot. Retry resolution with a bounded yield loop before
+            // dropping this record.
+            let mut attempts = 0u8;
+            let mut resolved = 0u64;
+            while attempts < 64 {
+                if let Some(handle) = registry_logging_endpoint() {
+                    resolved = handle;
+                    break;
                 }
-                None => return,
+                let _ = unsafe { syscall4(SYS_YIELD, 0, 0, 0, 0) };
+                attempts += 1;
             }
+            if resolved == 0 {
+                return;
+            }
+            *(&raw mut TERMINAL_LOG_ENDPOINT) = resolved;
+            resolved
         }
     };
     let mut message_len = message.len().min(RUNTIME_LOG_MESSAGE_MAX);

@@ -461,16 +461,26 @@ fn registry_get_service(service_id: u32) -> Result<u64, &'static str> {
         flags: 0,
     };
     let mut reply = [0u8; 64];
-    let result = ipc_call(
-        REGISTRY_HANDLE,
-        unsafe {
-            core::slice::from_raw_parts(
-                (&raw const request) as *const u8,
-                size_of::<RegistryRequest>(),
+    // The registry endpoint accepts one pending sender. A concurrent call
+    // returns STATUS_BUSY without transferring the temporary endpoint, so
+    // yield and retry the same call before giving up.
+    let result = nova_syscall::ipc_call_retry_busy(
+        || {
+            ipc_call(
+                REGISTRY_HANDLE,
+                unsafe {
+                    core::slice::from_raw_parts(
+                        (&raw const request) as *const u8,
+                        size_of::<RegistryRequest>(),
+                    )
+                },
+                &mut reply,
+                [(temp, RIGHT_SEND | RIGHT_TRANSFER)],
             )
         },
-        &mut reply,
-        [(temp, RIGHT_SEND | RIGHT_TRANSFER)],
+        || {
+            let _ = unsafe { syscall4(SYS_YIELD, 0, 0, 0, 0) };
+        },
     );
     let status = match result {
         Ok(length) if length >= size_of::<RegistryReply>() => {
@@ -551,13 +561,24 @@ fn runtime_log_setup(level: u8, message: &str) {
         if cached != 0 {
             cached
         } else {
-            match registry_get_service(SERVICE_LOGGING) {
-                Ok(handle) => {
-                    *(&raw mut SETUP_LOG_ENDPOINT) = handle;
-                    handle
+            // The logging service may still be registering during early
+            // boot. Retry resolution with a bounded yield loop before
+            // dropping this record.
+            let mut attempts = 0u8;
+            let mut resolved = 0u64;
+            while attempts < 64 {
+                if let Ok(handle) = registry_get_service(SERVICE_LOGGING) {
+                    resolved = handle;
+                    break;
                 }
-                Err(_) => return,
+                let _ = unsafe { syscall4(SYS_YIELD, 0, 0, 0, 0) };
+                attempts += 1;
             }
+            if resolved == 0 {
+                return;
+            }
+            *(&raw mut SETUP_LOG_ENDPOINT) = resolved;
+            resolved
         }
     };
     let mut message_len = message.len().min(RUNTIME_LOG_MESSAGE_MAX);
@@ -584,19 +605,27 @@ fn runtime_log_setup(level: u8, message: &str) {
     request.component[..5].copy_from_slice(b"setup");
     request.message[..message_len].copy_from_slice(&message.as_bytes()[..message_len]);
     let mut reply_storage = [0u8; 64];
-    if ipc_call(
-        endpoint,
-        unsafe {
-            core::slice::from_raw_parts(
-                (&raw const request) as *const u8,
-                size_of::<RuntimeLogRequest>(),
+    // The logging endpoint accepts one pending sender. A concurrent log call
+    // returns STATUS_BUSY without delivering this record, so yield and retry.
+    let result = nova_syscall::ipc_call_retry_busy(
+        || {
+            ipc_call(
+                endpoint,
+                unsafe {
+                    core::slice::from_raw_parts(
+                        (&raw const request) as *const u8,
+                        size_of::<RuntimeLogRequest>(),
+                    )
+                },
+                &mut reply_storage,
+                [(0, 0)],
             )
         },
-        &mut reply_storage,
-        [(0, 0)],
-    )
-    .is_err()
-    {
+        || {
+            let _ = unsafe { syscall4(SYS_YIELD, 0, 0, 0, 0) };
+        },
+    );
+    if result.is_err() {
         unsafe {
             *(&raw mut SETUP_LOG_ENDPOINT) = 0;
         }
