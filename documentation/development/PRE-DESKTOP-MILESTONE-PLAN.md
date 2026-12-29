@@ -1,8 +1,23 @@
 # NOVA OS Pre-Desktop Milestone Plan and Decision Register
 
 **Status:** Approved by owner on 2026-12-17. Implementation proceeds in the
-approved dependency sequence. **Progress note (2026-12-27, I-1 closure
-follow-up; supersedes earlier notes):** FS-1 is committed on `main` as
+approved dependency sequence. **Progress note (2026-12-29, runtime logging
+STATUS_BUSY fix):** Commit `de50572` fixes the intermittent missing first
+application runtime-log record. A single-pending-sender IPC endpoint returns
+`STATUS_BUSY` without delivery to a concurrent caller; the runtime-log and
+registry clients now retry only that status through
+`nova_syscall::ipc_call_retry_busy` (bounded to 200 yields), with host tests
+in `nova-syscall` and deterministic `storage_write` fixture markers
+(`queued ipc call-busy=pass`, `queued ipc call-retry=pass`). The clean
+candidate `34e8ef39344a4d5a6bca19ca585478fd7b2258b0a097aaf4546fb8678f1cbe1e`
+built from `de50572` passed all eight boot tests, three consecutive `ui` runs
+and the non-install runtime scenarios; `install` PASS (`ok: true`, every
+check PASS). The D-144 storage-hardware order, FS-2/exFAT runtime,
+NTFS/ext, package transactions, accessibility/localization runtime, a
+separately bootable recovery environment and production signing-key
+separation remain open; the pre-desktop acceptance gate is **not yet met**.
+**Historical progress note (2026-12-27, I-1 closure follow-up; superseded by
+the 2026-12-29 note above):** FS-1 is committed on `main` as
 `f1471a05896a6a9769a3613645355e78ae8d01c6` (2026-12-26); GitHub Actions run
 `52036619416` passed all six jobs for that commit. FS-1 added bounded runtime
 FAT32 and NovaFS read/write behind the authenticated storage service, kernel

@@ -105,6 +105,14 @@ directories are created on the writable system volume only when NOVA runs.
 - Rotation and write failures are bounded and never panic. If storage is
   unavailable or a write fails, the service returns a status, keeps running,
   and reports the failure on the serial diagnostic stream.
+- The logging endpoint is a synchronous copy-through IPC endpoint with one
+  pending-sender slot. A second concurrent caller receives `STATUS_BUSY` and
+  its message is not delivered. Every runtime-log client (pre-desktop
+  applications, Terminal, supervisor and the service helper) retries
+  `STATUS_BUSY` after a yield with a bounded limit
+  (`nova_syscall::ipc_call_retry_busy`, 200 retries); other statuses are never
+  retried, so a delivered message is not duplicated. The service-registry
+  lookup path uses the same policy.
 - The logging service's own records use the shared `system` component with a
   `logging-service` message prefix.
 
@@ -155,6 +163,15 @@ is selected. Filtering uses numeric thresholds: at `Error` only errors persist,
   live in `core/test_runtime_logs.py`.
 - ISO staging validation rejects any runtime log file in the ISO; runtime logs
   are written only to the disposable system volume and the repository mirror.
+- Bounded `STATUS_BUSY` retry in all runtime-log and registry clients
+  (`applications/pre-desktop-common.rs`, `applications/terminal/src/main.rs`,
+  `services/supervisor/src/main.rs`, `services/service-manager/src/common.rs`)
+  through `nova_syscall::ipc_call_retry_busy`. Host tests in `nova-syscall`
+  cover the retry loop, the limit and the no-retry rule for other statuses.
+  The `storage_write` boot fixture reproduces the contended endpoint
+  deterministically: while the helper's call occupies the pending-sender slot,
+  a concurrent probe call reports `STATUS_BUSY` without delivery; after the
+  receiver drains the slot, the retried call no longer reports `STATUS_BUSY`.
 
 **Remaining limits:**
 
@@ -169,6 +186,11 @@ is selected. Filtering uses numeric thresholds: at `Error` only errors persist,
   that moves the previous `runtime.log` to `.1` and retains `.1`–`.3` across
   four boots. `core/test_runtime_logs.py` tests FAT reading, extraction and
   mirroring only.
+- A log call that fails for a reason other than `STATUS_BUSY` (for example a
+  five-second `STATUS_TIMEOUT` while the service is writing to storage) is
+  still dropped without blocking the caller. `STATUS_TIMEOUT` is not retried
+  because the delivered call may already be processed, so a retry could
+  duplicate a record.
 
 Do not treat physical-hardware log persistence as tested; it is **NOT RUN**.
 The authoritative candidate manifest and validation record are under
