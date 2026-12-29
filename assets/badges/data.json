@@ -25,14 +25,14 @@
     "head_sha": "99c7d397d2bca9c170b180f435f374c49924b4f3",
     "jobs": {
       "freebsd_advisory": {
-        "conclusion": null,
+        "conclusion": "success",
         "name": "FreeBSD tooling check",
-        "status": "queued"
+        "status": "completed"
       },
       "host_linux": {
-        "conclusion": null,
+        "conclusion": "success",
         "name": "Host checks (ubuntu-latest)",
-        "status": "in_progress"
+        "status": "completed"
       },
       "host_macos": {
         "conclusion": null,
