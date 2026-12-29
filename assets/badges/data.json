@@ -2,8 +2,8 @@
   "languages": {
     "Linker Script": 30628,
     "PowerShell": 9674,
-    "Python": 798648,
-    "Rust": 7785184,
+    "Python": 799289,
+    "Rust": 7795019,
     "Shell": 4993
   },
   "metrics": {
@@ -21,7 +21,7 @@
   "repository": "Pandagamerteen08/NOVA-OS-Forge",
   "schema": 1,
   "validation": {
-    "conclusion": "failure",
+    "conclusion": null,
     "head_sha": "de5057218c1c374efd104361e0887e9d661db9c2",
     "jobs": {
       "freebsd_advisory": {
@@ -35,9 +35,9 @@
         "status": "completed"
       },
       "host_macos": {
-        "conclusion": "cancelled",
+        "conclusion": null,
         "name": "Host checks (macos-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_windows": {
         "conclusion": "success",
@@ -56,7 +56,7 @@
       }
     },
     "run_id": 52619506721,
-    "status": "completed",
+    "status": "in_progress",
     "workflow": "NOVA OS Validation"
   }
 }
