@@ -10,8 +10,8 @@
     "forks": 0,
     "last_commit": {
       "date": "2026-12-29",
-      "sha": "d22b720b5c7ef20c21d018ae17b2a5e0efa77444",
-      "short": "d22b720"
+      "sha": "99c7d397d2bca9c170b180f435f374c49924b4f3",
+      "short": "99c7d39"
     },
     "license": "GPL-3.0",
     "open_issues": 0,
@@ -22,12 +22,12 @@
   "schema": 1,
   "validation": {
     "conclusion": null,
-    "head_sha": "d22b720b5c7ef20c21d018ae17b2a5e0efa77444",
+    "head_sha": "99c7d397d2bca9c170b180f435f374c49924b4f3",
     "jobs": {
       "freebsd_advisory": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "FreeBSD tooling check",
-        "status": "completed"
+        "status": "queued"
       },
       "host_linux": {
         "conclusion": null,
@@ -55,7 +55,7 @@
         "status": "in_progress"
       }
     },
-    "run_id": 52638724689,
+    "run_id": 52640324583,
     "status": "queued",
     "workflow": "NOVA OS Validation"
   }
