@@ -420,18 +420,6 @@ def build_fat32_disk(path: Path, size_bytes: int, files: dict[str, bytes], *,
     path.write_bytes(image)
 
 
-def _serial_wait(serial_path: Path, needles, timeout: float) -> str:
-    deadline = time.monotonic() + timeout
-    text = ""
-    while time.monotonic() < deadline:
-        if serial_path.is_file():
-            text = serial_path.read_text(encoding="utf-8", errors="replace")
-            if all(needle in text for needle in needles):
-                return text
-        time.sleep(0.3)
-    return text
-
-
 def _key(monitor, name: str, hold: int = 40) -> None:
     test_boot._send_monitor(monitor, "sendkey %s %d" % (name, hold))
     time.sleep(0.18)
@@ -505,8 +493,29 @@ class QemuRun:
             return self.serial.read_text(encoding="utf-8", errors="replace")
         return ""
 
+    def _exit_error(self, detail: str) -> AcceptanceError:
+        code = self.process.poll() if self.process is not None else None
+        tail = "\n".join(self.text().splitlines()[-25:])
+        diagnostics = self.diagnostics()
+        message = "QEMU exited with code %r before %s" % (code, detail)
+        if tail:
+            message += "\n--- serial tail ---\n" + tail
+        if diagnostics:
+            message += "\n--- qemu diagnostics ---\n" + diagnostics
+        return AcceptanceError(message)
+
     def wait(self, needles, timeout: float) -> str:
-        return _serial_wait(self.serial, needles, timeout)
+        deadline = time.monotonic() + timeout
+        text = ""
+        while time.monotonic() < deadline:
+            text = self.text()
+            if all(needle in text for needle in needles):
+                return text
+            if self.process is not None and self.process.poll() is not None:
+                missing = [needle for needle in needles if needle not in text]
+                raise self._exit_error("markers %r" % (missing,))
+            time.sleep(0.25)
+        return text
 
     def wait_count(self, needle: str, count: int, timeout: float) -> str:
         deadline = time.monotonic() + timeout
@@ -515,6 +524,8 @@ class QemuRun:
             text = self.text()
             if text.count(needle) >= count:
                 return text
+            if self.process is not None and self.process.poll() is not None:
+                raise self._exit_error("%d occurrences of %r" % (count, needle))
             time.sleep(0.25)
         return text
 
@@ -563,6 +574,55 @@ def _parse_jsonl(data: bytes) -> list[dict]:
     return records
 
 
+def _runtime_log_session_state(disk: Path) -> tuple[int, bool]:
+    """Return the session log file count and whether the active file has the record."""
+    extracted = runtime_logs.extract_runtime_logs(disk)
+    count = sum(1 for name in extracted if name.startswith("session/runtime.log"))
+    active = extracted.get("session/runtime.log", b"")
+    persisted = b'"message":"Neutral session started"' in active
+    return count, persisted
+
+
+def _wait_runtime_log_session_record(
+    disk: Path,
+    previous_count: int,
+    timeout: float = 60.0,
+    *,
+    state_reader=None,
+) -> int:
+    """Wait until this boot's session runtime-log record is on the disk image.
+
+    The logging service flushes the record before it replies, so the record is
+    present in the live image while QEMU still runs. Each boot rotates the
+    previous active file and adds one more file, so the session log file count
+    grows by one on every boot. Reads of a live image can catch a partially
+    updated FAT; those errors are retried until the bounded timeout.
+    """
+    read_state = state_reader or (lambda: _runtime_log_session_state(disk))
+    deadline = time.monotonic() + timeout
+    last_count = previous_count
+    last_error = None
+    while time.monotonic() < deadline:
+        try:
+            count, persisted = read_state()
+        except (runtime_logs.FatImageError, OSError) as error:
+            # A live image can be caught mid-update; only expected image or
+            # I/O errors are retried. Programming errors must surface at once.
+            last_error = error
+        else:
+            last_count = count
+            if count > previous_count and persisted:
+                return count
+        time.sleep(0.25)
+    detail = "session files before boot %d, now %d" % (previous_count, last_count)
+    if last_error is not None:
+        detail += ", last read error: " + str(last_error)
+    raise AcceptanceError(
+        "session runtime-log record was not persisted within %.1f s (%s)"
+        % (timeout, detail)
+    )
+
+
 def scenario_logging(iso: Path, work: Path, report: Path | None) -> dict:
     """Runtime logging on a writable FAT32 data volume, plus reboot rotation."""
     disk = work / "runtime-log.img"
@@ -573,6 +633,9 @@ def scenario_logging(iso: Path, work: Path, report: Path | None) -> dict:
     build_fat32_disk(disk, 34 * 1024 * 1024, files)
     runs = []
     for run in range(4):
+        session_files = 0
+        if run > 0:
+            session_files, _ = _runtime_log_session_state(disk)
         qemu = QemuRun(iso, disk, work)
         qemu.start()
         try:
@@ -583,10 +646,10 @@ def scenario_logging(iso: Path, work: Path, report: Path | None) -> dict:
             )
             if "[SESSION] Neutral session ready" not in text:
                 _require(text, ["[SESSION] Neutral session ready"], "run %d" % run)
-            # The supervisor sends the session runtime-log record after the
-            # session prints its ready line; let the synchronous IPC and the
-            # log append finish before QEMU is stopped.
-            time.sleep(3.0 if run == 0 else 1.5)
+            # The supervisor sends the session record after the session ready
+            # line. Wait for the flushed record on the disk image instead of a
+            # fixed sleep, then stop QEMU.
+            _wait_runtime_log_session_record(disk, session_files)
             text = qemu.text()
         finally:
             qemu.stop()
@@ -1346,6 +1409,83 @@ def _sparse_raw_disk(path: Path, size_bytes: int) -> None:
         handle.truncate(size_bytes)
 
 
+def _describe_install_target(target_disk: Path) -> list[str]:
+    if not target_disk.exists():
+        return ["target disk: missing"]
+    try:
+        volumes = runtime_logs.find_volumes(target_disk)
+    except (runtime_logs.FatImageError, OSError) as error:
+        return ["target disk: volume scan failed: " + str(error)]
+    lines = ["target disk: %d FAT volume(s)" % len(volumes)]
+    for volume in volumes:
+        lines.append(
+            "volume: offset=%d length=%d label=%r"
+            % (volume.offset, volume.length, getattr(volume, "label", None))
+        )
+        for path in ("/system/install-state", "/boot/limine/limine.conf",
+                     "/system/setup.nexe", "/system/apps/org.nova.terminal.nexe",
+                     "/boot/limine/nova-kernel", "/boot/limine/nova-kernel-b"):
+            try:
+                data = runtime_logs.read_file(target_disk, volume, path)
+            except runtime_logs.FatNotFoundError:
+                lines.append(path + ": missing")
+            except (runtime_logs.FatImageError, OSError) as error:
+                lines.append("%s: read error: %s" % (path, error))
+            else:
+                if path == "/system/install-state":
+                    lines.append("%s: %r" % (path, data[:64]))
+                else:
+                    lines.append("%s: %d bytes" % (path, len(data)))
+    return lines
+
+
+def _write_install_failure_report(
+    report: Path | None, phase: str, qemu, target_disk: Path, error: Exception
+) -> None:
+    if report is None:
+        return
+    lines = [
+        "Install scenario failure",
+        "phase: " + str(phase),
+        "error: " + str(error),
+    ]
+    if qemu is not None:
+        code = qemu.process.poll() if qemu.process is not None else None
+        lines.append("qemu exit code: %r" % (code,))
+        serial = qemu.text()
+        if serial:
+            lines.append("--- serial tail ---")
+            lines.extend(serial.splitlines()[-80:])
+        diagnostics = qemu.diagnostics()
+        if diagnostics:
+            lines.append("--- qemu diagnostics ---")
+            lines.append(diagnostics)
+    lines.append("--- target disk inspection ---")
+    lines.extend(_describe_install_target(target_disk))
+    report.mkdir(parents=True, exist_ok=True)
+    copied = []
+    if qemu is not None:
+        for attr, name in (
+            ("serial", "install-failure-serial.log"),
+            ("stdout_path", "install-failure-qemu-stdout.log"),
+            ("stderr_path", "install-failure-qemu-stderr.log"),
+        ):
+            source = getattr(qemu, attr, None)
+            if source is not None and Path(source).is_file():
+                try:
+                    (report / name).write_bytes(Path(source).read_bytes())
+                except OSError:
+                    pass
+                else:
+                    copied.append(name)
+    if copied:
+        lines.append("--- full logs saved ---")
+        lines.extend(copied)
+    (report / "install-failure-report.txt").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8", errors="replace"
+    )
+
+
 def scenario_install(iso: Path, work: Path, report: Path | None) -> dict:
     """Install to a disposable disk, boot the installed disk, run setup.
 
@@ -1368,6 +1508,8 @@ def scenario_install(iso: Path, work: Path, report: Path | None) -> dict:
     target_disk = work / "install-target.img"
     target_size = 1220 * 1024 * 1024
     _sparse_raw_disk(target_disk, target_size)
+    active_phase = "installer"
+    active_qemu = None
     try:
         # Phase 1: boot the ISO and drive the native installer.
         qemu = QemuRun(
@@ -1379,6 +1521,7 @@ def scenario_install(iso: Path, work: Path, report: Path | None) -> dict:
                 + ",format=raw,if=ide,index=1,media=disk",
             ],
         )
+        active_qemu = qemu
         qemu.start()
         try:
             text = qemu.wait(["[INSTALLER] layout validated"], 180.0)
@@ -1418,6 +1561,8 @@ def scenario_install(iso: Path, work: Path, report: Path | None) -> dict:
         finally:
             qemu.stop()
         _write_serial(report, "install-installer.log", text, allow_memory_only=True)
+        active_phase = "installed-disk verification"
+        active_qemu = None
 
         # Phase 2: verify the installed disk image from the host.
         volumes = runtime_logs.find_volumes(target_disk)
@@ -1449,7 +1594,9 @@ def scenario_install(iso: Path, work: Path, report: Path | None) -> dict:
             "-drive", "file=" + target_disk.as_posix()
             + ",format=raw,if=ide,index=0,media=disk",
         ]
+        active_phase = "first-run setup"
         qemu = QemuRun(None, None, work, machine="pc", extra_args=disk_args)
+        active_qemu = qemu
         qemu.start()
         try:
             text = qemu.wait(["[SETUP] started"], 180.0)
@@ -1488,6 +1635,8 @@ def scenario_install(iso: Path, work: Path, report: Path | None) -> dict:
         finally:
             qemu.stop()
         _write_serial(report, "install-first-run.log", text)
+        active_phase = "second boot"
+        active_qemu = None
         _disk_expect(target_disk, esp, "/system/setup-complete", b"complete\n",
                      "first-run setup")
         settings = _disk_read(target_disk, esp, "/system/settings.bin")
@@ -1499,6 +1648,7 @@ def scenario_install(iso: Path, work: Path, report: Path | None) -> dict:
 
         # Phase 4: boot the installed disk again; setup must be skipped.
         qemu = QemuRun(None, None, work, machine="pc", extra_args=disk_args)
+        active_qemu = qemu
         qemu.start()
         try:
             text = qemu.wait(["[SVC] First-run setup marker present; normal boot.",
@@ -1528,8 +1678,16 @@ def scenario_install(iso: Path, work: Path, report: Path | None) -> dict:
         finally:
             qemu.stop()
         _write_serial(report, "install-second-boot.log", text)
+        active_phase = "installed second-boot verification"
+        active_qemu = None
         _disk_expect(target_disk, esp, "/system/setup-complete", b"complete\n",
                      "installed second boot")
+    except Exception as error:
+        try:
+            _write_install_failure_report(report, active_phase, active_qemu, target_disk, error)
+        except OSError:
+            pass
+        raise
     finally:
         source_disk.unlink(missing_ok=True)
         target_disk.unlink(missing_ok=True)

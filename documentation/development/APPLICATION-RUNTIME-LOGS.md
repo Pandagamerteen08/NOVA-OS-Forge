@@ -161,8 +161,11 @@ is selected. Filtering uses numeric thresholds: at `Error` only errors persist,
   change to Debug (persisted across reboot), `runtime.log.1` holding the
   previous boot, rotation retaining only `.1`–`.3` over four boots, and
   `core/runtime_logs.py` mirroring `/system/runtime-logs/` into the
-  in-repository `runtime-logs/` tree. Host tests for the FAT reader and mirror
-  live in `core/test_runtime_logs.py`.
+  in-repository `runtime-logs/` tree. The scenario waits for each boot's
+  flushed session record on the live disk image before stopping QEMU; it does
+  not use a fixed shutdown sleep. Host tests for the FAT reader and mirror
+  live in `core/test_runtime_logs.py`; harness tests for the wait, QEMU exit
+  detection and install failure report live in `core/test_runtime_acceptance.py`.
 - ISO staging validation rejects any runtime log file in the ISO; runtime logs
   are written only to the disposable system volume and the repository mirror.
 - Bounded `STATUS_BUSY` retry in all runtime-log and registry clients
@@ -195,13 +198,12 @@ is selected. Filtering uses numeric thresholds: at `Error` only errors persist,
   still dropped without blocking the caller. `STATUS_TIMEOUT` is not retried
   because the delivered call may already be processed, so a retry could
   duplicate a record.
-- The `logging` scenario stops QEMU 1.5 s (3.0 s on the first boot) after the
-  session ready line. On candidate `8318696b...` the first run failed the
-  session-record check because boot 4 had rotated the previous files and
-  created the new `session/runtime.log` but had not finished the append and
-  flush when QEMU stopped; no persistence-failure marker was logged. A clean
-  rerun passed. This fixed shutdown wait is a harness timing limit under host
-  load, not a dropped `STATUS_BUSY` call.
+- The `logging` scenario now waits for the flushed session record on the live
+  FAT disk image (the session file count increases after rotation and the
+  active `session/runtime.log` contains `Neutral session started`) with a
+  bounded 60 s wait and retry of transient live-image reads. QEMU exit is
+  detected in `QemuRun.wait` and `wait_count`, so a dead QEMU fails fast with
+  its exit code and serial tail instead of waiting for the marker timeout.
 
 Do not treat physical-hardware log persistence as tested; it is **NOT RUN**.
 The authoritative candidate manifest and validation record are under

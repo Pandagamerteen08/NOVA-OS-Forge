@@ -1,8 +1,31 @@
 # NOVA OS Pre-Desktop Milestone Plan and Decision Register
 
 **Status:** Approved by owner on 2026-12-17. Implementation proceeds in the
-approved dependency sequence. **Progress note (2026-12-30, runtime logging
-STATUS_BUSY follow-up):** Commit `99c7d39` completes the intermittent
+approved dependency sequence. **Progress note (2026-12-30, acceptance harness
+hardening, logging shutdown wait and install rerun):** The host-side harness
+(`core/runtime_acceptance.py`) now waits for the flushed session runtime-log
+record on the live FAT image instead of stopping QEMU after a fixed sleep, fails
+fast with diagnostics when QEMU exits before required markers, and writes an
+install failure report before cleanup (`core/test_runtime_acceptance.py`, 11
+passing tests; full Python suite 185 tests, 1 skipped; local
+`python core/cli.py build` is **NOT RUN** for this host-side change because it
+would replace the candidate ISO, and CI runs it on the pushed commit). On candidate
+`8318696b...` the `logging` scenario passed with the disk-backed wait
+(final rerun after audit fixes),
+`install` passed alone (all checks PASS, matching ISO SHA-256), and
+`python core/cli.py boot-test --all` passed all eight tests at the default
+180 s timeout when run alone (the rerun validation record names `3875e1e` with
+`source_dirty: true` because the harness and documentation edits were
+uncommitted; the manifest and ISO remain `99c7d39` / `8318696b...`, unchanged
+and unpromoted). The D-144 storage-hardware order, FS-2/exFAT runtime,
+NTFS/ext, package install/remove/update/rollback transactions,
+accessibility/TTS/high contrast/scaling and localization runtime, a separately
+bootable recovery environment, and production signing-key separation and
+revocation remain open; synchronous IPC clients outside the runtime-log and
+registry paths still treat `STATUS_BUSY` as a plain error. The pre-desktop
+acceptance gate is **not yet met**. **Historical progress note (2026-12-30,
+runtime logging STATUS_BUSY follow-up; superseded by the note above):** Commit
+`99c7d39` completes the intermittent
 missing runtime-log fix started in `de50572`: the first-run setup service and
 Terminal now retry `STATUS_BUSY` for the registry lookup and runtime-log call
 through `nova_syscall::ipc_call_retry_busy`, and resolve the logging endpoint
