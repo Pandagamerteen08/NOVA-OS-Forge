@@ -1,8 +1,26 @@
 # NOVA OS Pre-Desktop Milestone Plan and Decision Register
 
 **Status:** Approved by owner on 2026-12-17. Implementation proceeds in the
-approved dependency sequence. **Progress note (2026-12-29, runtime logging
-STATUS_BUSY fix):** Commit `de50572` fixes the intermittent missing first
+approved dependency sequence. **Progress note (2026-12-30, runtime logging
+STATUS_BUSY follow-up):** Commit `99c7d39` completes the intermittent
+missing runtime-log fix started in `de50572`: the first-run setup service and
+Terminal now retry `STATUS_BUSY` for the registry lookup and runtime-log call
+through `nova_syscall::ipc_call_retry_busy`, and resolve the logging endpoint
+with 64 attempts. A single-pending-sender IPC endpoint returns `STATUS_BUSY`
+without delivery to a concurrent caller. Host tests in `nova-syscall` and the
+`storage_write` fixture markers (`queued ipc call-busy=pass`,
+`queued ipc call-retry=pass`) cover the retry policy. The clean candidate
+`8318696b4843eb1f13d588b0268ac3db11f269547bcdba05131ce2767abd49b8`
+(21,975,040 bytes) built from `99c7d39` passed the eight boot tests with
+`--timeout 300` (three local default-timeout `storage_write` boot1 timeouts
+are recorded; the CI QEMU jobs and standalone `storage_write` passed at the
+default timeout) and the runtime acceptance scenarios (details in the
+changelog). The D-144 storage-hardware order, FS-2/exFAT runtime, NTFS/ext,
+package transactions, accessibility/localization runtime, a separately
+bootable recovery environment and production signing-key separation remain
+open; the pre-desktop acceptance gate is **not yet met**. **Historical progress
+note (2026-12-29, runtime logging STATUS_BUSY fix; superseded by the 2026-12-30
+note above):** Commit `de50572` fixes the intermittent missing first
 application runtime-log record. A single-pending-sender IPC endpoint returns
 `STATUS_BUSY` without delivery to a concurrent caller; the runtime-log and
 registry clients now retry only that status through

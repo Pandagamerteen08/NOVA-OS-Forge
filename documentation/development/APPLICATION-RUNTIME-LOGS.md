@@ -108,11 +108,13 @@ directories are created on the writable system volume only when NOVA runs.
 - The logging endpoint is a synchronous copy-through IPC endpoint with one
   pending-sender slot. A second concurrent caller receives `STATUS_BUSY` and
   its message is not delivered. Every runtime-log client (pre-desktop
-  applications, Terminal, supervisor and the service helper) retries
-  `STATUS_BUSY` after a yield with a bounded limit
+  applications, Terminal, first-run setup, supervisor and the service helper)
+  retries `STATUS_BUSY` after a yield with a bounded limit
   (`nova_syscall::ipc_call_retry_busy`, 200 retries); other statuses are never
   retried, so a delivered message is not duplicated. The service-registry
-  lookup path uses the same policy.
+  lookup path uses the same policy; setup and Terminal resolve the logging
+  endpoint with 64 attempts. Other synchronous IPC calls outside the
+  runtime-log and registry paths still treat `STATUS_BUSY` as a plain error.
 - The logging service's own records use the shared `system` component with a
   `logging-service` message prefix.
 
@@ -165,8 +167,10 @@ is selected. Filtering uses numeric thresholds: at `Error` only errors persist,
   are written only to the disposable system volume and the repository mirror.
 - Bounded `STATUS_BUSY` retry in all runtime-log and registry clients
   (`applications/pre-desktop-common.rs`, `applications/terminal/src/main.rs`,
-  `services/supervisor/src/main.rs`, `services/service-manager/src/common.rs`)
-  through `nova_syscall::ipc_call_retry_busy`. Host tests in `nova-syscall`
+  `services/setup/src/main.rs`, `services/supervisor/src/main.rs`,
+  `services/service-manager/src/common.rs`) through
+  `nova_syscall::ipc_call_retry_busy`, with 64-attempt logging-endpoint
+  resolution in setup and Terminal. Host tests in `nova-syscall`
   cover the retry loop, the limit and the no-retry rule for other statuses.
   The `storage_write` boot fixture reproduces the contended endpoint
   deterministically: while the helper's call occupies the pending-sender slot,
@@ -191,6 +195,13 @@ is selected. Filtering uses numeric thresholds: at `Error` only errors persist,
   still dropped without blocking the caller. `STATUS_TIMEOUT` is not retried
   because the delivered call may already be processed, so a retry could
   duplicate a record.
+- The `logging` scenario stops QEMU 1.5 s (3.0 s on the first boot) after the
+  session ready line. On candidate `8318696b...` the first run failed the
+  session-record check because boot 4 had rotated the previous files and
+  created the new `session/runtime.log` but had not finished the append and
+  flush when QEMU stopped; no persistence-failure marker was logged. A clean
+  rerun passed. This fixed shutdown wait is a harness timing limit under host
+  load, not a dropped `STATUS_BUSY` call.
 
 Do not treat physical-hardware log persistence as tested; it is **NOT RUN**.
 The authoritative candidate manifest and validation record are under
