@@ -9,9 +9,9 @@
   "metrics": {
     "forks": 0,
     "last_commit": {
-      "date": "2026-12-29",
-      "sha": "99c7d397d2bca9c170b180f435f374c49924b4f3",
-      "short": "99c7d39"
+      "date": "2026-12-30",
+      "sha": "3875e1e100f9764b6343afc581d532bf0a99f353",
+      "short": "3875e1e"
     },
     "license": "GPL-3.0",
     "open_issues": 0,
@@ -21,42 +21,42 @@
   "repository": "Pandagamerteen08/NOVA-OS-Forge",
   "schema": 1,
   "validation": {
-    "conclusion": "failure",
-    "head_sha": "99c7d397d2bca9c170b180f435f374c49924b4f3",
+    "conclusion": null,
+    "head_sha": "3875e1e100f9764b6343afc581d532bf0a99f353",
     "jobs": {
       "freebsd_advisory": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "FreeBSD tooling check",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (ubuntu-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_macos": {
-        "conclusion": "cancelled",
+        "conclusion": null,
         "name": "Host checks (macos-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "host_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Host checks (windows-latest)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "qemu_linux": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Linux)",
-        "status": "completed"
+        "status": "in_progress"
       },
       "qemu_windows": {
-        "conclusion": "success",
+        "conclusion": null,
         "name": "Consolidated QEMU boot validation (Windows)",
-        "status": "completed"
+        "status": "in_progress"
       }
     },
-    "run_id": 52640324583,
-    "status": "completed",
+    "run_id": 52760875872,
+    "status": "in_progress",
     "workflow": "NOVA OS Validation"
   }
 }
